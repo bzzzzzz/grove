@@ -77,8 +77,6 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.version.outputs.version }}
-      # As LSMinimumSystemVersion in app/build-app.sh.
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
       # For the C in dependencies, such as SQLite.
       CC_x86_64_unknown_linux_musl: musl-gcc
       CC_aarch64_unknown_linux_musl: musl-gcc
