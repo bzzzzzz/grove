@@ -511,6 +511,7 @@ fn what_runs_goes_on_when_it_cannot_say_what_it_is_or_the_configuration_is_gone(
     setup.program("grove-probe", "echo '{\"api\": 2}'");
     setup.configure(&config);
     setup.wait_said("crafts  probe: not run: it needs a newer grove");
+    setup.wait_said("crafts  not served any more");
     expect_that!(setup.said(), contains(eq("crafts  not served any more")));
 }
 

@@ -191,7 +191,14 @@ mod tests {
             "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\n\
              case \"$2\" in status) {status};; start) echo 'The service is on.';; esac\n"
         );
-        std::fs::write(&path, script).expect("a script");
+        // Written by a process of its own: a file this one has open for writing is also open in what other tests start
+        // meanwhile, and Linux runs no file that is.
+        let written = Command::new("/bin/sh")
+            .args(["-c", "printf %s \"$1\" > \"$0\""])
+            .arg(&path)
+            .arg(script)
+            .status();
+        assert!(written.expect("sh runs").success(), "a script");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("executable");
         (dir, path)
     }
