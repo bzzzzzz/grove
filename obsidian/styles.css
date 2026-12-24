@@ -1,0 +1,96 @@
+.typed-graph-panel h4 {
+  margin: 0;
+}
+
+.typed-graph-panel h5 {
+  margin: var(--size-4-4) 0 var(--size-4-1);
+}
+
+.typed-graph-panel ul {
+  margin: 0;
+  padding-inline-start: var(--size-4-4);
+}
+
+.typed-graph-panel dl {
+  margin: var(--size-4-3) 0;
+}
+
+.typed-graph-panel dt,
+.typed-graph-place,
+.typed-graph-quiet {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.typed-graph-panel dd {
+  margin: 0 0 var(--size-4-2);
+}
+
+.typed-graph-panel dd,
+.typed-graph-panel li {
+  overflow-wrap: anywhere;
+}
+
+.typed-graph-type {
+  color: var(--text-accent);
+}
+
+.typed-graph-unconfirmed {
+  margin-inline-start: var(--size-4-2);
+  padding: 0 var(--size-4-1);
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.typed-graph-error {
+  color: var(--text-error);
+}
+
+.typed-graph-warning {
+  color: var(--text-warning);
+}
+
+.typed-graph-table {
+  overflow-x: auto;
+}
+
+.typed-graph-field {
+  margin: var(--size-4-1) 0 var(--size-4-1) var(--size-4-4);
+}
+
+.typed-graph-box {
+  padding: var(--size-4-2) var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  font-size: var(--font-ui-small);
+}
+
+/* The editor measures a widget without its margin. */
+.typed-graph-in-editor {
+  padding-bottom: var(--size-4-4);
+}
+
+.typed-graph-box dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--size-4-1) var(--size-4-4);
+  margin: 0;
+}
+
+.typed-graph-box dt {
+  color: var(--text-muted);
+}
+
+.typed-graph-box dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.typed-graph-box pre {
+  margin: 0;
+  padding: 0;
+  background: none;
+  white-space: pre-wrap;
+}

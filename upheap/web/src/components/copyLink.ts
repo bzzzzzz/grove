@@ -1,0 +1,36 @@
+import { useEffect, useState } from "react";
+
+/**
+ * The short link to a team, heap or item (architecture.md, Handles): `/h/` and its handles, which the router expands
+ * to the full path. Below the app's base.
+ */
+export function shortLink(...handles: string[]): string {
+  return new URL(`${import.meta.env.BASE_URL}h/${handles.map(encodeURIComponent).join("/")}`, window.location.origin)
+    .href;
+}
+
+/**
+ * Copies text to the clipboard. `copy` answers whether the write worked, so a caller can offer the text to copy by hand
+ * where it didn't: there is no clipboard on plain HTTP off localhost, and the browser may refuse. `copied` is true for
+ * two seconds after a write works.
+ */
+export function useCopyText() {
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (copiedAt === null) return;
+    const timer = window.setTimeout(() => setCopiedAt(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copiedAt]);
+  return {
+    copied: copiedAt !== null,
+    copy: async (text: string): Promise<boolean> => {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        return false;
+      }
+      setCopiedAt(Date.now());
+      return true;
+    },
+  };
+}

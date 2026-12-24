@@ -1,0 +1,19 @@
+# cargo-deny, for the scheduled advisories check (.github/workflows/advisories.yml):
+#
+#     cargo deny check advisories sources
+#
+# Only advisories and sources are checked; licenses and bans aren't.
+
+[advisories]
+# An advisory is ignored here only when it can't reach Upheap, when no fixed version exists, or until the upgrade
+# that fixes it lands, so that a failed run always means a new advisory.
+yanked = "deny"
+ignore = [
+    # chrono is unmaintained, with no fixed version. sea-orm needs it.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no replacement for the crates that need it" },
+]
+
+[sources]
+# Every crate comes from crates.io.
+unknown-registry = "deny"
+unknown-git = "deny"

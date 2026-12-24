@@ -1,0 +1,29 @@
+[package]
+name = "graph"
+description = "Mirrors Upheap's database to a typed graph, read and written through `grove`, and rebuilds it from the graph."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+# Splitting a document version's text into the blocks the database keeps, as the service does.
+domain.workspace = true
+sea-orm.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# Running `grove`, which blocks, off the async tasks.
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+googletest.workspace = true
+store = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

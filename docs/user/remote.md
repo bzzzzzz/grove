@@ -1,0 +1,141 @@
+# Using your graphs from another computer
+
+Your graphs can live on a computer that is always on, and you work with them from a laptop: `grove`, Grove.app's bar and
+menu, the reader, the review and notifications all work as if the graph were there. The files stay where they are.
+
+There are two sides: `grove share` on the computer with the graphs (called `home` here), and `grove remote` on the laptop.
+Both come with Grove.app. Without it, `cargo install --path crates/remote` installs them.
+
+## 1. On the computer with the graphs
+
+Turn sharing on, and keep the service running:
+
+```sh
+grove extensions enable share
+grove serve on
+```
+
+This listens on `127.0.0.1:4873`, for this computer only. Give it an address with HTTPS, in one of these ways:
+
+- **Tailscale**, when both computers can run it. Only your own devices reach it:
+
+  ```sh
+  tailscale serve --bg 4873
+  ```
+
+  It prints the address, such as `https://home.example.ts.net`.
+- **A proxy with a domain**, when the computer can be reached from outside. With Caddy, this is the whole configuration:
+
+  ```
+  graphs.example.com {
+      reverse_proxy 127.0.0.1:4873
+  }
+  ```
+- **An outbound tunnel**, such as Cloudflare Tunnel, when nothing can reach the computer. Point it at
+  `http://127.0.0.1:4873`. Whoever runs the tunnel can read what passes through it.
+
+With a proxy or a tunnel the address is open to anyone, and only the token keeps them out. Don't put a password page of its
+own in front: `grove remote` can't fill it in. Let a request take at least two minutes, and allow large uploads if you
+capture large files.
+
+Then let the laptop in, with what it may use:
+
+```sh
+grove share add laptop --graph Life --page browse --page classify
+```
+
+It prints a token, once. Nothing is given unless you name it:
+
+- `--graph` is a graph it may read and change, by the name `grove graphs` shows.
+- `--page` is an extension whose page it may open: the reader (`browse`), the review (`classify`) or `upheap`. They show
+  only the graphs you named. Upheap opens only when the graph with its tasks is one of them, so add that graph to the
+  configuration there, under `[[graphs]]`, and give both: `--graph Tasks --page upheap`.
+
+A graph whose `allow` in the configuration doesn't name `share` can't be shared at all. That is how to keep one at home for
+good.
+
+`grove share list` shows the devices. `grove share remove laptop` takes the token back at once, which is what to do when
+the laptop is lost. To give a device something else, remove it and add it again.
+
+## 2. On the laptop
+
+```sh
+grove remote add home https://home.example.ts.net
+```
+
+Paste the token when it asks. It is kept in the Keychain. The graphs are added to your configuration, and `grove graphs`
+lists them:
+
+```sh
+grove --graph Life tree              # when no graph here has the name
+grove --graph home:Life tree         # always
+```
+
+The pages and notifications need the service here too (`grove serve on`). Then the menu of Grove.app has "Reader (home)" and
+"Classifier (home)", and `grove browse@home open` opens the reader in the browser. Mute the notifications of one with
+`grove extensions mute classify@home`, or in Settings.
+
+`grove remote remove home` forgets the computer, its token and its graphs. Nothing changes there.
+
+## What works, and what doesn't
+
+- Reading, searching, `apply` and `capture` work, with the same answers.
+- The classifier, its agent and every other extension run where the graph is. Turn them on and set them up there. So
+  `grove ask`, `grove classify run` and `grove extensions enable` are refused for a graph elsewhere, and extensions on the
+  laptop, such as the Telegram bot, can't use it.
+- You can't open the files in Finder or Obsidian: they aren't on the laptop. A notification about a filed file opens it in
+  the reader.
+- Without a connection nothing works on those graphs. Grove.app keeps a capture that couldn't be sent, and offers to try
+  again.
+
+## When something is wrong
+
+| It says | Then |
+| --- | --- |
+| home can't be reached | The computer or what is in front of it is off, or this one has no network |
+| what answers at … isn't grove share | The address is of something else, or a sign-in page is in front of it |
+| home doesn't let this computer in | The token was taken back: add the device there again, and run `grove remote add` here |
+| there is no graph … for this device | It wasn't given, its folder is gone, or its `allow` doesn't name `share` |
+| It may have been done all the same | The connection broke after a change was sent. Look before you do it again |
+
+`grove remote status` says how each computer stands.
+
+## A worker on a third machine
+
+A machine that runs agents (`upheap work run`) needs Upheap and nothing of your graphs, so it doesn't use `grove remote`.
+On `home`, give Upheap's port an address too, for example at another port of Tailscale:
+
+```sh
+tailscale serve --bg --https=8443 4870
+```
+
+Another proxy or tunnel must pass on the `Host` it was asked for, or add `X-Forwarded-For`: that is how Upheap knows that a
+request comes from outside. A plain `proxy_pass` in nginx does neither, so add `proxy_set_header Host $host;`.
+
+Through it there is only Upheap's API, and only with a token. Make one for the worker on Upheap's Account page, and on the
+worker set:
+
+```sh
+UPHEAP_SERVER=https://home.example.ts.net:8443
+UPHEAP_TOKEN=uph_...
+```
+
+More on such tokens is in [tokens.md](upheap/tokens.md), and on what an agent can do in [agents.md](upheap/agents.md).
+
+## A computer without macOS
+
+The computer with the graphs can run Linux. This isn't tried yet. Two things differ:
+
+- `grove serve on` uses macOS's launchd. With systemd, put this in `~/.config/systemd/user/grove.service`:
+
+  ```ini
+  [Service]
+  ExecStart=%h/.cargo/bin/grove serve
+  Restart=always
+
+  [Install]
+  WantedBy=default.target
+  ```
+
+  Then run `systemctl --user enable --now grove`, and `loginctl enable-linger` so that it runs when you aren't signed in.
+- There is no Keychain, so secrets are files in `~/.config/typed-graph/secrets/`, which only your account can read.

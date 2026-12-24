@@ -1,0 +1,38 @@
+[package]
+name = "api"
+description = "HTTP API: axum routes, request and response types, OpenAPI, sessions and error responses."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+api-types.workspace = true
+axum.workspace = true
+domain.workspace = true
+grove-local = { workspace = true, features = ["http"] }
+http-body-util.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+service.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http = { workspace = true, features = ["set-header", "timeout", "trace"] }
+tracing.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+domain.workspace = true
+googletest.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+# The tests open their database through `store::testing` (SQLite, or MySQL or Postgres with TEST_DATABASE_URL).
+store = { workspace = true, features = ["testing"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

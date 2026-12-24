@@ -1,0 +1,549 @@
+//! The `grove` command line: parses the arguments, reads or writes the graph and prints one JSON document.
+//!
+//! `run` takes its streams so the whole program can be called from a test; `main` only passes the real ones.
+//! Every command on a graph but `init` first finishes an `apply` that was interrupted.
+
+#![forbid(unsafe_code)]
+
+mod access;
+mod ask;
+mod cli;
+mod config;
+mod elsewhere;
+mod extension;
+mod extensions;
+mod notices;
+mod plan;
+mod secret;
+mod serve;
+mod sign_in;
+mod state;
+
+use access::Chain;
+use clap::Parser;
+use cli::{AtSignIn, Cli, Command, Turn};
+use config::{Config, ConfigError, Elsewhere};
+use grove_remote::name;
+use serde::Serialize;
+use serde_json::json;
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use typed_graph_core::{
+    ApplyOptions, ApplyRefusal, Edit, Graph, QueryOptions, RecordView, Ref, Refusal, SearchOptions,
+};
+use typed_graph_files::{
+    ApplyError, Capture, ReadError, WriteError, apply, capture, find_root, init, read_folder, read_graph, recover,
+};
+
+/// The version of what `grove` gives an extension: the variables it sets and the commands it takes with `--graph`.
+const API: &str = "0.1";
+
+/// Runs `grove` and returns its exit code: 0 done, 1 an IO error, 2 a wrong command line, a command that isn't built in
+/// and has no extension, or edits that aren't valid, 3 an ambiguous reference, or a query, an `apply` or the use of a
+/// graph refused, 4 an unknown reference or secret, 5 an agent that can't be run or failed, 6 a configuration or a graph
+/// that can't be read as one. An extension takes the place of `grove`, so then it doesn't return.
+pub fn run<I, T>(args: I, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Write) -> u8
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(usage) => {
+            // Nowhere to report a failure to print the usage.
+            let _ = if usage.use_stderr() {
+                write!(err, "{}", usage.render())
+            } else {
+                write!(out, "{}", usage.render())
+            };
+            return u8::try_from(usage.exit_code()).unwrap_or(2);
+        }
+    };
+    match execute(cli, input, out, err) {
+        Ok(()) => 0,
+        Err(failure) => report(failure, err),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Failure {
+    #[error(transparent)]
+    Read(#[from] ReadError),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    /// An `apply` that was refused, with nothing written.
+    #[error(transparent)]
+    Rejected(ApplyRefusal),
+    #[error(transparent)]
+    Write(#[from] WriteError),
+    /// For a log, so it names no file: a file's name is a record's.
+    #[error("an interrupted change to the graph can't be finished: {0}; any other grove command there says more")]
+    Unfinished(String),
+    #[error("cannot read the input: {0}")]
+    Input(io::Error),
+    #[error("the edits are not valid: {0}")]
+    Edits(serde_json::Error),
+    #[error("cannot write the result: {0}")]
+    Output(io::Error),
+    #[error(
+        "{name:?} is not a grove command, and there is no grove-{name} beside grove or on the PATH; see grove --help"
+    )]
+    NoExtension { name: String },
+    #[error("cannot run grove-{name}: {source}")]
+    Extension { name: String, source: io::Error },
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Ask(#[from] ask::Refused),
+    /// What isn't done, for a reason a program can tell by its code.
+    #[error("{message}")]
+    Denied { code: &'static str, message: String },
+    /// What `grove` said on the computer that has the graph, or why it can't be asked. Said as it is, with its exit code.
+    #[error("{said}")]
+    There { code: u8, said: String },
+    #[error("the Keychain: {0}")]
+    Keychain(String),
+    #[error("none of the graphs can be served")]
+    NothingServed,
+    #[error("starting at sign-in is only built for macOS; have `grove serve` started another way")]
+    NoSignIn,
+    #[error("launchd doesn't start the service: {why}")]
+    NotStarted { why: String },
+    #[error("The service isn't on. Turn it on with grove serve on.")]
+    NotOn,
+    #[error("launchd doesn't stop the service")]
+    NotStopped,
+    #[error("cannot find the running grove: {0}")]
+    OwnPath(io::Error),
+    #[error("{path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+}
+
+impl From<ApplyError> for Failure {
+    fn from(error: ApplyError) -> Failure {
+        match error {
+            ApplyError::Read(read) => Failure::Read(read),
+            ApplyError::Refused(refusal) => Failure::Rejected(refusal),
+            ApplyError::Write(write) => Failure::Write(write),
+        }
+    }
+}
+
+/// What kind of failure it is, without the file it is about.
+fn name_kind(error: &WriteError) -> String {
+    match error {
+        WriteError::Io { source, .. } | WriteError::Copy { source, .. } => source.kind().to_string(),
+        WriteError::Journal { .. } => "its journal isn't valid".to_owned(),
+    }
+}
+
+/// Prints the failure to `err` and returns its exit code.
+fn report(failure: Failure, err: &mut dyn Write) -> u8 {
+    let (code, line) = match &failure {
+        Failure::There { code, said } => (*code, said.trim_end().to_owned()),
+        Failure::Refused(refusal) => {
+            let body = json!({"code": refusal.code(), "message": refusal.to_string()});
+            let code = match refusal {
+                Refusal::Ambiguous { .. } | Refusal::InvalidQuery { .. } | Refusal::Unsupported { .. } => 3,
+                Refusal::NotFound { .. } => 4,
+            };
+            (code, body.to_string())
+        }
+        Failure::Rejected(refusal) => {
+            // A refusal is plain data, so it always serialises.
+            let body = serde_json::to_string(refusal).unwrap_or_default();
+            (if refusal.code == "not_found" { 4 } else { 3 }, body)
+        }
+        Failure::Denied { code, message } => {
+            let exit = match *code {
+                "not_found" => 4,
+                "invalid_notice" => 2,
+                _ => 3,
+            };
+            (exit, json!({"code": code, "message": message}).to_string())
+        }
+        Failure::Ask(refused) => {
+            let (code, exit) = refused.codes();
+            (exit, json!({"code": code, "message": refused.to_string()}).to_string())
+        }
+        Failure::Edits(_) | Failure::NoExtension { .. } => (2, format!("grove: {failure}")),
+        Failure::NoSignIn => (3, format!("grove: {failure}")),
+        Failure::Config(_) | Failure::NothingServed => (6, format!("grove: {failure}")),
+        Failure::Write(_)
+        | Failure::Unfinished(_)
+        | Failure::Input(_)
+        | Failure::Extension { .. }
+        | Failure::NotStarted { .. }
+        | Failure::NotOn
+        | Failure::NotStopped
+        | Failure::OwnPath(_)
+        | Failure::Keychain(_)
+        | Failure::Io { .. } => (1, format!("grove: {failure}")),
+        Failure::Read(read) => {
+            let code = match read {
+                ReadError::NoGraph { .. }
+                | ReadError::GraphToml { .. }
+                | ReadError::FormatMissing
+                | ReadError::FormatUnsupported { .. } => 6,
+                ReadError::Io { .. } => 1,
+            };
+            (code, format!("grove: {failure}"))
+        }
+        // A reader that stopped early, such as `| head -1`, isn't an error.
+        Failure::Output(e) if e.kind() == io::ErrorKind::BrokenPipe => return 0,
+        Failure::Output(_) => (1, format!("grove: {failure}")),
+    };
+    // Nowhere to report a failure to print the error.
+    let _ = writeln!(err, "{line}");
+    code
+}
+
+fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Failure> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let chain = Chain::given();
+    let (command, graph) = (cli.command, cli.graph);
+    match &command {
+        Command::Serve { at_sign_in } => return serve(&home, at_sign_in.as_ref(), out),
+        Command::Graphs => return graphs(&home, &chain, out),
+        Command::Extensions { status, change: None } => {
+            return print_json(out, &extensions::list(&home, &chain, *status)?);
+        }
+        Command::Extensions {
+            change: Some(change), ..
+        } => {
+            let turn = |name: &str, on| {
+                extensions::turn(&home, &chain, name, on, || match find_graph(&home, graph)? {
+                    Place::Here(root) => Ok(root),
+                    Place::There(there) => Err(elsewhere::turned_on_there(&there.server)),
+                })
+            };
+            let listed = match change {
+                Turn::Enable { name } => turn(name, true),
+                Turn::Disable { name } => turn(name, false),
+                Turn::Mute { name } => extensions::mute(&home, &chain, name, true),
+                Turn::Unmute { name } => extensions::mute(&home, &chain, name, false),
+            }?;
+            return print_json(out, &listed);
+        }
+        Command::Secret { step } => return secret::run(step, &chain, input, out),
+        Command::Notify => {
+            // It is about the graph its extension runs on, when it does.
+            let graph = graph.or_else(|| std::env::var_os("GROVE_ROOT").map(PathBuf::from));
+            return notices::run(&home, &chain, graph, input);
+        }
+        Command::Extension(args) => {
+            let name = args[0].to_string_lossy();
+            if name::split_extension(&name).is_some() {
+                return elsewhere::run_page(args, &chain);
+            }
+            let first = args.get(1).and_then(|arg| arg.to_str());
+            if extension::runs_outside(&home, &name, first, graph.is_some())? {
+                return run_extension(None, args, &chain);
+            }
+        }
+        _ => {}
+    }
+    let place = match &command {
+        Command::Init { dir } => Place::Here(dir.clone().or(graph).unwrap_or_else(|| PathBuf::from("."))),
+        _ => find_graph(&home, graph)?,
+    };
+    let root = match place {
+        Place::Here(root) => root,
+        Place::There(there) => return elsewhere::run(&there, command, &chain, input, out, err),
+    };
+    // Every command from here on is on the graph at `root`, so this is the one place that says who may use it.
+    match &command {
+        Command::Extension(args) => access::check(&home, &root, &chain.then(&args[0].to_string_lossy()))?,
+        _ => access::check(&home, &root, &chain)?,
+    }
+    if let Command::Init { .. } = command {
+        init(&root)?;
+        let graph = load(&root)?;
+        return print_json(out, &graph.check(graph.resolve(&Ref::parse(""))?, false));
+    }
+    recover(&root).map_err(|error| match &command {
+        // The service runs these, and what they say goes to its log.
+        Command::Extension(args) if args.get(1).is_some_and(|first| first == "changed") => {
+            Failure::Unfinished(name_kind(&error))
+        }
+        _ => error.into(),
+    })?;
+    match command {
+        Command::Init { .. }
+        | Command::Serve { .. }
+        | Command::Graphs
+        | Command::Extensions { .. }
+        | Command::Secret { .. }
+        | Command::Notify => unreachable!("handled before the graph is read"),
+        Command::Get { reference, service } => {
+            let read = read_folder(&root)?;
+            let graph = Graph::load(read.records);
+            let idx = graph.resolve(&Ref::parse(&reference))?;
+            // The graph's records are in the order of the layout.
+            let mut view = serde_json::to_value(graph.view(idx, service)).map_err(|e| Failure::Output(e.into()))?;
+            view["file"] = json!(read.layout[idx].path);
+            print_json(out, &view)
+        }
+        Command::Tree {
+            reference,
+            depth,
+            service,
+        } => {
+            let graph = load(&root)?;
+            let idx = graph.resolve(&Ref::parse(&reference.unwrap_or_default()))?;
+            print_json(out, &graph.tree(idx, depth, service))
+        }
+        Command::Describe { reference } => {
+            let graph = load(&root)?;
+            let idx = graph.resolve(&Ref::parse(&reference.unwrap_or_default()))?;
+            print_json(out, &graph.describe(idx))
+        }
+        Command::Check { reference, service } => {
+            let graph = load(&root)?;
+            let idx = graph.resolve(&Ref::parse(&reference.unwrap_or_default()))?;
+            print_json(out, &graph.check(idx, service))
+        }
+        Command::Query { query, scope, service } => {
+            let graph = load(&root)?;
+            let options = QueryOptions {
+                scope: resolve_scope(&graph, scope)?,
+                service,
+                now: jiff::ZonedDateTime::now(),
+            };
+            let found = graph.query(&query, &options)?;
+            print_json(out, &views(&graph, &found, service))
+        }
+        Command::Search {
+            text,
+            scope,
+            types,
+            service,
+            replaced,
+        } => {
+            let graph = load(&root)?;
+            let options = SearchOptions {
+                scope: resolve_scope(&graph, scope)?,
+                types,
+                service,
+                replaced,
+            };
+            let found = graph.search(&text, &options);
+            print_json(out, &views(&graph, &found, service))
+        }
+        Command::Apply {
+            dry_run,
+            revisions,
+            author,
+            reason,
+            who,
+        } => {
+            let edits = read_edits(input)?;
+            let options = ApplyOptions {
+                revisions: revisions.into_iter().collect(),
+                dry_run,
+                author,
+                reason,
+                r#as: who.map(Into::into),
+            };
+            let written = apply(&root, &edits, &options)?;
+            if let Some(why) = written.uncommitted {
+                // The change is written, so a failure to say so isn't one.
+                let _ = writeln!(err, "grove: the change is written but not committed: {why}");
+            }
+            print_json(out, &written.applied)
+        }
+        Command::Capture { path, text, note, tell } => {
+            // One of the two is there, as the command line has it.
+            let what = path.map_or_else(|| Capture::Text(text.unwrap_or_default()), Capture::Path);
+            let note = note.as_deref().map(str::trim).filter(|note| !note.is_empty());
+            // Where no extension runs, nothing becomes of it by itself. A configuration that can't be read is said elsewhere.
+            let is_told = tell
+                && Config::read(&home).is_ok_and(|config| {
+                    let entries = access::find_entries(&config.graphs, &root);
+                    entries.iter().any(|graph| !graph.extensions.is_empty())
+                });
+            let captured = capture(&root, &what, note, is_told)?;
+            let graph = load(&root)?;
+            print_json(out, &graph.view(graph.resolve(&Ref::parse(&captured))?, false))
+        }
+        Command::Ask { who: true } => ask::who(&home, &root, out),
+        Command::Ask { who: false } => ask::ask(&home, &root, input, out),
+        Command::Extension(args) => run_extension(Some(&root), &args, &chain),
+    }
+}
+
+/// A graph of the configuration, as `grove graphs` tells it.
+#[derive(Serialize)]
+struct Listed {
+    /// What `--graph` takes.
+    name: String,
+    root: PathBuf,
+    usable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    problem: Option<String>,
+    /// Those that run on it, as its entry lists them.
+    extensions: Vec<String>,
+    /// For one on another computer, its server, and what it is called there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote_name: Option<String>,
+}
+
+/// Prints the graphs of the configuration that the chain may use, none when there are none. Extensions run where a graph
+/// is, so they aren't told of one elsewhere. Whether that can be used isn't asked.
+fn graphs(home: &Path, chain: &Chain, out: &mut dyn Write) -> Result<(), Failure> {
+    let config = Config::read(home)?;
+    let mut listed: Vec<_> = config
+        .graphs
+        .iter()
+        .filter(|graph| access::find_refusal(&config.graphs, &graph.root, chain).is_none())
+        .map(|graph| {
+            let problem = plan::find_problem(graph);
+            Listed {
+                name: plan::tell_apart(&config.graphs, &graph.root),
+                root: graph.root.clone(),
+                usable: problem.is_none(),
+                problem,
+                extensions: graph.extensions.clone(),
+                server: None,
+                remote_name: None,
+            }
+        })
+        .collect();
+    if chain.last().is_none() {
+        listed.extend(config.elsewhere.iter().map(|graph| Listed {
+            name: plan::name_elsewhere(&config, graph),
+            root: graph.root().into(),
+            usable: true,
+            problem: None,
+            extensions: Vec::new(),
+            server: Some(graph.server.clone()),
+            remote_name: Some(graph.name.clone()),
+        }));
+    }
+    print_json(out, &listed)
+}
+
+fn serve(home: &Path, at_sign_in: Option<&AtSignIn>, out: &mut dyn Write) -> Result<(), Failure> {
+    let line = match at_sign_in {
+        None => return serve::serve(home),
+        Some(AtSignIn::On) => {
+            // So a mistake in it is seen here, not in the log.
+            serve::check(home)?;
+            let log = sign_in::turn_on(home)?;
+            format!(
+                "The service is on, also after the next sign-in. What it does is in {}",
+                log.display()
+            )
+        }
+        Some(AtSignIn::Status) => {
+            #[derive(serde::Serialize)]
+            struct Status {
+                running: bool,
+            }
+            let running = sign_in::is_running(home)?;
+            return print_json(out, &Status { running });
+        }
+        Some(AtSignIn::Stop) => {
+            sign_in::pause(home)?;
+            "The service is stopped.".to_owned()
+        }
+        Some(AtSignIn::Start) => {
+            let log = sign_in::resume(home)?;
+            format!("The service is on. What it does is in {}", log.display())
+        }
+        Some(AtSignIn::Off) if sign_in::turn_off(home)? => "The service is off.".to_owned(),
+        Some(AtSignIn::Off) => "The service wasn't on.".to_owned(),
+    };
+    writeln!(out, "{line}").map_err(Failure::Output)
+}
+
+/// Where a graph is.
+enum Place {
+    Here(PathBuf),
+    There(Elsewhere),
+}
+
+/// The graph `--graph` names, else the one the current folder is in.
+fn find_graph(home: &Path, graph: Option<PathBuf>) -> Result<Place, Failure> {
+    match graph {
+        Some(dir) => find_named(home, dir),
+        None => {
+            let here = std::env::current_dir().map_err(|source| ReadError::Io {
+                path: PathBuf::from("."),
+                source,
+            })?;
+            Ok(Place::Here(find_root(&here)?))
+        }
+    }
+}
+
+/// The folder given as `--graph`, or, when it is only a name and no graph is there, that of the one configured graph
+/// that has the name, be it its folder's or the one `grove graphs` gives it.
+fn find_named(home: &Path, dir: PathBuf) -> Result<Place, Failure> {
+    if dir.components().count() != 1 || dir.join("graph.toml").is_file() {
+        return Ok(Place::Here(dir));
+    }
+    let config = Config::read(home)?;
+    let graphs = &config.graphs;
+    let mut named = graphs.iter().map(|graph| &graph.root).filter(|root| {
+        root.file_name().is_some_and(|name| name.eq_ignore_ascii_case(&dir))
+            || dir.as_os_str().eq_ignore_ascii_case(plan::tell_apart(graphs, root))
+    });
+    match (named.next(), named.next()) {
+        (Some(root), None) => Ok(Place::Here(root.clone())),
+        _ => {
+            let there = config.elsewhere.iter().find(|graph| {
+                let given = dir.as_os_str();
+                given == graph.root().as_str() || given.eq_ignore_ascii_case(plan::name_elsewhere(&config, graph))
+            });
+            Ok(there.map_or(Place::Here(dir), |graph| Place::There(graph.clone())))
+        }
+    }
+}
+
+/// Replaces `grove` with `grove-<name>`, so it only returns when it can't.
+fn run_extension(root: Option<&Path>, args: &[OsString], chain: &Chain) -> Result<(), Failure> {
+    let name = args[0].to_string_lossy().into_owned();
+    let root = root
+        .map(|root| {
+            std::path::absolute(root).map_err(|source| ReadError::Io {
+                path: root.to_path_buf(),
+                source,
+            })
+        })
+        .transpose()?;
+    let program = extension::find(&name).ok_or_else(|| Failure::NoExtension { name: name.clone() })?;
+    let mut command = extension::command(&program, &name, root.as_deref(), chain)?;
+    let source = command.args(&args[1..]).exec();
+    Err(Failure::Extension { name, source })
+}
+
+/// The record `--scope` names, if given.
+fn resolve_scope(graph: &Graph, scope: Option<String>) -> Result<Option<usize>, Failure> {
+    Ok(scope.map(|scope| graph.resolve(&Ref::parse(&scope))).transpose()?)
+}
+
+fn views(graph: &Graph, found: &[usize], service: bool) -> Vec<RecordView> {
+    found.iter().map(|&idx| graph.view(idx, service)).collect()
+}
+
+fn load(root: &Path) -> Result<Graph, Failure> {
+    Ok(Graph::load(read_graph(root)?))
+}
+
+/// The edits: a JSON array on stdin.
+fn read_edits(input: &mut dyn Read) -> Result<Vec<Edit>, Failure> {
+    let mut text = String::new();
+    input.read_to_string(&mut text).map_err(Failure::Input)?;
+    serde_json::from_str(&text).map_err(Failure::Edits)
+}
+
+/// Writes one JSON document, pretty-printed with a two-space indent, and a newline.
+fn print_json(out: &mut dyn Write, value: &impl serde::Serialize) -> Result<(), Failure> {
+    serde_json::to_writer_pretty(&mut *out, value).map_err(|e| Failure::Output(e.into()))?;
+    writeln!(out).map_err(Failure::Output)
+}

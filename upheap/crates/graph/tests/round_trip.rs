@@ -1,0 +1,361 @@
+//! A small database written to a graph, read back as files, and rebuilt from it.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use googletest::prelude::*;
+use graph::{Grove, export, import, plan, read, rows, write};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
+
+fn grove_binary() -> PathBuf {
+    std::env::var_os("GROVE_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/debug/grove"))
+}
+
+fn new_graph() -> Result<(tempfile::TempDir, Grove)> {
+    let binary = grove_binary();
+    anyhow::ensure!(
+        binary.exists(),
+        "build grove first: cargo build -p grove at the repository root"
+    );
+    let folder = tempfile::tempdir()?;
+    let grove = Grove::init(binary, folder.path())?;
+    Ok((folder, grove))
+}
+
+/// Writes the database on top of the graph as it is.
+async fn write_now(grove: &Grove, db: &DatabaseConnection) -> Result<usize> {
+    Ok(write(grove, db, &read(grove)?).await?)
+}
+
+const DOCUMENT_ONE: &str = "# Design\n\nFirst version.\n";
+const DOCUMENT_TWO: &str = "# Design\n\nSecond version, with more.\n\n- a list\n";
+
+/// A team with a person in it, a heap with a context and a child heap, two items of one title (one with steps, a
+/// question, a tag and a comment), and a document of two versions with a comment on the second.
+async fn small_database() -> Result<DatabaseConnection> {
+    let db = store::testing::fresh_database().await?;
+    let statements = [
+        "INSERT INTO users (id, email, display_name, created_at, version, item_opening) VALUES ('u1', 'ada@example.com', 'Ada', 1000, 1, 'sheet')",
+        "INSERT INTO teams (id, slug, name, created_at, version) VALUES ('t1', 'ada', 'Ada', 1000, 1)",
+        "INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES ('t1', 'u1', 'owner', 1000)",
+        "INSERT INTO heaps (id, team_id, slug, name, need_weight, age_weight, deadline_weight, value_weight, tags_weight, context, agents_prepare, created_at, version) VALUES ('h1', 't1', 'personal', 'Personal', 1, 2, 3, 4, 5, 'What belongs here.\n\nIn two paragraphs.\n', 1, 2000, 1)",
+        "INSERT INTO heaps (id, team_id, slug, name, need_weight, age_weight, deadline_weight, value_weight, tags_weight, agents_prepare, created_at, parent_id, version) VALUES ('h2', 't1', 'sub', 'Sub heap', 1, 1, 1, 1, 1, 0, 2100, 'h1', 1)",
+        "INSERT INTO heap_priorities (user_id, heap_id, priority, updated_at) VALUES ('u1', 'h1', 3, 2000)",
+        "INSERT INTO tags (id, heap_id, name, name_key, color, created_at, version) VALUES ('g1', 'h1', 'Urgent', 'urgent', 'red', 2000, 1)",
+        "INSERT INTO items (id, heap_id, key, title, description, state, kind, stage, need, effort, due_at, due_firm, placement, created_at, made_in_split, version) VALUES ('i1', 'h1', 'ADA-1', 'Same title', 'The description.\n', 'open', 'task', 'defined', 'soon', 'm', 5000, 1, 1.5, 3000, 0, 1)",
+        "INSERT INTO items (id, heap_id, key, title, state, kind, stage, need, created_at, made_in_split, version) VALUES ('i2', 'h1', 'ADA-2', 'Same title', 'open', 'note', 'as_written', 'soon', 3100, 0, 1)",
+        "INSERT INTO item_steps (id, item_id, number, position, title, context, state, created_at, version) VALUES ('s1', 'i1', 1, 0, 'Measure the door', 'With a tape', 'open', 3000, 1)",
+        "INSERT INTO item_steps (id, item_id, number, position, title, state, created_at, version) VALUES ('s2', 'i1', 2, 1, 'Cut it', 'open', 3000, 1)",
+        "INSERT INTO item_questions (id, item_id, number, kind, text, choices, many, state, asked_at, reply_changed, version) VALUES ('q1', 'i1', 1, 'choice', 'Which door?', '[\"front\",\"back\"]', 0, 'open', 3200, 0, 1)",
+        "INSERT INTO item_comments (id, item_id, number, body, created_by, created_at) VALUES ('c1', 'i1', 1, 'A comment', 'u1', 3300)",
+        "INSERT INTO item_tags (item_id, tag_id, added_at) VALUES ('i1', 'g1', 3400)",
+        "INSERT INTO item_documents (id, item_id, number) VALUES ('d1', 'i1', 1)",
+    ];
+    for statement in statements {
+        db.execute_unprepared(statement)
+            .await
+            .with_context(|| statement.to_owned())?;
+    }
+    for (id, number, source) in [("v1", 1, DOCUMENT_ONE), ("v2", 2, DOCUMENT_TWO)] {
+        let insert = format!(
+            "INSERT INTO document_versions (id, document_id, number, title, source, created_by, created_at) VALUES ('{id}', 'd1', {number}, 'Design', '{}', 'u1', 4000)",
+            source.replace('\'', "''")
+        );
+        db.execute_unprepared(&insert).await?;
+        for block in domain::document::split_blocks(source)? {
+            let insert = format!(
+                "INSERT INTO document_blocks (version_id, place, kind, start_offset, end_offset, key) VALUES ('{id}', {}, '{}', {}, {}, '{}')",
+                block.place,
+                block.kind.code(),
+                block.start,
+                block.end,
+                block.key
+            );
+            db.execute_unprepared(&insert).await?;
+        }
+    }
+    let comment = "INSERT INTO document_comments (id, document_id, number, version_id, block_key, body, created_by, created_at) VALUES ('dc1', 'd1', 1, 'v2', NULL, 'Looks right', 'u1', 4100)";
+    db.execute_unprepared(comment).await?;
+    Ok(db)
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_database_written_to_a_graph_is_rebuilt_from_it() -> Result<()> {
+    // Arrange
+    let db = small_database().await?;
+    let (folder, grove) = new_graph()?;
+
+    // Act
+    let applied = write_now(&grove, &db).await?;
+    let rebuilt = store::testing::fresh_database().await?;
+    import(&grove, &rebuilt).await?;
+
+    // Assert
+    expect_that!(applied, gt(0));
+    expect_that!(rows(&rebuilt).await?, eq(&rows(&db).await?));
+    expect_that!(grove.check()?["problems"].as_array().map(Vec::len), some(eq(0)));
+    expect_that!(write_now(&grove, &db).await?, eq(0));
+    drop(folder);
+    Ok(())
+}
+
+const PNG: &str = "89504E470D0A1A0A0000FF00";
+const SHA_ONE: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const SHA_TWO: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+/// The small database with an image on the item that has a document and a JPEG on the one that has none.
+async fn database_with_images() -> Result<DatabaseConnection> {
+    let db = small_database().await?;
+    for (id, item, sha, content_type, bytes) in [
+        ("m1", "i1", SHA_ONE, "image/png", PNG),
+        ("m2", "i2", SHA_TWO, "image/jpeg", "FFD8FF00"),
+    ] {
+        let insert = format!(
+            "INSERT INTO document_images (id, item_id, sha256, content_type, bytes, created_at) VALUES ('{id}', '{item}', '{sha}', '{content_type}', X'{bytes}', 4200)"
+        );
+        db.execute_unprepared(&insert).await?;
+    }
+    Ok(db)
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_with_an_image_is_written_read_back_and_compared_bytes_included() -> Result<()> {
+    // Arrange
+    let db = database_with_images().await?;
+    let (folder, grove) = new_graph()?;
+
+    // Act
+    write_now(&grove, &db).await?;
+    let rebuilt = store::testing::fresh_database().await?;
+    import(&grove, &rebuilt).await?;
+
+    // Assert: the image is a file of its own, the same bytes as the row's.
+    let root = folder.path();
+    let png: Vec<u8> = (0..PNG.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&PNG[at..at + 2], 16))
+        .collect::<Result<_, _>>()?;
+    expect_that!(
+        std::fs::read(root.join(format!("ada/Personal/Documents/ADA-1/Images/{SHA_ONE}.png")))?,
+        eq(&png)
+    );
+    expect_that!(
+        root.join(format!("ada/Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg"))
+            .exists(),
+        eq(true)
+    );
+    expect_that!(rows(&rebuilt).await?, eq(&rows(&db).await?));
+    expect_that!(count(&rebuilt, "document_images").await?, eq(2));
+    expect_that!(grove.check()?["problems"].as_array().map(Vec::len), some(eq(0)));
+    // An image is written once: the next write finds it there and has nothing to do.
+    expect_that!(write_now(&grove, &db).await?, eq(0));
+    // The records carry no bytes: they stay in the files, and the rebuilt rows above held them.
+    let images: Vec<_> = read(&grove)?
+        .into_iter()
+        .filter(|record| record.kind.as_deref() == Some("upheap_document_image"))
+        .filter_map(|record| record.blob.map(|blob| (record.name, blob.extension)))
+        .collect();
+    expect_that!(
+        images,
+        elements_are![
+            eq(&(SHA_ONE.to_owned(), "png".to_owned())),
+            eq(&(SHA_TWO.to_owned(), "jpg".to_owned()))
+        ]
+    );
+    expect_that!(
+        std::fs::read(root.join(format!("ada/Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg")))?,
+        eq(&vec![0xFF, 0xD8, 0xFF, 0x00])
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_removed_image_deletes_its_file_and_a_graph_without_the_images_folder_still_imports() -> Result<()> {
+    let db = database_with_images().await?;
+    let (folder, grove) = new_graph()?;
+    write_now(&grove, &db).await?;
+    db.execute_unprepared("DELETE FROM document_images WHERE id = 'm2'")
+        .await?;
+
+    write_now(&grove, &db).await?;
+
+    let images = folder.path().join("ada/Personal/Documents/ADA-1/Images");
+    expect_that!(
+        folder
+            .path()
+            .join(format!("ada/Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg"))
+            .exists(),
+        eq(false)
+    );
+    std::fs::remove_dir_all(images)?;
+    let rebuilt = store::testing::fresh_database().await?;
+    import(&grove, &rebuilt).await?;
+    expect_that!(rows(&rebuilt).await?, eq(&rows(&small_database().await?).await?));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_graph_is_files_a_person_can_read() -> Result<()> {
+    let db = small_database().await?;
+    let (folder, grove) = new_graph()?;
+
+    write_now(&grove, &db).await?;
+
+    let root = folder.path();
+    let item = std::fs::read_to_string(root.join("ada/Personal/Same title.md"))?;
+    expect_that!(item.starts_with("+++\ntype = \"upheap_task\"\n"), eq(true));
+    expect_that!(item, contains_substring("upheap_id = \"i1\""));
+    expect_that!(item, contains_substring("upheap_title = \"Measure the door\""));
+    expect_that!(item, contains_substring("upheap_id = \"s1\""));
+    expect_that!(item.ends_with("+++\nThe description.\n"), eq(true));
+    // The second of two titles has its key added, and no description gives an empty text.
+    let second = std::fs::read_to_string(root.join("ada/Personal/Same title (ADA-2).md"))?;
+    expect_that!(second.ends_with("+++\n"), eq(true));
+    // A heap with children is a folder: its fields are the folder's, its text the index file's.
+    let heap = std::fs::read_to_string(root.join("ada/Personal/Personal.md"))?;
+    expect_that!(heap, eq("What belongs here.\n\nIn two paragraphs.\n"));
+    let heap_fields = std::fs::read_to_string(root.join("ada/Personal/.node.toml"))?;
+    expect_that!(heap_fields, contains_substring("type = \"upheap_heap\""));
+    expect_that!(heap_fields, contains_substring("upheap_id = \"h1\""));
+    expect_that!(root.join("ada/Personal/Sub heap.md").exists(), eq(true));
+    let second_version = std::fs::read_to_string(root.join("ada/Personal/Documents/ADA-1/Document 1/2.md"))?;
+    expect_that!(second_version.ends_with(&format!("+++\n{DOCUMENT_TWO}")), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_changed_title_moves_the_file_and_a_removed_row_deletes_it() -> Result<()> {
+    let db = small_database().await?;
+    let (folder, grove) = new_graph()?;
+    write_now(&grove, &db).await?;
+
+    db.execute_unprepared("UPDATE items SET title = 'A new title' WHERE id = 'i2'")
+        .await?;
+    db.execute_unprepared("DELETE FROM heap_priorities").await?;
+    let edits = plan(&read(&grove)?, &export(&db).await?)?;
+    write_now(&grove, &db).await?;
+
+    expect_that!(edits.len(), gt(0));
+    expect_that!(folder.path().join("ada/Personal/A new title.md").exists(), eq(true));
+    expect_that!(
+        folder.path().join("ada/Personal/Same title (ADA-2).md").exists(),
+        eq(false)
+    );
+    expect_that!(write_now(&grove, &db).await?, eq(0));
+    let rebuilt = store::testing::fresh_database().await?;
+    import(&grove, &rebuilt).await?;
+    expect_that!(rows(&rebuilt).await?, eq(&rows(&db).await?));
+    Ok(())
+}
+
+async fn count(db: &DatabaseConnection, table: &str) -> Result<i64> {
+    use sea_orm::{DbBackend, Statement};
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            format!("SELECT COUNT(*) AS n FROM \"{table}\""),
+        ))
+        .await?
+        .context("a count")?;
+    Ok(row.try_get("", "n")?)
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_live_database_is_rebuilt_and_loses_what_pointed_at_what_the_graph_no_longer_has() -> Result<()> {
+    // Arrange: the graph has the small database; the live one has also a team, a heap and an item the graph lacks,
+    // with a notification and an audit entry that point at them, and a session of a person the graph has.
+    let (folder, grove) = new_graph()?;
+    write_now(&grove, &small_database().await?).await?;
+    let live = small_database().await?;
+    let statements = [
+        "INSERT INTO teams (id, slug, name, created_at, version) VALUES ('t2', 'gone', 'Gone', 1000, 1)",
+        "INSERT INTO heaps (id, team_id, slug, name, need_weight, age_weight, deadline_weight, value_weight, tags_weight, agents_prepare, created_at, version) VALUES ('h3', 't2', 'gone', 'Gone', 1, 1, 1, 1, 1, 0, 2000, 1)",
+        "INSERT INTO items (id, heap_id, key, title, state, kind, stage, need, created_at, made_in_split, version) VALUES ('i3', 'h3', 'GONE-1', 'Gone', 'open', 'note', 'as_written', 'soon', 3000, 0, 1)",
+        "INSERT INTO notifications (id, user_id, kind, team_id, created_at) VALUES ('n1', 'u1', 'added_to_team', 't2', 3500)",
+        "INSERT INTO audit_log (id, team_id, heap_id, actor_user_id, action, entity_type, entity_id, diff, created_at) VALUES ('a1', 't2', 'h3', 'u1', 'item_created', 'item', 'i3', '{}', 3000)",
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('s1', 'u1', 3000, 9000)",
+    ];
+    for statement in statements {
+        live.execute_unprepared(statement)
+            .await
+            .with_context(|| statement.to_owned())?;
+    }
+
+    // Act
+    import(&grove, &live).await?;
+
+    // Assert
+    expect_that!(rows(&live).await?, eq(&rows(&small_database().await?).await?));
+    expect_that!(count(&live, "notifications").await?, eq(0));
+    expect_that!(count(&live, "audit_log").await?, eq(0));
+    expect_that!(count(&live, "sessions").await?, eq(1));
+    drop(folder);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_write_leaves_what_was_changed_in_the_graph_meanwhile() -> Result<()> {
+    // Arrange: the graph holds the database; then someone edits an item's text and another item's title in the graph,
+    // and the database changes a field of the first item, and another record.
+    let db = small_database().await?;
+    let (folder, grove) = new_graph()?;
+    write_now(&grove, &db).await?;
+    let base = read(&grove)?;
+    let first = folder.path().join("ada/Personal/Same title.md");
+    let text = std::fs::read_to_string(&first)?;
+    std::fs::write(&first, text.replace("The description.", "Edited outside."))?;
+    let second = folder.path().join("ada/Personal/Same title (ADA-2).md");
+    let text = std::fs::read_to_string(&second)?;
+    std::fs::write(&second, format!("{text}Written outside.\n"))?;
+    db.execute_unprepared("UPDATE items SET need = 'now' WHERE id = 'i1'")
+        .await?;
+    db.execute_unprepared("UPDATE heaps SET name = 'Home' WHERE id = 'h2'")
+        .await?;
+
+    // Act
+    let applied = write(&grove, &db, &base).await?;
+
+    // Assert: the database's changes are written, and the outside ones are still there.
+    expect_that!(applied, gt(0));
+    let first = std::fs::read_to_string(&first)?;
+    expect_that!(first, contains_substring("Edited outside."));
+    expect_that!(first, contains_substring("need = \"now\""));
+    expect_that!(
+        std::fs::read_to_string(&second)?,
+        contains_substring("Written outside.")
+    );
+    expect_that!(folder.path().join("ada/Personal/Home.md").exists(), eq(true));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_graph_written_with_members_still_imports_and_the_one_person_owns_the_team() -> Result<()> {
+    // Arrange: the team's file as it was written before members were left out of the graph.
+    let (folder, grove) = new_graph()?;
+    write_now(&grove, &small_database().await?).await?;
+    let team_file = folder.path().join("ada/.node.toml");
+    let written = std::fs::read_to_string(&team_file)?;
+    std::fs::write(
+        &team_file,
+        format!("{written}\n[[members]]\nteam_id = \"t1\"\nuser_id = \"u1\"\nrole = \"owner\"\njoined_at = 1000\n"),
+    )?;
+    let rebuilt = store::testing::fresh_database().await?;
+
+    // Act
+    import(&grove, &rebuilt).await?;
+
+    // Assert
+    expect_that!(rows(&rebuilt).await?, eq(&rows(&small_database().await?).await?));
+    expect_that!(count(&rebuilt, "team_members").await?, eq(1));
+    Ok(())
+}

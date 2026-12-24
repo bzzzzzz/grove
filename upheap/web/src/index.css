@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@import "@grove/web-shared/theme.css";
+
+/* Upheap's own sizes, beside the shared tokens. */
+:root {
+  /* The height the on-screen keyboard covers (useKeyboardInset), for sheets that sit above it. */
+  --keyboard-inset: 0px;
+  --phone-tabs-height: 0px;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+}
+
+/*
+ * iOS zooms in on a focused field whose text is under 16 px. Unlayered, so it wins over the `text-sm` utilities on
+ * today's fields.
+ */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea,
+  .cm-content {
+    font-size: max(1rem, 1em);
+  }
+}

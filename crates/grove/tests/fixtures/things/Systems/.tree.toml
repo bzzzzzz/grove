@@ -1,0 +1,21 @@
+[type.domain]
+children = { container = "area" }
+
+[type.area]
+under = ["domain"]
+children = { container = "product" }
+
+[type.subarea]
+under = ["area"]
+children = { container = "product" }
+
+[type.product]
+under = ["area", "subarea"]
+children = { container = "asset" }
+
+[type.subsystem]
+under = ["product", "subsystem"]
+children = { container = "asset" }
+
+[type.asset]
+under = ["product", "subsystem"]

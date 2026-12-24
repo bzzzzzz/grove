@@ -1,0 +1,29 @@
+[[rules.match]]
+pattern = "Wiktenauer Version/*"
+type = "passage"
+
+[[rules.match]]
+pattern = "Fighting/**"
+type = "note"
+
+[type.passage]
+content = "blob"
+media = ["text/markdown"]
+order = "sequence"
+complete = ["pages", "sequence"]
+
+[type.passage.fields]
+pages    = { kind = "text", many = true, ordered = true }
+section  = { kind = "text" }
+sequence = { kind = "number" }
+source   = { kind = "url" }
+
+[type.note]
+content = "blob"
+media = ["text/markdown"]
+
+[type.note.fields.quotes]
+kind = "link"
+to = ["passage"]
+many = true
+inverse = "quoted in"

@@ -1,0 +1,13 @@
+/target
+/data
+web/node_modules
+web/dist
+*.db
+*.db-*
+.DS_Store
+*.tsbuildinfo
+*.swp
+web/test-results
+web/playwright-report
+
+/.claude/worktrees/

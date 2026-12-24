@@ -1,0 +1,19 @@
+[[imports]]
+from = ".service/extensions/upheap"
+maps.purchase."upheap.workable".fields = { due = "deadline" }
+maps.purchase."upheap.workable".version = 1
+
+[rules]
+children = "purchase"
+
+[type.purchase]
+content = "none"
+children = "agreement"
+
+[type.agreement]
+content = "blob"
+complete = ["signed", "parties"]
+
+[type.agreement.fields]
+signed  = { kind = "date" }
+parties = { kind = "text", many = true }

@@ -1,0 +1,79 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { htmlTitle } from "./fence";
+import { linkClass } from "./Markdown";
+
+const START_HEIGHT = 160;
+const MIN_HEIGHT = 48;
+const MAX_HEIGHT = 1600;
+
+/** What never goes in a frame's `sandbox`, and why, is in `HtmlFrame`'s comment. */
+export const FRAME_SANDBOX = "allow-scripts";
+
+/**
+ * An `html` fenced block, shown live from its own address in a sandboxed frame, under the app's `notice` (in Upheap,
+ * who published it and that Upheap never asks for a password there).
+ * The block's own scripts don't run (the server's CSP allows only the height script); `allow-scripts` is there for that
+ * one, and alone gives the page an opaque origin: it can't read the app's cookies or storage, call the API as the
+ * reader, or reach the frame around it. Never add `allow-same-origin` (it would give the page the app's origin),
+ * `allow-forms`, `allow-popups`, `allow-top-navigation` or `allow-modals`. The page reports its height with
+ * `postMessage`; past the cap the frame scrolls inside. With a `page`, "Open full width" opens the web app's page for
+ * the block, which must frame it the same way: its own address is served to frames only, as a tab's page it could
+ * navigate the tab anywhere.
+ */
+export function HtmlFrame({
+  text,
+  address,
+  page,
+  notice,
+}: {
+  text: string;
+  address: string;
+  page?: string;
+  notice: ReactNode;
+}) {
+  // Parsing up to 256 KB on every height message would be wasted: the text doesn't change.
+  const title = useMemo(() => htmlTitle(text) ?? "HTML block", [text]);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [size, setSize] = useState({ height: START_HEIGHT, capped: false });
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const reported: unknown = event.data?.upheapFrameHeight;
+      if (event.source !== frame.current?.contentWindow || typeof reported !== "number" || !Number.isFinite(reported)) {
+        return;
+      }
+      const cap = Math.min(Math.round(0.8 * window.innerHeight), MAX_HEIGHT);
+      setSize({ height: Math.min(Math.max(reported, MIN_HEIGHT), cap), capped: reported > cap });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-sm text-muted">{notice}</p>
+      <iframe
+        ref={frame}
+        sandbox={FRAME_SANDBOX}
+        src={address}
+        title={title}
+        style={{ height: size.height }}
+        className="block w-full rounded-lg border border-line bg-white"
+      />
+      {(size.capped || page !== undefined) && (
+        <p className="flex items-center justify-end gap-2 text-sm">
+          {size.capped && <span className="text-ink-soft">Scrolls inside</span>}
+          {page !== undefined && (
+            <a
+              href={page}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${linkClass} max-sm:inline-flex max-sm:min-h-11 max-sm:items-center`}
+            >
+              Open full width ↗
+            </a>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}

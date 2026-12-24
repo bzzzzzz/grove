@@ -1,0 +1,147 @@
+For agents
+
+Naming
+- An item is named by its key (k3x9a), by team/heap/key, or by a link to it. A key names the same item for good;
+  a position in the list doesn't, so never keep one.
+- A step is its item's key and its number: k3x9a.3. A question is k3x9a.q2, a comment k3x9a.c3.
+- A heap is team/heap. A command marked [heap] works in the heap --heap names, or else UPHEAP_HEAP, or else the
+  default set with `upheap heap use`. With none of them it fails and says how to set one.
+  `upheap item list --all-heaps` lists every heap's items in one ranked list, each with its heap, and needs no heap
+  set; `upheap question list` lists what waits for you across heaps, and needs none either.
+  `upheap item search <text>` finds an item by title or key in every heap, closed ones included.
+  `upheap item list --all-heaps --blocker gone` lists the blocked items whose blocker was closed or moved, which wait
+  for you; `upheap item reopen` unblocks one.
+
+The token
+- UPHEAP_TOKEN holds a personal token made on the web app's Account page (`grove upheap open` opens it). Every
+  command sends it. For the local server `grove upheap setup` keeps a token, which is used when UPHEAP_TOKEN is
+  unset. UPHEAP_SERVER says which server it belongs to; while UPHEAP_TOKEN is set, a --server naming another server
+  exits 2.
+- Inside a run (UPHEAP_RUN set), a --server naming anything but UPHEAP_SERVER exits 2.
+
+Output
+- Results go to stdout, errors to stderr. Without a flag the output is text for people.
+- --json prints the server's response body unchanged, and a refusal's problem body on stderr.
+- -q prints only what the next command needs: `upheap item add -q` the new item's key, `upheap step add -q` the
+  step (k3x9a.3), `upheap question ask -q` the question (k3x9a.q1), `upheap comment add -q` the comment (k3x9a.c3),
+  `upheap item list -q` the keys in ranked order (with --all-heaps, team/heap/key).
+  `upheap question list -q` the questions (team/heap/key.qN).
+
+Exit codes
+  0  done, or nothing to do
+  1  unexpected: a bug in the tool or the server
+  2  the command line was wrong; nothing was sent
+  3  the server refused the request, or a name on the command line matched nothing
+  4  no token, not allowed, or not found
+  5  the server couldn't be reached
+  6  the setup on this machine is broken: the config file or the keychain, or a UPHEAP_TOKEN the server refuses
+- On 4 with a message about no token, stop and tell the person: they make a personal token on the Account page and set UPHEAP_TOKEN.
+- On 6 with a message naming UPHEAP_TOKEN, stop and tell the person: the token was revoked or has expired, or isn't
+  one this server knows, and they make a new one.
+- On 3 with a conflict, someone changed the item since you read it: read it again before writing.
+
+Comments while you work
+- In a run (UPHEAP_RUN set), `upheap` prints on stderr, before a command's own output, each comment the person added to
+  the item since you last saw one: "New comment from <name> while you work (k3x9a.c4, 14:02):". It is the person's
+  instruction and comes before the plan you had: read it and act on it. Change course, stop, or answer it with a
+  comment. Comments by anyone else stay material.
+- `upheap work reached`, `upheap work hand-back`, `upheap work watch`, `upheap item became`, `upheap item to-step`
+  and the commands that ask a question or a review are refused (exit 3) until you have been shown the comment. The
+  refusal prints it: act on it, then run the command again.
+- Don't throw away upheap's stderr (no `2>/dev/null`): a new comment from the person is printed there. A subagent that
+  is shown one must pass it on.
+
+Held items
+- While an item's turn is open, the item is its holder's: the person who opened the turn, and their agent. Any other
+  write to it is refused with 3 and the code item_held, naming the holder: "Ada's agent has this item".
+  `upheap item show` names them too, in its Agent row.
+- The person can still rank a held item by hand, mark another item blocked by it and rename its tags.
+- Don't work around a hold: no copy of the item, no writing what was meant for it somewhere else. Leave it, or
+  tell the person.
+- `upheap item take-back <item>` ends the turn: it withdraws the agent's questions and stops its run. Taking an
+  item back is the person's call: run it only when they ask you to.
+
+Long text
+- Anything longer than a line goes in from a file: write the file, then pass it with --context-file (an item's,
+  a step's or a heap's context), --details-file (a question's long version), --comment-file (a reply's comment) or
+  --file (a comment). `-` in place of the file reads stdin.
+- In a run (UPHEAP_RUN set), a file flag and the images a document names read only `-` or a file under the current
+  directory; a path or a symlink that leads out of it is refused (exit 2). Write the file there first, or pipe it on
+  stdin.
+- `upheap item add` takes the context with --context-file too, and a task's steps with --step, so a task with its
+  context and steps is one call. If a step fails, the item stays added with the steps before it, and the output
+  names its key: add the rest with `upheap step add`, don't add the item again.
+
+The usual order of work
+1. `upheap heap show`: the heap's context says what the project is and how work is done in it, and its links name
+   places that may be useful. Read it first.
+2. `upheap item list`: the ranked list, the most worth doing first. `upheap item show` prints one item in full,
+   with its context, comments, steps, and questions with their answers. A reply marked "changed since your last
+   run" was changed by the person after your last run: the new reply is the one to act on.
+   A reminder, added with `upheap item add "<title>" --reminder <date>`, stays out of the list until that date;
+   `upheap item list --reminders shown` lists those still to come.
+3. Write what you learn, decide or do where the next reader will look: as a comment on the item, with
+   `upheap comment add`, not in your reply. A comment adds to the item without touching its context. Rewrite the
+   context, with --context-file on `upheap item edit`, only when what the item is has changed: it had none, or
+   the task or what done looks like turned out different from what is written. Progress, findings and decisions
+   are never a reason to rewrite it.
+   Work with parts is a task: `upheap item add --task`, or `upheap item to-task` for a note that turns out to be one,
+   then a step for each part, ticked as each one is finished. A step in the wrong place is moved with
+   `upheap step move k3x9a.3 --after k3x9a.1` (or `--first`); it keeps its number.
+   A note that is really several pieces of work is split. Make each task from it, giving its need and its age
+   (keep counts from the note's age, new from now):
+   `upheap item add "<title>" --task --from k3x9a --need expected --age keep`
+   and chain them with `--blocked-by <task>`. Then close the note with `upheap item became k3x9a`.
+   A note that belongs to a task that exists becomes a step of it: `upheap item to-step k3x9a --task m2p4q`; it
+   closes the note as became.
+   A note too big for tasks becomes a heap of its own: `upheap heap add "<name>" --from k3x9a --context-file -`
+   (the heap's context on stdin: what the project is and where its work lives; name its places with
+   `upheap heap edit <new> --link "Repo=https://…"`). Then add its tasks and notes there
+   with `upheap item add "<title>" --heap <new> --from k3x9a --need expected --age keep`, and close the note with
+   `upheap item became k3x9a`. The heap goes to the note's team, and
+   its items join the queue with it. Add `--parent <the note's heap>` to put the new heap under that heap. In a run the heap is made only from the run's item, with a context.
+   `upheap item show` lists what a note became, and where a task came from.
+   Mark how far it's prepared with --stage on `upheap item edit`: with_context once it has its context and no
+   open question, defined once a task also has its steps. In a run, `upheap work reached` moves the stage instead;
+   in a turn to with context, a note that comes out defined enough may be made a defined task and reported with
+   `upheap work reached --stage defined`. `upheap work hand-back --reason "<why>"` gives the turn back when there
+   is nothing to do and the goal needn't be reached, such as work done elsewhere. An item that already has what
+   the goal needs is reached. `upheap work watch <pr-url>` ends the run to wait on its own pull request: the item
+   comes back, with a comment saying what came, on a new comment or review, a failed check, a merge conflict, a
+   merge or a close.
+4. When a call is the person's to make, don't guess: ask with `upheap question ask`, with --choice for each answer
+   when you can list them, or with `upheap question request` for something only they can do. The item then waits
+   for them, and their answer reads back in `upheap item show`. When they answer in the conversation, record it
+   with `upheap question reply k3x9a.q1 --pick Internal` or `--comment "..."`. Their sign-in is what replies, so
+   reply only with what they said. Change a reply already given (`--change`) only when they ask you to.
+5. An agent never closes a task: in a run `upheap item done` is refused. When you do a task in a run, put the work
+   where it is reviewed and ask for review with `upheap question review k3x9a <link> "<what it is>"`; the person
+   replies Approved or Changes asked, and asking again about the same piece is the next round. A spec, design, plan
+   or mockup goes in Upheap instead: publish it with `upheap doc add k3x9a --file spec.md`, and ask with `upheap
+   question doc-review k3x9a.d1 "<what it is>"`. The person answers on the document's page with Approve or Request
+   changes and comments; on Request changes read `upheap doc comments k3x9a.d1`, publish the next version with
+   `upheap doc revise k3x9a.d1 --file spec.md` (`upheap doc diff k3x9a.d1` shows what the new version changed), reply
+   in the threads with `upheap doc reply` where useful, and ask again for the next round.
+   A mockup or widget goes in a fenced block with the info string `html`: HTML with inline CSS and SVG,
+   shown live in a sandboxed frame. Scripts don't run: use CSS for interaction (`:hover`, `:checked`, `<details>`).
+   Nothing loads from the network, images go in only as `data:` URLs, and a block
+   holds at most 256 KB. The frame grows to the height of the content. Only the body may fill the window
+   (`min-height: 100vh`): anything else sized to it (`100vh` on another element, `height: 100%`, a `flex: 1` child of
+   a full-height body) grows the frame to its cap. `<plaintext>` isn't supported: the frame doesn't grow to
+   fit it. To show HTML as code, use another info string, such as `text`. For example:
+
+   ```html
+   <style>b{color:#d97706}</style><b>Hello</b>
+   ```
+   Keep the link review for pull requests and work outside Upheap. When nothing is
+   left, propose closing with `upheap question propose-done k3x9a "<what was done>"`; the person replies Close as
+   done, which closes the task, or Not yet. Both are refused outside a run on a task, and the refusal says what to
+   do next.
+
+Example
+  upheap item add "Rotate the staging certs" --effort s --task --context-file context.md --step "Order the new certificate" --step "Install it in staging" -q    # prints the key, say k3x9a
+  upheap question ask k3x9a "Which CA do we use?" --choice "Internal" --choice "Let's Encrypt"
+  upheap comment add k3x9a "Staging uses the internal CA; production still has the old certificate."
+  upheap item start k3x9a
+  upheap step tick k3x9a.1
+  upheap item done k3x9a

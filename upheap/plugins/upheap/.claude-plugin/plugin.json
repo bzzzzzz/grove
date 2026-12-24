@@ -1,0 +1,5 @@
+{
+  "name": "upheap",
+  "description": "Work with Upheap from a conversation, through the upheap command-line tool: add items, see where things stand, and do the next one.",
+  "repository": "https://github.com/bzzzzzz/grove"
+}

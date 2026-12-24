@@ -1,0 +1,89 @@
+//! The graph's agent, a command or a model on this computer, as `grove` knows it and asks it.
+
+use crate::Failure;
+use crate::graph::Tg;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::fmt;
+
+/// Who `grove ask` asks about the graph's files. The person names it in their configuration.
+#[derive(Deserialize)]
+pub enum Agent {
+    /// A command and its arguments.
+    #[serde(rename = "agent")]
+    Command(Vec<String>),
+    /// A model that Ollama runs on this computer, by its name there.
+    #[serde(rename = "ollama")]
+    Ollama(String),
+}
+
+impl fmt::Display for Agent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Agent::Command(command) => f.write_str(&command.join(" ")),
+            Agent::Ollama(model) => write!(f, "{model}, by Ollama on this computer"),
+        }
+    }
+}
+
+/// What the agent is asked about, and gets.
+#[derive(Clone, Copy)]
+pub enum Subject<'a> {
+    /// A record, by its path: a copy of its files.
+    Record(&'a str),
+    /// A text, as the file [`SAMPLE`].
+    Sample(&'a str),
+}
+
+/// The name of the file that `grove ask` gives a sample as.
+pub const SAMPLE: &str = "sample.txt";
+
+/// The agent this graph has.
+pub fn read(grove: &Tg) -> Result<Agent, Failure> {
+    grove
+        .call(&["ask", "--who"], &Value::Null)
+        .map_err(|failure| match failure {
+            Failure::Tg { code, message } => explain(code, message),
+            other => other,
+        })
+}
+
+/// Asks the question and returns what the agent answered, which should be JSON.
+pub fn ask(grove: &Tg, subject: Subject, question: &str, schema: &Value) -> Result<Vec<u8>, Failure> {
+    let mut asked = json!({"question": question, "schema": schema});
+    match subject {
+        Subject::Record(path) => asked["record"] = json!(path),
+        Subject::Sample(text) => asked["sample"] = json!(text),
+    }
+    grove.ask(&asked)?.map_err(|unanswered| {
+        let failure = explain(unanswered.code, unanswered.refusal);
+        match failure {
+            // It wasn't shown, so why the agent failed may be nowhere else.
+            Failure::AgentFailed(message) if !unanswered.unshown.is_empty() => {
+                Failure::AgentFailed(format!("{message}\n{}", unanswered.unshown))
+            }
+            other => other,
+        }
+    })
+}
+
+/// Why `grove ask` failed, from its exit code and what it printed: about the agent, or as any other command of `grove`.
+fn explain(code: u8, printed: String) -> Failure {
+    #[derive(Deserialize)]
+    struct Refused {
+        code: String,
+        message: String,
+    }
+    let Ok(Refused { code: kind, message }) = serde_json::from_str(&printed) else {
+        return Failure::Tg { code, message: printed };
+    };
+    match kind.as_str() {
+        "no_agent" => Failure::NoAgent(message),
+        "invalid_config" | "not_local" => Failure::Config(message),
+        "agent_not_started" => Failure::AgentStart(message),
+        "agent_failed" => Failure::AgentFailed(message),
+        "ollama_failed" => Failure::Ollama(message),
+        "too_much" => Failure::Unusable(message),
+        _ => Failure::Tg { code, message: printed },
+    }
+}
