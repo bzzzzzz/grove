@@ -110,10 +110,8 @@ fn list_elsewhere(config: &Config, chain: &Chain, ask: bool) -> impl Iterator<It
 
 fn look_at(config: &Config, chain: &Chain, running: Option<&[Running]>, name: String, asked: Asked) -> Listed {
     let is_listed = config.graphs.iter().any(|graph| lists(graph, &name));
-    let scope = asked.as_ref().map_or_else(
-        |_| if is_listed { Scope::Graph } else { Scope::Person },
-        |description| description.scope,
-    );
+    let assumed = if is_listed { Scope::Graph } else { Scope::Person };
+    let scope = asked.as_ref().map_or(assumed, |description| description.scope);
     let on = is_on(config, &name, scope);
     let missing = match &asked {
         Ok(description) => find_missing(description, &name, config),
