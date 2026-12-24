@@ -53,9 +53,9 @@ folder it is in, through `grove` too, takes it along.
 ## The classifier
 
 The classifier files what you drop into a graph's `Inbox` folder: an agent says what each file is and where it
-belongs, and `grove` checks that the graph can take it. It is an extension of its own, so install both. Grove.app, built
-with `app/build-app.sh` (it needs cargo and npm), carries both, and Settings › Install the grove command puts `grove`
-and Upheap's `upheap` in the terminal, in `/usr/local/bin`. Without the app:
+belongs, and `grove` checks that the graph can take it. It is an extension of its own, so install both. Grove.app carries both.
+[Homebrew](../../README.md#try-it) installs the app and puts `grove` in the terminal. Settings › Install the grove command
+puts `grove` and Upheap's `upheap` there, in `/usr/local/bin`. Without the app, from a checkout:
 
 ```
 cargo install --path crates/grove
@@ -209,8 +209,9 @@ asked, or under Privacy & Security in System Settings.
 
 ## Grove
 
-Grove, in `app/`, is a Mac menu bar app that hands a typed thought to a graph's inbox with `grove capture`. Build it
-with `app/build-app.sh`, copy `app/.build/Grove.app` to `~/Applications` and open it. ⇧⌥Space opens the bar over any
+Grove, in `app/`, is a Mac menu bar app that hands a typed thought to a graph's inbox with `grove capture`. Install
+it with `brew install --cask bzzzzzz/tap/grove`, or build it with `app/build-app.sh` (it needs cargo and npm) and copy
+`app/.build/Grove.app` to `~/Applications`. Then open it. ⇧⌥Space opens the bar over any
 app: Enter sends, Tab changes the graph, Esc closes and keeps what was typed. It posts a notification when a capture is filed or left unsure, and
 macOS asks once whether to allow it. It also takes files, folders and pictures, dropped on the bar or pasted with ⌘V, with the
 text as their note, or dropped on the menu bar icon, which opens the bar with them. Clicking a notification shows the filed file in the Finder
@@ -231,6 +232,9 @@ The app carries its own `grove`, `grove-classify`, `grove-telegram`, `grove-brow
 beside itself, so the one linked into `/usr/local/bin` does too. The terminal and Obsidian look in `~/.cargo/bin` before
 `/usr/local/bin`, and a service turned on by another `grove` keeps running that one. So to switch, remove the cargo ones
 with `cargo uninstall grove grove-classify grove-telegram grove-browse` (and `upheap`, `grove-upheap` if you installed them), then run `grove serve on` once.
+
+`brew upgrade` closes Grove, so open it again, and run `grove serve on` to have the service use the new version. Before
+moving from a Grove.app you built to Homebrew's, delete yours, so there is only one.
 
 ## From the phone
 

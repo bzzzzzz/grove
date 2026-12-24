@@ -6,7 +6,7 @@ The web app explains itself, so nothing here walks through its screens.
 
 ## 1. Install
 
-`upheap` talks to the server over its API, and `grove upheap` is the server. Grove.app carries both: Settings › Install
+`upheap` talks to the server over its API, and `grove upheap` is the server. [Grove.app](../../../README.md#try-it) carries both: Settings › Install
 the grove command links `grove` and `upheap` into `/usr/local/bin`. Without the app, from a checkout of this
 repository:
 

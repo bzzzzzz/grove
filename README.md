@@ -21,17 +21,30 @@ Everything runs on your own computers, for one person. A model, Telegram or a tu
 up, and a graph can say which programs may use it and that only a local model may read it.
 
 > **This is an early personal project.** Its author uses it, on macOS, and everything can still change:
-> the format, the commands and the configuration. Keep a backup, or your graph in git. There are no releases yet; you
-> build it yourself.
+> the format, the commands and the configuration. Keep a backup, or your graph in git.
 
 ## Try it
 
-With [Rust](https://rustup.rs):
+On a Mac with Apple silicon and macOS 14 or later, [Homebrew](https://brew.sh) installs Grove.app and `grove`, with all its
+extensions:
 
 ```sh
-git clone https://github.com/bzzzzzz/grove && cd grove
-cargo install --path crates/grove
+brew install --cask bzzzzzz/tap/grove
+```
 
+On Linux, download the [latest release](https://github.com/bzzzzzz/grove/releases/latest) and keep its programs in one
+folder, as `grove` finds its extensions beside itself:
+
+```sh
+curl -fsSLO "https://github.com/bzzzzzz/grove/releases/latest/download/grove-$(uname -m)-unknown-linux-musl.tar.gz"
+mkdir -p ~/.local/lib/grove ~/.local/bin
+tar -xzf grove-*-unknown-linux-musl.tar.gz -C ~/.local/lib/grove
+ln -sf ~/.local/lib/grove/grove ~/.local/lib/grove/upheap ~/.local/bin/   # a folder on your PATH
+```
+
+Then make a graph:
+
+```sh
 mkdir -p ~/things/Books && echo "A good one on joints." > ~/things/Books/Woodwork.md
 grove init ~/things                          # makes the folder a graph; writes only graph.toml
 grove --graph ~/things tree
@@ -41,8 +54,9 @@ grove --graph ~/things capture --text "Build a shelf for the hall"
 
 Everything it prints is JSON, for programs and agents as much as for you.
 
-For the whole of it on a Mac, with Xcode's command-line tools and Node 24, `bash app/build-app.sh` builds Grove.app, which
-carries `grove` and all its extensions. Copy `app/.build/Grove.app` to `~/Applications` and open it.
+To build it yourself, with [Rust](https://rustup.rs): `cargo install --path crates/grove` in a checkout installs `grove`
+alone. For the whole of it on a Mac, with Xcode's command-line tools and Node 24 too, `bash app/build-app.sh` builds
+Grove.app; copy `app/.build/Grove.app` to `~/Applications` and open it.
 
 ## Documentation
 
@@ -51,6 +65,7 @@ carries `grove` and all its extensions. Copy `app/.build/Grove.app` to `~/Applic
   [graphs on another computer](docs/user/remote.md).
 - [The data model](docs/dev/work/model-design.md) and why it is shaped so, [how it looks as
   files](docs/dev/work/files-design.md), and [the other designs](docs/dev/work/README.md).
+- [Releasing](docs/dev/releasing.md): how a version is built and published.
 - [Security](SECURITY.md): what is protected, what isn't, and how to report a hole.
 
 ## The code
