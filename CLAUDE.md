@@ -40,6 +40,9 @@ plugin). A fact lives in one doc: why the model is shaped so in model-design.md,
 model-spec.md, how they look on disk in files-design.md and in a database in
 db-design.md.
 
+Releases are built by `.github/workflows/release.yml` with `scripts/release/` and the cask's template in `packaging/`
+([docs/dev/releasing.md](docs/dev/releasing.md)).
+
 ## Git
 
 Commit only when asked. Never on `main` without being asked; branch first.
