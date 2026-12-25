@@ -43,6 +43,9 @@ db-design.md.
 Releases are built by `.github/workflows/release.yml` with `scripts/release/` and the cask's template in `packaging/`
 ([docs/dev/releasing.md](docs/dev/releasing.md)).
 
+Grove's icon is drawn by `packaging/icon/icon.mjs`, which writes `app/Resources/` and the reader's favicon: change the
+script and run it, not the files.
+
 ## Git
 
 Commit only when asked. Never on `main` without being asked; branch first.

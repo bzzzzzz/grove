@@ -12,8 +12,9 @@ version=$(../scripts/release/version.sh)
 swift build -c release
 app=.build/Grove.app
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 cp .build/release/Grove "$app/Contents/MacOS/Grove"
+cp Resources/* "$app/Contents/Resources/"
 for helper in "$programs"/*; do
     cp "$helper" "$app/Contents/Helpers/"
     codesign --force --sign - "$app/Contents/Helpers/$(basename "$helper")"
@@ -26,6 +27,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>org.typed-graph.grove</string>
     <key>CFBundleName</key><string>Grove</string>
     <key>CFBundleExecutable</key><string>Grove</string>
+    <key>CFBundleIconFile</key><string>Grove</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>$version</string>
     <key>CFBundleShortVersionString</key><string>$version</string>

@@ -13,6 +13,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let extensions: Extensions
     private let pages: PageWindows
     private let terminal: Terminal
+    private static let warning = NSImage(
+        systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Grove")
+    /// Grove's tree, or a symbol when the program runs outside its app and so has no resources.
+    private static let tree: NSImage? = {
+        guard let image = NSImage(named: "MenuBar") else {
+            return NSImage(systemSymbolName: "tray.and.arrow.down", accessibilityDescription: "Grove")
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Grove"
+        return image
+    }()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
     init(
@@ -41,8 +52,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// The icon, and the number of what waits beside it.
     func update() {
         let failing = !core.failedCaptures.isEmpty
-        let symbol = failing ? "exclamationmark.triangle" : "tray.and.arrow.down"
-        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Grove")
+        item.button?.image = failing ? Self.warning : Self.tree
         let attention = core.attention + extensions.attention
         item.button?.title = attention > 0 ? " \(attention)" : ""
     }
