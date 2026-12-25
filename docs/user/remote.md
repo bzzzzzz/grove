@@ -137,6 +137,8 @@ at once, which is what to do when it is lost. `grove share list` says which devi
 | home doesn't let this computer in | The token was taken back: add the device there again, and run `grove remote add` here |
 | there is no graph … for this device | It wasn't given, its folder is gone, or its `allow` doesn't name `share` |
 | This browser isn't let in | Its 90 days are over, or it was removed: `grove share link` on `home` |
+| sharing is off on this computer | No link would work until it is on: `grove extensions enable share` on `home` |
+| A white page, or none, on the phone | Nothing answers on `home`: see that `share` runs there, with `grove extensions`, and that Tailscale is connected on the phone |
 | There is no page for this device at this address | It wasn't given, or it isn't running on `home` |
 | It may have been done all the same | The connection broke after a change was sent. Look before you do it again |
 

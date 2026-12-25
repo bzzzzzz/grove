@@ -642,6 +642,46 @@ fn the_pages_there_open_here_and_show_only_the_graphs_given() {
 }
 
 #[gtest]
+fn no_link_is_made_while_sharing_is_off() {
+    let mut two = Two::new();
+    let _classify = two.there.serve_on("classify", two.classify);
+    let add = |two: &Two, name: &str| {
+        let address = ["--address", "https://home.example.ts.net"];
+        let given = ["--graph", "Life", "--page", "classify"];
+        two.there.run(&[&["share", "add", name][..], &address, &given].concat())
+    };
+    expect_eq!(add(&two, "phone").code, Some(0));
+    two.share = None;
+
+    // On, and not running.
+    let stopped = two.there.run(&["share", "link", "phone"]);
+    expect_eq!(stopped.code, Some(1));
+    expect_that!(stopped.err, contains_substring("grove serve on"));
+    let off = two.there.run(&["extensions", "disable", "share"]);
+    assert_eq!(off.code, Some(0), "{}", off.err);
+    for refused in [add(&two, "tablet"), two.there.run(&["share", "link", "phone"])] {
+        expect_eq!(refused.code, Some(1));
+        expect_eq!(refused.out, "");
+        expect_that!(refused.err, contains_substring("grove extensions enable share"));
+    }
+    // Nothing was kept of the tablet, so the same command works once sharing is on.
+    let names = |two: &Two| {
+        let rows = two.there.run(&["share", "list"]).json();
+        let rows = rows.as_array().expect("rows").iter();
+        rows.map(|row| row["name"].as_str().expect("a name").to_owned())
+            .collect::<Vec<_>>()
+    };
+    expect_that!(names(&two), elements_are![eq("phone")]);
+    // A token doesn't run out, so a computer gets its own, and is told.
+    let laptop = two.there.run(&["share", "add", "laptop", "--graph", "Life"]);
+    expect_eq!(laptop.code, Some(0));
+    expect_that!(laptop.err, contains_substring("grove extensions enable share"));
+
+    two.share = Some(two.there.serve_on("share", two.port));
+    expect_eq!(add(&two, "tablet").code, Some(0));
+}
+
+#[gtest]
 fn a_browser_is_let_in_by_a_link_and_opens_only_what_it_was_given() {
     let two = Two::new();
     let _browse = two.there.serve_on("browse", two.browse);

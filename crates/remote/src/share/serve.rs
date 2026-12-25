@@ -48,8 +48,7 @@ pub struct App {
 type Shared = State<Arc<App>>;
 
 pub async fn serve(grove: Grove) -> Result<(), Failure> {
-    let port =
-        grove_local::config::port(&home(), crate::SHARE, super::PORT).map_err(|e| Failure::Said(e.to_string()))?;
+    let port = super::port()?;
     let http = reqwest::Client::builder()
         // It asks only this computer.
         .no_proxy()

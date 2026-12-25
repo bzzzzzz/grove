@@ -16,10 +16,13 @@ use clap::{Parser, Subcommand};
 use serde::Deserialize;
 use std::io::IsTerminal;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// Where it listens when `[share]` names no port.
 const PORT: u16 = 4873;
+
+/// How long to wait for a server that is on and doesn't answer yet, as right after it was turned on.
+const STARTS_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Parser)]
 #[command(name = "grove-share", bin_name = "grove share", version)]
@@ -202,6 +205,10 @@ async fn add(
                 .map_err(|e| Failure::Said(format!("the folder of {graph} can't be read: {}", e.kind())))?,
         );
     }
+    if address.is_some() {
+        // Before the device is written: refused here, the same command can be run again.
+        check_running(grove).await?;
+    }
     let (device, token) = match address {
         Some(address) => (devices::make_browser(name, roots, pages, address), None),
         None => {
@@ -225,14 +232,59 @@ async fn add(
     println!("{token}");
     eprintln!(
         "This is the token of {name}. It isn't shown again.\n\
-         On {name}, run grove remote add <a name for this computer> <its https:// address> and give it the token.\n\
-         Sharing runs once grove extensions enable share was run here."
+         On {name}, run grove remote add <a name for this computer> <its https:// address> and give it the token."
     );
+    if let Err(failure) = check_running(grove).await {
+        eprintln!("It can't be reached yet: {failure}");
+    }
     Ok(())
+}
+
+/// Refuses when nothing would answer the devices, and says how to change that.
+async fn check_running(grove: &Grove) -> Result<(), Failure> {
+    let port = port()?;
+    if answers(port).await {
+        return Ok(());
+    }
+    let rows = extensions(grove, false).await.map_err(Failure::Said)?;
+    if !rows.iter().any(|row| row["name"] == SHARE && row["on"] == true) {
+        return Err(Failure::Said(
+            "sharing is off on this computer. Turn it on with grove extensions enable share".to_owned(),
+        ));
+    }
+    let since = Instant::now();
+    while since.elapsed() < STARTS_WITHIN {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if answers(port).await {
+            return Ok(());
+        }
+    }
+    Err(Failure::Said(format!(
+        "sharing is on, but doesn't answer on port {port}. Start the service with grove serve on, or see what \
+         grove extensions says of share"
+    )))
+}
+
+/// Whether `grove share serve` is what answers on the port.
+async fn answers(port: u16) -> bool {
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build();
+    let Ok(http) = http else { return false };
+    let asked = http.get(format!("http://127.0.0.1:{port}{}", crate::api::ABOUT)).send();
+    asked
+        .await
+        .is_ok_and(|answer| answer.headers().contains_key(crate::api::ANSWERS))
+}
+
+fn port() -> Result<u16, Failure> {
+    grove_local::config::port(&home(), SHARE, PORT).map_err(|e| Failure::Said(e.to_string()))
 }
 
 /// Prints a new link for a browser, and what has to be in front of this computer for its pages.
 async fn link(grove: &Grove, name: &str) -> Result<(), Failure> {
+    check_running(grove).await?;
     let (address, pages, code) = devices::update(&home(), |devices| {
         let device = devices.iter_mut().find(|device| device.name == name);
         let device = device.ok_or_else(|| Failure::Said(format!("there is no device {name}")))?;
@@ -254,7 +306,7 @@ async fn link(grove: &Grove, name: &str) -> Result<(), Failure> {
          it: don't send it to anybody.\n",
         devices::LINK_GOOD_FOR.as_secs() / 60
     );
-    let own = grove_local::config::port(&home(), SHARE, PORT).map_err(|e| Failure::Said(e.to_string()))?;
+    let own = port()?;
     let mut fronts = vec![browser::port_of(&address)];
     for page in &pages {
         let printed = grove.print(&[page, "url"], None).await;
@@ -269,7 +321,6 @@ async fn link(grove: &Grove, name: &str) -> Result<(), Failure> {
     for port in fronts {
         eprintln!("  tailscale serve --bg --https={port} {own}");
     }
-    eprintln!("\nSharing runs once grove extensions enable share was run here.");
     Ok(())
 }
 
