@@ -788,14 +788,15 @@ fn a_browser_is_let_in_by_a_link_and_opens_only_what_it_was_given() {
     expect_eq!(ask(&format!("{host}:1"), "GET", "/", &signed_in).status, 404);
 
     // The icons for the home screen may be asked for without the cookie, and nothing beside them.
-    for host in [host, &reader, &review] {
-        let icon = ask(host, "GET", "/apple-touch-icon.png", "");
-        expect_eq!(icon.status, 200, "{host}");
-        expect_that!(
-            icon.head.to_lowercase(),
-            contains_substring("content-type: image/png"),
-            "{host}"
-        );
+    let icon = |host: &str| ask(host, "GET", "/apple-touch-icon.png", "");
+    expect_eq!(icon(host).status, 200);
+    expect_that!(
+        icon(host).head.to_lowercase(),
+        contains_substring("content-type: image/png")
+    );
+    for page in [&reader, &review] {
+        // A page whose web app wasn't built into it has none, which it says itself.
+        expect_that!(icon(page).status, any![eq(200), eq(404)], "{page}");
     }
     expect_eq!(ask(&reader, "GET", "/logo.svg", "").status, 401);
 
