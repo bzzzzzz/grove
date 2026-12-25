@@ -18,10 +18,9 @@ publishes nothing.
 
 1. Set `version` in `[workspace.package]` of the root `Cargo.toml`, run `cargo update -w` there and in `upheap/`, and merge
    that to main. Upheap keeps a version of its own.
-2. Tag it: `git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z`.
-3. When the release is published, the run waits for the owner to approve the `tap` job, which updates the cask in
-   [homebrew-tap](https://github.com/bzzzzzz/homebrew-tap). Check the tag and the commit first: a cask runs code on every
-   Mac that upgrades.
+2. Check the commit, then tag it: `git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z`. Nothing asks
+   again after that: the run publishes the release, and its `tap` job updates the cask in
+   [homebrew-tap](https://github.com/bzzzzzz/homebrew-tap), which runs code on every Mac that upgrades.
 
 If a job fails for a passing reason, run the failed jobs again. A published release isn't replaced: fix it on main and
 release the next version.
@@ -36,14 +35,12 @@ release the next version.
 
 ## One-time setup
 
-The `release` environment holds the key that can write to the tap. It admits only `v*` tags, and only once the owner
-approves, so a pushed branch can't read the key.
+The `release` environment holds the key that can write to the tap. It admits only `v*` tags, so a
+pushed branch can't read the key.
 
 ```sh
-OWNER_ID=$(gh api user --jq .id)
 gh api -X PUT repos/bzzzzzz/grove/environments/release --input - <<JSON
-{"reviewers": [{"type": "User", "id": $OWNER_ID}], "prevent_self_review": false,
- "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
 JSON
 gh api -X POST repos/bzzzzzz/grove/environments/release/deployment-branch-policies -f name='v*' -f type=tag
 TMP=$(mktemp -d)

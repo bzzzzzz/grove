@@ -4,8 +4,7 @@
 # release is built, and a manual run, do everything up to the release and publish nothing.
 #
 # It ships programs, so every action is pinned to a commit and the builds use no cache. The tap's key is in the `release`
-# environment, which admits only `v*` tags and waits for the owner's approval: a cask runs code on every Mac that
-# upgrades.
+# environment, which admits only `v*` tags: a cask runs code on every Mac that upgrades.
 name: release
 
 on:
