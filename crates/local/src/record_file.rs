@@ -1,5 +1,6 @@
 //! A record's own file: where it is, and how its content is sent and shown.
 
+use crate::shell;
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -199,10 +200,9 @@ pub fn pdf(name: &str, extension: Option<&str>, bytes: Vec<u8>) -> Response {
         (header::CONTENT_TYPE, HeaderValue::from_static(PDF)),
         (header::CONTENT_DISPOSITION, named("inline", name, extension)),
         (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-        (header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")),
         (
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("frame-ancestors 'self'"),
+            HeaderValue::try_from(format!("frame-ancestors 'self' {}", shell::address())).expect("an address is ASCII"),
         ),
         (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
         (header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache")),

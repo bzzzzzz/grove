@@ -399,10 +399,9 @@ fn a_pdf_is_shown_to_the_readers_own_pages_and_nothing_else_is_as_one() {
         some(eq("inline; filename*=UTF-8''report%2Epdf"))
     );
     expect_that!(pdf.header("x-content-type-options"), some(eq("nosniff")));
-    expect_that!(pdf.header("x-frame-options"), some(eq("SAMEORIGIN")));
     expect_that!(
         pdf.header("content-security-policy"),
-        some(eq("frame-ancestors 'self'"))
+        some(eq("frame-ancestors 'self' http://127.0.0.1:4874"))
     );
     expect_that!(pdf.header("access-control-allow-origin"), none());
     expect_that!(pic.status, eq(404));
@@ -564,7 +563,8 @@ fn the_app_is_answered_for_any_other_address() {
 
     // index.html, or the note that the app wasn't built into this binary.
     expect_that!(page.status, any![eq(200), eq(404)]);
-    expect_that!(page.header("x-frame-options"), some(eq("DENY")));
+    // Grove's own page may frame it, which the policy says, and this header can't.
+    expect_that!(page.header("x-frame-options"), none());
     expect_that!(page.header("referrer-policy"), some(eq("no-referrer")));
 }
 
@@ -644,7 +644,7 @@ fn an_html_block_is_served_to_a_frame_with_its_policy() {
             answer.header("content-security-policy"),
             some(eq(
                 "sandbox allow-scripts; default-src 'none'; script-src 'sha256-n0jVdI9k5L2FxTKhheW+jE/pgs01mU0GBstt3K3WTPk='; \
-                 style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+                 style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self' http://127.0.0.1:4874"
             ))
         );
         expect_that!(answer.header("x-content-type-options"), some(eq("nosniff")));
@@ -707,17 +707,15 @@ fn the_mermaid_frame_page_has_its_own_policy_and_the_app_pages_may_not_be_framed
         mermaid.header("content-security-policy"),
         some(eq(
             "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; \
-             frame-ancestors 'self'"
+             frame-ancestors 'self' http://127.0.0.1:4874"
         ))
     );
-    expect_that!(mermaid.header("x-frame-options"), some(eq("SAMEORIGIN")));
     expect_that!(as_page.status, eq(404));
     expect_that!(as_page.header("content-security-policy"), none());
     expect_that!(
         page.header("content-security-policy"),
-        some(ends_with("frame-src 'self'; frame-ancestors 'none'"))
+        some(ends_with("frame-src 'self'; frame-ancestors http://127.0.0.1:4874"))
     );
-    expect_that!(page.header("x-frame-options"), some(eq("DENY")));
 }
 
 #[gtest]

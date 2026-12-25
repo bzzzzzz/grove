@@ -338,11 +338,13 @@ switch, and one for its notifications. One that runs on a graph has a switch for
 "Set up…", which runs its setup in Terminal. A change that `grove` refuses is said under it. While the window is open it
 is read again every three seconds, since the service takes a moment to start one.
 
-**An extension's page:** one window for each extension, with a web view that loads what `grove <name> url` prints.
+**An extension's page:** one window for all while `home` is on ([One address](extensions-design.md#one-address)), else one
+for each extension, with a web view that loads what `grove <name> url` prints.
 
 - It loads only `http` at `127.0.0.1` or `localhost`, on the port of that address. A link to anything else on the web, or
   a `mailto:`, opens in the browser; any other kind does nothing. A link that asks for a new window gets one of the same
-  kind when it is the page's own. A frame may also hold `data:` and what the page writes in it.
+  kind when it is the page's own. A frame may also hold `data:` and what the page writes in it, and in the
+  window for all, a page on any port of this Mac.
 - The page can't call the app: it has no message handler and gets no script. Its data is kept, so a sign-in lasts.
 - An address is asked for each time the window opens, on ⌘R, and for "Open in Browser", since a link that signs in works
   once. A page that answers 401 or 403 is opened again, once. An address is never logged.

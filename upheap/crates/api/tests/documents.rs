@@ -1056,7 +1056,7 @@ async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Re
     expect_that!(
         header("content-security-policy"),
         some(eq(
-            "sandbox allow-scripts; default-src 'none'; script-src 'sha256-n0jVdI9k5L2FxTKhheW+jE/pgs01mU0GBstt3K3WTPk='; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+            "sandbox allow-scripts; default-src 'none'; script-src 'sha256-n0jVdI9k5L2FxTKhheW+jE/pgs01mU0GBstt3K3WTPk='; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self' http://127.0.0.1:4874"
         ))
     );
     expect_that!(header("cache-control"), some(eq("private, no-cache")));

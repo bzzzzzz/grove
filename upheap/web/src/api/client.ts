@@ -1,5 +1,6 @@
 // Typed API client. Types come from the generated schema only; never write API types by hand. Schema types are
 // imported from `./schema` under their own names.
+import { fetchSignedIn } from "@grove/web-shared/shell";
 import createClient, { type Middleware } from "openapi-fetch";
 
 import { API_ROOT } from "./address";
@@ -122,6 +123,8 @@ const networkProblems: Middleware = {
 export const api = createClient<paths>({
   baseUrl: API_ROOT,
   credentials: "same-origin",
+  // In Grove's own page, a session that ended is started again on the way.
+  fetch: (request) => fetchSignedIn(request),
   // List parameters are comma-separated (`tag=a,b`), as the spec declares with `explode: false`.
   querySerializer: { array: { style: "form", explode: false } },
 });

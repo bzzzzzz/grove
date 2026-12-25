@@ -4,6 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ApiError } from "@grove/web-shared/http";
+import { joinShell } from "@grove/web-shared/shell";
 import { createAppRouter } from "./routes";
 import { followThemeAcrossTabs } from "./theme";
 import "./index.css";
@@ -20,6 +21,8 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+joinShell();
 
 const router = createAppRouter(queryClient);
 

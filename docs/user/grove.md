@@ -23,6 +23,7 @@ grove watch                           # prints a line whenever the graph changes
 grove serve [on|off|status]           # runs the extensions of your graphs whenever one changes
 grove telegram setup|serve            # the Telegram bot, see From the phone
 grove browse serve|open               # a reader of all your graphs in the browser, see Reading in the browser
+grove home serve|open                 # the pages of all extensions under one address, see home.md
 grove share add|link|list|remove <device>  # lets another computer or a phone of yours use graphs of this one
 grove remote add <name> <address>     # uses the graphs of another computer, see remote.md
 grove extensions [--status]           # lists the extensions and how each stands
@@ -264,7 +265,7 @@ text as their note, or dropped on the menu bar icon, which opens the bar with th
 (its graph's folder when it has moved), or for one left unsure or failed opens the classifier's page at that record. The menu bar icon shows how many things wait for you; its menu says how many wait in each graph and
 opens [the classifier's page](classify.md) for going over what was filed there, and names each capture that failed, which you can try again, put back in the
 bar or throw away. Below the graphs the menu has the extensions that are on and have a page, such as the reader and the classifier: choosing one
-opens it in a window of its own, where links to other sites open in your browser and files are saved to Downloads. Settings in the
+opens it in a window of its own, or in one for all of them once you turn on [`grove home`](home.md), where links to other sites open in your browser and files are saved to Downloads. Settings in the
 menu changes the keys, has it start at sign-in, and turns the extensions and their notifications on and off, or starts the setup of one
 in Terminal; when `grove`, the configuration or the
 service is missing, a window says what and the command that puts it right.
@@ -273,11 +274,11 @@ Extensions have notifications too, which open their page or a file; turn them of
 when an extension it keeps running has failed three times in a row. To have one for a capture you make in a terminal, add
 `--tell` to `grove capture`. What comes while Grove isn't running is shown when it starts, if it is less than a day old.
 
-The app carries its own `grove`, `grove-classify`, `grove-telegram`, `grove-browse`, `grove-upheap` and `upheap` in `Grove.app/Contents/Helpers` and runs those first; the ones in
+The app carries its own `grove`, `grove-classify`, `grove-telegram`, `grove-browse`, `grove-home`, `grove-upheap` and `upheap` in `Grove.app/Contents/Helpers` and runs those first; the ones in
 `~/.cargo/bin` and the other folders are used only when it has none, as under `swift run`. `grove` finds its extensions
 beside itself, so the one linked into `/usr/local/bin` does too. The terminal and Obsidian look in `~/.cargo/bin` before
 `/usr/local/bin`, and a service turned on by another `grove` keeps running that one. So to switch, remove the cargo ones
-with `cargo uninstall grove grove-classify grove-telegram grove-browse` (and `upheap`, `grove-upheap` if you installed them), then run `grove serve on` once.
+with `cargo uninstall grove grove-classify grove-telegram grove-browse grove-home` (and `upheap`, `grove-upheap` if you installed them), then run `grove serve on` once.
 
 `brew upgrade` closes Grove, so open it again, and run `grove serve on` to have the service use the new version. Before
 moving from a Grove.app you built to Homebrew's, delete yours, so there is only one.

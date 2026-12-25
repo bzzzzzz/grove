@@ -37,6 +37,8 @@
 - **The reader** (`grove browse`, see [the guide](../../user/browse.md)): a local web reader of every graph, in Upheap's
   look. Built: the tree, records, links and images, search, diagrams and live HTML blocks, pages that follow the files,
   tables and PDFs, and editing a text. What it shares with Upheap's server is in `crates/local`.
+- **One address for all pages** (`grove home`, see [the guide](../../user/home.md)): built, with its bar on the Mac, in
+  Grove.app's window and on a phone. Next, if missed: counts in the bar, and a search over all pages.
 - **Extensions, one way in** ([extensions-design.md](extensions-design.md)): how an extension describes itself, so the
   service keeps it, Grove.app shows it, and a graph says who and which models may use it. Built, the last stage being
   the review as a page of the classifier.

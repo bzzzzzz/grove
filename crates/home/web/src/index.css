@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+@import "@grove/web-shared/theme.css";
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+}
+
+/* What says that something loads shows only when that takes a while, so that a quick answer doesn't flash. */
+.late {
+  animation: late 0s 300ms both;
+}
+@keyframes late {
+  from {
+    visibility: hidden;
+  }
+}

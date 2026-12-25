@@ -1,6 +1,6 @@
 //! Which requests a server on 127.0.0.1 answers: its own pages', and no other web page's.
 
-use axum::http::{HeaderMap, Uri, header};
+use axum::http::{HeaderMap, Method, Uri, header};
 
 /// Keeps every web page but the server's own out, DNS rebinding included, with no token.
 ///
@@ -8,6 +8,8 @@ use axum::http::{HeaderMap, Uri, header};
 ///   its own name as the host, so it is refused.
 /// - `Sec-Fetch-Site`, which a browser sets and no page can change, must be `same-origin` or `none` (typed in the
 ///   address bar, a bookmark). `same-site` is refused too: any other port on localhost is the same site.
+/// - But a frame on another port may open a page, as Grove's own does (`shell`). The answer's `frame-ancestors` keeps the
+///   browser from showing it in any other's, and nobody but the page itself reads it.
 /// - A request without `Sec-Fetch-Site` is let in. Every current browser sends it, on every request, so its absence
 ///   means a program that isn't a browser, such as curl, which runs as the person and could read their files
 ///   anyway. Refusing it would add nothing against a web page, which can't strip the header.
@@ -37,7 +39,7 @@ impl Guard {
     }
 
     /// Whether to answer the request for `uri` with these headers. One that isn't is answered 403.
-    pub fn admits(&self, uri: &Uri, request: &HeaderMap) -> bool {
+    pub fn admits(&self, method: &Method, uri: &Uri, request: &HeaderMap) -> bool {
         let port = self.port;
         let host_ok = request
             .get(header::HOST)
@@ -46,9 +48,16 @@ impl Guard {
         let site_ok = self.open_assets && uri.path().starts_with("/assets/")
             || request
                 .get("sec-fetch-site")
-                .is_none_or(|site| site == "same-origin" || site == "none");
+                .is_none_or(|site| site == "same-origin" || site == "none")
+            || method == Method::GET && opens_in_frame(request);
         host_ok && site_ok
     }
+}
+
+/// Whether a frame on another port of the host opens an address, as a browser says and no page can change.
+pub fn opens_in_frame(request: &HeaderMap) -> bool {
+    let says = |name: &str, value: &str| request.get(name).is_some_and(|said| said == value);
+    says("sec-fetch-site", "same-site") && says("sec-fetch-mode", "navigate") && says("sec-fetch-dest", "iframe")
 }
 
 #[cfg(test)]
@@ -65,7 +74,7 @@ mod tests {
         if let Some(site) = site {
             request.insert("sec-fetch-site", HeaderValue::from_static(site));
         }
-        guard.admits(&path.parse().expect("a path"), &request)
+        guard.admits(&Method::GET, &path.parse().expect("a path"), &request)
     }
 
     #[gtest]
@@ -87,6 +96,28 @@ mod tests {
         ] {
             expect_false!(admits(guard, "/", host, Some("same-origin")), "{host:?}");
         }
+    }
+
+    #[gtest]
+    fn a_frame_on_another_port_may_open_a_page_and_nothing_more() {
+        let guard = Guard::new(4871);
+        let asks = |method: Method, site: &'static str, mode: &'static str, dest: &'static str| {
+            let mut request = HeaderMap::new();
+            request.insert(header::HOST, HeaderValue::from_static("127.0.0.1:4871"));
+            for (name, value) in [
+                ("sec-fetch-site", site),
+                ("sec-fetch-mode", mode),
+                ("sec-fetch-dest", dest),
+            ] {
+                request.insert(name, HeaderValue::from_static(value));
+            }
+            guard.admits(&method, &Uri::from_static("/"), &request)
+        };
+        expect_true!(asks(Method::GET, "same-site", "navigate", "iframe"));
+        expect_false!(asks(Method::POST, "same-site", "navigate", "iframe"));
+        expect_false!(asks(Method::GET, "cross-site", "navigate", "iframe"));
+        expect_false!(asks(Method::GET, "same-site", "navigate", "document"));
+        expect_false!(asks(Method::GET, "same-site", "cors", "empty"));
     }
 
     #[gtest]

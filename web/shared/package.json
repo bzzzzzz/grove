@@ -17,6 +17,7 @@
     "./http": "./src/http.ts",
     "./links": "./src/links.ts",
     "./fence": "./src/fence.ts",
+    "./shell": "./src/shell.ts",
     "./theme": "./src/theme.ts",
     "./theme.css": "./src/theme.css"
   },

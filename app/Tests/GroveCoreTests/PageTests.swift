@@ -45,6 +45,22 @@ import GroveCore
         }
     }
 
+    @Test func grovesOwnPageShowsTheOthersInItsFramesAlone() {
+        var own = origin
+        own.holdsPages = true
+        let other = URL(string: "http://127.0.0.1:4872/x")!
+        #expect(own.step(to: other, in: .frame) == .load)
+        #expect(own.step(to: other, in: .frame, isDownload: true) == .download)
+        #expect(own.step(to: other, in: .page) == .browser)
+        #expect(own.step(to: other, in: .newWindow) == .browser)
+        for bad in ["https://example.com/", "http://127.0.0.2:4872/", "file:///etc/hosts"] {
+            #expect(own.step(to: URL(string: bad)!, in: .frame) == .drop, "\(bad)")
+        }
+        #expect(OwnPage.path(to: "browse", at: "/g/Life") == "/browse/g/Life")
+        #expect(OwnPage.path(to: "browse", at: nil) == "/browse")
+        #expect(OwnPage.path(to: "home", at: nil) == "/")
+    }
+
     @Test func aPathKeepsWhatFollowsIt() {
         #expect(origin.path(of: URL(string: "http://127.0.0.1:4871/g/a%20b?q=%26#h")!) == "/g/a%20b?q=%26#h")
         #expect(origin.path(of: URL(string: "http://127.0.0.1:4871")!) == "/")

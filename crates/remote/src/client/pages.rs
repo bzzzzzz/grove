@@ -10,6 +10,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use grove_local::guard::Guard;
+use grove_local::shell;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -73,7 +74,7 @@ fn say(status: StatusCode, why: String) -> Response {
 
 async fn pass(State(page): State<Arc<Page>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
-    if !page.guard.admits(&parts.uri, &parts.headers) {
+    if !page.guard.admits(&parts.method, &parts.uri, &parts.headers) {
         return say(StatusCode::FORBIDDEN, "Only the page itself may ask here.".to_owned());
     }
     let mut headers = proxy::request_headers(&parts.headers);
@@ -118,6 +119,7 @@ async fn pass(State(page): State<Arc<Page>>, request: Request) -> Response {
     *answer.status_mut() = answered.status();
     *answer.headers_mut() = proxy::answer_headers(answered.headers());
     page.cookies.receive(answer.headers_mut());
+    shell::reframe(answer.headers_mut(), shell::address());
     *answer.body_mut() = Body::from_stream(answered.bytes_stream());
     answer
 }

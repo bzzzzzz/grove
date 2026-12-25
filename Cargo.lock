@@ -946,6 +946,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "grove-home"
+version = "0.4.0"
+dependencies = [
+ "axum",
+ "clap",
+ "googletest",
+ "grove-local",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "webbrowser",
+]
+
+[[package]]
 name = "grove-local"
 version = "0.4.0"
 dependencies = [
@@ -974,6 +992,7 @@ dependencies = [
  "clap",
  "futures-util",
  "googletest",
+ "grove-home",
  "grove-local",
  "qrcode",
  "reqwest",

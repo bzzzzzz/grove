@@ -128,7 +128,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        extension: [browse, classify]
+        extension: [browse, classify, home]
     defaults:
       run:
         working-directory: crates/${{ matrix.extension }}/web
@@ -156,6 +156,8 @@ jobs:
         include:
           - { extension: browse, server: grove-browse }
           - { extension: classify, server: grove }
+          # It holds the pages of the others.
+          - { extension: home, server: grove, needs: browse classify }
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -169,9 +171,8 @@ jobs:
       - working-directory: crates/${{ matrix.extension }}/web
         run: npx playwright install --with-deps chromium
       # The web app first: the extension embeds its `web/dist`. Then the server and the `grove` it runs.
-      - working-directory: crates/${{ matrix.extension }}/web
-        run: npm run build
-      - run: cargo build --locked -p grove -p grove-${{ matrix.extension }}
+      - run: for each in ${{ matrix.extension }} ${{ matrix.needs }}; do (cd "crates/$each/web" && npm run build); done
+      - run: cargo build --locked -p grove -p grove-browse -p grove-classify -p grove-home
       - working-directory: crates/${{ matrix.extension }}/web
         env:
           E2E_SERVER_BINARY: ${{ github.workspace }}/target/debug/${{ matrix.server }}

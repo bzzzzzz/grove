@@ -6,6 +6,8 @@
 // what's applied even when storage couldn't keep it.
 import { useSyncExternalStore } from "react";
 
+import { hearTheme, tellTheme } from "./shell";
+
 export type Theme = "system" | "light" | "dark";
 
 const listeners = new Set<() => void>();
@@ -52,7 +54,7 @@ function applyTheme(theme: Theme) {
 /** The theme an app keeps in localStorage under `key`, the one its index.html reads. */
 export function themeKeptAs(key: string) {
   /** Applies `theme` now and remembers it for this browser. */
-  function setTheme(theme: Theme) {
+  function keepTheme(theme: Theme) {
     try {
       if (theme === "system") window.localStorage.removeItem(key);
       else window.localStorage.setItem(key, theme);
@@ -63,12 +65,19 @@ export function themeKeptAs(key: string) {
     listeners.forEach((listener) => listener());
   }
 
+  /** As the person picks one, which holds for the other pages beside this one too. */
+  function setTheme(theme: Theme) {
+    keepTheme(theme);
+    tellTheme(theme);
+  }
+
   return {
     /**
-     * Follows a theme picked in another tab, which reaches this one as a `storage` event; a `null` key means the other
+     * Follows a theme picked on Grove's own page, when that shows this one, or in another tab, which reaches this one as a `storage` event; a `null` key means the other
      * tab cleared all storage. Called once, at startup.
      */
     followThemeAcrossTabs() {
+      hearTheme(keepTheme);
       const follow = () => {
         applyTheme(readStoredTheme(key));
         listeners.forEach((listener) => listener());

@@ -295,7 +295,7 @@ be told from the person.
 
 ### Pages
 
-The app has one window for each page: a web view that opens what `url` prints. It loads only `http` addresses at
+The app has one window for each page, or one for all while `home` is on ([below](#one-address)): a web view that opens what `url` prints. It loads only `http` addresses at
 `127.0.0.1` or `localhost`, on the port `url` gave; any other link opens in the browser. The page gets no way to call the
 app. Downloads are saved to Downloads. When the extension isn't running, the window says so, with a button that turns it on.
 The path the app gives `url` holds the query and the fragment too, as it stands in an address. A page that needs a sign-in
@@ -312,6 +312,44 @@ configuration, and the parts and files of a record. A page that writes needs a s
 save a text: anyone who reaches its port may read, as before it could write, so a bookmark still opens. A code is good
 for a minute, once, and stands for the page to land on, which the link itself doesn't name. The command that makes a
 link gets its code from the running server, and shows who it is by a secret both can read.
+
+### One address
+
+`grove home`, an extension like the others, holds all pages under one address, with a bar to switch between them. It lists
+what is on and has a `page`, asks each extension's `url` for a link, and shows that in a frame. `/browse/g/Life` is
+`/g/Life` of the page of `browse`. A phone gets the same web app from `grove share`
+([remote-design.md](remote-design.md#a-phones-browser)), which answers the same two requests, `GET /api/pages` and
+`GET /api/pages/<name>/address?path=`.
+
+- **Frames, and not folders of one server.** Each page keeps its own server, sign-in and origin. In folders of one origin
+  every app would need to know its folder, and a script of one page could do anything on another. A frame that was opened
+  stays, so switching loses nothing and is instant.
+- **Who may frame a page:** only this one, at `http://127.0.0.1:<port of [home]>`, which every page names in
+  `frame-ancestors` (`crates/local`, `shell`). The guard lets a frame on another port open a page, by `GET` alone, and the
+  browser shows it only in the right one. A server reads the port when it starts. `share` and `remote` put the address of
+  their own end in its place.
+- **Getting in.** Whoever is let in here can open every page signed in, so nothing is told without the cookie, which
+  `grove home url` leads to with a link that works once. It is good for 90 days and outlives a restart, so that a bookmark
+  works: the hashes are in `~/.local/state/typed-graph/home/browsers.json`.
+- **What a page and this one say to each other**, by `postMessage`, in `web/shared/src/shell.ts`. A page of any extension
+  can do the same; one that says nothing is shown all the same, but its place isn't in the address and isn't kept.
+
+  | From the page | |
+  |---|---|
+  | `{"grove": "at", "path", "title"}` | Where it is: at the start, and at each change |
+  | `{"grove": "theme", "theme"}` | The person picked `system`, `light` or `dark` |
+  | `{"grove": "signed-out"}` | Its session has ended. It gets a new one without being loaded again |
+
+  | To the page | |
+  |---|---|
+  | `{"grove": "hello", "address", "theme"}` | The answer to `at`. `address` is the page's folder here, for links to another tab |
+  | `{"grove": "theme", "theme"}` | It was changed, for all pages |
+  | `{"grove": "signed-in", "ok"}` | The answer to `signed-out` |
+
+- **Grove.app** goes to a page in the open window by calling `groveShow(address)` on it, as loading it again would lose what
+  is half written in the others.
+- **A phone's keyboard and margins** aren't told to a frame. So this page takes the part of the screen that is left, and keeps
+  the margins itself.
 
 Upheap uses the crate for all but the guard and the session. Its API takes a session or a token on every request and a
 header of its own on every write, and its sessions are in its database. Its `domain` takes only the part that knows no

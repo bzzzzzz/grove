@@ -26,7 +26,8 @@ To turn it off, run `grove extensions disable browse`. To open it:
 grove browse open
 ```
 
-It opens `http://127.0.0.1:4871/` in your browser. Grove.app opens it in a window of its own: choose Reader in its menu.
+It opens `http://127.0.0.1:4871/` in your browser. Grove.app opens it too: choose Reader in its menu. To have
+it with the other pages under one address, turn on [`grove home`](home.md).
 There ⌘R reloads, ⌘F finds in the page, ⌘[ and ⌘] go back and forward, a file you download goes to Downloads, and "Open in
 Browser", at the top right, shows the same record in your browser. The reader can be turned on in the app too, under
 Settings, or in its window when it is off.

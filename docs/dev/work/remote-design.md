@@ -163,15 +163,17 @@ switch: it is turned on where it is. It can be muted here.
   program that only looks at the link doesn't. The browser gets a new token in the cookie `__Host-grove-share` (`Secure`,
   `HttpOnly`, `SameSite=Strict`), good for 90 days, and any it had before ends. A new version or a restart of `share`
   doesn't end it, as its hash is kept. It is no token for `/v1`, and a computer's is no cookie.
-- **One origin for each page.** The apps have addresses from `/`, so they can't be folders of one address. The port of the
+- **One origin for each page.** Each page is a server and an origin of its own, as here. The port of the
   address that was asked for says which page it is, and is the port the page has here: what is in front passes all of them
   to `share`, with the `Host` as it was. So no port is configured, and nothing in front has to change when `share` does. The
-  address the device was added with lists its pages. Cookies are a host's and not a port's, so one sign-in does for all.
+  address the device was added with is Grove's own page, which shows them in frames
+  ([One address](extensions-design.md#one-address)); `share` serves the same web app as `grove home`. Cookies are a host's and not a port's, so one sign-in does for all.
 - **A page's own sign-in stays here.** `share` signs in with the page's one-time link, keeps the page's cookies in memory
   and adds them to what the browser asks. It does so anew when a page is opened and after a 401, since the pages forget
   their sessions when they start again. So the browser holds one secret, which one command ends.
 - **Other sites.** The cookie isn't sent for them, and a request that the browser says came from another site is refused. One
-  from another port of the host, or another host of the same domain, is let in only to open a page, as the list does. A link
+  from another port of the host, or another host of the same domain, is let in only to open a page, in a tab or in a frame. Who may frame
+  it, each page says for its own computer, and `share` puts the phone's address in place of that. A link
   on another website comes without the cookie, and gets a page that leads on to the same address. What writes needs the pages' own header
   too.
 - **Without the cookie** there is an answer of 401 that names nothing, and the built scripts and styles of a page, which are

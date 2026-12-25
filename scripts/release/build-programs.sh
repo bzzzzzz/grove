@@ -15,18 +15,18 @@ out=$(cd "$1" && pwd)
 target=${2:-}
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-# grove-browse, grove-classify and grove-upheap embed their web apps as they are in each one's web/dist when they are
+# grove-browse, grove-classify, grove-home (whose web app is in grove-share too) and grove-upheap embed their web apps as they are in each one's web/dist when they are
 # built, so the web apps come first. Their packages install at the root, an npm workspace.
 npm ci --silent
-for web in crates/browse/web crates/classify/web upheap/web; do
+for web in crates/browse/web crates/classify/web crates/home/web upheap/web; do
     (cd "$web" && npm run --silent build)
 done
 
 build=(cargo build --release --locked)
 if [ -n "$target" ]; then build+=(--target "$target"); fi
-"${build[@]}" -p grove -p grove-classify -p grove-telegram -p grove-browse -p grove-remote
+"${build[@]}" -p grove -p grove-classify -p grove-telegram -p grove-browse -p grove-home -p grove-remote
 (cd upheap && "${build[@]}" -p grove-upheap -p cli)
 
 built=target/${target:+$target/}release
-install -m 755 "$built"/{grove,grove-classify,grove-telegram,grove-browse,grove-share,grove-remote} "$out/"
+install -m 755 "$built"/{grove,grove-classify,grove-telegram,grove-browse,grove-home,grove-share,grove-remote} "$out/"
 install -m 755 "upheap/$built"/{grove-upheap,upheap} "$out/"

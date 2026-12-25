@@ -745,16 +745,41 @@ fn a_browser_is_let_in_by_a_link_and_opens_only_what_it_was_given() {
     expect_eq!(led.status, 200);
     expect_that!(led.body, contains_substring("<a href=\"/g/Life?a=1&amp;b=%22\">"));
 
-    // The list leads to the pages, each on its own port.
-    let list = ask(host, "GET", "/", &signed_in);
-    expect_that!(
-        list.body,
-        contains_substring(format!("<a href=\"//{reader}/\">Reader</a>"))
+    // The first address is Grove's own page, which leads to the others, each on its own port.
+    expect_eq!(
+        ask(host, "GET", "/api/pages", &signed_in).json(),
+        json!([{"name": "browse", "title": "Reader"}, {"name": "classify", "title": "Classifier"}])
     );
-    expect_that!(
-        list.body,
-        contains_substring(format!("<a href=\"//{review}/\">Classifier</a>"))
+    let at = |name: &str, path: &str| {
+        let path = format!("/api/pages/{name}/address?path={path}");
+        ask(host, "GET", &path, &signed_in)
+    };
+    expect_eq!(
+        at("browse", "/g/Life?a%3D1").json(),
+        json!({"address": format!("https://{reader}/g/Life?a=1")})
     );
+    expect_eq!(at("browse", "//evil.example").status, 422);
+    expect_eq!(at("upheap", "/").status, 404);
+    for path in ["/", "/browse/g/Life"] {
+        // Not 200: a build without the web app has no page to give.
+        let own = ask(host, "GET", path, &signed_in);
+        expect_that!(own.status, any![eq(200), eq(404)]);
+        let policy = own.header("content-security-policy").unwrap_or_default().to_owned();
+        expect_that!(
+            policy,
+            ends_with(format!("frame-src https://{host}:*; frame-ancestors 'none'"))
+        );
+    }
+    // It alone may show them in a frame, and a frame can't be sent a form.
+    let frames = |more: &str| format!("Sec-Fetch-Site: same-site\r\nSec-Fetch-Mode: navigate\r\n{more}{cookie}");
+    for page in [&reader, &review] {
+        let framed = ask(page, "GET", "/", &frames("Sec-Fetch-Dest: iframe\r\n"));
+        expect_that!(framed.status, any![eq(200), eq(404)]);
+        let policy = framed.header("content-security-policy").unwrap_or_default().to_owned();
+        expect_that!(policy, ends_with(format!("frame-ancestors {address}")));
+        let sent = ask(page, "POST", "/", &frames("Sec-Fetch-Dest: iframe\r\n"));
+        expect_eq!(sent.status, 403);
+    }
     let opens =
         format!("Sec-Fetch-Site: same-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n{cookie}");
     for host in [&reader, &review] {
@@ -789,6 +814,8 @@ fn a_browser_is_let_in_by_a_link_and_opens_only_what_it_was_given() {
 
     // The icons for the home screen may be asked for without the cookie, and nothing beside them.
     let icon = |host: &str| ask(host, "GET", "/apple-touch-icon.png", "");
+    expect_that!(ask(host, "GET", "/manifest.webmanifest", "").status, not(eq(401)));
+    expect_eq!(ask(host, "GET", "/assets/none.js", "").status, 401);
     expect_eq!(icon(host).status, 200);
     expect_that!(
         icon(host).head.to_lowercase(),

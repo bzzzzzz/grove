@@ -4,6 +4,8 @@ import Foundation
 public struct PageOrigin: Sendable, Equatable {
     public var host: String
     public var port: Int
+    /// Whether it shows the pages of other ports in its frames, as Grove's own page does.
+    public var holdsPages = false
 
     /// The origin of an address `url` printed; nil for one the app doesn't open: it must be `http`, at `127.0.0.1` or
     /// `localhost`, with a port and without a user.
@@ -20,6 +22,11 @@ public struct PageOrigin: Sendable, Equatable {
         // A web view leaves out the port that is http's own.
         url.scheme?.lowercased() == "http" && url.host(percentEncoded: true)?.lowercased() == host
             && (url.port ?? 80) == port && url.user == nil && url.password == nil
+    }
+
+    /// Whether it is of this origin, or of a page that this one may show.
+    private func shows(_ url: URL) -> Bool {
+        contains(url) || holdsPages && PageOrigin(of: url)?.host == host
     }
 
     /// What `--path` takes to come back to an address of this origin; nil for any other.
@@ -52,16 +59,26 @@ public struct PageOrigin: Sendable, Equatable {
         let elsewhere: Step = ["http", "https", "mailto"].contains(scheme) ? .browser : .drop
         if isDownload {
             // A page makes `blob:` and `data:` files itself.
-            return contains(url) || scheme == "blob" || scheme == "data" ? .download : elsewhere
+            return shows(url) || scheme == "blob" || scheme == "data" ? .download : elsewhere
         }
         switch place {
         case .page: return contains(url) ? .load : elsewhere
         case .newWindow: return contains(url) ? .newWindow : elsewhere
         case .frame:
-            if contains(url) || ["about", "data", "blob"].contains(scheme) { return .load }
+            if shows(url) || ["about", "data", "blob"].contains(scheme) { return .load }
             // What a frame loads by itself mustn't open the browser.
             return isClick ? elsewhere : .drop
         }
+    }
+}
+
+/// Grove's own page, which holds the pages of the other extensions, each in the folder of its name: `/browse/g/Life`.
+public enum OwnPage {
+    public static let name = "home"
+
+    /// Where an extension's page is in it. Without a path of its own, it is wherever it was.
+    public static func path(to name: String, at path: String?) -> String {
+        name == Self.name ? path ?? "/" : "/\(name)\(path ?? "")"
     }
 }
 
@@ -223,9 +240,10 @@ public final class Page {
     private func address(_ path: String?) async throws -> (URL, PageOrigin) {
         let printed = try await tools.pageAddress(name, path: path)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: printed, encodingInvalidCharacters: false), let origin = PageOrigin(of: url) else {
+        guard let url = URL(string: printed, encodingInvalidCharacters: false), var origin = PageOrigin(of: url) else {
             throw ToolError("it gave an address that isn't on this Mac")
         }
+        origin.holdsPages = name == OwnPage.name
         return (url, origin)
     }
 

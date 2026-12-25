@@ -1,10 +1,12 @@
 import { ApiError } from "@grove/web-shared/http";
+import { joinShell } from "@grove/web-shared/shell";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { createAppRouter } from "./routes";
+import { followThemeAcrossTabs } from "./theme";
 import "./index.css";
 
 // Also when the window comes to the front without having been hidden, as beside a terminal.
@@ -27,7 +29,11 @@ const queryClient = new QueryClient({
   },
 });
 
+joinShell();
+
 const router = createAppRouter();
+
+followThemeAcrossTabs();
 
 const root = document.getElementById("root");
 if (root) {

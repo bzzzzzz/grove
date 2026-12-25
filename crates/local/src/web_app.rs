@@ -1,13 +1,13 @@
 //! A web app embedded in the binary, with its headers. Unknown paths get `index.html`, so the app's own addresses
 //! survive a reload and can be bookmarked.
 //!
-//! No page of the app may be shown in a frame on another site, so every response says so, both the old way and the
-//! new: `X-Frame-Options` and CSP `frame-ancestors`. The app frames only its own addresses (`frame-src 'self'`):
+//! No page of the app may be shown in a frame but Grove's own page's (`shell`), which every response says in CSP
+//! `frame-ancestors`; `X-Frame-Options` can't name another address. The app frames only its own addresses (`frame-src 'self'`):
 //! Mermaid, which draws in a frame of its own, `/mermaid-frame.html`, sandboxed, with a policy of its own, sent only to
 //! a frame. Everything under `/assets/` is sent with `Access-Control-Allow-Origin: *`, as that frame's module scripts
 //! are fetched with CORS from an opaque origin. No page sends a `Referer`.
 
-use crate::asked_by_frame;
+use crate::{asked_by_frame, shell};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
@@ -18,11 +18,11 @@ use std::borrow::Cow;
 /// The page Mermaid draws in.
 const MERMAID_FRAME_PAGE: &str = "/mermaid-frame.html";
 
-/// Its policy. `sandbox` gives it an opaque origin, and `frame-ancestors` lets only the app frame it. The page is sent
+/// Its policy, but for who frames it. `sandbox` gives it an opaque origin. The page is sent
 /// only to a frame: any site could open it as a tab of its own on this address and post it a diagram, and there no
 /// sandbox stops a page navigating its tab.
 const MERMAID_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'self'; \
-                                 style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
+                                 style-src 'unsafe-inline'; img-src data:";
 
 /// The bytes of the file at a path in the app's `dist`, such as `index.html`.
 pub type Files = fn(&str) -> Option<Cow<'static, [u8]>>;
@@ -44,12 +44,22 @@ impl WebApp {
             .unwrap_or_default();
         WebApp {
             files,
-            policy: format!(
+            policy: shell::framed(&format!(
                 "default-src 'self'; script-src 'self'{inline_script}; style-src 'self' 'unsafe-inline'; \
                  img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; \
-                 form-action 'self'; frame-src 'self'; frame-ancestors 'none'"
-            ),
+                 form-action 'self'; frame-src 'self'"
+            )),
             missing,
+        }
+    }
+
+    /// The app that frames the pages at `sources`, and that nobody frames: Grove's own page.
+    pub fn framing(self, sources: &str) -> WebApp {
+        let policy = self.policy.replace("frame-src 'self'", &format!("frame-src {sources}"));
+        let (policy, _) = policy.split_once("; frame-ancestors ").unwrap_or((&policy, ""));
+        WebApp {
+            policy: format!("{policy}; frame-ancestors 'none'"),
+            ..self
         }
     }
 
@@ -60,16 +70,15 @@ impl WebApp {
         if mermaid && !asked_by_frame(request) {
             return StatusCode::NOT_FOUND.into_response();
         }
-        let (frame_options, policy) = if mermaid {
-            ("SAMEORIGIN", MERMAID_FRAME_CSP)
+        let policy = if mermaid {
+            shell::framed_by_own(MERMAID_FRAME_CSP)
         } else {
-            ("DENY", self.policy.as_str())
+            self.policy.clone()
         };
         let mut response = (
             [
-                (header::X_FRAME_OPTIONS, frame_options),
                 (header::CONTENT_SECURITY_POLICY, policy),
-                (header::REFERRER_POLICY, "no-referrer"),
+                (header::REFERRER_POLICY, "no-referrer".to_owned()),
             ],
             self.file(path),
         )
@@ -150,8 +159,7 @@ mod tests {
     }
 
     const POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
-         font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; \
-         frame-ancestors 'none'";
+         font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'";
 
     #[gtest]
     fn every_page_carries_the_policy_and_an_unknown_address_is_the_app() {
@@ -167,12 +175,7 @@ mod tests {
             );
             expect_that!(
                 header_of(&response, header::CONTENT_SECURITY_POLICY),
-                some(eq(POLICY)),
-                "{path}"
-            );
-            expect_that!(
-                header_of(&response, header::X_FRAME_OPTIONS),
-                some(eq("DENY")),
+                some(eq(&shell::framed(POLICY))),
                 "{path}"
             );
             expect_that!(
@@ -191,6 +194,18 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[gtest]
+    fn the_page_that_frames_the_others_is_framed_by_nobody() {
+        let app = WebApp::new(files, "missing").framing("http://127.0.0.1:*");
+
+        expect_that!(
+            header_of(&get(&app, "/", None), header::CONTENT_SECURITY_POLICY),
+            some(ends_with(
+                "; form-action 'self'; frame-src http://127.0.0.1:*; frame-ancestors 'none'"
+            ))
+        );
     }
 
     #[gtest]
@@ -219,9 +234,8 @@ mod tests {
         expect_that!(framed.status(), eq(StatusCode::OK));
         expect_that!(
             header_of(&framed, header::CONTENT_SECURITY_POLICY),
-            some(eq(MERMAID_FRAME_CSP))
+            some(eq(&shell::framed_by_own(MERMAID_FRAME_CSP)))
         );
-        expect_that!(header_of(&framed, header::X_FRAME_OPTIONS), some(eq("SAMEORIGIN")));
         expect_that!(header_of(&framed, header::REFERRER_POLICY), some(eq("no-referrer")));
         for dest in [None, Some("document")] {
             expect_that!(

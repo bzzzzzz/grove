@@ -89,7 +89,7 @@ const resources = join(root, 'app/Resources')
 mkdirSync(resources, { recursive: true })
 writeFileSync(join(root, 'packaging/icon/grove.svg'), mac.full)
 // A tab on a sharp screen shows the 16 pixel favicon at 32, so it is the simplest drawing at both.
-writeFileSync(join(root, 'crates/browse/web/public/favicon.svg'), icon('tiny',0,220))
+for (const app of ['browse', 'home']) writeFileSync(join(root, `crates/${app}/web/public/favicon.svg`), icon('tiny',0,220))
 // Beside the reader's name, at 24 pixels, or 48 on a sharp screen.
 writeFileSync(join(root, 'crates/browse/web/public/logo.svg'), icon('small',0,220))
 
@@ -113,7 +113,7 @@ try {
     }, [source, pixels])
     writeFileSync(path, Buffer.from(url.split(',')[1], 'base64'))
   }
-  for (const folder of ['crates/browse/web/public', 'crates/classify/web/public', 'crates/remote/src/share'])
+  for (const folder of ['crates/browse/web/public', 'crates/classify/web/public', 'crates/home/web/public', 'crates/remote/src/share'])
     await png(phoneTree, 180, join(root, folder, 'apple-touch-icon.png'))
   const iconset = join(work, 'Grove.iconset')
   mkdirSync(iconset)

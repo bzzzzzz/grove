@@ -194,9 +194,10 @@ The extension passes `--graph "$GROVE_ROOT"` to `$GROVE_BIN`. Its exit code is `
 How an extension tells `grove` what it is, whether it runs on a graph or outside any, how it is turned on and which
 graphs it may use are in [extensions](extensions-design.md).
 
-Four are built: `grove-classify` (the classifier, see [the service](service-design.md)), `grove-telegram` (the Telegram
+Five of them are: `grove-classify` (the classifier, see [the service](service-design.md)), `grove-telegram` (the Telegram
 bot, see [its design](telegram-design.md)), `grove-upheap` (the Upheap server on a graph, see [its
-design](upheap-design.md)) and `grove-browse` (a local web reader of every graph that `grove graphs` lists, which shows
+design](upheap-design.md)), `grove-home` (all pages under one address, see
+[its design](extensions-design.md#one-address)) and `grove-browse` (a local web reader of every graph that `grove graphs` lists, which shows
 each record as Upheap shows a document and edits its text). All but the classifier run outside graphs, and `grove` knows
 none of them by name.
 

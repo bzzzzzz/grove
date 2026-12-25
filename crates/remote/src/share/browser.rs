@@ -1,23 +1,28 @@
 //! A browser that was let in, such as a phone's, where `grove remote` can't run.
 //!
 //! - **Which page.** The apps have addresses from `/`, so each has an origin of its own: the port in the address that was
-//!   asked for is the page's own port here. The address the browser was let in at lists the pages.
+//!   asked for is the page's own port here. The address the browser was let in at is Grove's own page (`grove_home::web`),
+//!   which shows the others in frames.
 //! - **Who asks.** A cookie holds the browser's token. It is the only one the browser gets: a page's own sign-in is made
 //!   here, with the page's one-time link, and its cookies stay here.
 //! - **Another site** can't ask for anything with it: the cookie is `SameSite=Strict`, and what a browser says came from
-//!   elsewhere is refused. The pages here are of one host, so to go from one to another is let in, and nothing more.
+//!   elsewhere is refused. The pages here are of one host, so to go from one to another, and to show one in a frame, is let in, and nothing more. Only Grove's own page may frame them,
+//!   which each says itself (`shell::reframe`).
 
 use super::pages::{self, asset, pass};
 use super::serve::{App, Refused};
 use super::{Failure, devices, extensions, home};
 use crate::api::{ANSWERS, PATH};
+use axum::Json;
 use axum::body::{Body, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::uri::Authority;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header, request::Parts};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
 use axum::response::{Html, IntoResponse, Response};
 use devices::Device;
+use grove_home::web::{self, Address, Listed};
 use grove_local::app_path::AppPath;
+use grove_local::{guard, shell};
 use qrcode::QrCode;
 use qrcode::types::Color;
 use std::collections::{BTreeMap, HashMap};
@@ -147,9 +152,16 @@ async fn respond(app: &App, request: Request) -> Result<Response, Refused> {
         .get(header::HOST)
         .and_then(|host| host.to_str().ok()?.parse::<Authority>().ok());
     let port = host.as_ref().and_then(Authority::port_u16);
-    // The list's own. A page's is asked for from the page, by `is_asset`.
-    if parts.uri.path() == HOME_ICON && port.is_none_or(|port| app.ports.at(port).is_none()) {
-        return Ok(([(header::CONTENT_TYPE, "image/png")], ICON).into_response());
+    // Grove's own page's. Another page's is asked for from the page, by `is_asset`.
+    if parts.method == Method::GET
+        && [HOME_ICON, web::MANIFEST].contains(&parts.uri.path())
+        && port.is_none_or(|port| app.ports.at(port).is_none())
+    {
+        return Ok(if parts.uri.path() == HOME_ICON {
+            ([(header::CONTENT_TYPE, "image/png")], ICON).into_response()
+        } else {
+            web::app("'none'").answer(&parts.uri, &parts.headers)
+        });
     }
     // The frame Mermaid draws in has an opaque origin, so its scripts are asked for without the cookie, and so may a
     // phone ask for the icon.
@@ -189,8 +201,7 @@ async fn respond(app: &App, request: Request) -> Result<Response, Refused> {
             })?;
             page(app, &device, &extension, parts, body).await
         }
-        _ if parts.uri.path() == "/" => list(app, &device, host.as_ref()).await,
-        _ => Ok(say(StatusCode::NOT_FOUND, "There is nothing here.")),
+        _ => own_page(app, &device, &parts).await,
     }
 }
 
@@ -223,10 +234,10 @@ fn is_asset(parts: &Parts) -> bool {
 }
 
 /// Whether the request is of the pages here, by what the browser says of it, which no page can change. To open one of them
-/// from the list, or from another, is from another port of the same host. The page's own server takes that for another
+/// from another, or to show it in a frame, is from another port of the same host. The page's own server takes that for another
 /// site, so to it the address was typed.
 fn is_own(parts: &mut Parts) -> bool {
-    if opens_from(parts, "same-site") {
+    if opens_from(parts, "same-site") || parts.method == Method::GET && guard::opens_in_frame(&parts.headers) {
         parts.headers.insert(FETCH_SITE, HeaderValue::from_static("none"));
         return true;
     }
@@ -299,7 +310,7 @@ async fn page(app: &App, device: &Device, extension: &str, mut parts: Parts, bod
         && parts
             .headers
             .get("sec-fetch-dest")
-            .is_some_and(|dest| dest == "document");
+            .is_some_and(|dest| dest == "document" || dest == "iframe");
     if opens || cookies.is_none() {
         cookies = sign_in(app, device, extension, &graphs, cookies).await?;
     }
@@ -315,6 +326,9 @@ async fn page(app: &App, device: &Device, extension: &str, mut parts: Parts, bod
         }
     }
     app.signed_in.keep(device, extension, false, answer.headers_mut());
+    if let Some(browser) = &device.browser {
+        shell::reframe(answer.headers_mut(), &browser.address);
+    }
     Ok(answer)
 }
 
@@ -357,8 +371,66 @@ async fn sign_in(
     Ok(app.signed_in.get(device, extension))
 }
 
-/// The pages the device was given, as links to their ports of the same host.
-async fn list(app: &App, device: &Device, host: Option<&Authority>) -> Result<Response, Refused> {
+/// Grove's own page, and what it asks: the pages the device was given, and where each is, on its own port of the same host.
+async fn own_page(app: &App, device: &Device, parts: &Parts) -> Result<Response, Refused> {
+    let address = device.browser.as_ref().map_or("", |browser| &browser.address);
+    if parts.method != Method::GET && parts.method != Method::HEAD {
+        return Ok(StatusCode::METHOD_NOT_ALLOWED.into_response());
+    }
+    let path = parts.uri.path();
+    let mut answer = if path == web::PAGES {
+        Json(list(app, device).await?).into_response()
+    } else if web::is_api(path) {
+        let asked = path
+            .strip_prefix("/api/pages/")
+            .and_then(|rest| rest.strip_suffix("/address"));
+        let extension = device.pages.iter().find(|page| Some(page.as_str()) == asked);
+        let extension = extension.ok_or_else(|| {
+            let why = "There is no such page for this device.";
+            Refused::new(StatusCode::NOT_FOUND, "not_found", why.to_owned())
+        });
+        match extension {
+            Ok(extension) => find_page(app, extension, address, &parts.uri).await,
+            Err(refused) => Err(refused),
+        }
+        .map_or_else(IntoResponse::into_response, |found| Json(found).into_response())
+    } else {
+        let sources = format!("{}:*", without_port(address));
+        web::app(&sources).answer(&parts.uri, &parts.headers)
+    };
+    let headers = answer.headers_mut();
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
+    Ok(answer)
+}
+
+/// An address that `check_address` let through, whose path is empty, without its port.
+fn without_port(address: &str) -> &str {
+    let suffix = format!(":{}", port_of(address));
+    address.strip_suffix(&suffix).unwrap_or(address)
+}
+
+/// The address of the page here at the path in the query. To open it signs in, so it holds no code.
+async fn find_page(app: &App, extension: &str, address: &str, asked: &Uri) -> Result<Address, Refused> {
+    let path = Query::<web::Ask>::try_from_uri(asked)
+        .ok()
+        .and_then(|Query(ask)| ask.path.parse::<AppPath>().ok())
+        .ok_or_else(|| Refused::invalid("That is no path of a page."))?;
+    // Asked each time, as it may have moved.
+    pages::link(app, extension, &AppPath::default()).await?;
+    let port = app.ports.get(extension).ok_or_else(|| {
+        let why = "It isn't running.".to_owned();
+        Refused::new(StatusCode::BAD_GATEWAY, "page_down", why)
+    })?;
+    Ok(Address {
+        address: format!("{}:{port}{path}", without_port(address)),
+    })
+}
+
+/// The pages the device was given and that are still there.
+async fn list(app: &App, device: &Device) -> Result<Vec<Listed>, Refused> {
     let rows = extensions(&app.grove, false).await.map_err(|_| {
         Refused::new(
             StatusCode::BAD_GATEWAY,
@@ -366,20 +438,17 @@ async fn list(app: &App, device: &Device, host: Option<&Authority>) -> Result<Re
             "The pages can't be listed.".to_owned(),
         )
     })?;
-    let host = host.map_or("", Authority::host);
-    let mut items = String::new();
-    for extension in &device.pages {
-        // Asked each time, as it may have moved.
-        let is_up = pages::link(app, extension, &AppPath::default()).await.is_ok();
-        let row = rows.iter().find(|row| row["name"] == extension.as_str());
-        let title = row.and_then(|row| row["description"]["title"].as_str());
-        let title = escape(title.unwrap_or(extension));
-        items += &match app.ports.get(extension).filter(|_| is_up) {
-            Some(port) => format!("<li><a href=\"//{}:{port}/\">{title}</a>", escape(host)),
-            None => format!("<li>{title} isn't running"),
-        };
-    }
-    Ok(html(StatusCode::OK, &format!("<h1>Grove</h1><ul>{items}</ul>")))
+    let listed = device.pages.iter().filter_map(|extension| {
+        let row = rows
+            .iter()
+            .find(|row| row["name"] == extension.as_str() && row["on"] == true)?;
+        let title = row["description"]["title"].as_str().unwrap_or(extension);
+        Some(Listed {
+            name: extension.clone(),
+            title: title.to_owned(),
+        })
+    });
+    Ok(listed.collect())
 }
 
 /// Shows the link's page, whose button spends the code: a program that only looks at a link, such as one that makes a
@@ -554,11 +623,18 @@ mod tests {
             own(Method::GET, &[site("same-site"), opens[0], opens[1]]),
             Some(Some(HeaderValue::from_static("none")))
         );
+        expect_eq!(
+            own(
+                Method::GET,
+                &[site("same-site"), opens[0], ("sec-fetch-dest", "iframe")]
+            ),
+            Some(Some(HeaderValue::from_static("none")))
+        );
         for refused in [
             own(Method::POST, &[site("same-site"), opens[0], opens[1]]),
             own(Method::GET, &[site("same-site")]),
             own(
-                Method::GET,
+                Method::POST,
                 &[site("same-site"), opens[0], ("sec-fetch-dest", "iframe")],
             ),
             own(Method::GET, &[site("cross-site"), opens[0], opens[1]]),
@@ -577,6 +653,8 @@ mod tests {
             let checked = check_address(given).expect("an address");
             expect_eq!(checked, kept);
             expect_eq!(port_of(&checked), port);
+            let host = checked.rsplit_once(':').filter(|(_, port)| port.parse::<u16>().is_ok());
+            expect_eq!(without_port(&checked), host.map_or(checked.as_str(), |(host, _)| host));
         }
         for refused in ["http://home.example", "home.example", "https://home.example/grove"] {
             expect_true!(check_address(refused).is_err(), "{refused}");

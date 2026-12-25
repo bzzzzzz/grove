@@ -18,12 +18,17 @@ final class PageWindows {
         self.terminal = terminal
     }
 
-    /// Opens an extension's page, at a path of it when one is given. A window that is open already is brought forward,
-    /// and goes to the path.
+    /// Opens an extension's page, at a path of it when one is given: in Grove's own page when that is on, else in a
+    /// window of its own. A window that is open already is brought forward, and goes to the path.
     func show(_ name: String, at path: String? = nil) {
+        guard name != OwnPage.name, extensions[OwnPage.name]?.isOn == true else { return showWindow(name, at: path) }
+        showWindow(OwnPage.name, at: OwnPage.path(to: name, at: path))
+    }
+
+    private func showWindow(_ name: String, at path: String?) {
         if let window = open.first(where: { $0.name == name }) {
             window.comeForward()
-            if path != nil || !window.isOpen { window.load(path) }
+            if path != nil || !window.isOpen { window.go(to: path) }
         } else {
             add(name, at: path)
         }
@@ -138,6 +143,15 @@ final class PageWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view.web)
+    }
+
+    /// Goes to a path. Grove's own page does so itself, as loading it again would lose what is half written in the others.
+    func go(to path: String?) {
+        guard name == OwnPage.name, isOpen, let path else { return load(path) }
+        let call = "if (!window.groveShow) return false; window.groveShow(path); return true"
+        view.web.callAsyncJavaScript(call, arguments: ["path": path], in: nil, in: .page) { [weak self] done in
+            if (try? done.get()) as? Bool != true { self?.load(path) }
+        }
     }
 
     func load(_ path: String?) {

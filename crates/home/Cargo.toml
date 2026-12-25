@@ -1,0 +1,30 @@
+[package]
+name = "grove-home"
+description = "Grove's own page, which holds the pages of the extensions under one address: the Grove extension `grove home`."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "grove_home"
+
+[[bin]]
+name = "grove-home"
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true }
+clap = { workspace = true }
+grove-local = { workspace = true, features = ["own-link"] }
+rust-embed = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+webbrowser = { workspace = true }
+
+[dev-dependencies]
+googletest = { workspace = true }

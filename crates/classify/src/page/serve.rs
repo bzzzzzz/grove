@@ -24,6 +24,7 @@ use grove_local::guard::Guard;
 use grove_local::own_link::{self, ASK_PATH, Ask, SPEND_PATH};
 use grove_local::record_file::FileError;
 use grove_local::session::{self, Sessions};
+use grove_local::shell;
 use grove_local::sign_in::{Codes, land, refused};
 use grove_local::web_app::WebApp;
 use grove_local::{asked_by_frame, html_block};
@@ -161,7 +162,7 @@ async fn admit(State(shared): App, request: Request, next: Next) -> Response {
         // icon, which a phone may ask for without them.
         _ => path == SPEND_PATH || path == "/apple-touch-icon.png" || path.starts_with("/assets/"),
     };
-    let mut response = if !shared.own_pages.admits(request.uri(), request.headers()) {
+    let mut response = if !shared.own_pages.admits(method, request.uri(), request.headers()) {
         Refused {
             status: StatusCode::FORBIDDEN,
             code: "forbidden",
@@ -197,11 +198,8 @@ fn signed_out() -> Response {
     (
         StatusCode::UNAUTHORIZED,
         [
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; frame-ancestors 'none'",
-            ),
-            (header::REFERRER_POLICY, "no-referrer"),
+            (header::CONTENT_SECURITY_POLICY, shell::framed("default-src 'none'")),
+            (header::REFERRER_POLICY, "no-referrer".to_owned()),
         ],
         Html(
             "<!doctype html><title>Classifier</title><p>You are signed out. Open the page from Grove's menu, or run \

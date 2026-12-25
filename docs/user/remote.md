@@ -100,8 +100,9 @@ way to reach `home`.
    tailscale serve --bg --https=4870 4873
    ```
 
-3. Scan the code with the phone's camera and press "Let this browser in". You get a list of the pages.
-4. To have one as an app, open it in Safari and choose Share, then Add to Home Screen. The list can be added too.
+3. Scan the code with the phone's camera and press "Let this browser in". You get [one page](home.md) with a bar on top that
+   switches between the reader, the review and Upheap.
+4. To have it as an app, choose Share in Safari, then Add to Home Screen. One icon is enough for all of them.
 
 The link works once, within 10 minutes, and lets in whoever opens it. The phone is let in for 90 days, and
 `grove share link phone` prints a new link after that, or when the first was too old. `grove share remove phone` keeps it out

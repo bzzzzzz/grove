@@ -6,6 +6,7 @@
     "web/shared",
     "upheap/web",
     "crates/browse/web",
-    "crates/classify/web"
+    "crates/classify/web",
+    "crates/home/web"
   ]
 }

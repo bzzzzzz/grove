@@ -1,6 +1,7 @@
 // The reader's API (crates/browse/src/serve.rs): every graph's name, and a graph's records, children, blobs and
 // names, all read through `grove`. A record is `grove get`'s JSON as it is (model-spec.md, RecordView).
 import { ApiError, askJson, encodePath } from "@grove/web-shared/http";
+import { signInAgain } from "@grove/web-shared/shell";
 import type { TextPart } from "@grove/web-shared/RecordText";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -179,7 +180,11 @@ export function countsQuery(graph: string, path: string) {
 /** Whether this browser is signed in, which only saving needs. Asked again as the person comes back from signing in. */
 export const sessionQuery = queryOptions({
   queryKey: ["session"],
-  queryFn: () => getJson<{ signedIn: boolean }>("/api/session"),
+  queryFn: async () => {
+    const ask = () => getJson<{ signedIn: boolean }>("/api/session");
+    const session = await ask();
+    return !session.signedIn && (await signInAgain()) ? ask() : session;
+  },
   staleTime: 0,
 });
 

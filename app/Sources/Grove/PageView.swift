@@ -12,7 +12,7 @@ struct PageActions {
 }
 
 /// An extension's page in a web view, or why it isn't there. The page has no way to call the app: no script message
-/// handler and no script of the app's is added.
+/// handler is added. The app calls only Grove's own page, to have it show another (`PageWindow.go`).
 @MainActor
 final class PageView: NSView {
     let page: Page

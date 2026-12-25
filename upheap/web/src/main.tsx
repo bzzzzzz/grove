@@ -1,3 +1,4 @@
+import { joinShell } from "@grove/web-shared/shell";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, type NavigateOptions, type ToOptions } from "@tanstack/react-router";
 import { MotionConfig } from "motion/react";
@@ -47,6 +48,8 @@ const queryClient = new QueryClient({
     mutations: { networkMode: "always" },
   },
 });
+
+joinShell();
 
 const router = createAppRouter(queryClient);
 

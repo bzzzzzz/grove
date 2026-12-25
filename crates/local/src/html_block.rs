@@ -2,6 +2,7 @@
 //! (`web/shared`), which reads the height script's message.
 
 use crate::html_tail::close_left_open;
+use crate::shell;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use pulldown_cmark::{Event, Parser};
@@ -24,7 +25,7 @@ fn fence_content(text: &str) -> String {
 ///
 /// The hash is `base64(sha256(...))` of the text between `<script>` and `</script>` in `HEIGHT_SCRIPT`, and it must
 /// change with that text.
-const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'sha256-n0jVdI9k5L2FxTKhheW+jE/pgs01mU0GBstt3K3WTPk='; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
+const FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'sha256-n0jVdI9k5L2FxTKhheW+jE/pgs01mU0GBstt3K3WTPk='; style-src 'unsafe-inline'; img-src data:";
 
 /// Appended after the block's HTML, so a `<!doctype html>` page stays in standards mode: tells the page showing the
 /// frame how tall the content is. `"*"` because the frame's origin is opaque and it doesn't know the app's; the
@@ -68,11 +69,11 @@ fn page(block: &str) -> String {
 /// app's `frame-src 'self'` stops that.
 pub fn response(block: &str) -> Response {
     let headers = [
-        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::CONTENT_SECURITY_POLICY, FRAME_CSP),
-        (header::CACHE_CONTROL, "private, no-cache"),
-        (header::REFERRER_POLICY, "no-referrer"),
+        (header::CONTENT_TYPE, "text/html; charset=utf-8".to_owned()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+        (header::CONTENT_SECURITY_POLICY, shell::framed_by_own(FRAME_CSP)),
+        (header::CACHE_CONTROL, "private, no-cache".to_owned()),
+        (header::REFERRER_POLICY, "no-referrer".to_owned()),
     ];
     (headers, page(block)).into_response()
 }

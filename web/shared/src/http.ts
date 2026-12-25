@@ -1,4 +1,5 @@
 // Asking a local server's API, which answers in JSON, and an error as `{code, message}`.
+import { fetchSignedIn } from "./shell";
 
 /** An answer of the API that isn't a success: its status, and the `{code, message}` it sent. */
 export class ApiError extends Error {
@@ -20,7 +21,7 @@ export function encodePath(path: string): string {
 export async function askJson<T>(url: string, unreachable: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, { ...init, headers: { Accept: "application/json", ...init?.headers } });
+    response = await fetchSignedIn(url, { ...init, headers: { Accept: "application/json", ...init?.headers } });
   } catch {
     throw new ApiError(0, "offline", unreachable);
   }

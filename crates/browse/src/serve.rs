@@ -131,7 +131,7 @@ fn router(app: Arc<App>, port: u16) -> Router {
 /// Answers the reader's own pages alone, with no token (`Guard`). No response but the app's built assets carries CORS
 /// headers, so no other origin may read any other.
 async fn guard(State(own_pages): State<Guard>, request: Request, next: Next) -> Response {
-    if own_pages.admits(request.uri(), request.headers()) {
+    if own_pages.admits(request.method(), request.uri(), request.headers()) {
         next.run(request).await
     } else {
         ApiError::new(
