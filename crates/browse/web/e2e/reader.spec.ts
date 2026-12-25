@@ -34,6 +34,32 @@ test("a record's address opens it with the records above it open in the tree", a
   await expect((await tree(page)).getByRole("link", { name: "Beta" })).toHaveAttribute("aria-current", "page");
 });
 
+test("a record lists the folders under it with how many records each holds, then the files with their extensions", async ({
+  page,
+}) => {
+  await page.goto("/g/Notes");
+
+  const children = page.getByRole("region", { name: "Children" });
+  await expect(children.getByRole("link", { name: "Gamma.md" })).toBeVisible();
+  await expect((await tree(page)).getByRole("link", { name: "Gamma.md" })).toBeVisible();
+  await page.goto("/g/Notes");
+  // Alpha, its picture, Beta, report, settings and Zebra.
+  await children.getByRole("link", { name: "Projects 5 records · 6 in all" }).click();
+  await expect(page).toHaveURL(/\/g\/Notes\/Projects$/);
+  // Alpha has a text of its own, and a picture under it.
+  await expect(children.getByRole("link")).toHaveText([
+    "Alpha1 record",
+    "Beta.md",
+    "report.pdf",
+    "settings.toml",
+    "Zebra.md",
+  ]);
+  // The tree lists them in the same order: Projects and the other folders, then the files.
+  const top = (await tree(page)).getByRole("link");
+  await expect(top.nth(1)).toHaveText("A");
+  await expect(top.last()).toHaveText("Scripted.md");
+});
+
 test("a relative link in the text opens its record in place", async ({ page }) => {
   await page.goto("/g/Notes/Projects/Alpha");
 
@@ -195,4 +221,25 @@ test("the record on screen stays until the next one is there", async ({ page }) 
   answer();
   await expect(page.getByText("Gamma's own text.")).toBeVisible();
   await expect(page.getByText("The beta text.")).toHaveCount(0);
+});
+
+test("what describes a record is beside it on a wide screen, and around its text on a narrower one", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone has one width");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/g/Other/Draft");
+  const about = page.getByRole("complementary", { name: "About this record" });
+  await expect(about.getByText("status", { exact: true })).toBeVisible();
+  await expect(about.getByText(/text\/markdown · \d+ B/)).toBeVisible();
+  // What is typed outlives a change of the width.
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("textbox", { name: "Text" }).fill("Typed.");
+
+  await page.setViewportSize({ width: 1100, height: 900 });
+
+  await expect(about).toHaveCount(0);
+  await expect(page.getByRole("article").getByText("status", { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Text" })).toHaveText("Typed.");
 });

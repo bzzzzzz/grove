@@ -12,6 +12,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), mermaidFrameInDev()],
   build: buildWithMermaidFrame(import.meta.dirname),
   server: {
-    proxy: { "/api": { target: apiTarget, changeOrigin: true } },
+    proxy: {
+      "/api": { target: apiTarget, changeOrigin: true },
+      "/sign-in": { target: apiTarget, changeOrigin: true },
+    },
   },
 });

@@ -10,6 +10,7 @@
 //! - [`web_app`]: the embedded web app with its headers, and the page Mermaid draws in.
 //! - [`app_path`], [`sign_in`], [`session`]: a page of the app to open, the link that opens it signed in, and the
 //!   session it starts.
+//! - [`own_link`], with the feature `own-link`: how an extension's `url` gets that link from its running server.
 //!
 //! Without the feature `http` there are only [`fences`] and [`app_path`].
 
@@ -29,6 +30,8 @@ pub mod guard;
 pub mod html_block;
 #[cfg(feature = "http")]
 mod html_tail;
+#[cfg(feature = "own-link")]
+pub mod own_link;
 #[cfg(feature = "http")]
 pub mod record_file;
 #[cfg(feature = "http")]

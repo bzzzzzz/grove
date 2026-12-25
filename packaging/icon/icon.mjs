@@ -1,5 +1,5 @@
 // Draws Grove's icon and writes every file made from it: grove.svg beside this script, the Mac app's icon and menu bar
-// image in app/Resources, and the reader's favicon. The tree is a set of straight vectors whose arrowheads join into
+// image in app/Resources, and the reader's favicon and logo. The tree is a set of straight vectors whose arrowheads join into
 // small crowns; below 128 pixels it blurs, so each smaller size has a simpler drawing.
 //
 // Usage: node packaging/icon/icon.mjs (on a Mac with Chrome, after `npm ci` at the root)
@@ -90,6 +90,8 @@ mkdirSync(resources, { recursive: true })
 writeFileSync(join(root, 'packaging/icon/grove.svg'), mac.full)
 // A tab on a sharp screen shows the 16 pixel favicon at 32, so it is the simplest drawing at both.
 writeFileSync(join(root, 'crates/browse/web/public/favicon.svg'), icon('tiny',0,220))
+// Beside the reader's name, at 24 pixels, or 48 on a sharp screen.
+writeFileSync(join(root, 'crates/browse/web/public/logo.svg'), icon('small',0,220))
 
 const work = mkdtempSync(join(tmpdir(), 'grove-icon-'))
 const browser = await chromium.launch({ channel: 'chrome' })

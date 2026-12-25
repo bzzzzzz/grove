@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 
 import { ApiError } from "@grove/web-shared/http";
 import { createAppRouter } from "./routes";
+import { followThemeAcrossTabs } from "./theme";
 import "./index.css";
 
 const queryClient = new QueryClient({
@@ -21,6 +22,8 @@ const queryClient = new QueryClient({
 });
 
 const router = createAppRouter(queryClient);
+
+followThemeAcrossTabs();
 
 const root = document.getElementById("root");
 if (root) {

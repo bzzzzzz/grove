@@ -7,7 +7,7 @@ import { compactButtonClass } from "./buttons";
 import { Saving } from "./Saving";
 import { useRegisterDraft, type FlushDraft } from "./contextDraft";
 import { itemProblem } from "./itemProblems";
-import { LazyMarkdownEditor } from "./LazyMarkdownEditor";
+import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { PHONE, useMedia } from "./media";
 import { RequestId } from "./RequestId";
 import { Sheet } from "./Sheet";

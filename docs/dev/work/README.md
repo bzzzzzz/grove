@@ -34,9 +34,9 @@
   sign-in for many people, SSO and operators; members, invites, roles, notifications, parameter management, saved
   views, the Data page, chart blocks; HTML blocks and document images are back, the images kept in the graph); Grove.app carries `grove-upheap` and `upheap`. Next:
   using it, and Jira as an extension of its own if it is missed.
-- **The reader** (`grove browse`, see [the guide](../../user/browse.md)): a local, read-only web reader of every graph,
-  in Upheap's look. Built: the tree, records, links and images, search, diagrams and live HTML blocks, and pages that
-  follow the files. What it shares with Upheap's server is in `crates/local`.
+- **The reader** (`grove browse`, see [the guide](../../user/browse.md)): a local web reader of every graph, in Upheap's
+  look. Built: the tree, records, links and images, search, diagrams and live HTML blocks, pages that follow the files,
+  tables and PDFs, and editing a text. What it shares with Upheap's server is in `crates/local`.
 - **Extensions, one way in** ([extensions-design.md](extensions-design.md)): how an extension describes itself, so the
   service keeps it, Grove.app shows it, and a graph says who and which models may use it. Built, the last stage being
   the review as a page of the classifier.

@@ -12,7 +12,7 @@ import { compactButtonClass } from "./buttons";
 import { commentCount, type PlacedThreads, type Thread } from "./documentThreads";
 import { itemProblem } from "./itemProblems";
 import { focusClass } from "./ItemQuestions";
-import { LazyMarkdownEditor } from "./LazyMarkdownEditor";
+import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";

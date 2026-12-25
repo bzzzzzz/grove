@@ -1,5 +1,6 @@
-// A record, laid out as Upheap lays out a document (DocumentPage.tsx): its title and type, its fields, its text, then
-// its children and the links that point at it.
+// A record, laid out as Upheap lays out a document (DocumentPage.tsx): its title, its text and its children in a column,
+// and on a wide screen what describes it in a rail beside them: its type, its fields and the links that point at it. On a
+// narrower one, and beside a table or a PDF, which take the whole width, those are above and below the text.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "@tanstack/react-router";
 import { FieldList } from "@grove/web-shared/Fields";
@@ -8,18 +9,25 @@ import { imageTarget, linkBase } from "@grove/web-shared/links";
 import { linkClass } from "@grove/web-shared/Markdown";
 import { fileSize, PlainText, RecordText } from "@grove/web-shared/RecordText";
 import { Centred, ErrorText } from "@grove/web-shared/states";
-import { Download } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { Download, ExternalLink, Pencil } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 
-import { blobUrl, frameUrl, namedBlobUrl, recordQuery, type RecordAnswer } from "../api";
+import { blobUrl, frameUrl, namedBlobUrl, pdfUrl, recordQuery, type RecordAnswer } from "../api";
+import { useIsWide } from "../useIsWide";
+import { Children } from "./Children";
+import { isTable, TableText } from "./TableText";
+import { TextEditor } from "./TextEditor";
 import { RecordLink, RefLink, TextLink, TextPlace } from "./TextLink";
+
+/** A PDF, which the browser's own viewer shows. */
+const isPdf = (mediaType: string | undefined) => mediaType === "application/pdf";
 
 /** The images a browser shows, which the reader sends to be shown; every other blob is downloaded. */
 const SHOWN_IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2 border-t border-line pt-3">
+    <section aria-label={title} className="flex flex-col gap-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
       <h2 className="text-xs font-semibold tracking-wide text-ink-soft uppercase">{title}</h2>
       {children}
     </section>
@@ -75,6 +83,8 @@ function Content({ graph, answer }: { graph: string; answer: RecordAnswer }) {
     );
   }
   if (textKind === "plain" && text !== undefined) {
+    const mediaType = record.content?.mediaType;
+    if (mediaType !== undefined && isTable(mediaType)) return <TableText text={text} mediaType={mediaType} />;
     return <PlainText text={text} />;
   }
   const content = record.content;
@@ -83,8 +93,8 @@ function Content({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   if (SHOWN_IMAGES.includes(content.mediaType)) {
     return <img src={url} alt={record.title} className="h-auto max-w-full rounded-lg border border-line" />;
   }
-  return (
-    <p className="flex flex-wrap items-center gap-2 text-sm">
+  const file = (
+    <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       <a href={url} download className={`inline-flex items-center gap-1.5 ${linkClass}`}>
         <Download aria-hidden="true" className="size-4" />
         Download {record.name}
@@ -93,44 +103,50 @@ function Content({ graph, answer }: { graph: string; answer: RecordAnswer }) {
       <span className="text-muted">
         {content.mediaType} · {fileSize(content.size)}
       </span>
+      {isPdf(content.mediaType) && (
+        <a
+          href={pdfUrl(graph, record.path)}
+          target="_blank"
+          rel="noreferrer"
+          className={`inline-flex items-center gap-1.5 ${linkClass}`}
+        >
+          <ExternalLink aria-hidden="true" className="size-4" />
+          Open in a new tab
+        </a>
+      )}
     </p>
+  );
+  // A browser without a viewer, as on Android, would download the PDF instead of showing it.
+  if (!isPdf(content.mediaType) || !navigator.pdfViewerEnabled) return file;
+  return (
+    <div className="flex flex-col gap-3">
+      {file}
+      <iframe
+        // Chromium opens its viewer with a panel of small pages, which takes a third of the width.
+        src={`${pdfUrl(graph, record.path)}#navpanes=0`}
+        title={`${record.title}, PDF`}
+        className="h-[85dvh] w-full rounded-lg border border-line bg-sunken"
+      />
+    </div>
   );
 }
 
-function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
+/** One label and value of the rail, as its fields are. */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="text-sm break-words text-ink">{children}</dd>
+    </div>
+  );
+}
+
+/** The links that point at the record, and what is wrong with it. */
+function Links({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   const { record } = answer;
   const inverses = Object.entries(record.inverses ?? {}).filter(([, from]) => from.length > 0);
   return (
-    <article className="flex max-w-3xl flex-col gap-4 pt-4">
-      <header className="flex flex-col gap-2">
-        {record.path !== "" && <Crumbs graph={graph} path={record.path} />}
-        <h1 className="text-2xl font-semibold break-words">{record.title}</h1>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-          <span className="font-mono" title="Type">
-            {record.resolved.name}
-          </span>
-          {record.aliases && record.aliases.length > 0 && <span>also {record.aliases.join(", ")}</span>}
-        </div>
-      </header>
-      {Object.keys(record.fields ?? {}).length > 0 && (
-        <div className="border-t border-line pt-3">
-          <FieldList fields={record.fields} showRef={(to) => <RefLink graph={graph} to={to} />} />
-        </div>
-      )}
-      <Content graph={graph} answer={answer} />
-      {record.children.length > 0 && (
-        <Section title="Children">
-          <ul className="flex flex-col gap-1 text-sm">
-            {record.children.map((child) => (
-              <li key={child.path}>
-                <RecordLink graph={graph} path={child.path}>
-                  {child.title}
-                </RecordLink>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+    <>
       {inverses.length > 0 && (
         <Section title="Linked from">
           <div className="flex flex-col gap-3">
@@ -154,7 +170,7 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
       )}
       {record.problems.length > 0 && (
         <Section title="Problems">
-          <ul className="flex flex-col gap-1 text-xs text-muted">
+          <ul className="flex flex-col gap-1 text-xs break-words text-muted">
             {record.problems.map((problem, index) => (
               <li key={index}>
                 <span className={problem.level === "error" ? "text-overdue-ink" : ""}>{problem.code}</span>:{" "}
@@ -164,7 +180,85 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
           </ul>
         </Section>
       )}
-    </article>
+    </>
+  );
+}
+
+function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
+  const { record } = answer;
+  const [isEditing, setIsEditing] = useState(false);
+  const { content, aliases = [] } = record;
+  // A table or a page of a PDF takes the width there is; text is read best in a narrower column.
+  const takesAll = isTable(content?.mediaType) || isPdf(content?.mediaType);
+  const isWide = useIsWide();
+  const hasRail = isWide && !takesAll;
+  const fields = <FieldList fields={record.fields} showRef={(to) => <RefLink graph={graph} to={to} />} />;
+  const hasFields = Object.keys(record.fields ?? {}).length > 0;
+  // The column is at the same place with a rail and without, so a text being edited outlives a change of the width.
+  return (
+    <div className="flex items-start gap-8 pt-4">
+      <article className={`flex min-w-0 flex-1 flex-col gap-4 ${takesAll ? "" : "max-w-3xl"}`}>
+        <header className="flex flex-col gap-2">
+          {record.path !== "" && <Crumbs graph={graph} path={record.path} />}
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="min-w-0 text-2xl font-semibold break-words">{record.title}</h1>
+            {answer.editable && !isEditing && (
+              <button
+                type="button"
+                onClick={() => setIsEditing(true)}
+                className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 text-sm font-medium text-ink-soft hover:text-ink pointer-coarse:h-11"
+              >
+                <Pencil aria-hidden="true" className="size-3.5" />
+                Edit
+              </button>
+            )}
+          </div>
+          {!hasRail && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+              <span className="font-mono" title="Type">
+                {record.resolved.name}
+              </span>
+              {aliases.length > 0 && <span>also {aliases.join(", ")}</span>}
+            </div>
+          )}
+        </header>
+        {!hasRail && hasFields && <div className="border-t border-line pt-3">{fields}</div>}
+        {isEditing ? (
+          <TextEditor graph={graph} answer={answer} onClose={() => setIsEditing(false)} />
+        ) : (
+          <Content graph={graph} answer={answer} />
+        )}
+        {record.children.length > 0 && (
+          <Section title="Children">
+            <Children graph={graph} path={record.path} />
+          </Section>
+        )}
+        {!hasRail && <Links graph={graph} answer={answer} />}
+      </article>
+      {hasRail && (
+        <aside
+          aria-label="About this record"
+          className="sticky top-4 flex max-h-[calc(100dvh-2rem)] w-72 shrink-0 flex-col gap-4 overflow-y-auto rounded-xl border border-line bg-surface p-4"
+        >
+          <Section title="About">
+            <dl className="flex flex-col gap-2">
+              <Fact label="Type">
+                <span className="font-mono text-[13px]">{record.resolved.name}</span>
+              </Fact>
+              {aliases.length > 0 && <Fact label="Also">{aliases.join(", ")}</Fact>}
+              {content && (
+                <Fact label="File">
+                  {content.mediaType} · {fileSize(content.size)}
+                </Fact>
+              )}
+            </dl>
+            {/* The rail is narrow, so a field's label is over its value. */}
+            <div className="[&_dl]:gap-2 [&_dl>div]:flex-col [&_dl>div]:items-stretch [&_dl>div]:gap-0">{fields}</div>
+          </Section>
+          <Links graph={graph} answer={answer} />
+        </aside>
+      )}
+    </div>
   );
 }
 
@@ -179,7 +273,8 @@ export function RecordPage({ graph, path, or }: { graph: string; path: string; o
       </Centred>
     );
   }
-  if (read.isError) {
+  // With a record on screen, a failure to read it again keeps it there, and with it a text that is being edited.
+  if (read.data === undefined) {
     const error = read.error;
     if (error instanceof ApiError && error.code === "not_found") {
       return (
@@ -211,6 +306,13 @@ export function RecordPage({ graph, path, or }: { graph: string; path: string; o
   const { graph: shownGraph, record } = read.data;
   return (
     <div aria-busy={read.isPlaceholderData} className="late-dim">
+      {read.isError && (
+        <p role="alert" className="mt-4 rounded-lg bg-overdue-soft p-3 text-sm text-overdue-ink">
+          {read.error instanceof ApiError && read.error.code === "not_found"
+            ? "This record isn't there any more. This is how it was."
+            : `This may be out of date. ${read.error.message}`}
+        </p>
+      )}
       <Record key={`${shownGraph}/${record.path}`} graph={shownGraph} answer={read.data} />
     </div>
   );

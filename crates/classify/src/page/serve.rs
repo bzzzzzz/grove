@@ -7,7 +7,7 @@
 //! said.
 
 use super::asked::{Asked, End};
-use super::{ASK_PATH, Ask, Made, SPEND_PATH, content, secret, thumbnail};
+use super::{content, thumbnail};
 use crate::graph::{self, Refusal, Tg};
 use crate::question::INBOX;
 use crate::run::Outcome;
@@ -21,6 +21,7 @@ use axum::{Json, Router};
 use grove_local::app_path::AppPath;
 use grove_local::graph_limit::GraphLimit;
 use grove_local::guard::Guard;
+use grove_local::own_link::{self, ASK_PATH, Ask, SPEND_PATH};
 use grove_local::record_file::FileError;
 use grove_local::session::{self, Sessions};
 use grove_local::sign_in::{Codes, land, refused};
@@ -33,7 +34,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
@@ -86,7 +86,7 @@ pub fn serve() -> Result<(), Failure> {
             .await
             .map_err(|source| failed(&format!("can't listen on 127.0.0.1:{port}"), source))?;
         // With the port taken, so that of two servers only one makes a secret.
-        let secret = secret::read_or_make(&grove)?;
+        let secret = own_link::read_or_make_secret(&grove).map_err(|error| Failure::Page(error.to_string()))?;
         // The same, so that none is emptied under a server that uses it.
         if let Err(error) = thumbnail::empty_copies(&copies) {
             log(&format!("the folder for pictures can't be made: {}", error.kind()));
@@ -99,7 +99,6 @@ pub fn serve() -> Result<(), Failure> {
             own_pages: Guard::new(port).with_open_assets(),
             web_app: WebApp::new(
                 |path| WebAssets::get(path).map(|file| file.data),
-                None,
                 "The web app wasn't built into this binary. Run `npm run build` in crates/classify/web and rebuild.",
             ),
             codes: Codes::default(),
@@ -290,23 +289,8 @@ async fn beside<T: Send + 'static>(work: impl FnOnce() -> Result<T, Refused> + S
     })
 }
 
-/// Makes a code for who has the secret, and the page it is to land on. The page is kept with the code, not named in the
-/// link, so a link leads nowhere but to the app.
 async fn make_code(State(shared): App, headers: HeaderMap, Json(ask): Json<Ask>) -> Response {
-    let given = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "));
-    // In constant time, so that how long it takes tells nothing of the secret.
-    if !given.is_some_and(|given| bool::from(given.ct_eq(shared.secret.as_bytes()))) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    match ask.path.parse::<AppPath>() {
-        Ok(path) => {
-            let code = shared.codes.make(path, Instant::now());
-            Json(Made { code }).into_response()
-        }
-        Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()).into_response(),
-    }
+    own_link::answer(&shared.codes, &shared.secret, &headers, &ask)
 }
 
 #[derive(Deserialize)]

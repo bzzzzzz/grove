@@ -10,6 +10,9 @@
 use crate::asked_by_frame;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 
 /// The page Mermaid draws in.
@@ -32,10 +35,13 @@ pub struct WebApp {
 
 impl WebApp {
     /// The app of `files`. A binary built before its web app answers every page with `missing`.
-    /// `inline_script` is the CSP source of a script in `index.html` itself, `'sha256-…'`; no other runs but the app's
-    /// own files.
-    pub fn new(files: Files, inline_script: Option<&str>, missing: &'static str) -> WebApp {
-        let inline_script = inline_script.map(|source| format!(" {source}")).unwrap_or_default();
+    /// The policy allows the first inline script of `index.html`, the one that applies the theme, by its hash; no other
+    /// runs but the app's own files.
+    pub fn new(files: Files, missing: &'static str) -> WebApp {
+        let inline_script = files("index.html")
+            .and_then(|index| inline_script_source(&String::from_utf8_lossy(&index)))
+            .map(|source| format!(" {source}"))
+            .unwrap_or_default();
         WebApp {
             files,
             policy: format!(
@@ -106,6 +112,14 @@ impl WebApp {
     }
 }
 
+/// The CSP source for the first inline script of `html`, one whose opening tag has no attributes: `'sha256-…'` of the
+/// text between the tags.
+fn inline_script_source(html: &str) -> Option<String> {
+    let start = html.find("<script>")? + "<script>".len();
+    let text = &html[start..start + html[start..].find("</script>")?];
+    Some(format!("'sha256-{}'", STANDARD.encode(Sha256::digest(text))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,7 +155,7 @@ mod tests {
 
     #[gtest]
     fn every_page_carries_the_policy_and_an_unknown_address_is_the_app() {
-        let app = WebApp::new(files, None, "missing");
+        let app = WebApp::new(files, "missing");
         for path in ["/", "/g/Life/Projects/Alpha", "/index.html"] {
             let response = get(&app, path, None);
 
@@ -180,18 +194,25 @@ mod tests {
     }
 
     #[gtest]
-    fn an_inline_script_is_allowed_by_its_source() {
-        let app = WebApp::new(files, Some("'sha256-x'"), "missing");
+    fn the_inline_script_of_the_page_is_allowed_by_its_hash() {
+        let page = |path: &str| -> Option<Cow<'static, [u8]>> {
+            let html = br#"<script>window.a = 1;</script><script type="module" src="/main.js"></script>"#;
+            (path == "index.html").then_some(Cow::Borrowed(html))
+        };
+        let app = WebApp::new(page, "missing");
 
         expect_that!(
             header_of(&get(&app, "/", None), header::CONTENT_SECURITY_POLICY),
-            some(contains_substring("; script-src 'self' 'sha256-x'; "))
+            // printf '%s' 'window.a = 1;' | openssl dgst -sha256 -binary | base64
+            some(contains_substring(
+                "; script-src 'self' 'sha256-ShPZs6SyOIfeOg7tsGkUC0BIIQiM/4HlSLumBwNEK6k='; "
+            ))
         );
     }
 
     #[gtest]
     fn the_mermaid_page_has_its_own_policy_and_goes_only_to_a_frame() {
-        let app = WebApp::new(files, None, "missing");
+        let app = WebApp::new(files, "missing");
 
         let framed = get(&app, MERMAID_FRAME_PAGE, Some("iframe"));
 
@@ -213,7 +234,7 @@ mod tests {
 
     #[gtest]
     fn the_built_assets_are_kept_and_may_be_read_by_the_frame() {
-        let app = WebApp::new(files, None, "missing");
+        let app = WebApp::new(files, "missing");
 
         let asset = get(&app, "/assets/index-1.js", None);
 
@@ -227,7 +248,7 @@ mod tests {
 
     #[gtest]
     fn a_binary_without_the_app_says_so() {
-        let app = WebApp::new(|_| None, None, "missing");
+        let app = WebApp::new(|_| None, "missing");
 
         expect_that!(get(&app, "/", None).status(), eq(StatusCode::NOT_FOUND));
     }

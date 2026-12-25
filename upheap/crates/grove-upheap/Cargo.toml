@@ -15,7 +15,6 @@ path = "src/main.rs"
 api.workspace = true
 api-types.workspace = true
 axum = { workspace = true, features = ["http1", "tokio"] }
-base64.workspace = true
 clap.workspace = true
 # The command line's own config file, which `setup` points at the server.
 cli.workspace = true
@@ -29,7 +28,6 @@ rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 service.workspace = true
-sha2.workspace = true
 store = { workspace = true, features = ["sqlite"] }
 tempfile.workspace = true
 thiserror.workspace = true

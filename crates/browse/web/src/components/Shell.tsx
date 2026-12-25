@@ -1,12 +1,13 @@
 // The reader's shell, in Upheap's look (docs/dev/upheap/ux.md, Layout): on a wide screen a sidebar with the graph
 // switcher and the tree beside the record; on a phone a bar at the top, whose button opens the tree as a drawer.
 import { Link, useNavigate } from "@tanstack/react-router";
-import { BookOpen, Menu, Search, X } from "lucide-react";
+import { Menu, Search, X } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import { useChanges, useGraphs } from "../api";
 import { RecordPage } from "./RecordPage";
 import { MAC, SearchPalette, useSearchShortcut } from "./SearchPalette";
+import { ThemeSetting } from "./ThemeSetting";
 import { Tree } from "./Tree";
 
 /** The graphs, as a native select: one tap on a phone, the keyboard on a computer. */
@@ -37,7 +38,8 @@ function GraphSwitcher({ graph }: { graph: string }) {
 function Brand() {
   return (
     <div className="flex items-center gap-2 px-1 font-semibold tracking-tight">
-      <BookOpen aria-hidden="true" className="size-5 text-accent" />
+      {/* Drawn by packaging/icon/icon.mjs, as the app's icon is. */}
+      <img src="/logo.svg" alt="" className="size-6" />
       Grove
     </div>
   );
@@ -99,10 +101,15 @@ export function Shell({ graph, path, or }: { graph: string; path: string; or?: s
       <div className="min-h-dvh sm:flex lg:mx-auto lg:max-w-[92rem]">
         <aside
           aria-label="Graph and tree"
-          className="sticky top-0 hidden h-dvh w-72 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-sunken px-3 pt-4 pb-4 sm:flex"
+          className="sticky top-0 hidden h-dvh w-72 shrink-0 flex-col border-r border-line bg-sunken sm:flex"
         >
-          <Brand />
-          <Navigation graph={graph} path={path} onSearch={openSearch} />
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
+            <Brand />
+            <Navigation graph={graph} path={path} onSearch={openSearch} />
+          </div>
+          <div className="border-t border-line p-3">
+            <ThemeSetting />
+          </div>
         </aside>
         <div className="min-w-0 flex-1 bg-canvas">
           <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-canvas/95 px-2 pt-[env(safe-area-inset-top)] backdrop-blur sm:hidden">
@@ -143,20 +150,25 @@ export function Shell({ graph, path, or }: { graph: string; path: string; or?: s
           <div
             role="dialog"
             aria-label="Graph and tree"
-            className="absolute inset-y-0 left-0 flex w-[85vw] max-w-80 flex-col gap-4 overflow-y-auto bg-sunken px-3 pt-[max(env(safe-area-inset-top),0.75rem)] pb-[max(env(safe-area-inset-bottom),1rem)] shadow-xl"
+            className="absolute inset-y-0 left-0 flex w-[85vw] max-w-80 flex-col bg-sunken shadow-xl"
           >
-            <div className="flex items-center justify-between">
-              <Brand />
-              <button
-                type="button"
-                aria-label="Close the tree"
-                onClick={() => setDrawerAt(null)}
-                className="flex size-11 items-center justify-center rounded-lg text-ink-soft hover:bg-line/60"
-              >
-                <X aria-hidden="true" className="size-5" />
-              </button>
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pt-[max(env(safe-area-inset-top),0.75rem)] pb-4">
+              <div className="flex items-center justify-between">
+                <Brand />
+                <button
+                  type="button"
+                  aria-label="Close the tree"
+                  onClick={() => setDrawerAt(null)}
+                  className="flex size-11 items-center justify-center rounded-lg text-ink-soft hover:bg-line/60"
+                >
+                  <X aria-hidden="true" className="size-5" />
+                </button>
+              </div>
+              <Navigation graph={graph} path={path} onSearch={openSearch} />
             </div>
-            <Navigation graph={graph} path={path} onSearch={openSearch} />
+            <div className="border-t border-line px-3 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)]">
+              <ThemeSetting />
+            </div>
           </div>
         </div>
       )}

@@ -8,12 +8,11 @@ publish.workspace = true
 [dependencies]
 axum = { workspace = true }
 clap = { workspace = true }
-grove-local = { workspace = true, features = ["http"] }
+grove-local = { workspace = true, features = ["own-link"] }
 percent-encoding = { workspace = true }
 rust-embed = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-subtle = "2.6.1"
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }

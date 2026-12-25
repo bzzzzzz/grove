@@ -7,8 +7,8 @@
 @source "./";
 
 /*
- * Dark is the theme the app picks by setting `data-theme` on <html> (in Upheap, on the Account page,
- * src/components/theme.ts), or with none picked, the device's. Tailwind's `dark:` follows only the device, so it's
+ * Dark is the theme the app picks by setting `data-theme` on <html> (theme.ts; in Upheap, on the
+ * Account page, in the reader, under the tree), or with none picked, the device's. Tailwind's `dark:` follows only the device, so it's
  * redefined here, and the tokens below use the same variant, so the two can't disagree.
  */
 @custom-variant dark {

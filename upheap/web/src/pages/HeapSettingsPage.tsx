@@ -12,7 +12,7 @@ import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
-import { LazyMarkdownEditor } from "../components/LazyMarkdownEditor";
+import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { heapsUnder, treeOrder } from "../components/heapTree";
 import { NameForm } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";

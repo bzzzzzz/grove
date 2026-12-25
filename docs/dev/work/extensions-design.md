@@ -307,10 +307,11 @@ A path starts with one `/`, followed by neither `/` nor `\`, and has no control 
 and a server that signs in checks it again.
 
 The servers share a crate, `crates/local`: the guard on `Host` and `Sec-Fetch-Site`, serving the web app with its
-headers, HTML blocks and their frames, the one-time sign-in codes, and a session in memory, the port in the configuration, and the parts and files of a record. The reader needs no sign-in,
-since it only reads. A page that writes does. A code is good for a minute, once, and stands for the page to land on, which
-the link itself doesn't name. The command that makes a link gets its code from the running server, and shows who it is by a
-secret both can read.
+headers, HTML blocks and their frames, the one-time sign-in codes, and a session in memory, the port in the
+configuration, and the parts and files of a record. A page that writes needs a sign-in. The reader needs one only to
+save a text: anyone who reaches its port may read, as before it could write, so a bookmark still opens. A code is good
+for a minute, once, and stands for the page to land on, which the link itself doesn't name. The command that makes a
+link gets its code from the running server, and shows who it is by a secret both can read.
 
 Upheap uses the crate for all but the guard and the session. Its API takes a session or a token on every request and a
 header of its own on every write, and its sessions are in its database. Its `domain` takes only the part that knows no

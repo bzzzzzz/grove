@@ -1,6 +1,6 @@
 [package]
 name = "grove-browse"
-description = "A local, read-only web reader for every graph in the person's configuration: the Grove extension `grove browse`."
+description = "A local web reader for every graph in the person's configuration: the Grove extension `grove browse`."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -12,9 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 axum = { workspace = true }
+base64 = { workspace = true }
 clap = { workspace = true }
 futures-util = { workspace = true }
-grove-local = { workspace = true, features = ["http"] }
+grove-local = { workspace = true, features = ["own-link"] }
 rust-embed = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

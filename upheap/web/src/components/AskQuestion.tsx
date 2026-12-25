@@ -9,7 +9,7 @@ import { compactButtonClass } from "./buttons";
 import { itemProblem } from "./itemProblems";
 import { RequestId } from "./RequestId";
 import { focusClass, labelClass, pickBoxClass, pickClass } from "./ItemQuestions";
-import { LazyMarkdownEditor } from "./LazyMarkdownEditor";
+import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { Saving } from "./Saving";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 

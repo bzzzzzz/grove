@@ -2,21 +2,15 @@
 // screen is highlighted, and the records above it are open.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, File, FileText, Folder, Image } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 
-import { childrenQuery, type Child } from "../api";
+import { childrenQuery, fullName, type Child } from "../api";
+import { RecordIcon } from "./RecordIcon";
+import { RecordName } from "./RecordName";
 
 const rowClass =
   "flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 text-sm text-ink-soft hover:bg-line/60 hover:text-ink pointer-coarse:min-h-11";
-
-function Icon({ child }: { child: Child }) {
-  const className = "size-4 shrink-0 text-muted";
-  if (child.mediaType?.startsWith("image/")) return <Image aria-hidden="true" className={className} />;
-  if (child.mediaType?.startsWith("text/")) return <FileText aria-hidden="true" className={className} />;
-  if (child.mediaType) return <File aria-hidden="true" className={className} />;
-  return <Folder aria-hidden="true" className={className} />;
-}
 
 function Node({ graph, child, current, depth }: { graph: string; child: Child; current: string; depth: number }) {
   const above = current.startsWith(`${child.path}/`);
@@ -56,12 +50,13 @@ function Node({ graph, child, current, depth }: { graph: string; child: Child; c
         <Link
           to="/g/$graph/$"
           params={{ graph, _splat: child.path }}
+          aria-label={fullName(child)}
           aria-current={isCurrent ? "page" : undefined}
           onClick={() => child.hasChildren && setToggled({ open: true, at: child.path })}
           className={`${rowClass} ${isCurrent ? "bg-accent/20 font-medium text-accent-ink hover:bg-accent/20 hover:text-accent-ink" : ""}`}
         >
-          <Icon child={child} />
-          <span className="min-w-0 truncate">{child.title}</span>
+          <RecordIcon mediaType={child.mediaType} className="size-4 shrink-0 text-muted" />
+          <RecordName child={child} />
         </Link>
       </div>
       {open && <Level graph={graph} path={child.path} current={current} depth={depth + 1} />}

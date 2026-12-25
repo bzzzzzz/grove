@@ -1,7 +1,10 @@
 //! `grove browse serve`: the API and the web app on 127.0.0.1.
 //!
 //! Every request asks `grove` again, with no cache here: `grove serve` keeps the graphs read, and answers from what is
-//! on disk. An open page is told when its graph changes, and asks again. Nothing is ever written.
+//! on disk. An open page is told when its graph changes, and asks again.
+//!
+//! Anyone who reaches the port may read, and only a session may write: a program of another person on this computer
+//! reaches it too. One thing is written, a record's text, by `grove apply`.
 //!
 //! The log holds the start, and errors by kind only: never a record's text, name or path, nor a graph's folder, as
 //! some graphs are private (their content must not reach a log).
@@ -9,28 +12,50 @@
 use crate::grove::{self, Graph, Grove, GroveError};
 use crate::{Failure, assets};
 use axum::body::Body;
-use axum::extract::{Path as UrlPath, Query, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use futures_util::stream;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use futures_util::{StreamExt, stream};
+use grove_local::app_path::AppPath;
 use grove_local::fences::MAX_HTML_BYTES;
 use grove_local::graph_limit::GraphLimit;
 use grove_local::guard::Guard;
+use grove_local::own_link::{self, ASK_PATH, Ask, SPEND_PATH};
 use grove_local::record_file::{self, FileError, TextKind};
+use grove_local::session::{self, Sessions};
+use grove_local::sign_in::{Codes, land, refused};
 use grove_local::{asked_by_frame, blocks, html_block};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+/// How long a session is good, if the server isn't started again.
+const SESSION: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// The longest text that is edited, and the longest file shown as text by its name alone.
+const LONGEST_TEXT: usize = 1024 * 1024;
+
+/// The most a request to write holds: such a text as JSON, in which a character may take six bytes.
+const LONGEST_REQUEST: usize = 8 * LONGEST_TEXT;
+
 /// What the handlers share.
 struct App {
     grove: Grove,
+    /// What `url` shows who it is by; `None` when it can't be kept, and then nobody signs in.
+    secret: Option<String>,
+    /// Each for the page to land on.
+    codes: Codes<AppPath>,
+    sessions: Sessions,
     /// Turns true as the server ends, for the answers that have no end of their own.
     is_ending: watch::Receiver<bool>,
 }
@@ -39,7 +64,7 @@ pub async fn serve() -> Result<(), Failure> {
     let home = std::env::home_dir().unwrap_or_default();
     let port = crate::port(&home)?;
     let grove = std::env::var_os("GROVE_BIN")
-        .map(|bin| Grove::new(bin.into()))
+        .map(PathBuf::from)
         .ok_or_else(|| Failure::Said("run this as `grove browse`: GROVE_BIN is not set".to_owned()))?;
     init_tracing();
     let listener = TcpListener::bind(("127.0.0.1", port))
@@ -47,7 +72,18 @@ pub async fn serve() -> Result<(), Failure> {
         .map_err(|source| Failure::Said(format!("can't listen on 127.0.0.1:{port}: {source}")))?;
     tracing::info!("serving the graphs on http://127.0.0.1:{port}/");
     let (end, is_ending) = watch::channel(false);
-    axum::serve(listener, router(Arc::new(App { grove, is_ending }), port))
+    // With the port taken, so that of two readers only one makes a secret.
+    let secret = own_link::read_or_make_secret(&grove)
+        .inspect_err(|error| tracing::warn!(%error, "nobody can sign in to edit"))
+        .ok();
+    let app = App {
+        grove: Grove::new(grove),
+        secret,
+        codes: Codes::default(),
+        sessions: Sessions::new("browse", port, SESSION),
+        is_ending,
+    };
+    axum::serve(listener, router(Arc::new(app), port))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
             end.send_replace(true);
@@ -58,14 +94,25 @@ pub async fn serve() -> Result<(), Failure> {
 
 fn router(app: Arc<App>, port: u16) -> Router {
     let api = Router::new()
+        .route(ASK_PATH, post(make_code))
+        .route(SPEND_PATH, get(spend_code))
+        .route("/api/session", get(session))
         .route("/api/graphs", get(graphs))
+        .route(
+            "/api/graphs/{graph}/text/{*path}",
+            put(write_text).layer(DefaultBodyLimit::max(LONGEST_REQUEST)),
+        )
         .route("/api/graphs/{graph}/records", get(root_record))
         .route("/api/graphs/{graph}/records/", get(root_record))
         .route("/api/graphs/{graph}/records/{*path}", get(record))
         .route("/api/graphs/{graph}/children", get(root_children))
         .route("/api/graphs/{graph}/children/", get(root_children))
         .route("/api/graphs/{graph}/children/{*path}", get(children))
+        .route("/api/graphs/{graph}/counts", get(root_counts))
+        .route("/api/graphs/{graph}/counts/", get(root_counts))
+        .route("/api/graphs/{graph}/counts/{*path}", get(counts))
         .route("/api/graphs/{graph}/blob/{*path}", get(blob))
+        .route("/api/graphs/{graph}/pdf/{*path}", get(pdf))
         .route("/api/graphs/{graph}/named-blob", get(named_blob))
         .route("/api/graphs/{graph}/resolve", get(resolve))
         .route("/api/graphs/{graph}/search", get(search))
@@ -130,7 +177,11 @@ impl From<GroveError> for ApiError {
         match error {
             GroveError::NotFound(message) => ApiError::new(StatusCode::NOT_FOUND, "not_found", message),
             GroveError::Refused { ref code, .. } => {
-                let code = if code == "ambiguous" { "ambiguous" } else { "refused" };
+                let code = match code.as_str() {
+                    "ambiguous" => "ambiguous",
+                    "conflict" => "conflict",
+                    _ => "refused",
+                };
                 ApiError::new(StatusCode::CONFLICT, code, error.to_string())
             }
             error => {
@@ -138,6 +189,16 @@ impl From<GroveError> for ApiError {
                 ApiError::new(StatusCode::BAD_GATEWAY, "grove_failed", error.to_string())
             }
         }
+    }
+}
+
+impl From<session::Refusal> for ApiError {
+    fn from(refusal: session::Refusal) -> ApiError {
+        let (status, code) = match refusal {
+            session::Refusal::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
+            session::Refusal::NoCsrfHeader => (StatusCode::FORBIDDEN, "forbidden"),
+        };
+        ApiError::new(status, code, refusal.to_string())
     }
 }
 
@@ -161,6 +222,39 @@ async fn no_such_api() -> ApiError {
         "not_found",
         "There is no such address in the API.",
     )
+}
+
+/// Makes a code for `grove browse url`, which has the secret.
+async fn make_code(State(app): State<Arc<App>>, headers: HeaderMap, Json(ask): Json<Ask>) -> Response {
+    match &app.secret {
+        Some(secret) => own_link::answer(&app.codes, secret, &headers, &ask),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct Spent {
+    #[serde(default)]
+    code: String,
+}
+
+/// Spends a code: starts a session and goes to the page the code was made for.
+async fn spend_code(State(app): State<Arc<App>>, Query(spent): Query<Spent>) -> Response {
+    let now = Instant::now();
+    match app.codes.spend(&spent.code, now) {
+        Some(path) => land(app.sessions.start(now), &path),
+        None => refused("Grove", "grove browse open"),
+    }
+}
+
+/// Whether the page may save.
+async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let signed_in = app.sessions.check(&Method::GET, &headers, Instant::now()).is_ok();
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"signedIn": signed_in})),
+    )
+        .into_response()
 }
 
 /// Each graph's name, whether it can be used, and why not.
@@ -238,19 +332,104 @@ async fn get_either(app: &App, graph: &Graph, path: &str, or: Option<&str>) -> R
     }
 }
 
-/// The record's text and its kind, when it is text. A Markdown file's block of fields is the record's fields, not its
-/// text, so it is left out.
-async fn text_of(graph: &Graph, record: &Value) -> Result<Option<(TextKind, String)>, ApiError> {
-    let Some(kind) = content_of(record).and_then(|(media, _)| TextKind::of(media)) else {
+/// A record's text as it is shown.
+struct Text {
+    kind: TextKind,
+    text: String,
+    /// Whether it can be edited: what is saved is then the file as it was, but for what was changed.
+    editable: bool,
+}
+
+/// The record's text, when it is text. A Markdown file's block of fields is the record's fields, not its text, so it is
+/// left out.
+async fn text_of(graph: &Graph, record: &Value) -> Result<Option<Text>, ApiError> {
+    let Some((media, extension)) = content_of(record) else {
+        return Ok(None);
+    };
+    let Some(kind) = TextKind::of_file(media, extension) else {
         return Ok(None);
     };
     let file = file_of(graph, record)?;
+    // One that is text by its name alone is shown only when it is one, and isn't long.
+    let is_sure = TextKind::of(media).is_some();
+    if !is_sure && tokio::fs::metadata(&file).await.map_err(FileError::Io)?.len() > LONGEST_TEXT as u64 {
+        return Ok(None);
+    }
     let bytes = tokio::fs::read(&file).await.map_err(FileError::Io)?;
-    Ok(Some((kind, kind.text(&bytes))))
+    let is_text = record_file::is_text(&bytes);
+    if !is_sure && !is_text {
+        return Ok(None);
+    }
+    let text = kind.text(&bytes);
+    let editable = is_text && text.len() <= LONGEST_TEXT && has_one_line_end(&text);
+    Ok(Some(Text { kind, text, editable }))
+}
+
+/// Whether every line ends alike, in LF or in CRLF. A browser's text field knows only one line end, so a text with both
+/// would come back changed where nobody changed it.
+fn has_one_line_end(text: &str) -> bool {
+    let of = |pattern: &str| text.matches(pattern).count();
+    let (cr, lf, both) = (of("\r"), of("\n"), of("\r\n"));
+    cr == both && (cr == 0 || cr == lf)
+}
+
+#[derive(Deserialize)]
+struct Written {
+    text: String,
+    /// The record's revision when its text was read.
+    revision: String,
+}
+
+/// Replaces the record's text, for a session, and answers with its new revision; 409 `conflict` when the record has
+/// changed since `revision`. Its fields stay as they are.
+async fn write_text(
+    State(app): State<Arc<App>>,
+    limit: GraphLimit,
+    UrlPath((graph, path)): UrlPath<(String, String)>,
+    method: Method,
+    headers: HeaderMap,
+    Json(written): Json<Written>,
+) -> Answer {
+    app.sessions.check(&method, &headers, Instant::now())?;
+    let graph = find_graph(&app, &limit, &graph).await?;
+    let record = app.grove.get(&graph.root, &path).await?;
+    let is_editable = text_of(&graph, &record).await?.is_some_and(|text| text.editable);
+    let Some((media, extension)) = content_of(&record).filter(|_| is_editable) else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "refused",
+            "This record's text can't be edited here.",
+        ));
+    };
+    if written.text.len() > LONGEST_TEXT {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_long",
+            "A text of more than 1 MB can't be saved here.",
+        ));
+    }
+    let own_path = record.get("path").and_then(Value::as_str).unwrap_or_default();
+    let blob = json!({"mediaType": media, "extension": extension, "bytes": STANDARD.encode(&written.text)});
+    let edits = json!([{"content": {"path": own_path}, "blob": blob}]);
+    let applied = app
+        .grove
+        .apply(&graph.root, own_path, &written.revision, &edits)
+        .await?;
+    // Without a change there is none, and the revision stays.
+    let revision = applied
+        .get("changed")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|changed| changed.get("path").and_then(Value::as_str) == Some(own_path))
+        .and_then(|changed| changed.get("revision"))
+        .cloned()
+        .unwrap_or(json!(written.revision));
+    Ok(Json(json!({"revision": revision})).into_response())
 }
 
 /// The record as `grove get` prints it, with its text when it is text: `textKind` is `markdown`, or `plain` for any
-/// other `text/*`, which the app shows as code; `blocks`, a Markdown text's parts (`blocks::parts`); and `folder`, whether
+/// other text, which the app shows as code; `editable`, whether `write_text` takes it; `blocks`, a Markdown text's parts (`blocks::parts`); and `folder`, whether
 /// the record is a folder. With `or`, the record there when `path` finds none (`Or`).
 async fn record(
     State(app): State<Arc<App>>,
@@ -260,7 +439,7 @@ async fn record(
 ) -> Answer {
     let graph = find_graph(&app, &limit, &graph).await?;
     let record = get_either(&app, &graph, &path, or.as_deref()).await?;
-    let Some((kind, text)) = text_of(&graph, &record).await? else {
+    let Some(Text { kind, text, editable }) = text_of(&graph, &record).await? else {
         return Ok(Json(json!({"record": record})).into_response());
     };
     // A folder's own file is in it, so its text's relative links are read from the record itself (model-spec.md,
@@ -270,8 +449,11 @@ async fn record(
     let answer = match kind {
         TextKind::Markdown => json!({
             "record": record, "text": text, "textKind": "markdown", "blocks": blocks::parts(&text), "folder": folder,
+            "editable": editable,
         }),
-        TextKind::Plain => json!({"record": record, "text": text, "textKind": "plain", "folder": folder}),
+        TextKind::Plain => json!({
+            "record": record, "text": text, "textKind": "plain", "folder": folder, "editable": editable,
+        }),
     };
     Ok(Json(answer).into_response())
 }
@@ -281,7 +463,7 @@ async fn root_children(state: State<Arc<App>>, limit: GraphLimit, UrlPath(graph)
 }
 
 /// The record's children, for the tree: each one's path and title, whether it has children of its own, and its
-/// content's media type when it has content.
+/// content's media type and extension when it has content.
 async fn children(
     State(app): State<Arc<App>>,
     limit: GraphLimit,
@@ -301,10 +483,48 @@ async fn children(
                 "title": record.get("title"),
                 "hasChildren": record.get("children").and_then(Value::as_array).is_some_and(|c| !c.is_empty()),
                 "mediaType": content_of(record).map(|(media, _)| media),
+                "extension": content_of(record).and_then(|(_, extension)| extension),
             })
         })
         .collect();
     Ok(Json(listed).into_response())
+}
+
+async fn root_counts(state: State<Arc<App>>, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
+    counts(state, limit, UrlPath((graph, String::new()))).await
+}
+
+/// For each of the record's children: how many children it has, and how many records are below it at any depth. Apart
+/// from `children`, as it reads the whole of what is below, and nothing on the page waits for it.
+async fn counts(
+    State(app): State<Arc<App>>,
+    limit: GraphLimit,
+    UrlPath((graph, path)): UrlPath<(String, String)>,
+) -> Answer {
+    let graph = find_graph(&app, &limit, &graph).await?;
+    let tree = app.grove.tree(&graph.root, &path).await?;
+    let listed: Vec<Value> = nodes_under(&tree)
+        .iter()
+        .map(|child| {
+            json!({
+                "path": child.pointer("/record/path"),
+                "children": nodes_under(child).len(),
+                "below": count_below(child),
+            })
+        })
+        .collect();
+    Ok(Json(listed).into_response())
+}
+
+/// The nodes directly under one of `grove tree`'s.
+fn nodes_under(node: &Value) -> &[Value] {
+    node.get("children")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn count_below(node: &Value) -> usize {
+    nodes_under(node).iter().map(|child| 1 + count_below(child)).sum()
 }
 
 /// The record's content as bytes. The file is found from the record `grove` resolved, never from the URL as written,
@@ -333,6 +553,28 @@ async fn named_blob(
     let path = find_named(&app, &graph, &name).await?;
     let record = app.grove.get(&graph.root, &path).await?;
     send_blob(&graph, &record).await
+}
+
+/// The record's PDF, for the browser's viewer (`record_file::pdf`); 404 for a record that holds none.
+async fn pdf(
+    State(app): State<Arc<App>>,
+    limit: GraphLimit,
+    UrlPath((graph, path)): UrlPath<(String, String)>,
+) -> Answer {
+    let graph = find_graph(&app, &limit, &graph).await?;
+    let record = app.grove.get(&graph.root, &path).await?;
+    let Some((record_file::PDF, extension)) = content_of(&record) else {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "no_pdf",
+            "The record holds no PDF.",
+        ));
+    };
+    let bytes = tokio::fs::read(file_of(&graph, &record)?)
+        .await
+        .map_err(FileError::Io)?;
+    let name = record.get("name").and_then(Value::as_str).unwrap_or("file");
+    Ok(record_file::pdf(name, extension, bytes))
 }
 
 async fn send_blob(graph: &Graph, record: &Value) -> Answer {
@@ -440,29 +682,30 @@ async fn search(
 async fn changes(State(app): State<Arc<App>>, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
     let graph = find_graph(&app, &limit, &graph).await?;
     let mut child = app.grove.watch(&graph.root)?;
-    let lines = child.stdout.take().map(|out| BufReader::new(out).lines());
+    let mut lines = child.stdout.take().map(|out| BufReader::new(out).lines());
+    // The first line says that it watches. Answered only then, so that a page that has the answer misses no change.
+    if let Some(lines) = lines.as_mut() {
+        let _ = lines.next_line().await;
+    }
     // The child goes with the stream, and the stream with the connection.
+    // A comment, which starts the answer and is no event.
+    let start = stream::once(std::future::ready(Ok::<_, std::convert::Infallible>(": watching\n\n")));
     let events = stream::unfold(
         (child, lines, app.is_ending.clone()),
         |(child, mut lines, mut is_ending)| async move {
-            let line = tokio::select! {
+            tokio::select! {
+                // Each line after the first says that the graph changed.
                 line = lines.as_mut()?.next_line() => line.ok()??,
                 _ = is_ending.wait_for(|is_ending| *is_ending) => return None,
             };
-            // The first line, that it watches, is a comment, which starts the answer and is no event.
-            let event = if line.contains("changed") {
-                "data: changed\n\n"
-            } else {
-                ": watching\n\n"
-            };
-            Some((Ok::<_, std::convert::Infallible>(event), (child, lines, is_ending)))
+            Some((Ok("data: changed\n\n"), (child, lines, is_ending)))
         },
     );
     let headers = [
         (header::CONTENT_TYPE, "text/event-stream"),
         (header::CACHE_CONTROL, "no-store"),
     ];
-    Ok((headers, Body::from_stream(events)).into_response())
+    Ok((headers, Body::from_stream(start.chain(events))).into_response())
 }
 
 #[derive(Deserialize)]
@@ -498,7 +741,12 @@ async fn frame(
     let n: usize = block.and_then(|block| block.parse().ok()).ok_or_else(no_block)?;
     let graph = find_graph(&app, &limit, &graph).await?;
     let record = app.grove.get(&graph.root, &path).await?;
-    let Some((TextKind::Markdown, text)) = text_of(&graph, &record).await? else {
+    let Some(Text {
+        kind: TextKind::Markdown,
+        text,
+        ..
+    }) = text_of(&graph, &record).await?
+    else {
         return Err(no_block());
     };
     let html = blocks::nth_html(&text, n).ok_or_else(no_block)?;

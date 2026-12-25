@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
 
 /// The `grove` the extension was run by.
@@ -72,12 +73,23 @@ impl Grove {
 
     /// Runs `grove` with `args` and reads what it prints as JSON.
     async fn run(&self, command: &str, args: Vec<OsString>) -> Result<Value, GroveError> {
-        let output = Command::new(&self.bin)
+        self.run_with(command, args, &[]).await
+    }
+
+    /// The same, with `input` on its standard input.
+    async fn run_with(&self, command: &str, args: Vec<OsString>, input: &[u8]) -> Result<Value, GroveError> {
+        let mut child = Command::new(&self.bin)
             .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .await
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(GroveError::Spawn)?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // `grove` may refuse without reading it, and says why. Dropped here, which ends the input.
+            let _ = stdin.write_all(input).await;
+        }
+        let output = child.wait_with_output().await.map_err(GroveError::Spawn)?;
         if output.status.success() {
             return serde_json::from_slice(&output.stdout).map_err(GroveError::Json);
         }
@@ -136,9 +148,27 @@ impl Grove {
         self.on(root, "get", &[], path).await
     }
 
+    /// Makes `edits` as the person, unless the record at `path` has changed since `revision`, as `grove apply` does.
+    pub async fn apply(&self, root: &Path, path: &str, revision: &str, edits: &Value) -> Result<Value, GroveError> {
+        let args = vec![
+            "--graph".into(),
+            root.into(),
+            "apply".into(),
+            "--as=person".into(),
+            format!("--revision={path}={revision}").into(),
+            "--reason=Edited in the reader".into(),
+        ];
+        self.run_with("apply", args, edits.to_string().as_bytes()).await
+    }
+
     /// The record at `path` and its children, as `grove tree --depth 1` prints them.
     pub async fn children(&self, root: &Path, path: &str) -> Result<Value, GroveError> {
         self.on(root, "tree", &["--depth", "1"], path).await
+    }
+
+    /// The record at `path` and every record below it, as `grove tree` prints them.
+    pub async fn tree(&self, root: &Path, path: &str) -> Result<Value, GroveError> {
+        self.on(root, "tree", &[], path).await
     }
 
     /// The records where every word of `text` appears, best first, as `grove search` prints them.

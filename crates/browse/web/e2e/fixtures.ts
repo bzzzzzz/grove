@@ -1,6 +1,6 @@
 // What the tests share: for each worker a home of its own, with two graphs made by `grove init` and a configuration
 // naming them, and `grove browse serve` on a free port, which every page of the worker's tests is opened from. The
-// reader only reads, so the tests of one worker can share it; one that changes a file has a record of its own.
+// tests of one worker share it, so one that changes a file has a record of its own.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -18,6 +18,19 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
   "base64",
 );
+
+/** A PDF of one page, which says "Hello". */
+const PDF = [
+  "%PDF-1.4",
+  "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj",
+  "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj",
+  "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>endobj",
+  "4 0 obj<</Length 36>>stream\nBT /F 24 Tf 100 100 Td (Hello) Tj ET\nendstream endobj",
+  "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj",
+  "trailer<</Root 1 0 R>>",
+  "%%EOF",
+  "",
+].join("\n");
 
 /** The files of the graphs, by path from the home. */
 const FILES: Record<string, string | Buffer> = {
@@ -41,6 +54,11 @@ const FILES: Record<string, string | Buffer> = {
   "Notes/Purchases/C# and 100%.md": "Odd characters.\n",
   "Other/Hello.md": "Hello from the other graph.\n",
   "Other/Live.md": "As it was.\n",
+  // Each edited by one test.
+  "Other/Draft.md": '+++\nstatus = "draft"\n+++\n# Draft\n\nFirst.\n',
+  "Other/settings.toml": "answer = 42\r\nquestion = 1\r\n",
+  "Other/Both.md": "Theirs and mine.\n",
+  "Other/Kept.md": "Kept.\n",
   // Two graphs whose folders have one name.
   "Work/Plans/Today.md": "Planned at work.\n",
   "Home/Plans/Today.md": "Planned at home.\n",
@@ -55,7 +73,11 @@ const FILES: Record<string, string | Buffer> = {
     "",
   ].join("\n"),
   "Notes/Areas/Health.md": "Health's own text.\n",
-  "Notes/Projects/report.pdf": "%PDF-1.4\n",
+  "Notes/Projects/report.pdf": PDF,
+  "Notes/Tables/costs.csv": 'Item;Price;Note\nSofa;1.200,50;"grey; from a shop"\nLamp;35,00;\n',
+  "Notes/Tables/parts.tsv": "Part\tCount\nBolt, M4\t12\n",
+  "Notes/Tables/long.csv": "n,square\n" + Array.from({ length: 1200 }, (_, n) => `${n},${n * n}\n`).join(""),
+  "Notes/Tables/broken.csv": 'a,b\n"never closed,1\n',
   "Notes/Projects/Zebra.md": "Notes about the striped xylophone.\n",
   "Notes/Scripted.md": [
     "```html",
@@ -116,7 +138,10 @@ async function waitUntilReady(baseURL: string) {
   throw new Error(`the reader at ${baseURL} wasn't ready after 30 s`);
 }
 
-export const test = base.extend<{ cspViolations: string[] }, { server: { baseURL: string; home: string } }>({
+export const test = base.extend<
+  { cspViolations: string[] },
+  { server: { baseURL: string; home: string; link: (path: string) => string } }
+>({
   /** The page's console errors about the reader's Content-Security-Policy: the policy is part of the app, so a test
    * fails if it blocked anything. */
   cspViolations: [
@@ -148,14 +173,19 @@ export const test = base.extend<{ cspViolations: string[] }, { server: { baseURL
         join(home, ".config/typed-graph/config.toml"),
         graphs.map((graph) => `[[graphs]]\nroot = "~/${graph}"\n`).join("") + `[browse]\nport = ${port}\n`,
       );
+      // As the service runs it, but for the Keychain, which the tests leave alone.
+      const env = { ...process.env, HOME: home, GROVE_SECURITY: "files" };
       const child = spawn(serverBinary, ["serve"], {
         stdio: ["ignore", "ignore", "inherit"],
-        env: { ...process.env, HOME: home, GROVE_BIN: groveBinary },
+        env: { ...env, GROVE_BIN: groveBinary, GROVE_EXTENSION: "browse" },
       });
+      /** A link that signs in and lands on the page at `path`. */
+      const link = (path: string) =>
+        execFileSync(groveBinary, ["browse", "url", "--path", path], { env, encoding: "utf8" }).trim();
       const baseURL = `http://127.0.0.1:${port}`;
       try {
         await waitUntilReady(baseURL);
-        await use({ baseURL, home });
+        await use({ baseURL, home, link });
       } finally {
         const exited = new Promise((done) => child.once("exit", done));
         child.kill("SIGTERM");

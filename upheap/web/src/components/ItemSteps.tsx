@@ -20,7 +20,7 @@ import type { Item, Step, StepPatch } from "../api/schema";
 import { useAddStep, useUpdateStep } from "../api/queries/steps";
 import { compactButtonClass } from "./buttons";
 import { itemProblem } from "./itemProblems";
-import { LazyMarkdownEditor } from "./LazyMarkdownEditor";
+import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { MenuEntry, MenuPopover } from "./Menu";
 import { useOverListLink } from "./overList";
 import { RequestId } from "./RequestId";

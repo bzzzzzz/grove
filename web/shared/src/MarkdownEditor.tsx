@@ -80,8 +80,8 @@ export default function MarkdownEditor({
   readOnly?: boolean;
   /** Called on ⌘ or Ctrl with Enter. */
   onSubmit?: () => void;
-  /** Takes focus with the caret at the end when it mounts. */
-  autoFocus?: boolean;
+  /** Takes focus when it mounts, with the caret at the end, or at the start of a text that is long to read. */
+  autoFocus?: boolean | "start";
   className?: string;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   onFocus?: FocusEventHandler<HTMLDivElement>;
@@ -111,7 +111,7 @@ export default function MarkdownEditor({
       parent: host.current ?? undefined,
       state: EditorState.create({
         doc: value,
-        selection: EditorSelection.cursor(value.length),
+        selection: EditorSelection.cursor(autoFocus === "start" ? 0 : value.length),
         extensions: [
           history(),
           keymap.of([

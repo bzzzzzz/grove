@@ -33,6 +33,8 @@ export interface Problem {
 export interface RecordView {
   name: string;
   path: string;
+  /** Changes with the record: a save names the one its text was read at. */
+  revision: string;
   title: string;
   aliases?: string[];
   fields: Record<string, unknown>;
@@ -52,6 +54,8 @@ export interface RecordAnswer {
   textKind?: "markdown" | "plain";
   /** A Markdown text's parts, which together are the whole text. */
   blocks?: TextPart[];
+  /** Whether the text can be saved back (`saveText`). */
+  editable?: boolean;
   /** Whether the record is a folder, which its text's relative links are read from. */
   folder?: boolean;
 }
@@ -61,9 +65,19 @@ export interface Child {
   title: string;
   hasChildren: boolean;
   mediaType: string | null;
+  extension: string | null;
 }
 
-const getJson = <T>(url: string) => askJson<T>(url, "The reader can't be reached. Is grove browse serve running?");
+/** Whether a record is only a file: it has content, and nothing under it. */
+export const isFile = (child: Child) => child.mediaType !== null && !child.hasChildren;
+
+/** A record's title, a file's with its extension. */
+export const fullName = (child: Child) =>
+  isFile(child) && child.extension ? `${child.title}.${child.extension}` : child.title;
+
+const UNREACHABLE = "The reader can't be reached. Is grove browse serve running?";
+
+const getJson = <T>(url: string) => askJson<T>(url, UNREACHABLE);
 
 const graphBase = (graph: string) => `/api/graphs/${encodeURIComponent(graph)}`;
 
@@ -73,6 +87,11 @@ const orQuery = (or: string | undefined) => (or === undefined ? "" : `?or=${enco
 /** The URL of a record's bytes; with `or`, of the record there when `path` finds none. */
 export function blobUrl(graph: string, path: string, or?: string): string {
   return `${graphBase(graph)}/blob/${encodePath(path)}${orQuery(or)}`;
+}
+
+/** The address the browser's own viewer shows a record's PDF from. */
+export function pdfUrl(graph: string, path: string): string {
+  return `${graphBase(graph)}/pdf/${encodePath(path)}`;
 }
 
 /** The URL of the bytes of the one record named `name`, as an embed by name finds it. */
@@ -129,11 +148,48 @@ export function recordQuery(graph: string, path: string, or?: string) {
   });
 }
 
+/** The record's children: those that hold others first, then the files, each in the graph's order. */
 export function childrenQuery(graph: string, path: string) {
   return queryOptions({
     queryKey: ["children", graph, path],
-    queryFn: () => getJson<Child[]>(`${graphBase(graph)}/children/${encodePath(path)}`),
+    queryFn: async () => {
+      const children = await getJson<Child[]>(`${graphBase(graph)}/children/${encodePath(path)}`);
+      return children.toSorted((a, b) => Number(isFile(a)) - Number(isFile(b)));
+    },
   });
+}
+
+/** How many children a record has, and how many records are below it at any depth. */
+export interface Count {
+  path: string;
+  children: number;
+  below: number;
+}
+
+/** The counts of the record's children. */
+export function countsQuery(graph: string, path: string) {
+  return queryOptions({
+    queryKey: ["counts", graph, path],
+    queryFn: () => getJson<Count[]>(`${graphBase(graph)}/counts/${encodePath(path)}`),
+  });
+}
+
+/** Whether this browser is signed in, which only saving needs. Asked again as the person comes back from signing in. */
+export const sessionQuery = queryOptions({
+  queryKey: ["session"],
+  queryFn: () => getJson<{ signedIn: boolean }>("/api/session"),
+  staleTime: 0,
+});
+
+/** Replaces a record's text, unless the record has changed since `revision`: then an `ApiError` with the code
+ * `conflict`. Its new revision. */
+export async function saveText(graph: string, path: string, text: string, revision: string): Promise<string> {
+  const saved = await askJson<{ revision: string }>(`${graphBase(graph)}/text/${encodePath(path)}`, UNREACHABLE, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-CSRF-Protection": "1" },
+    body: JSON.stringify({ text, revision }),
+  });
+  return saved.revision;
 }
 
 /** The path of the one record a name finds, as a wikilink finds it; `null` when none or several do. */

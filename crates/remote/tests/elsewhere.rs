@@ -522,7 +522,10 @@ fn the_pages_there_open_here_and_show_only_the_graphs_given() {
     };
 
     let (port, path) = link("browse@home", "/g/Life");
-    expect_eq!(path, "/g/Life");
+    let signed = http(port, "GET", &path, "Sec-Fetch-Site: none\r\n", "");
+    expect_that!(signed.header("location"), some(eq("/g/Life")), "{}", signed.head);
+    let session = signed.header("set-cookie").expect("a cookie");
+    let session = session.split(';').next().unwrap_or_default().to_owned();
     let own = "Sec-Fetch-Site: same-origin\r\n";
     let graphs = http(port, "GET", "/api/graphs", own, "");
     expect_eq!(
@@ -533,6 +536,22 @@ fn the_pages_there_open_here_and_show_only_the_graphs_given() {
     expect_that!(
         http(port, "GET", "/api/graphs/Life/records/People/Ann", own, "").body,
         contains_substring("A friend.")
+    );
+    // The reader saves a text there, in the graphs given alone.
+    let ann = http(port, "GET", "/api/graphs/Life/records/People/Ann", own, "").json();
+    let body = json!({"text": "A good friend.\n", "revision": ann["record"]["revision"]}).to_string();
+    let writes = format!("{own}X-CSRF-Protection: 1\r\nContent-Type: application/json\r\n");
+    let signed_in = format!("{writes}Cookie: {session}\r\n");
+    let save = |headers: &str, graph: &str| {
+        let path = format!("/api/graphs/{graph}/text/People/Ann");
+        http(port, "PUT", &path, headers, &body).status
+    };
+    expect_eq!(save(&writes, "Life"), 401);
+    expect_eq!(save(&signed_in, "Notes"), 404);
+    expect_eq!(save(&signed_in, "Life"), 200);
+    expect_that!(
+        http(port, "GET", "/api/graphs/Life/records/People/Ann", own, "").body,
+        contains_substring("A good friend.")
     );
     // A client can't ask for more.
     let more = format!("{own}Grove-Graphs: Notes\r\nGrove-Path: /api/graphs/Notes/children\r\n");

@@ -3,7 +3,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Navigate, Outlet } from "@tanstack/react-router";
 
-import { recordQuery, useGraphs } from "./api";
+import { childrenQuery, recordQuery, useGraphs } from "./api";
 import { Shell } from "./components/Shell";
 import { Centred, ErrorText } from "@grove/web-shared/states";
 
@@ -42,6 +42,7 @@ export const recordRoute = createRoute({
   loaderDeps: ({ search }) => ({ or: search.or }),
   loader: ({ context, params, deps }) => {
     void context.queryClient.prefetchQuery(recordQuery(params.graph, params._splat ?? "", deps.or));
+    void context.queryClient.prefetchQuery(childrenQuery(params.graph, params._splat ?? ""));
   },
   component: RecordRoute,
 });

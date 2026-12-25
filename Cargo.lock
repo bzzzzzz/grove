@@ -813,6 +813,7 @@ name = "grove-browse"
 version = "0.2.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "clap",
  "futures-util",
  "googletest",
@@ -842,7 +843,6 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
- "subtle",
  "tempfile",
  "thiserror",
  "tokio",
@@ -862,11 +862,14 @@ dependencies = [
  "mime_guess",
  "percent-encoding",
  "pulldown-cmark",
+ "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "tempfile",
  "thiserror",
  "toml",
+ "ureq",
 ]
 
 [[package]]

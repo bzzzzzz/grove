@@ -1,9 +1,10 @@
-//! `grove browse`: a local, read-only web reader for every graph named in the person's configuration.
+//! `grove browse`: a local web reader for every graph named in the person's configuration, which edits texts too.
 //!
 //! An extension of `grove`, run outside any one graph. `serve` answers a small API and the web app on 127.0.0.1;
 //! the service keeps it running when the configuration has a `[browse]` table. `url` prints the address of a page of
 //! the web app, and `open` opens it in the browser. The graphs are read only through `$GROVE_BIN` commands, except a
-//! record's text and a blob's bytes, which are read from their files, as docs/dev/work/cli-design.md allows.
+//! record's text and a blob's bytes, which are read from their files, as docs/dev/work/cli-design.md allows. They are
+//! written only by `grove apply`.
 
 #![forbid(unsafe_code)]
 
@@ -14,10 +15,11 @@ mod serve;
 use clap::{Args, Parser, Subcommand};
 use grove_local::app_path::AppPath;
 use grove_local::config::{self, ConfigError};
+use grove_local::own_link;
 use std::io::{self, Write};
 use std::path::Path;
 
-/// A local, read-only web reader for every graph in ~/.config/typed-graph/config.toml. Run it as `grove browse`.
+/// A local web reader for every graph in ~/.config/typed-graph/config.toml. Run it as `grove browse`.
 #[derive(Debug, Parser)]
 #[command(name = "grove-browse", bin_name = "grove browse", version)]
 struct Cli {
@@ -31,7 +33,8 @@ enum Command {
     Serve,
     /// Open the reader in the browser. It must be running: by `grove serve` with a `[browse]` table, or `grove browse serve`.
     Open(Page),
-    /// Print the address of the reader, or of one of its pages, on one line. It must be running.
+    /// Print a link that opens the reader, or one of its pages, signed in so that it can save: once, within a minute. It
+    /// must be running.
     Url(Page),
 }
 
@@ -58,7 +61,7 @@ fn port(home: &Path) -> Result<u16, Failure> {
     Ok(config::port(home, "browse", 4871)?)
 }
 
-/// The address of `page`, once the reader answers on its port.
+/// A link to `page` that signs in, once the reader answers on its port.
 fn url(page: &Page) -> Result<String, Failure> {
     let home = std::env::home_dir().unwrap_or_default();
     let port = port(&home)?;
@@ -69,7 +72,10 @@ fn url(page: &Page) -> Result<String, Failure> {
             config::path(&home).display()
         )));
     }
-    Ok(format!("{base}{}", page.path))
+    // A reader that has no secret, or is of an older build, still shows its pages.
+    let signed_in =
+        std::env::var_os("GROVE_BIN").and_then(|grove| own_link::ask(grove.as_ref(), &base, &page.path).ok());
+    Ok(signed_in.unwrap_or_else(|| format!("{base}{}", page.path)))
 }
 
 fn open(page: &Page) -> Result<(), Failure> {
@@ -78,7 +84,8 @@ fn open(page: &Page) -> Result<(), Failure> {
         program: "the browser".to_owned(),
         source,
     })?;
-    println!("Opened {url} in the browser.");
+    // Not the link, which is spent.
+    println!("Opened {} in the browser.", page.path);
     Ok(())
 }
 

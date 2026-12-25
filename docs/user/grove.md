@@ -287,11 +287,11 @@ The bot saves to the first of `graphs`. Everything you send goes through Telegra
 
 `grove browse` reads every graph of your configuration in the browser: each graph's tree, and each record with its
 fields, its text, its children and the links to it, in Upheap's look. Links in the text open their records, and images
-from the graph load; ⌘K searches the graph; `mermaid` fences draw as diagrams and `html` fences show live in a
-sandbox. It only reads, and only on `127.0.0.1`; pages from other sites are refused. Run `grove extensions enable browse`,
-which adds the table below to the configuration, and the service keeps it running; `grove browse open` opens it in the
-browser. It shows the graphs that allow it. Without the service, run `grove browse serve` in a terminal.
-The guide, with what it shows and its security, is [browse.md](browse.md).
+from the graph load; ⌘K searches the graph; `mermaid` fences draw as diagrams and `html` fences show live in a sandbox.
+It edits a text only when you save it, and answers only on `127.0.0.1`; pages from other sites are refused. Run `grove
+extensions enable browse`, which adds the table below to the configuration, and the service keeps it running; `grove
+browse open` opens it in the browser. It shows the graphs that allow it. Without the service, run `grove browse serve`
+in a terminal. The guide, with what it shows and its security, is [browse.md](browse.md).
 
 ```toml
 [browse]

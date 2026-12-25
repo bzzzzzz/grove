@@ -106,6 +106,8 @@ impl Home {
         let child = Command::new(grove())
             .args(["browse", "serve"])
             .env("HOME", self.dir.path())
+            // Not the real Keychain.
+            .env("GROVE_SECURITY", "files")
             .env_remove("GROVE_EXTENSION")
             .stdin(Stdio::null())
             .stdout(out.try_clone().expect("a log"))
@@ -303,6 +305,23 @@ fn other_text_is_plain_and_the_root_and_a_path_with_an_extension_are_found() {
 }
 
 #[gtest]
+fn counts_say_how_many_records_are_below_each_child() {
+    let home = Home::new();
+    let _server = home.serve();
+
+    let top = home.json("/api/graphs/Notes/counts/");
+    let projects = home.json("/api/graphs/Notes/counts/Projects");
+
+    // Alpha, Beta, conf and report, and Alpha's picture.
+    let of_projects = json!({"path": "Projects", "children": 4, "below": 5});
+    expect_that!(top.as_array().expect("a list"), contains(eq(&of_projects)));
+    let of_alpha = json!({"path": "Projects/Alpha", "children": 1, "below": 1});
+    let of_beta = json!({"path": "Projects/Beta", "children": 0, "below": 0});
+    expect_that!(projects.as_array().expect("a list"), contains(eq(&of_alpha)));
+    expect_that!(projects.as_array().expect("a list"), contains(eq(&of_beta)));
+}
+
+#[gtest]
 fn children_say_whether_they_have_children_and_what_they_hold() {
     let home = Home::new();
     let _server = home.serve();
@@ -326,6 +345,7 @@ fn children_say_whether_they_have_children_and_what_they_hold() {
     expect_that!(alpha["hasChildren"], eq(&json!(true)));
     expect_that!(alpha["mediaType"], eq(&json!("text/markdown")));
     expect_that!(alpha["title"], eq(&json!("Alpha")));
+    expect_that!(alpha["extension"], eq(&json!("md")));
     let conf = projects
         .as_array()
         .expect("a list")
@@ -361,6 +381,31 @@ fn an_image_is_shown_and_any_other_blob_is_saved() {
         expect_that!(answer.header("cache-control"), some(eq("private, no-cache")));
         expect_that!(answer.header("access-control-allow-origin"), none());
     }
+}
+
+#[gtest]
+fn a_pdf_is_shown_to_the_readers_own_pages_and_nothing_else_is_as_one() {
+    let home = Home::new();
+    let _server = home.serve();
+
+    let pdf = home.get("/api/graphs/Notes/pdf/Projects/report");
+    let pic = home.get("/api/graphs/Notes/pdf/Projects/Alpha/pic");
+
+    expect_that!(pdf.status, eq(200));
+    expect_that!(pdf.body, eq(b"%PDF-1.4\n"));
+    expect_that!(pdf.header("content-type"), some(eq("application/pdf")));
+    expect_that!(
+        pdf.header("content-disposition"),
+        some(eq("inline; filename*=UTF-8''report%2Epdf"))
+    );
+    expect_that!(pdf.header("x-content-type-options"), some(eq("nosniff")));
+    expect_that!(pdf.header("x-frame-options"), some(eq("SAMEORIGIN")));
+    expect_that!(
+        pdf.header("content-security-policy"),
+        some(eq("frame-ancestors 'self'"))
+    );
+    expect_that!(pdf.header("access-control-allow-origin"), none());
+    expect_that!(pic.status, eq(404));
 }
 
 #[gtest]
@@ -722,26 +767,172 @@ fn url(home: &Home, args: &[&str]) -> std::process::Output {
         .args(["browse", "url"])
         .args(args)
         .env("HOME", home.dir.path())
+        .env("GROVE_SECURITY", "files")
         .env_remove("GROVE_EXTENSION")
         .output()
         .expect("grove runs")
 }
 
+/// Signs in as the browser does with what `url` prints, and gives the cookie it sends back.
+fn sign_in(home: &Home, page: &str) -> String {
+    let printed = url(home, &["--path", page]);
+    let link = String::from_utf8(printed.stdout).expect("text");
+    let base = format!("http://127.0.0.1:{}", home.port);
+    let address = link.trim().strip_prefix(&base).expect("the reader's address");
+    let host = format!("127.0.0.1:{}", home.port);
+    let landed = home.request(address, &host, &[("Sec-Fetch-Site", "none")]);
+    assert_eq!(landed.status, 303, "{}", landed.text());
+    assert_eq!(landed.header("location"), Some(page));
+    // A link works once.
+    assert_eq!(home.request(address, &host, &[("Sec-Fetch-Site", "none")]).status, 403);
+    let cookie = landed.header("set-cookie").expect("a cookie");
+    cookie.split(';').next().expect("a pair").to_owned()
+}
+
 #[gtest]
-fn url_prints_the_address_of_a_page() {
+fn url_prints_a_link_that_signs_in_and_lands_on_the_page() {
     let home = Home::new();
     let _server = home.serve();
-    let base = format!("http://127.0.0.1:{}", home.port);
 
-    for (args, path) in [
-        (&[][..], "/"),
-        (&["--path", "/g/Notes/a%20b?q=1#h"][..], "/g/Notes/a%20b?q=1#h"),
-    ] {
-        let printed = url(&home, args);
+    let cookie = sign_in(&home, "/g/Notes/a%20b?q=1#h");
 
-        expect_true!(printed.status.success());
-        expect_eq!(String::from_utf8_lossy(&printed.stdout), format!("{base}{path}\n"));
+    let own = format!("127.0.0.1:{}", home.port);
+    let ask = |headers: &[(&str, &str)]| {
+        let answer = home.request("/api/session", &own, headers);
+        serde_json::from_slice::<Value>(&answer.body).expect("JSON")
+    };
+    expect_eq!(
+        ask(&[("Sec-Fetch-Site", "same-origin"), ("Cookie", &cookie)]),
+        json!({"signedIn": true})
+    );
+    expect_eq!(ask(&[("Sec-Fetch-Site", "same-origin")]), json!({"signedIn": false}));
+}
+
+/// Saves `text` over the record at `path`, read at `revision`, with these headers besides the page's own.
+fn save(home: &Home, path: &str, text: &str, revision: &Value, headers: &[(&str, &str)]) -> Answer {
+    let body = json!({"text": text, "revision": revision}).to_string();
+    let mut request = format!(
+        "PUT /api/graphs/Notes/text/{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n",
+        home.port,
+        body.len()
+    );
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
     }
+    let mut stream = TcpStream::connect(("127.0.0.1", home.port)).expect("connected");
+    stream
+        .write_all(format!("{request}\r\n{body}").as_bytes())
+        .expect("sent");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read");
+    Answer::parse(&raw)
+}
+
+#[gtest]
+fn a_text_is_saved_at_its_revision_and_its_fields_stay() {
+    let home = Home::new();
+    let _server = home.serve();
+    let cookie = sign_in(&home, "/");
+    let own = [
+        ("Sec-Fetch-Site", "same-origin"),
+        ("X-CSRF-Protection", "1"),
+        ("Cookie", cookie.as_str()),
+    ];
+    let file = home.dir.path().join("Notes/Projects/Beta.md");
+    let read = home.json("/api/graphs/Notes/records/Projects/Beta");
+    expect_eq!(read["editable"], true);
+    let revision = &read["record"]["revision"];
+
+    let saved = save(&home, "Projects/Beta", "New é.\n", revision, &own);
+
+    expect_eq!(saved.status, 200);
+    expect_eq!(
+        fs::read_to_string(&file).expect("the file"),
+        "+++\nstatus = \"draft\"\n+++\nNew é.\n"
+    );
+    let now = home.json("/api/graphs/Notes/records/Projects/Beta");
+    let answer: Value = serde_json::from_slice(&saved.body).expect("JSON");
+    expect_eq!(answer["revision"], now["record"]["revision"]);
+
+    // The first revision is an old one now.
+    let late = save(&home, "Projects/Beta", "Late.\n", revision, &own);
+    expect_eq!(late.status, 409);
+    expect_eq!(late.code(), json!("conflict"));
+    expect_that!(fs::read_to_string(&file).expect("the file"), ends_with("New é.\n"));
+}
+
+#[gtest]
+fn only_a_session_of_the_readers_own_pages_saves() {
+    let home = Home::new();
+    let _server = home.serve();
+    let cookie = sign_in(&home, "/");
+    let file = home.dir.path().join("Notes/Projects/Beta.md");
+    let before = fs::read(&file).expect("the file");
+    let revision = &home.json("/api/graphs/Notes/records/Projects/Beta")["record"]["revision"];
+    let (own, header, session) = (
+        ("Sec-Fetch-Site", "same-origin"),
+        ("X-CSRF-Protection", "1"),
+        ("Cookie", cookie.as_str()),
+    );
+
+    for (headers, status) in [
+        (&[own, header][..], 401),
+        (&[own, header, ("Cookie", "grove-browse-1=x")][..], 401),
+        (&[own, session][..], 403),
+        (&[("Sec-Fetch-Site", "same-site"), header, session][..], 403),
+        (&[("Sec-Fetch-Site", "cross-site"), header, session][..], 403),
+        (&[own, header, session, ("Grove-Graphs", "Other")][..], 404),
+    ] {
+        let answer = save(&home, "Projects/Beta", "Not mine.\n", revision, headers);
+        expect_eq!(answer.status, status, "{headers:?}");
+    }
+    expect_eq!(fs::read(&file).expect("the file"), before);
+}
+
+#[gtest]
+fn only_a_text_that_comes_back_as_it_was_can_be_edited() {
+    let home = Home::new();
+    let notes = home.dir.path().join("Notes");
+    write(
+        &notes.join("windows.md"),
+        b"+++\r\nstatus = \"x\"\r\n+++\r\none\r\ntwo\r\n",
+    );
+    write(&notes.join("data.json"), b"{}\n");
+    write(&notes.join("mixed.txt"), b"one\r\ntwo\n");
+    write(&notes.join("latin.txt"), b"caf\xe9\n");
+    write(&notes.join("video.ts"), b"G\0\x11");
+    let _server = home.serve();
+    let read = |path: &str| home.json(&format!("/api/graphs/Notes/records/{path}"));
+
+    let windows = read("windows");
+    expect_eq!(windows["text"], "one\r\ntwo\r\n");
+    expect_eq!(windows["editable"], true);
+    expect_eq!(read("data")["editable"], true);
+    expect_eq!(read("data")["textKind"], "plain");
+    expect_eq!(read("Projects/conf")["editable"], true);
+    for path in ["mixed", "latin"] {
+        expect_eq!(read(path)["editable"], false, "{path}");
+    }
+    for path in ["video", "Projects/report"] {
+        expect_that!(read(path).get("text"), none(), "{path}");
+    }
+    let cookie = sign_in(&home, "/");
+    let headers = [
+        ("Sec-Fetch-Site", "same-origin"),
+        ("X-CSRF-Protection", "1"),
+        ("Cookie", cookie.as_str()),
+    ];
+    for path in ["mixed", "Projects/report"] {
+        let refused = save(&home, path, "x", &read(path)["record"]["revision"], &headers);
+        expect_eq!(refused.status, 409, "{path}");
+    }
+    let revision = &windows["record"]["revision"];
+    expect_eq!(save(&home, "windows", "one\r\n", revision, &headers).status, 200);
+    expect_eq!(
+        fs::read(notes.join("windows.md")).expect("the file"),
+        b"+++\r\nstatus = \"x\"\r\n+++\r\none\r\n"
+    );
 }
 
 #[gtest]

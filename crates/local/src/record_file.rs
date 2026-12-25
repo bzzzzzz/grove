@@ -65,6 +65,16 @@ impl TextKind {
         }
     }
 
+    /// The same, also for a file known as text by its name: `application/json`, or a `.sql`, whose media type says no more
+    /// than that it is some file. `is_text` tells whether what is in it is text.
+    pub fn of_file(media: &str, extension: Option<&str>) -> Option<TextKind> {
+        let is_known = || {
+            let extension = extension.unwrap_or_default().to_ascii_lowercase();
+            TEXT_EXTENSIONS.binary_search(&extension.as_str()).is_ok()
+        };
+        TextKind::of(media).or_else(|| is_known().then_some(TextKind::Plain))
+    }
+
     /// The text in a file's bytes. A Markdown file's block of fields is the record's fields, not its text, so it is left
     /// out.
     pub fn text(self, bytes: &[u8]) -> String {
@@ -76,16 +86,69 @@ impl TextKind {
     }
 }
 
-/// `contents` after the `+++` block of fields that opens a Markdown file, which is all of it when it has none.
+/// The extensions of text files that `mime_guess` doesn't give a `text/*`, in order.
+const TEXT_EXTENSIONS: [&str; 41] = [
+    "bat",
+    "bib",
+    "cfg",
+    "cjs",
+    "cmake",
+    "env",
+    "fish",
+    "go",
+    "gql",
+    "gradle",
+    "graphql",
+    "java",
+    "json",
+    "json5",
+    "jsonc",
+    "jsonl",
+    "jsx",
+    "kt",
+    "latex",
+    "lock",
+    "mdx",
+    "mjs",
+    "org",
+    "php",
+    "plist",
+    "properties",
+    "ps1",
+    "rb",
+    "rst",
+    "scala",
+    "scss",
+    "sh",
+    "sql",
+    "svelte",
+    "swift",
+    "tex",
+    "tf",
+    "ts",
+    "tsx",
+    "vue",
+    "zsh",
+];
+
+/// Whether a file's bytes are text: UTF-8 with no NUL. So a `.ts` that is a video isn't.
+pub fn is_text(bytes: &[u8]) -> bool {
+    !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
+}
+
+/// `contents` after the `+++` block of fields that opens a Markdown file, which is all of it when it has none. Lines end
+/// in LF or CRLF, as for `grove` (crates/core/src/front_matter.rs).
 fn without_block(contents: &str) -> &str {
-    let Some(rest) = contents.strip_prefix("+++\n") else {
+    let is_mark = |line: &str| line.trim_end_matches(['\r', '\n']) == "+++";
+    let mut lines = contents.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|line| is_mark(line) && line.ends_with('\n')) else {
         return contents;
     };
-    let mut offset = 0;
-    for line in rest.split_inclusive('\n') {
+    let mut offset = first.len();
+    for line in lines {
         offset += line.len();
-        if line.trim_end_matches('\n') == "+++" {
-            return &rest[offset..];
+        if is_mark(line) {
+            return &contents[offset..];
         }
     }
     contents
@@ -101,13 +164,7 @@ pub fn response(media: &str, name: &str, extension: Option<&str>, bytes: Vec<u8>
     let disposition = if INLINE.contains(&media) {
         HeaderValue::from_static("inline")
     } else {
-        let name = match extension {
-            Some(extension) => format!("{name}.{extension}"),
-            None => name.to_owned(),
-        };
-        let encoded = utf8_percent_encode(&name, NON_ALPHANUMERIC);
-        HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{encoded}"))
-            .unwrap_or(HeaderValue::from_static("attachment"))
+        named("attachment", name, extension)
     };
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, content_type);
@@ -121,6 +178,38 @@ pub fn response(media: &str, name: &str, extension: Option<&str>, bytes: Vec<u8>
     (headers, bytes).into_response()
 }
 
+/// A `Content-Disposition` of this kind, `inline` or `attachment`, with the file's name.
+fn named(kind: &'static str, name: &str, extension: Option<&str>) -> HeaderValue {
+    let name = match extension {
+        Some(extension) => format!("{name}.{extension}"),
+        None => name.to_owned(),
+    };
+    let encoded = utf8_percent_encode(&name, NON_ALPHANUMERIC);
+    HeaderValue::from_str(&format!("{kind}; filename*=UTF-8''{encoded}")).unwrap_or(HeaderValue::from_static(kind))
+}
+
+/// The media type of a PDF, which `pdf` shows.
+pub const PDF: &str = "application/pdf";
+
+/// The PDF of the record named `name`, to be shown by the browser's own viewer, in a frame of the app's pages or in a
+/// tab. The viewer runs apart from the page's origin, and `nosniff` with the type keeps a file that is no PDF from being
+/// read as a page. It has no `sandbox`, in which a browser shows no PDF.
+pub fn pdf(name: &str, extension: Option<&str>, bytes: Vec<u8>) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, HeaderValue::from_static(PDF)),
+        (header::CONTENT_DISPOSITION, named("inline", name, extension)),
+        (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+        (header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'self'"),
+        ),
+        (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
+        (header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache")),
+    ];
+    (headers, bytes).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,8 +220,27 @@ mod tests {
     fn the_text_is_what_follows_the_block() {
         expect_that!(without_block("+++\ntype = \"x\"\n+++\nbody\n"), eq("body\n"));
         expect_that!(without_block("+++\ntype = \"x\"\n+++\n"), eq(""));
+        expect_that!(without_block("+++\r\ntype = \"x\"\r\n+++\r\nbody\r\n"), eq("body\r\n"));
         expect_that!(without_block("no block\n"), eq("no block\n"));
         expect_that!(without_block("+++\nnever closed\n"), eq("+++\nnever closed\n"));
+    }
+
+    #[gtest]
+    fn a_file_is_text_by_its_media_type_or_its_extension() {
+        expect_true!(TEXT_EXTENSIONS.is_sorted());
+        expect_that!(
+            TextKind::of_file("text/markdown", Some("md")),
+            some(eq(TextKind::Markdown))
+        );
+        expect_that!(
+            TextKind::of_file("application/json", Some("JSON")),
+            some(eq(TextKind::Plain))
+        );
+        expect_that!(TextKind::of_file("application/pdf", Some("pdf")), none());
+        expect_that!(TextKind::of_file("application/octet-stream", None), none());
+        expect_true!(is_text("é\r\n".as_bytes()));
+        expect_false!(is_text(b"caf\xe9"));
+        expect_false!(is_text(b"G\0"));
     }
 
     #[gtest]

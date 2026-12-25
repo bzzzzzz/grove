@@ -40,7 +40,10 @@ function TextareaFallback({
   };
   useImperativeHandle(ref, () => ({ focus: () => focusAtEnd(field.current) }));
   useEffect(() => {
-    if (autoFocus) focusAtEnd(field.current);
+    if (autoFocus === "start") {
+      field.current?.focus();
+      field.current?.setSelectionRange(0, 0);
+    } else if (autoFocus) focusAtEnd(field.current);
     // On mount only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
