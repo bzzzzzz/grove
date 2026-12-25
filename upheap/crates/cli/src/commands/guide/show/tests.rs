@@ -190,7 +190,15 @@ fn the_head_says_what_upheap_is_and_where_the_instructions_are() {
 #[gtest]
 fn every_command_the_instructions_name_exists_with_its_flags() {
     // Arrange
-    let named = commands_named(&format!("{INTRO}\n{FOR_AGENTS}"));
+    // The plugin for Claude Code and Copilot CLI sends an agent to the same commands.
+    let plugin = [
+        include_str!("../../../../../../../plugins/upheap/rules/upheap.md"),
+        include_str!("../../../../../../../plugins/upheap/skills/add/SKILL.md"),
+        include_str!("../../../../../../../plugins/upheap/skills/do-next/SKILL.md"),
+        include_str!("../../../../../../../plugins/upheap/skills/status/SKILL.md"),
+    ];
+    let mut named = commands_named(&format!("{INTRO}\n{FOR_AGENTS}"));
+    named.extend(plugin.into_iter().flat_map(commands_named));
 
     // Act
     let refused: Vec<String> = named

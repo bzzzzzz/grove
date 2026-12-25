@@ -63,6 +63,7 @@ Grove.app; copy `app/.build/Grove.app` to `~/Applications` and open it.
 
 - [Using grove](docs/user/grove.md): the commands, the classifier, the service, Grove.app, the bot and Obsidian.
 - [From Claude Code](docs/user/claude-code.md): the plugin, `/plugin install grove --marketplace bzzzzzz/grove`.
+  [Upheap's](docs/user/upheap/claude-code.md) is beside it, for Claude Code and Copilot CLI.
 - [The reader](docs/user/browse.md), [the review](docs/user/classify.md), [Upheap](docs/user/upheap/README.md) and
   [graphs on another computer](docs/user/remote.md).
 - [The data model](docs/dev/work/model-design.md) and why it is shaped so, [how it looks as

@@ -117,5 +117,5 @@ The setup, what a run may do and the flags are in [agents.md](agents.md).
 | Understand why an item ranks where it does | [ranking.md](ranking.md) |
 | Run an agent loop | [agents.md](agents.md) |
 | Use the CLI on a machine with no browser | [tokens.md](tokens.md) |
-| Use Upheap from a Claude Code conversation | [claude-code.md](claude-code.md) |
+| Use Upheap from a conversation in Claude Code or Copilot CLI | [claude-code.md](claude-code.md) |
 | Look up the config file, the environment variables or the exit codes | [reference.md](reference.md) |

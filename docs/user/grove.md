@@ -322,8 +322,8 @@ upheap work run --tool claude --root ~/agent-runs
 upheap item add "Rotate the staging certs" --need expected --effort s --send
 ```
 
-Questions and reviews wait for you under Waiting for me in the web app. The Claude Code plugin in
-`upheap/plugins/upheap` adds `/upheap:add`, `/upheap:status` and `/upheap:do-next` to an interactive session. The
+Questions and reviews wait for you under Waiting for me in the web app. The plugin
+`upheap` has an interactive session in Claude Code or Copilot CLI use the list ([its guide](upheap/claude-code.md)). The
 [user's guide](upheap/README.md) covers ranking, the loop, what a run can reach, and tokens.
 
 ```toml

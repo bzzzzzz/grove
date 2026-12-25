@@ -48,6 +48,9 @@
 - **The Claude Code plugin** (`plugins/grove/`, see [the guide](../../user/claude-code.md)): tells a session which graphs
   there are and what they hold, and has skills to find, to add and to set a graph up from existing files. Built. Next:
   using it, to see whether what it adds is worth keeping.
+- **The Upheap plugin** (`plugins/upheap/`, see [the guide](../../user/upheap/claude-code.md)): tells a session in Claude
+  Code or Copilot CLI which heaps there are and when to use them, and has skills to add, to report and to do the next item.
+  Built. Next: using it, to see whether it adds the right items and leaves the rest alone.
 - **The Obsidian plugin** (`obsidian/`, see the [guide](../../user/grove.md#in-obsidian)): the open file's record and
   queries in notes, read through `grove`. Reading is all it is for.
 

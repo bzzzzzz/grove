@@ -33,7 +33,8 @@ quick capture: `GroveCore` (no AppKit), `GroveTools` (the line to `grove`) and `
 code, a Cargo workspace of its own with a web app, moved in and cut to one person
 ([upheap-design.md](docs/dev/work/upheap-design.md)). `plugins/grove/` is the plugin for Claude
 Code, which `.claude-plugin/marketplace.json` offers: a hook that tells a session of the graphs, and skills. It knows a
-graph only through `grove`, and `crates/grove/tests/plugin.rs` tests it. `web/shared/` holds the web parts that render a
+graph only through `grove`, and `crates/grove/tests/plugin.rs` tests it. `plugins/upheap/` is Upheap's, for Claude Code and
+Copilot CLI, which knows a list only through `upheap`; `upheap/crates/cli/tests/plugin.rs` tests it. `web/shared/` holds the web parts that render a
 document (Markdown, diagrams, HTML blocks, fields, the theme), shared by the web apps; the root `package.json` makes them one npm
 workspace with one lock file, and `obsidian/` stays outside it.
 
@@ -84,6 +85,8 @@ workspaces build it, each with its own lock file.
 When `app/` changes, also, in `app/`: `swift build && swift test`
 
 When `web/shared/` changes, the web checks of all three apps.
+
+When `plugins/upheap/` changes, `cargo test -p cli --locked` in `upheap/`.
 
 When `upheap/` or `web/shared/` changes, its own checks, in `upheap/`: `cargo fmt --all --check`, `cargo clippy
 --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, and the OpenAPI file unchanged by

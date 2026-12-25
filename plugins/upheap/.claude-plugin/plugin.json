@@ -1,0 +1,10 @@
+{
+  "name": "upheap",
+  "description": "Have Claude Code or Copilot CLI know your ranked todo list: when to look there and when not, add items, say where things stand, and do the next one, through the upheap command-line tool.",
+  "author": {
+    "name": "Eugene Jay",
+    "url": "https://github.com/bzzzzzz"
+  },
+  "repository": "https://github.com/bzzzzzz/grove",
+  "license": "MIT OR Apache-2.0"
+}
