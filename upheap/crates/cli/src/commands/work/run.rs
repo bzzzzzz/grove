@@ -1651,6 +1651,8 @@ impl Shared<'_> {
                     if failures == 0 && !self.heartbeat_is_due(last) {
                         continue;
                     }
+                    // Taken before the request, so a sleep while its answer is on the way counts towards the next one.
+                    last = self.app.now();
                     // The token is got first, whole (see `heartbeat_client`). The heartbeat can take as long as the
                     // client's timeout, so the tool ending and the stop signal are watched meanwhile.
                     let outcome = match self.heartbeat_client(run).await {
@@ -1661,13 +1663,12 @@ impl Shared<'_> {
                         },
                         Err(err) => Heartbeat::Failed(err),
                     };
-                    last = self.app.now();
                     match outcome {
                         Heartbeat::Heard => {
                             if failures >= FAILURES_TO_SAY {
                                 self.note(&format!(
                                     "{}  {}  The server hears the run again.",
-                                    self.local_time(last.as_millisecond()),
+                                    self.local_time(self.app.now().as_millisecond()),
                                     run.item.key
                                 ));
                             }
@@ -1680,7 +1681,7 @@ impl Shared<'_> {
                                 self.note(&format!(
                                     "{}  {}  warning: couldn't tell the server the run is still going: {}. \
                                      Trying again every {}.",
-                                    self.local_time(last.as_millisecond()),
+                                    self.local_time(self.app.now().as_millisecond()),
                                     run.item.key,
                                     one_line(&err.to_string()),
                                     spoken_duration(self.heartbeat_check),

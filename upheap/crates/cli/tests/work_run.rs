@@ -527,14 +527,19 @@ async fn a_heartbeat_goes_out_when_the_machine_wakes_from_sleep() -> Result<()> 
     let running = cli.run_work(ONCE, &tool);
     let waiting = async {
         entered.notified().await;
+        let mut heard_both = Ok(());
         for _ in 0..2 {
             server.advance(Duration::from_minutes(20));
             let heard = server.heard_heartbeats();
             cli.clock_offset.fetch_add(20 * 60 * 1000, Ordering::SeqCst);
-            wait_until("the heartbeat on waking", || server.heard_heartbeats() > heard).await?;
+            heard_both = wait_until("the heartbeat on waking", || server.heard_heartbeats() > heard).await;
+            if heard_both.is_err() {
+                break;
+            }
         }
+        // Also when a heartbeat never came, or the agent would wait for ever and the test with it.
         release.notify_one();
-        anyhow::Ok(())
+        heard_both
     };
     let (outcome, waited) = tokio::join!(running, waiting);
 
