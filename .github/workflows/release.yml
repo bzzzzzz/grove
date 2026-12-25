@@ -21,6 +21,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - crates/*/Cargo.toml
+      - rust-toolchain.toml
       - upheap/Cargo.toml
       - upheap/Cargo.lock
       - upheap/crates/*/Cargo.toml
@@ -35,7 +36,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUST_TOOLCHAIN: "1.95"
 
 jobs:
   version:
@@ -87,8 +87,8 @@ jobs:
           node-version: 24
       - name: Install Rust
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target "$TARGET"
-          rustup default "$RUST_TOOLCHAIN"
+          rustup toolchain install
+          rustup target add "$TARGET"
 
       - name: Build the programs and Grove.app
         if: runner.os == 'macOS'

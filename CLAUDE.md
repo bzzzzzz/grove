@@ -47,7 +47,17 @@ Releases are built by `.github/workflows/release.yml` with `scripts/release/` an
 
 Commit only when asked. Never on `main` without being asked; branch first.
 
+Test on this Mac before opening a pull request or pushing: run every check below that the change calls for, to its end,
+look at each one's exit code, and only then push, in a command of its own. CI is there to confirm, not to find out. It
+runs on Linux, so a failure there that doesn't show here is often a race in a test: find its cause, and don't just run it
+again. In a test, write a program that is then run with `make_executable`, as Linux refuses one that is still open.
+
+`.githooks/pre-push` runs `cargo fmt` and `clippy` before a push; turn it on in a new clone with
+`git config core.hooksPath .githooks`. Never skip it with `--no-verify`.
+
 ## Checks
+
+Rust is the version in `rust-toolchain.toml`, here and in CI. Raise it in a change of its own.
 
 Before handing work back, all three pass:
 
@@ -64,7 +74,7 @@ When `crates/browse/web` or the browse server changes, also, after `npm ci` at t
 When `crates/classify/web` or the classifier's `src/page` changes, the same in `crates/classify/web`.
 
 When `crates/local` changes, also the web checks of both, and in `upheap/` the Rust checks below: both
-workspaces build it, each with its own lock file, and `upheap/` with Rust 1.95.
+workspaces build it, each with its own lock file.
 
 When `app/` changes, also, in `app/`: `swift build && swift test`
 

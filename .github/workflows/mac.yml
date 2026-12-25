@@ -1,0 +1,42 @@
+# The Mac app and the programs it carries. Apart from ci.yml, and only when one of them may have changed: GitHub is short
+# of Macs now and then and cancels a job that found none, which says nothing about the code.
+name: mac
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - app/**
+      - crates/**
+      - upheap/**
+      - web/**
+      - Cargo.toml
+      - Cargo.lock
+      - package.json
+      - package-lock.json
+      - rust-toolchain.toml
+      - scripts/release/build-programs.sh
+      - scripts/release/version.sh
+      - .github/workflows/mac.yml
+      - "!**/*.md"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+# Only the latest state is worth waiting for a Mac.
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - working-directory: app
+        run: swift build && swift test && bash build-app.sh

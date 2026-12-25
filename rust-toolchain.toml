@@ -1,0 +1,6 @@
+# The one Rust for this repository, upheap/ included: on every computer, in CI and in a release. A newer clippy has new
+# rules, so it is raised on purpose, in a change of its own, which also fixes what the new version says.
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

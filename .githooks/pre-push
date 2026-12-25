@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stops a push whose Rust isn't formatted or that clippy refuses, as CI would. On for a clone after
+# `git config core.hooksPath .githooks`. It checks the files as they are now, so commit or stash first.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+changed=
+while read -r _ new _ old; do
+    if [[ $new =~ ^0+$ ]]; then continue; fi # a branch that is deleted
+    # What the remote has: of a new branch, or one whose tip isn't here, where it left main.
+    if [[ $old =~ ^0+$ ]] || ! git cat-file -e "$old^{commit}" 2>/dev/null; then
+        old=$(git merge-base "$new" origin/main 2>/dev/null || git hash-object -t tree /dev/null)
+    fi
+    changed+=$(git diff --name-only "$old" "$new")$'\n'
+done
+has() { grep -Eq "$1" <<<"$changed"; }
+rust='(\.rs|(^|/)Cargo\.(toml|lock)|^rust-toolchain\.toml)$'
+if ! has "$rust"; then exit 0; fi
+
+if [ -n "$(git status --porcelain --untracked-files=no; git ls-files --others --exclude-standard "*.rs")" ]; then
+    echo "pre-push: there are changes that aren't committed, and the push would be checked with them. Commit or stash them." >&2
+    exit 1
+fi
+
+check() {
+    echo "pre-push: fmt and clippy in $1" >&2
+    (cd "$1" && cargo fmt --all --check && cargo clippy --quiet --workspace --all-targets --locked -- -D warnings) >&2
+}
+check .
+# Its workspace also builds crates/local, by path.
+if has '^(upheap/|crates/local/|rust-toolchain\.toml)'; then check upheap; fi
