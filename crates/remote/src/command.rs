@@ -43,6 +43,8 @@ pub enum Command {
         service: bool,
         #[serde(default)]
         replaced: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
     },
     Apply {
         /// The JSON that `apply` takes on its input, as it is.
@@ -135,12 +137,14 @@ impl Command {
                 types,
                 service,
                 replaced,
+                by,
             } => {
                 line.word("search").option("--scope", scope.as_deref());
                 for one in types {
                     line.option("--type", Some(one));
                 }
                 line.flag("--service", *service).flag("--replaced", *replaced);
+                line.option("--by", by.as_deref());
                 line.last(Some(text));
                 None
             }
@@ -244,6 +248,7 @@ mod tests {
             types: vec![evil.clone()],
             service: false,
             replaced: true,
+            by: Some(evil.clone()),
         };
         let capture = Command::CaptureText {
             text: evil.clone(),
@@ -258,6 +263,7 @@ mod tests {
                 "--scope=--graph=/other",
                 "--type=--graph=/other",
                 "--replaced",
+                "--by=--graph=/other",
                 "--",
                 "--graph=/other"
             ]

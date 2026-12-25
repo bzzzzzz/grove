@@ -13,7 +13,7 @@
 - **The command-line tool** ([cli-design.md](cli-design.md)): `grove` in Rust over the files representation, its
   commands as the spec's operations in JSON, and extensions as `grove-<name>` executables calling it. A sketch; the
   built slices are making a graph of a folder (`init`), reading it (`get`, `tree`, `describe`, `check`), writing it
-  (`apply`), finding records (`query`, and `search` by words) and running an extension.
+  (`apply`), finding records (`query`, and `search` by words, in documents and by meaning) and running an extension.
 - **The local service and the classifier** ([service-design.md](service-design.md)): a program that watches the local
   graphs and starts extensions, the first of which files what is dropped into an inbox. Then quick capture, a Telegram
   bot, Upheap on a graph, and access for agents over the network. A draft; the classifier files what is in the inbox

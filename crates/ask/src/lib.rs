@@ -6,10 +6,12 @@
 #![forbid(unsafe_code)]
 
 mod command;
+mod embedding;
 mod given;
 mod material;
 mod ollama;
 
+pub use embedding::Embedder;
 pub use given::Given;
 
 use serde::Serialize;

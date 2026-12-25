@@ -25,7 +25,9 @@ test("the search button opens the palette, which says when nothing matches and c
 
   await page.getByRole("button", { name: "Search" }).filter({ visible: true }).click();
   const palette = page.getByRole("dialog", { name: "Search" });
-  await expect(palette.getByText("Find a record by words of its title, fields or text.")).toBeVisible();
+  await expect(
+    palette.getByText("Find a record by words of its title, fields or text, documents included."),
+  ).toBeVisible();
   await palette.getByRole("combobox", { name: "Search" }).fill("nothing-has-this");
   await expect(palette.getByText("Nothing matches “nothing-has-this”.")).toBeVisible();
   await palette.getByRole("combobox", { name: "Search" }).fill("text");

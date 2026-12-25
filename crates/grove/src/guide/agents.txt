@@ -19,6 +19,9 @@ Naming a record
 Reading
 - `grove tree --depth 1` shows what is at the top. A tree holds every record in full, so on a large graph always say
   --depth. `grove search` finds records by words, `grove query` by type, field, link or place.
+- `grove search` also looks into documents, such as PDF, Word and Excel. A record with "foundBy": "meaning" doesn't
+  have the words: it is only near in meaning, so read it before you rely on it. --by words leaves those out. When the
+  answer lacks something, such as files not read yet, a line on stderr says so.
 - A record prints its `path`, `fields`, `children`, `revision`, and `file`, which only `grove get` adds: the
   absolute path of its file or folder. The text isn't in the answer: read it from `file`. When that is a folder, the
   record's own text, if it has any, is the file in it named like the folder.

@@ -12,6 +12,7 @@ mod config;
 mod elsewhere;
 mod extension;
 mod extensions;
+mod finding;
 mod folders;
 mod guide;
 mod kept;
@@ -216,6 +217,11 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
         Command::Serve { at_sign_in } => return serve(&home, at_sign_in.as_ref(), out),
         Command::Graphs { folders } => return graphs(&home, &chain, *folders, out),
         Command::Guide => return guide::print(out),
+        Command::ReadText { file } => {
+            return out
+                .write_all(finding::read_text(file).as_bytes())
+                .map_err(Failure::Output);
+        }
         Command::Extensions { status, change: None } => {
             return print_json(out, &extensions::list(&home, &chain, *status)?);
         }
@@ -284,6 +290,7 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
         | Command::Serve { .. }
         | Command::Graphs { .. }
         | Command::Guide
+        | Command::ReadText { .. }
         | Command::Extensions { .. }
         | Command::Secret { .. }
         | Command::Notify => unreachable!("handled before the graph is read"),
@@ -292,7 +299,7 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
         | Command::Describe { .. }
         | Command::Check { .. }
         | Command::Query { .. }
-        | Command::Search { .. } => read(&home, &root, command, out),
+        | Command::Search { .. } => read(&home, &root, command, out, err),
         Command::Watch => watch::print_changes(&root, out),
         Command::Apply {
             dry_run,
@@ -509,10 +516,10 @@ fn run_extension(root: Option<&Path>, args: &[OsString], chain: &Chain) -> Resul
 }
 
 /// Prints what a command that reads asks for: the service's answer when it runs, else from the folder.
-fn read(home: &Path, root: &Path, command: Command, out: &mut dyn Write) -> Result<(), Failure> {
+fn read(home: &Path, root: &Path, command: Command, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Failure> {
     let now = jiff::ZonedDateTime::now();
     let Some(printed) = kept::read(home, root, &command, &now) else {
-        return reading::read(root, command, now, out);
+        return reading::read(home, root, command, now, out, err);
     };
     if printed.code != 0 {
         return Err(Failure::There {
@@ -520,6 +527,8 @@ fn read(home: &Path, root: &Path, command: Command, out: &mut dyn Write) -> Resu
             said: printed.err,
         });
     }
+    // What the answer lacks, which is no failure, and neither is that it can't be said.
+    let _ = err.write_all(printed.err.as_bytes());
     out.write_all(printed.out.as_bytes()).map_err(Failure::Output)
 }
 

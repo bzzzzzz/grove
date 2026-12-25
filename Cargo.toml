@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ask", "crates/browse", "crates/classify", "crates/core", "crates/files", "crates/grove", "crates/local", "crates/remote", "crates/telegram"]
+members = ["crates/ask", "crates/browse", "crates/classify", "crates/contents", "crates/core", "crates/files", "crates/grove", "crates/local", "crates/remote", "crates/telegram"]
 resolver = "3"
 # Upheap's code is a workspace of its own.
 exclude = ["upheap"]
@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.23.1"
+calamine = "0.41.0"
 caseless = "0.2.2"
 clap = { version = "4.6.10", features = ["derive"] }
 # As loose as Upheap's workspace needs, which locks its own versions.
@@ -23,6 +24,7 @@ hayro = "0.10.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 indexmap = { version = "2.15.0", features = ["serde"] }
 jiff = "1.1.1"
+mail-parser = "0.11"
 mime_guess = "2.0.5"
 rust-embed = "8.14.0"
 notify = "9.0.1"
@@ -55,5 +57,6 @@ grove-local = { path = "crates/local", default-features = false }
 # Without `net` it is only what `grove` hands to `grove-remote`.
 grove-remote = { path = "crates/remote", default-features = false }
 typed-graph-ask = { path = "crates/ask" }
+typed-graph-contents = { path = "crates/contents" }
 typed-graph-core = { path = "crates/core" }
 typed-graph-files = { path = "crates/files" }

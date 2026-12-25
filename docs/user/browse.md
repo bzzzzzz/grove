@@ -108,7 +108,9 @@ Markdown text is styled as you type, with its marks still there. Nothing is save
 
 Press ⌘K (Ctrl+K off a Mac), or the Search button, and type. The reader finds the records of the open graph where every
 word appears, in the name, title, fields or text, as `grove search` does, best first. Part of a word is
-enough, and Latin letters find Cyrillic words and the other way round: `ola` finds “Viola” and “Оладьи”. ↑ and ↓ move, Enter opens the
+enough, and Latin letters find Cyrillic words and the other way round: `ola` finds “Viola” and “Оладьи”. The text of documents
+counts too, such as PDF, Word and Excel. A row marked “similar” doesn't have the words but is near in meaning, where
+[a model is set up for that](grove.md#searching). ↑ and ↓ move, Enter opens the
 record, Esc closes. It shows the best 50; more words narrow the rest.
 
 ## Diagrams and HTML blocks

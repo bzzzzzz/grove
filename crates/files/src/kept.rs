@@ -19,14 +19,40 @@ pub struct KeptGraph {
     root: PathBuf,
     hashes: Hashes,
     read: Option<Read>,
+    readings: u64,
 }
 
 struct Read {
     ignored: Ignored,
     look: Look,
-    graph: Graph,
+    loaded: Loaded,
+}
+
+/// A graph that is read, and where its records are.
+pub struct Loaded {
+    pub graph: Graph,
     /// The file or folder of each record, in the graph's order.
-    files: Vec<PathBuf>,
+    pub files: Vec<PathBuf>,
+    /// The file that holds the blob of each record that has one.
+    pub blobs: Vec<Option<PathBuf>>,
+    /// Another for each reading of a [`KeptGraph`].
+    pub reading: u64,
+}
+
+impl Loaded {
+    pub fn new(read: ReadFolder) -> Loaded {
+        let (files, blobs) = read
+            .layout
+            .into_iter()
+            .map(|place| (place.path, place.blob_file))
+            .unzip();
+        Loaded {
+            graph: Graph::load(read.records),
+            files,
+            blobs,
+            reading: 0,
+        }
+    }
 }
 
 impl KeptGraph {
@@ -36,11 +62,12 @@ impl KeptGraph {
             root: root.to_path_buf(),
             hashes: Hashes::default(),
             read: None,
+            readings: 0,
         }
     }
 
-    /// The graph as it is on disk now, and the file or folder of each record.
-    pub fn read(&mut self) -> Result<(&Graph, &[PathBuf]), ReadError> {
+    /// The graph as it is on disk now.
+    pub fn read(&mut self) -> Result<&Loaded, ReadError> {
         let is_fresh = self.read.as_ref().is_some_and(|read| {
             read.look.is_settled && Look::take(&self.root, &read.ignored).entries == read.look.entries
         });
@@ -50,18 +77,14 @@ impl KeptGraph {
             let ignored = Ignored::read(&self.root)?;
             // Before the files are read, so a change made meanwhile shows at the next use.
             let look = Look::take(&self.root, &ignored);
-            let ReadFolder { records, layout } = read_folder_with(&self.root, &mut self.hashes)?;
-            self.hashes
-                .keep_only(layout.iter().filter_map(|place| place.blob_file.as_ref()));
-            self.read = Some(Read {
-                ignored,
-                look,
-                graph: Graph::load(records),
-                files: layout.into_iter().map(|place| place.path).collect(),
-            });
+            let mut loaded = Loaded::new(read_folder_with(&self.root, &mut self.hashes)?);
+            self.hashes.keep_only(loaded.blobs.iter().flatten());
+            self.readings += 1;
+            loaded.reading = self.readings;
+            self.read = Some(Read { ignored, look, loaded });
         }
         match &self.read {
-            Some(read) => Ok((&read.graph, &read.files)),
+            Some(read) => Ok(&read.loaded),
             None => unreachable!("read just now"),
         }
     }

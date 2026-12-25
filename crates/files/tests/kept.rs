@@ -25,7 +25,7 @@ fn write(root: &Path, path: &str, content: &str) {
 
 /// The graph's paths, titles and content hashes, as the kept graph has them.
 fn seen(kept: &mut KeptGraph) -> Vec<String> {
-    let (graph, _) = kept.read().expect("a readable graph");
+    let graph = &kept.read().expect("a readable graph").graph;
     let root = graph.resolve(&Ref::parse("")).expect("the root");
     let mut lines = Vec::new();
     list(

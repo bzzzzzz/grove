@@ -128,7 +128,9 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pt-1 pb-2">
           {words === "" && (
-            <p className="px-2.5 py-2 text-sm text-muted">Find a record by words of its title, fields or text.</p>
+            <p className="px-2.5 py-2 text-sm text-muted">
+              Find a record by words of its title, fields or text, documents included.
+            </p>
           )}
           {pending && <p className="px-2.5 py-2 text-sm text-muted">Searching…</p>}
           {error && (
@@ -152,6 +154,14 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
                 <span className="hidden max-w-[45%] shrink-0 truncate text-[13px] text-muted sm:inline">
                   {row.path}
                 </span>
+                {row.byMeaning && (
+                  <span
+                    className="shrink-0 text-xs text-muted"
+                    title="It doesn't have these words, but is near in meaning"
+                  >
+                    similar
+                  </span>
+                )}
                 <span className="shrink-0 font-mono text-xs text-muted">{row.type}</span>
               </li>
             ))}

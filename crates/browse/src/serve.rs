@@ -647,8 +647,8 @@ struct Searched {
 /// The most records a search answers with. The palette shows the best of them; more words narrow the rest.
 const MAX_FOUND: usize = 50;
 
-/// The records where every word of `q` appears, best first, as `grove search` finds them: each one's path, title and
-/// type, at most `MAX_FOUND`, and `truncated` when more were found. Blank words find nothing. The words are never
+/// The records that match `q`, best first, as `grove search` finds them: each one's path, title and type, whether it is
+/// only near in meaning, at most `MAX_FOUND`, and `truncated` when more were found. Blank words find nothing. The words are never
 /// logged.
 async fn search(
     State(app): State<Arc<App>>,
@@ -671,6 +671,7 @@ async fn search(
                 "path": record.get("path"),
                 "title": record.get("title"),
                 "type": record.get("resolved").and_then(|resolved| resolved.get("name")),
+                "byMeaning": record.get("foundBy").is_some(),
             })
         })
         .collect();

@@ -29,7 +29,7 @@ pub use error::{ApplyError, ReadError, WriteError};
 pub use hashes::Hashes;
 pub use ignore::Ignored;
 pub use journal::recover;
-pub use kept::{KeptGraph, SETTLES_WITHIN};
+pub use kept::{KeptGraph, Loaded, SETTLES_WITHIN};
 pub use read::{Layout, MetadataPlace, ReadFolder, beside, find_root, read_folder, read_folder_with, read_graph};
 
 use std::fs::OpenOptions;

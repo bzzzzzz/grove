@@ -108,6 +108,8 @@ export interface Found {
   path: string;
   title: string;
   type: string;
+  /** Whether it is only near in meaning, and doesn't have the words. */
+  byMeaning: boolean;
 }
 
 export interface SearchAnswer {

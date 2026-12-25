@@ -580,7 +580,7 @@ fn a_search_finds_records_by_a_word_of_their_text() {
     expect_that!(
         found,
         eq(&json!({
-            "records": [{"path": "Projects/Beta", "title": "Beta", "type": "blob"}],
+            "records": [{"path": "Projects/Beta", "title": "Beta", "type": "blob", "byMeaning": false}],
             "truncated": false,
         }))
     );

@@ -76,7 +76,8 @@ pub enum Command {
         service: bool,
     },
     /// Print the records where every word appears in the name, title, aliases, fields or text, also inside a longer
-    /// word and across Latin and Cyrillic letters, best first.
+    /// word and across Latin and Cyrillic letters, best first. The text of documents counts too, such as PDF, Word and
+    /// Excel. Where a model is named for it, records that say the same in other words are among them, with `foundBy`.
     Search {
         #[arg(value_name = "TEXT")]
         text: String,
@@ -92,6 +93,9 @@ pub enum Command {
         /// Include records that a newer one replaces.
         #[arg(long)]
         replaced: bool,
+        /// Only by words, only by meaning, or by both, which is what is done where a model is named.
+        #[arg(long)]
+        by: Option<By>,
     },
     /// Apply the edits given as a JSON array on stdin, and print what changed. Writes all of them or none.
     #[serde(skip)]
@@ -178,6 +182,10 @@ pub enum Command {
     /// shows the file `reveal` in the Finder. One with the `key` of an earlier one takes its place.
     #[serde(skip)]
     Notify,
+    /// Print the text that is in a file, for `grove` itself, which reads each file in a process of its own.
+    #[command(hide = true)]
+    #[serde(skip)]
+    ReadText { file: PathBuf },
     /// Print every command with its flags, and instructions for agents, in one read. It is text, and needs no graph.
     #[serde(skip)]
     Guide,
@@ -226,6 +234,14 @@ pub enum SecretStep {
     Delete { name: String },
     /// Exit 0 when there is one, and 4 when there is none. It isn't read.
     Has { name: String },
+}
+
+/// What a search goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
+pub enum By {
+    Words,
+    Meaning,
+    Both,
 }
 
 /// Who writes: what `--as` takes. An import isn't written by `grove`.

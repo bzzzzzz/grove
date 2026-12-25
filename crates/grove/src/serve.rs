@@ -10,6 +10,7 @@
 use crate::Failure;
 use crate::config::{self, Config};
 use crate::extension::Description;
+use crate::finding;
 use crate::kept;
 use crate::notices::{self, Notice};
 use crate::plan::{Kept, Plan, Watched, name_of};
@@ -77,7 +78,12 @@ pub fn serve(home: &Path) -> Result<(), Failure> {
         source,
     })?;
     // Read just before, so it can be: without it each graph is read when it is first asked for.
-    let graphs = Config::read(home).map(|config| config.graphs).unwrap_or_default();
+    let graphs = Config::read(home).map(|config| config.graphs);
+    // Not when the configuration can't be read, which says nothing of the graphs.
+    if let Ok(graphs) = &graphs {
+        finding::sweep(home, graphs.iter().map(|graph| graph.root.as_path()));
+    }
+    let graphs = graphs.unwrap_or_default();
     let roots = graphs.into_iter().map(|graph| graph.root);
     if let Err(why) = kept::serve(home, roots) {
         say(
@@ -651,7 +657,7 @@ fn run_at_each_change(watched: &Mutex<Option<Watched>>, changes: &Receiver<()>, 
 }
 
 /// Prints a line with the time and a label: a graph's name, or an extension's.
-fn say(label: &str, line: &str) {
+pub fn say(label: &str, line: &str) {
     let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S");
     // The work goes on when nobody reads what is said.
     let _ = writeln!(io::stdout(), "{now}  {label}  {line}");

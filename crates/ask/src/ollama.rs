@@ -33,10 +33,27 @@ pub struct Model {
 impl Model {
     /// The model of that name, unless it is one that Ollama asks its servers about.
     pub fn find(name: &str) -> Result<Model, Failure> {
-        let http = Http::new();
+        Model::find_within(name, PATIENCE)
+    }
+
+    /// The same, which waits no longer than this for each answer.
+    pub fn find_within(name: &str, patience: Duration) -> Result<Model, Failure> {
+        let http = Http::new(patience);
         let name = local_name(name)?;
         refuse_hosted(&http, &name)?;
         Ok(Model { http, name })
+    }
+
+    /// Where each text is among all meanings, a vector for each.
+    pub fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Failure> {
+        let body = json!({"model": self.name, "input": texts, "truncate": true});
+        let reply = self.http.post(&self.name, "embed", &body)?;
+        let vectors: Vec<Vec<f32>> = serde_json::from_value(reply["embeddings"].clone()).unwrap_or_default();
+        if vectors.len() != texts.len() || vectors.iter().any(Vec::is_empty) {
+            let name = self.name.trim_end_matches(":local");
+            return Err(Failure::Ollama(format!("the model {name:?} gives no embeddings")));
+        }
+        Ok(vectors)
     }
 
     /// Asks about the files and returns the answer, which the schema holds it to.
@@ -145,12 +162,12 @@ struct Refusal {
 }
 
 impl Http {
-    fn new() -> Http {
+    fn new(patience: Duration) -> Http {
         let config = ureq::Agent::config_builder()
             // Either would lead off this computer.
             .proxy(None)
             .max_redirects(0)
-            .timeout_global(Some(PATIENCE))
+            .timeout_global(Some(patience))
             .http_status_as_error(false)
             .build();
         // For tests, and an Ollama told to listen elsewhere on this computer.

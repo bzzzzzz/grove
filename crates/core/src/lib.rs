@@ -38,7 +38,7 @@ pub use input::{BlobInfo, FieldValue, Number, Origin, RecordInput, Writer};
 pub use key::{key_of, name_defect};
 pub use pattern::path_matches;
 pub use query::QueryOptions;
-pub use search::SearchOptions;
+pub use search::{Hit, SearchOptions, WordIndex, Words};
 pub use view::{
     DeclaredField, DeclaredType, IncompleteEntry, Level, LinkFrom, Place, Problem, RecordRef, RecordView, Report,
     ReportEntry, ResolvedType, TreeNode,

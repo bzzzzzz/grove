@@ -142,8 +142,8 @@ follows from content only: a container may have no children, and a blob may have
 text and its documents. The shape picks the record's generic type and which default a parent's `children` gives it.
 
 1. **The media type says how a blob is read.** `text/markdown` is parsed: its links are read as related links, and
-   it is searched as text. Any other `text/*` is searched as text. Anything else is bytes to the core tools; an
-   extension may read more, such as the text of a PDF.
+   it is searched as text. Any other `text/*` is searched as text. Anything else is bytes to the core tools; `search` finds the text of a
+   document too, such as a PDF, where a tool can read it, and an extension may read more.
 2. **The extension is kept as the blob is known by it,** and may be empty, as for a file named `LICENSE`. A blob made by
    a tool with no extension named gets the media type's usual one. It is kept because media types and suffixes don't map
    one to one: `jpg` and `jpeg` are one media type, and an unknown suffix is only `application/octet-stream`.
@@ -667,15 +667,15 @@ model Place {
    passes, so after `A/B` moves to `C/B`, `A/B/x` still finds `C/B/x` by the alias `A/B` that the move left. When
    `x` has moved on from `C/B` since, the path `C/B/x` is tried the same way, so it is found by the alias that
    move left.
-3. **`search` ranks; `query` matches.** By words, every word must appear in the name, title,
-   aliases, fields or text, ignoring case. Unlike in a query's `text`, a word also matches inside a longer one, and
-   across Latin and Cyrillic letters by its usual spellings: `ola` finds `Viola` and `Оладьи`. Whole words rank first,
-   then starts of words, then the rest. By meaning, the
-   records nearest the question in the vector index are taken, however few words they share with it, so a search
-   by meaning always answers something, and its ranking says how near. `both` merges the two rankings. What a vector
-   index holds and which model embeds is the representation's and the tool's (see "What the operations cost");
-   the answer's set never depends on the model when searching by words. Records that another replaces are left out
-   unless `replaced` is asked, so a search finds what holds now; a query leaves out nothing it isn't told to.
+3. **`search` ranks; `query` matches.** By words, every word must appear in the name, title, aliases, fields or text,
+   ignoring case. Unlike in a query's `text`, a word also matches inside a longer one, and across Latin and Cyrillic
+   letters by its usual spellings: `ola` finds `Viola` and `Оладьи`. A whole word ranks before the start of one, and
+   that before the inside; and a name or alias before a field, and that before a text. By meaning, the records
+   nearest the question in the vector index are taken, however few words they share with it, and those that are far
+   from it are left out, so a search by meaning may answer nothing. `both` merges the two rankings. What a vector
+   index holds and which model embeds is the representation's and the tool's (see "What the operations cost"); the
+   answer's set never depends on the model when searching by words. Records that another replaces are left out unless
+   `replaced` is asked, so a search finds what holds now; a query leaves out nothing it isn't told to.
 4. **`describe` is what an agent asks before it adds a record:** which types it may use, what fields each has, and
    what a new record would be if it named no type.
 5. **`changes` is how a caller keeping state of its own catches up,** such as an extension's ranking or an
@@ -930,8 +930,9 @@ children of one parent, s the records of a subtree, and l the links pointing int
    whole graph would. A new or renamed record is checked against its siblings' keys and its parents' keys; a new id
    against the ids; a new parent by walking up for a cycle or another tree; a changed declaration or import by the
    declarations above the node and the records below it. Tests compare it with the whole check on random edits.
-3. **Text is searched through an index** of markdown and other `text/*` blobs. The index narrows the blobs to read;
-   the match is decided as "The query language" says, so an index's tokenizer never changes an answer.
+3. **Text is searched through an index** of markdown and other `text/*` blobs, and for `search` of the documents a
+   tool can read. The index narrows the blobs to read; the match is decided as "The query language" says, so an
+   index's tokenizer never changes an answer.
 4. **Meaning is searched through a vector index,** where the tool is configured with an embedding model: one vector
    for each record's title, aliases and text fields, and one for each passage of its text blob, long texts split at
    headings and paragraphs. Which model embeds is the tool's setting, not the graph's, since the index is never

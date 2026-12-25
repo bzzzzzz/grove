@@ -88,7 +88,9 @@ so it works before anything is set up.
 appears, also inside a longer word and across Latin and Cyrillic letters, best first. `--scope REF` keeps the records below REF, as a query's `from` does. `--type` may repeat. A query
 that doesn't parse is `invalid_query`, with the character it stopped at. A query that asks for what the graph doesn't
 read yet is `unsupported`: the `is <trait>` test. `search` leaves out a record that another replaces, unless
-`--replaced`; `query` leaves out nothing. `--by` comes with the vector index; until then `search` is by words.
+`--replaced`; `query` leaves out nothing. `--by words|meaning|both` says what a search goes by; both, where
+the configuration names a model. What an answer lacks, such as files not read yet, goes to stderr as `grove: <what>`, with
+exit code 0.
 
 `grove apply` reads a JSON array of the specification's edits from stdin, with blob bytes in base64, and prints the
 `Applied` on stdout. `--dry-run` answers as if it had written and writes nothing. `--revision REF=REV` gives the
@@ -157,7 +159,7 @@ takes `--graph` like any command, and `--read-only` to offer the reading tools a
 - [x] `query` and `search` by words
 - [x] `replaces` and `origin` in a query
 - [ ] the trait test in a query, with traits
-- [ ] `search` by meaning, with the index
+- [x] `search` in documents and by meaning, kept by the service
 - [ ] the index and `changes`
 - [ ] `grove mcp`
 - [x] `init`
@@ -226,8 +228,8 @@ when it starts it. The messages stay the same, and an extension that calls comma
 - `serde` and `serde_json` for the wire, with types generated from the JSON Schema, or written by hand at first and
   checked against it in tests.
 - `toml_edit` for metadata, so an edit keeps the person's formatting and comments.
-- `rusqlite` for the index in `.typed-graph/index.sqlite`, with `sqlite-vec` for the vectors.
+- `rusqlite` for the index in `.typed-graph/index.sqlite`, if one is needed: search does without.
 - `rmcp`, the Rust MCP SDK, for `grove mcp`.
-- `fastembed` for a local embedding model, so search by meaning works offline; a hosted model may be configured
-  instead. The model is set in the user's `grove` configuration, never in the graph.
+- Ollama for the embedding model, so search by meaning works offline and nothing leaves the computer. The model is set in
+  the user's `grove` configuration, never in the graph.
 - A file lock for the one writer at a time that the files representation allows.

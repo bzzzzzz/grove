@@ -38,7 +38,7 @@ pub fn read(home: &Path, root: &Path) -> Result<Holds, Failure> {
         service: false,
     };
     let mut printed = Vec::new();
-    run(home, root, command, &mut printed)?;
+    run(home, root, command, &mut printed, &mut std::io::sink())?;
     let tree: Value = serde_json::from_slice(&printed).map_err(|error| Failure::Output(error.into()))?;
     Ok(sum_up(&tree))
 }

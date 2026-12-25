@@ -121,7 +121,7 @@ mod tests {
 
         for command in root.get_subcommands() {
             let start = format!("\n  grove {}", command.get_name());
-            expect_that!(guide, contains_substring(start));
+            expect_eq!(guide.contains(&start), !command.is_hide_set(), "{start}");
         }
         expect_that!(guide, contains_substring("\n  grove get <REF>: Print a record\n"));
         expect_that!(guide, contains_substring("\n  grove tree [REF]: "));

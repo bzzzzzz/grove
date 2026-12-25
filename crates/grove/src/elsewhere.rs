@@ -5,6 +5,7 @@ use crate::access::Chain;
 use crate::cli::{Command, Who};
 use crate::config::Elsewhere;
 use crate::{Failure, extension};
+use clap::ValueEnum;
 use grove_remote::REMOTE;
 use grove_remote::command::{CaptureOptions, Command as Asked, Handed, Writer};
 use serde_json::Value;
@@ -93,12 +94,16 @@ fn hand(there: &Elsewhere, command: Command, input: &mut dyn Read) -> Result<Han
             types,
             service,
             replaced,
+            by,
         } => Asked::Search {
             text,
             scope,
             types,
             service,
             replaced,
+            by: by
+                .and_then(|by| by.to_possible_value())
+                .map(|by| by.get_name().to_owned()),
         },
         Command::Apply {
             dry_run,

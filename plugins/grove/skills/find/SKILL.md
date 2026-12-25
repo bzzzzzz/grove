@@ -23,7 +23,9 @@ Answer from what the person has written down. This skill only reads.
 
 - **You have words:** `grove --graph <name> search "<words>"`. Every word must appear, so start with one or two rare ones,
   and try the names the person would use, in each language they write in. A word also matches inside longer ones, whole
-  words first, so a short one can bring many records: read from the top.
+  words first, so a short one can bring many records: read from the top. The text of documents counts too, such as PDF and Excel. If the
+  person has a model for it, records near in meaning are among them, marked `"foundBy": "meaning"`: a question in plain
+  words works then, but read such a record before you rely on it.
 - **You have a kind or a condition:** `grove --graph <name> query '<query>'`, such as
   `from Trips where status = planned order by start`. `grove describe <folder>` says which types and fields there are to
   ask about.

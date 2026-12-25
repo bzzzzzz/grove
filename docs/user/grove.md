@@ -15,7 +15,7 @@ grove [--graph <dir>] tree [<ref>] [--depth <n>]
 grove [--graph <dir>] describe [<ref>]
 grove [--graph <dir>] check [<ref>]
 grove [--graph <dir>] query <query> [--scope <ref>] [--service]
-grove [--graph <dir>] search <words> [--scope <ref>] [--type <type>]... [--service] [--replaced]
+grove [--graph <dir>] search <words> [--scope <ref>] [--type <type>]... [--service] [--replaced] [--by words|meaning|both]
 grove [--graph <dir>] apply [--dry-run] [--revision <ref>=<rev>]... [--author <author>] [--reason <text>] [--as person|agent]    # the edits as JSON on stdin
 grove [--graph <dir>] capture <file or folder> [--note <text>] [--tell]    # or --text <text>: copies it to the graph's Inbox
 grove [--graph <dir>] <name> [<args>...]    # runs the extension grove-<name>, from beside grove or the PATH
@@ -41,6 +41,41 @@ the query language of [the specification](../dev/work/model-spec.md#the-query-la
 To have Claude Code look things up in your graphs and keep what is worth finding again, install [the plugin](claude-code.md).
 Tell any other agent to run `grove guide` first, for example in its `AGENTS.md`: the guide says how to find, read and
 change records, and to mark what it writes as an agent's.
+
+## Searching
+
+`grove search` and the reader's ⌘K find the records where every word appears: in the name, title, aliases, fields or
+text. Part of a word is enough, and Latin letters find Cyrillic words and the other way round.
+
+The text of documents is searched too: PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, saved mail, web pages, and any
+file that is text itself. The old `.doc` and RTF are read on a Mac only. A scan or a picture holds no text, so it is found
+by its name and fields.
+
+With the service running (`grove serve on`), files are read in the background as they change, and an answer takes
+hundredths of a second. Without it a search reads what is new first, which takes seconds.
+
+**By meaning.** With a model for it, a search also finds what says the same in other words or in another language:
+“pancakes for breakfast” finds “Оладьи”. The model runs on this computer, so nothing leaves it, and a graph with
+`models = "local"` is searched so too. Install [Ollama](https://ollama.com), have it running, and get the model, about
+600 MB to download:
+
+```
+ollama pull embeddinggemma
+```
+
+Then name it in `~/.config/typed-graph/config.toml`:
+
+```toml
+[search]
+model = "embeddinggemma"
+```
+
+The service then reads the graphs for their meaning: notes in seconds, a shelf of books in some minutes, once. Records
+found only so have `"foundBy": "meaning"`, and `--by words` leaves them out. Another embedding model of Ollama's works
+too; when you change it, everything is read again. One that Ollama runs on its servers is refused.
+
+What was read is kept in `~/.local/state/typed-graph/search/`, where only you can read it. It can be deleted at any time,
+and it goes by itself when a graph leaves your configuration.
 
 ## Leaving things out
 

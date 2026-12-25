@@ -1,7 +1,8 @@
 //! Search by words, through `Graph::search`.
 
 use googletest::prelude::*;
-use typed_graph_core::{BlobInfo, FieldValue, Graph, Number, RecordInput, Ref, SearchOptions};
+use std::sync::Arc;
+use typed_graph_core::{BlobInfo, FieldValue, Graph, Number, RecordInput, Ref, SearchOptions, Words};
 
 fn record(home: usize, name: &str) -> RecordInput {
     RecordInput {
@@ -125,7 +126,7 @@ fn a_word_matches_inside_another_and_case_and_punctuation_do_not_matter() {
 }
 
 #[gtest]
-fn a_whole_word_comes_before_the_start_of_one_and_that_before_the_inside() {
+fn a_name_that_starts_with_the_word_beats_a_text_that_has_it_and_that_beats_the_inside() {
     let graph = graph(vec![
         record(0, "Viola"),
         record(0, "Olaf"),
@@ -133,7 +134,7 @@ fn a_whole_word_comes_before_the_start_of_one_and_that_before_the_inside() {
         note(0, "Y", "an olive"),
     ]);
 
-    expect_eq!(find(&graph, "ola", &anywhere()), paths(&["Z", "Olaf", "Viola"]));
+    expect_eq!(find(&graph, "ola", &anywhere()), paths(&["Olaf", "Z", "Viola"]));
 }
 
 #[gtest]
@@ -150,6 +151,7 @@ fn a_word_is_found_across_latin_and_cyrillic_letters() {
     // Words of the same letters are compared as they are written.
     expect_eq!(find(&graph, "toi", &anywhere()), paths(&[]));
     expect_eq!(find(&graph, "ъ", &anywhere()), paths(&[]));
+    expect_eq!(find(&graph, "aaa", &anywhere()), paths(&[]));
 }
 
 #[gtest]
@@ -240,4 +242,17 @@ fn the_scope_limits_to_the_records_below_and_the_service_tree_is_left_out_unless
         find(&graph, "needle", &with_service),
         paths(&[".service/Hidden", "Outer", "Top/Inner"])
     );
+}
+
+#[gtest]
+fn a_text_read_from_a_document_is_searched_as_the_records_own() {
+    let graph = graph(vec![record(0, "Scan"), note(0, "Note", "seen by nobody")]);
+    let read = Arc::new(Words::of(["The invoice for the Оладьи"]));
+
+    let index = graph.index_words(|idx| (graph.view(idx, true).path == "Scan").then(|| Arc::clone(&read)));
+
+    let find = |words: &str| graph.search_in(&index, words, &anywhere()).len();
+    expect_eq!((find("invoice"), find("voice oladi"), find("nobody")), (1, 1, 0));
+    let is_by_text = |words: &str| graph.search_in(&index, words, &anywhere())[0].is_by_text;
+    expect_eq!((is_by_text("scan"), is_by_text("scan invoice")), (false, true));
 }

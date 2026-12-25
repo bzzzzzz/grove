@@ -280,15 +280,25 @@ impl Config {
         self.muted.iter().any(|muted| muted == name)
     }
 
+    /// The model that Ollama runs on this computer for searching by meaning, when one is named.
+    pub fn search_model(&self) -> Option<&str> {
+        self.has_on("search")
+            .then(|| self.table("search")?.get("model")?.as_str())
+            .flatten()
+    }
+
     /// The names of the tables that are on and aren't `grove`'s own, which should be extensions'.
     pub fn tables_on(&self) -> impl Iterator<Item = &str> {
         let names = self.tables.keys().map(String::as_str);
-        names.filter(|name| self.has_on(name) && !["notices", "ask"].contains(name))
+        names.filter(|name| self.has_on(name) && !["notices", "ask", "search"].contains(name))
     }
 
     /// The names that may be extensions': of the tables, and in the graphs' lists.
     pub fn names(&self) -> BTreeSet<&str> {
-        let tables = self.tables.iter().filter(|(_, value)| value.is_table());
+        let tables = self
+            .tables
+            .iter()
+            .filter(|(name, value)| value.is_table() && *name != "search");
         let listed = self.graphs.iter().flat_map(|graph| &graph.extensions);
         tables
             .map(|(name, _)| name.as_str())

@@ -476,7 +476,14 @@ keep an index beside the graph, `.typed-graph/index.sqlite`, a SQLite file that 
    caught up at the next call like any other.
 5. **The end-of-apply check** looks only at what the edits can affect, through the index, as the specification
    requires.
-6. **`changes` is answered from the index.** The index counts each catch-up and each `apply` that changes
+6. **Search has its own store, and it is built.** What is read out of documents, and the vectors, are files in the
+   service's folder, `~/.local/state/typed-graph/search/<graph>/`, and not in SQLite beside the graph. They are named by the
+   hash of what they were made from, so a file that is moved is not read again and one that changes is. The service reads
+   in the background, each document in a process of its own, as a broken one may crash its reader. It holds the words of
+   every record in memory and looks through all of them: in a graph with 40 MB of text that takes milliseconds, so a
+   full-text index would add nothing. It isn't in the graph's folder, because that may be synced or shared, and what is in
+   a document would go along.
+7. **`changes` is answered from the index.** The index counts each catch-up and each `apply` that changes
    something, marks each record with the count that last changed it, and keeps the records gone with the count they
    went at. A cursor is the index's own identity and a count, so a cursor from a rebuilt index, or another clone's,
    answers `reset`. Edits by hand show up once caught up, at the next call or the watcher's next event.

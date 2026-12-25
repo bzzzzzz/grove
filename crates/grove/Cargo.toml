@@ -14,12 +14,14 @@ notify = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 signal-hook = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 typed-graph-ask = { workspace = true }
+typed-graph-contents = { workspace = true }
 typed-graph-core = { workspace = true }
 typed-graph-files = { workspace = true }
 ulid = { workspace = true }

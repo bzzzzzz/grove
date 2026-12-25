@@ -9,6 +9,7 @@
 //! Who may use a graph, and an `apply` that was interrupted, are the asking `grove`'s to see to, before it asks.
 
 use crate::cli::Command;
+use crate::finding::{Finder, Meant};
 use crate::reading;
 use crate::state::folder;
 use crate::watch::watch;
@@ -142,19 +143,21 @@ fn receive<T: serde::de::DeserializeOwned>(stream: &UnixStream) -> Option<T> {
 
 /// What a graph's thread is told.
 enum Told {
-    Asked(Ask, Sender<Answer>),
+    Asked(Ask, Meant, Sender<Answer>),
     Changed,
     /// To read it now, and to keep it for good.
     Keep,
 }
 
 /// The graphs that are kept, each by a thread of its own.
-#[derive(Default)]
-struct Graphs(Mutex<HashMap<PathBuf, Sender<Told>>>);
+struct Graphs {
+    home: PathBuf,
+    threads: Mutex<HashMap<PathBuf, Sender<Told>>>,
+}
 
 impl Graphs {
     fn tell(&self, root: &Path, told: Told) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.threads.lock().unwrap_or_else(PoisonError::into_inner);
         let told = match all.get(root) {
             None => told,
             Some(sender) => match sender.send(told) {
@@ -166,15 +169,21 @@ impl Graphs {
         let (sender, receiver) = mpsc::channel();
         // The receiver is here, so it is sent.
         let _ = sender.send(told);
-        let (own, changed) = (root.to_path_buf(), sender.clone());
-        thread::spawn(move || keep(&own, &receiver, changed));
+        let (home, own, changed) = (self.home.clone(), root.to_path_buf(), sender.clone());
+        thread::spawn(move || keep(&home, &own, &receiver, changed));
         all.insert(root.to_path_buf(), sender);
     }
 }
 
 /// Answers for one graph until nobody asks any more.
-fn keep(root: &Path, told: &Receiver<Told>, changed: Sender<Told>) {
+fn keep(home: &Path, root: &Path, told: &Receiver<Told>, changed: Sender<Told>) {
     let mut graph = KeptGraph::new(root);
+    let mut finder = Finder::at_work(home, root);
+    let read = |graph: &mut KeptGraph, finder: &mut Finder| {
+        if let Ok(loaded) = graph.read() {
+            finder.prepare(loaded);
+        }
+    };
     // Only so that the graph is read again before somebody asks: each answer looks at the files anyway.
     let _watcher = watch(root, move || {
         let _ = changed.send(Told::Changed);
@@ -188,19 +197,19 @@ fn keep(root: &Path, told: &Receiver<Told>, changed: Sender<Told>) {
             IDLE
         };
         match told.recv_timeout(wait) {
-            Ok(Told::Asked(ask, sender)) => {
+            Ok(Told::Asked(ask, meant, sender)) => {
                 asked = Instant::now();
                 // Whoever asked may have gone.
-                let _ = sender.send(answer(&mut graph, ask));
+                let _ = sender.send(answer(&mut graph, &mut finder, ask, meant));
             }
             Ok(Told::Changed) => is_changed = true,
             Ok(Told::Keep) => {
                 is_for_good = true;
-                let _ = graph.read();
+                read(&mut graph, &mut finder);
             }
             Err(RecvTimeoutError::Timeout) if is_changed => {
                 is_changed = false;
-                let _ = graph.read();
+                read(&mut graph, &mut finder);
             }
             Err(RecvTimeoutError::Timeout) if is_for_good || asked.elapsed() < IDLE => {}
             Err(_) => return,
@@ -208,7 +217,7 @@ fn keep(root: &Path, told: &Receiver<Told>, changed: Sender<Told>) {
     }
 }
 
-fn answer(graph: &mut KeptGraph, ask: Ask) -> Answer {
+fn answer(graph: &mut KeptGraph, finder: &mut Finder, ask: Ask, meant: Meant) -> Answer {
     match ask {
         Ask::Hashes => {
             // So that they are known. What is wrong with it is told by the one who asks.
@@ -223,11 +232,11 @@ fn answer(graph: &mut KeptGraph, ask: Ask) -> Answer {
                 return Answer::Unable;
             }
             // What is wrong with it is found, and told, by the one who asks.
-            let Ok((graph, files)) = graph.read() else {
+            let Ok(loaded) = graph.read() else {
                 return Answer::Unable;
             };
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = match reading::answer(graph, files, command, now, &mut out) {
+            let code = match reading::answer(loaded, finder, command, meant, now, &mut out, &mut err) {
                 Ok(()) => 0,
                 Err(failure) => crate::report(failure, &mut err),
             };
@@ -250,7 +259,10 @@ pub fn serve(home: &Path, roots: impl Iterator<Item = PathBuf>) -> io::Result<()
     let build = Build::own().ok_or_else(|| io::Error::other("the running grove can't be found"))?;
     let listener = UnixListener::bind(&path)?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let graphs = Arc::new(Graphs::default());
+    let graphs = Arc::new(Graphs {
+        home: home.to_path_buf(),
+        threads: Mutex::default(),
+    });
     for root in roots.filter_map(|root| root.canonicalize().ok()) {
         graphs.tell(&root, Told::Keep);
     }
@@ -269,8 +281,13 @@ pub fn serve(home: &Path, roots: impl Iterator<Item = PathBuf>) -> io::Result<()
                     return;
                 };
                 let answer = if question.build == build {
+                    // Here, so that a model that takes its time holds up nobody else.
+                    let meant = match &question.ask {
+                        Ask::Read { command, .. } => reading::ask_meaning(&graphs.home, command),
+                        Ask::Hashes => Meant::Unasked,
+                    };
                     let (sender, receiver) = mpsc::channel();
-                    graphs.tell(&question.root, Told::Asked(question.ask, sender));
+                    graphs.tell(&question.root, Told::Asked(question.ask, meant, sender));
                     receiver.recv().unwrap_or(Answer::Unable)
                 } else {
                     Answer::Unable

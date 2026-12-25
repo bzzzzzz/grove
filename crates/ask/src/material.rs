@@ -5,9 +5,8 @@ use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgba, RgbaImage, imageops};
-use quick_xml::events::Event;
-use std::fs::{self, File};
-use std::io::{Cursor, Read};
+use std::fs;
+use std::io::Cursor;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::process::Command;
@@ -40,7 +39,7 @@ fn read_kind(file: &Path) -> Material {
         "pdf" => read_pages(file),
         "heic" | "heif" => read_heic(file),
         "bmp" | "gif" | "jpeg" | "jpg" | "png" | "tif" | "tiff" | "webp" => read_picture(file),
-        "docx" => return of_text(read_docx(file)),
+        "docx" => return of_text(typed_graph_contents::read_docx(file)),
         _ => return of_text(fs::read_to_string(file).ok()),
     };
     Material {
@@ -113,35 +112,4 @@ fn read_heic(file: &Path) -> Option<Vec<Vec<u8>>> {
         .output()
         .ok()?;
     output.status.success().then(|| read_picture(&converted)).flatten()
-}
-
-/// The text of a Word document, a line for each paragraph.
-fn read_docx(file: &Path) -> Option<String> {
-    let mut archive = zip::ZipArchive::new(File::open(file).ok()?).ok()?;
-    let mut xml = String::new();
-    // Far more than the text that is kept, and a bound for an archive made to unpack without end.
-    let part = archive.by_name("word/document.xml").ok()?;
-    part.take(50_000_000).read_to_string(&mut xml).ok()?;
-
-    let mut reader = quick_xml::Reader::from_str(&xml);
-    let mut text = String::new();
-    let mut is_in_text = false;
-    loop {
-        match reader.read_event().ok()? {
-            Event::Start(tag) if tag.local_name().as_ref() == "t" => is_in_text = true,
-            Event::End(tag) if tag.local_name().as_ref() == "t" => is_in_text = false,
-            Event::End(tag) if tag.local_name().as_ref() == "p" => text.push('\n'),
-            Event::Empty(tag) if ["tab", "br"].contains(&tag.local_name().as_ref()) => text.push(' '),
-            Event::Text(part) if is_in_text => text.push_str(&part.xml10_content()),
-            Event::GeneralRef(entity) if is_in_text => {
-                if let Some(named) = quick_xml::escape::resolve_predefined_entity(&entity) {
-                    text.push_str(named);
-                } else if let Ok(Some(character)) = entity.resolve_char_ref() {
-                    text.push(character);
-                }
-            }
-            Event::Eof => return Some(text),
-            _ => {}
-        }
-    }
 }

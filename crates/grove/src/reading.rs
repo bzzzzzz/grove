@@ -1,12 +1,13 @@
 //! The commands that only read: what each prints, from a graph that is loaded.
 
 use crate::cli::Command;
+use crate::finding::{Finder, Meant};
 use crate::{Failure, print_json};
 use serde_json::json;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use typed_graph_core::{Graph, QueryOptions, RecordView, Ref, SearchOptions};
-use typed_graph_files::{ReadFolder, read_folder};
+use typed_graph_files::{Loaded, read_folder};
 
 /// Whether the command only reads the graph.
 pub fn is_reading(command: &Command) -> bool {
@@ -22,26 +23,44 @@ pub fn is_reading(command: &Command) -> bool {
 }
 
 /// Reads the graph at `root` and prints what the command asks of it.
-pub fn read(root: &Path, command: Command, now: jiff::ZonedDateTime, out: &mut dyn Write) -> Result<(), Failure> {
-    let ReadFolder { records, layout } = read_folder(root)?;
-    let files: Vec<PathBuf> = layout.into_iter().map(|place| place.path).collect();
-    answer(&Graph::load(records), &files, command, now, out)
-}
-
-/// Prints what the command asks of the graph. `files` are its records' files and folders, in its order, and `now` is
-/// what a query's relative dates are counted from.
-pub fn answer(
-    graph: &Graph,
-    files: &[PathBuf],
+pub fn read(
+    home: &Path,
+    root: &Path,
     command: Command,
     now: jiff::ZonedDateTime,
     out: &mut dyn Write,
+    err: &mut dyn Write,
 ) -> Result<(), Failure> {
+    let meant = ask_meaning(home, &command);
+    let loaded = Loaded::new(read_folder(root)?);
+    answer(&loaded, &mut Finder::new(home, root), command, meant, now, out, err)
+}
+
+/// What the text of a search means, by the model that is named for it.
+pub fn ask_meaning(home: &Path, command: &Command) -> Meant {
+    match command {
+        Command::Search { text, by, .. } => Meant::ask(home, text, *by),
+        _ => Meant::Unasked,
+    }
+}
+
+/// Prints what the command asks of the graph. `now` is what a query's relative dates are counted from. What a search's
+/// answer lacks goes to `err`.
+pub fn answer(
+    loaded: &Loaded,
+    finder: &mut Finder,
+    command: Command,
+    meant: Meant,
+    now: jiff::ZonedDateTime,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    let graph = &loaded.graph;
     match command {
         Command::Get { reference, service } => {
             let idx = graph.resolve(&Ref::parse(&reference))?;
             let mut view = serde_json::to_value(graph.view(idx, service)).map_err(|e| Failure::Output(e.into()))?;
-            view["file"] = json!(files[idx]);
+            view["file"] = json!(loaded.files[idx]);
             print_json(out, &view)
         }
         Command::Tree {
@@ -75,6 +94,7 @@ pub fn answer(
             types,
             service,
             replaced,
+            by,
         } => {
             let options = SearchOptions {
                 scope: resolve_scope(graph, scope)?,
@@ -82,8 +102,23 @@ pub fn answer(
                 service,
                 replaced,
             };
-            let found = graph.search(&text, &options);
-            print_json(out, &views(graph, &found, service))
+            let found = finder.search(loaded, &text, &options, by, meant)?;
+            if let Some(lacks) = found.lacks {
+                // The answer is there, whether this can be said or not.
+                let _ = writeln!(err, "grove: {lacks}");
+            }
+            let views: Result<Vec<_>, _> = found
+                .records
+                .into_iter()
+                .map(|(idx, is_by_meaning)| {
+                    let mut view = serde_json::to_value(graph.view(idx, service))?;
+                    if is_by_meaning {
+                        view["foundBy"] = json!("meaning");
+                    }
+                    Ok(view)
+                })
+                .collect();
+            print_json(out, &views.map_err(|e: serde_json::Error| Failure::Output(e.into()))?)
         }
         _ => unreachable!("only the commands that read come here"),
     }
