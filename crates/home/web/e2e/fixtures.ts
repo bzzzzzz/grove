@@ -79,7 +79,11 @@ export class Site {
     this.running.set(name, child);
     await new Promise<void>((ready, failed) => {
       child.stdout.on("data", (line) => String(line).includes("serving") && ready());
-      child.once("exit", () => failed(new Error(`${name} ended`)));
+      child.once("exit", () => {
+        // There is nothing left to stop.
+        if (this.running.get(name) === child) this.running.delete(name);
+        failed(new Error(`${name} ended`));
+      });
     });
   }
 

@@ -172,7 +172,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       # The web app first: the extension embeds its `web/dist`. Then the server and the `grove` it runs.
       - run: for each in ${{ matrix.extension }} ${{ matrix.needs }}; do (cd "crates/$each/web" && npm run build); done
-      - run: cargo build --locked -p grove -p grove-browse -p grove-classify -p grove-home
+      - run: cargo build --locked -p grove -p grove-browse -p grove-classify -p grove-home -p grove-remote
       - working-directory: crates/${{ matrix.extension }}/web
         env:
           E2E_SERVER_BINARY: ${{ github.workspace }}/target/debug/${{ matrix.server }}

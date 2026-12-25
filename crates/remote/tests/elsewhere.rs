@@ -875,7 +875,7 @@ fn a_browser_is_let_in_by_a_link_and_opens_only_what_it_was_given() {
 
     // A new link takes the place of the sign-in once it is used, and removing the device ends it.
     let (_, code) = link(&two.there.run(&["share", "link", "phone"]));
-    expect_eq!(ask(host, "GET", "/", &signed_in).status, 200);
+    expect_eq!(ask(host, "GET", "/api/pages", &signed_in).status, 200);
     let again = spend(&code, own);
     expect_eq!(ask(host, "GET", "/", &signed_in).status, 401);
     let again = again
