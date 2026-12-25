@@ -10,11 +10,11 @@ use domain::validation::Field;
 use domain::{HeapId, TeamId, Timestamp, UserId, Version};
 use serde_json::json;
 use store::audit::NewAuditEntry;
-use store::{ConnectionTrait, StoreError};
+use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 use crate::error::handle_taken_on_duplicate;
-use crate::handles::free_username;
-use crate::{ServiceError, Services};
+use crate::handles::{free_heap_slug, free_username};
+use crate::{Principal, ServiceError, Services};
 
 /// Everyone's first heap, in their personal team.
 const FIRST_HEAP_NAME: &str = "Personal";
@@ -138,6 +138,50 @@ impl Services {
             store::audit::insert_audit_entry(txn, entry).await?;
         }
         Ok(PersonalUser { user, team, heap })
+    }
+
+    /// Names the first heap of the user's personal team, the one every other is under, and makes its slug from the name.
+    /// Whether it had another name. Nobody can do it through the API, where that heap is fixed.
+    pub async fn name_first_heap(&self, user_id: UserId, name: &str) -> Result<bool, ServiceError> {
+        let name = Name::parse(name)?;
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let user = store::users::find_user(&txn, user_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        let team_id = self.load_personal_team(&txn, &user).await?;
+        let heap = store::heaps::find_root_heap(&txn, team_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
+        if heap.name == name {
+            return Ok(false);
+        }
+        let slug = match Handle::derive(name.as_str()) {
+            Some(slug) if slug == heap.slug => slug,
+            _ => free_heap_slug(&txn, team_id, &name).await?,
+        };
+        let diff = json!({
+            AuditField::Name.code(): { "before": heap.name.as_str(), "after": name.as_str() },
+            AuditField::Slug.code(): { "before": heap.slug.as_str(), "after": slug.as_str() },
+        });
+        let principal = Principal {
+            user_id,
+            run: None,
+            review: None,
+        };
+        let expected = heap.version;
+        let renamed = Heap { name, slug, ..heap };
+        self.write_heap(
+            &txn,
+            principal,
+            &renamed,
+            expected,
+            AuditAction::HeapUpdated,
+            diff,
+            self.now(),
+        )
+        .await?;
+        txn.commit().await.map_err(StoreError::from)?;
+        Ok(true)
     }
 
     /// The id of the user's personal team, the team their account entries are recorded in (as `UserRegistered` is).

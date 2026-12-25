@@ -99,23 +99,14 @@ fn add_record(
     let id = text("id").unwrap_or_default().to_owned();
     let created_at = row.get("created_at").and_then(Value::as_i64).unwrap_or(0);
     let (parent, title, suffix, kind, fixed) = match part.on {
-        On::Team => (
-            ROOT.to_owned(),
+        On::Heap => (
+            // The root heap is the folder the person named, in the graph's root.
+            text("parent_id").unwrap_or(ROOT).to_owned(),
+            owned("name"),
             owned("slug"),
-            owned("slug"),
-            "upheap_team".to_owned(),
+            "upheap_heap".to_owned(),
             false,
         ),
-        On::Heap => {
-            let parent = text("parent_id").or(text("team_id")).unwrap_or_default();
-            (
-                parent.to_owned(),
-                owned("name"),
-                owned("slug"),
-                "upheap_heap".to_owned(),
-                false,
-            )
-        }
         On::Item => (
             text("heap_id").unwrap_or_default().to_owned(),
             owned("title"),
@@ -259,11 +250,12 @@ fn add_group(
 ) -> Result<(), GraphError> {
     let Some(field) = part.group else { return Ok(()) };
     let table = &loaded.tables[part.table];
-    for row in &loaded.rows[part.table] {
+    let rows = loaded.rows[part.table].iter();
+    for row in rows.filter(|row| part.only.is_none_or(|column| str_of(row, column).is_some())) {
         let owner = match part.owner {
             Some(column) => match str_of(row, column) {
                 Some(owner) => owner,
-                // A tag belongs to a heap or to a team, and is a group of the other part's.
+                // A tag of the team, which is the root's.
                 None => continue,
             },
             None => ROOT,

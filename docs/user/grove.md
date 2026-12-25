@@ -301,21 +301,23 @@ port = 4871     # as without it
 ## Upheap
 
 Upheap, a ranked todo list whose agents do the work in it, runs on a graph for you alone: its items are records in a
-graph, and `grove upheap serve` answers its web app and its API on `127.0.0.1`, kept running by the service. Run
-`grove upheap setup` (`--graph` names the folder, `~/Documents/Tasks` by default, which it makes with `grove init`
-if it isn't there; `--port`, 4870), which names it in the configuration, keeps a token for you in the Keychain, and points the
-`upheap` command line at the server. The service, if it is on, then starts the server; if not, run `grove serve on`. `grove upheap open` opens the web app in the browser, signed in, through a link that works once. The `upheap`
-command line talks to the server with the token, with nothing to sign in to. The server puts that token back, named "This Mac", at every start, so revoking it in the web app lasts only until the next
-start; to replace it, change it in the Keychain (the item `grove-upheap`, account `token`). The command line sends it only to the
-server at the port in `[upheap]`. Edits to the graph's files are read again
-within a few seconds.
+graph, and `grove upheap serve` answers its web app and its API on `127.0.0.1`, kept running by the service. Run `grove
+upheap setup` (`--graph` names the folder, `~/Documents/Tasks` by default, which it makes with `grove init` if it isn't
+there; `--folder`, the folder in it that holds the tasks, `Tasks` by default; `--port`, 4870), which names it in the
+configuration, keeps a token for you in the Keychain, and points the `upheap` command line at the server. The service,
+if it is on, then starts the server; if not, run `grove serve on`. `grove upheap open` opens the web app in the browser,
+signed in, through a link that works once. The `upheap` command line talks to the server with the token, with nothing to
+sign in to. The server puts that token back, named "This Mac", at every start, so revoking it in the web app lasts only
+until the next start; to replace it, change it in the Keychain (the item `grove-upheap`, account `token`). The command
+line sends it only to the server at the port in `[upheap]`. Edits to the graph's files are read again within a few
+seconds. The graph may hold anything else beside that folder; Upheap leaves it alone.
 
 To have agents work the list, leave a worker running in a terminal of its own. It claims the highest-ranked item sent to
 an agent, runs Claude Code on it with the heap's context and a token that can do only what a run may, and records what
 the agent did, asked or handed over for review:
 
 ```
-upheap heap use personal
+upheap heap use tasks
 upheap work run --tool claude --root ~/agent-runs
 upheap item add "Rotate the staging certs" --need expected --effort s --send
 ```
@@ -327,6 +329,7 @@ Questions and reviews wait for you under Waiting for me in the web app. The Clau
 ```toml
 [upheap]
 graph = "~/Documents/Tasks"
+folder = "Tasks"   # in the graph; every heap is in it
 port = 4870
 ```
 

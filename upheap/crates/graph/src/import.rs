@@ -8,7 +8,7 @@ use domain::document::split_blocks;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use serde_json::{Map, Number, Value};
 
-use crate::mirror::{BLOCKS, On, PARTS, legacy_fields, tables};
+use crate::mirror::{BLOCKS, OLD_TEAM, OLD_TEAM_MEMBERS, OLD_TEAM_TAGS, On, PARTS, tables};
 use crate::records::{ROOT, Record, read};
 use crate::schema::{Column, Kind, Row, Table, describe};
 use crate::{GraphError, Grove};
@@ -177,6 +177,16 @@ fn bind(value: &Value, kind: Kind) -> sea_orm::Value {
 pub(crate) fn unlayout(records: &[Record], tables: &BTreeMap<String, Table>) -> Result<Vec<(String, Row)>, GraphError> {
     let mut rows = Vec::new();
     for record in records {
+        if record.kind.as_deref() == Some(OLD_TEAM) {
+            let mut team = record.fields.clone();
+            team.remove(OLD_TEAM_MEMBERS);
+            team.remove(OLD_TEAM_TAGS);
+            rows.push(("teams".to_owned(), row_of(record, &tables["teams"], &team, None)?));
+            for tag in entries(record, OLD_TEAM_TAGS)? {
+                rows.push(("tags".to_owned(), row_of(record, &tables["tags"], tag, None)?));
+            }
+            continue;
+        }
         let on = match (&record.kind, record.id.as_str()) {
             (None, ROOT) => On::Root,
             // A folder with no row.
@@ -199,7 +209,6 @@ pub(crate) fn unlayout(records: &[Record], tables: &BTreeMap<String, Table>) -> 
                         .fields
                         .iter()
                         .filter(|(field, _)| !PARTS.iter().any(|group| group.on == on && group.group == Some(field)))
-                        .filter(|(field, _)| !legacy_fields(on).contains(&field.as_str()))
                         .map(|(field, value)| (field.clone(), value.clone()))
                         .collect();
                     let text = part.text.zip(record.text.as_deref());

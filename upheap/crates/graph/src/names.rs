@@ -14,6 +14,11 @@ pub(crate) fn sanitize(raw: &str) -> String {
     sanitize_within(raw, MAX_BYTES)
 }
 
+/// Whether a record can be named `raw` as it is.
+pub fn is_name(raw: &str) -> bool {
+    sanitize(raw) == raw
+}
+
 /// `raw` as a name that clashed with a sibling's: its sanitized form with ` (suffix)` added, within the length.
 pub(crate) fn with_suffix(raw: &str, suffix: &str) -> String {
     let suffix = sanitize_within(suffix, MAX_BYTES / 2);

@@ -40,6 +40,10 @@ enum Command {
         /// The graph the tasks are kept in.
         #[arg(long, default_value = config::DEFAULT_GRAPH)]
         graph: String,
+        /// The folder of the graph that the tasks are in, beside whatever else it holds. It is made, and named after
+        /// this when it has another name; "Tasks" for a new one.
+        #[arg(long)]
+        folder: Option<String>,
         /// The port the server listens on, on localhost.
         #[arg(long)]
         port: Option<u16>,
@@ -114,7 +118,7 @@ pub async fn run() -> u8 {
         return 0;
     }
     let done = match Cli::parse().command {
-        Command::Setup { graph, port } => setup::setup(&graph, port).await,
+        Command::Setup { graph, folder, port } => setup::setup(&graph, folder, port).await,
         Command::Serve => serve::serve().await,
         Command::Open(page) => ask::open(&page).await,
         Command::Url(page) => ask::url(&page).await,

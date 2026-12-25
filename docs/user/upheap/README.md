@@ -21,6 +21,10 @@ repository's root, then `npm run build` there); the API and the command line wor
 
 ## 2. Sign in
 
+The tasks are files in a graph: `~/Documents/Tasks`, which `grove upheap setup` makes, or one you have, named with
+`--graph`. They are all in one folder of it, `Tasks`, or the name you give with `--folder`, so they can be beside your
+other notes, which Upheap leaves alone. Run it again with another `--folder` to rename it.
+
 `grove upheap setup` points `upheap` at the local server and keeps its token in the keychain, so `upheap` is signed in
 on the machine that runs the server. The web app is opened signed in with `grove upheap open`, and
 `grove upheap open --path /waiting` opens a page of it. `grove upheap url`, with the same `--path`, prints the link
@@ -29,21 +33,20 @@ how many things wait for you. On any other machine, use a personal token: [token
 
 ## 3. Pick a heap
 
-A heap is one ranked list. You have a personal one from the start.
+A heap is one ranked list. You have one from the start, named after the folder: `tasks`.
 
 ```sh
 upheap heap list
-upheap heap add "Website"        # in your personal team; --team infra for a shared one
+upheap heap add "Website"
 upheap heap use website          # the default for the commands that follow
 ```
 
 That default is the command line's own. The web app has its own default heap, which you set in the heap's Settings.
 
-Every team has one root heap, named after the team (your personal team's is the personal one), and every other heap
-sits under it, down to 16 levels; a team has up to 1,000 heaps, archived ones counted. A new heap goes under the root
-unless you name a parent:
+The first heap is the root, named after the folder (`--folder`), and every other heap sits under it, down to 16 levels;
+there can be up to 1,000 heaps, archived ones counted. A new heap goes under the root unless you name a parent:
 `upheap heap add "Runbooks" --parent infra/ops`, or `upheap heap edit infra/runbooks --parent infra/ops` for one that
-exists. Renaming the team renames its root, which can't be renamed, archived or put under another heap.
+exists. The root can't be renamed there, archived or put under another heap.
 `upheap heap list` shows each heap under its parent and marks the root, and `upheap heap show` names its parent and the
 heaps under it.
 In the web app you set the parent in the heap's Settings, under General, and a heap's Open list starts with the

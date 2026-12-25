@@ -13,7 +13,7 @@ request.
 - `/upheap:do-next` takes the next item: a note gets its context and becomes a task or stays a note; a task gets
   done, or part of it, or you're told how to do it when an agent can't.
 
-`status` and `do-next` take a heap (`/upheap:status ada/personal`) or `all`.
+`status` and `do-next` take a heap (`/upheap:status ada/tasks`) or `all`.
 
 These skills run in your own session, where you see what Claude does. An agent loop (`upheap work run`) runs Claude
 with nobody watching, on text your team wrote: read

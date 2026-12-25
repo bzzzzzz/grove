@@ -12,7 +12,6 @@ use crate::schema::Table;
 pub(crate) enum On {
     /// The graph's root record.
     Root,
-    Team,
     Heap,
     Item,
     Document,
@@ -26,7 +25,6 @@ impl On {
     pub(crate) fn types(self) -> &'static [&'static str] {
         match self {
             On::Root => &[],
-            On::Team => &["upheap_team"],
             On::Heap => &["upheap_heap"],
             On::Item => &["upheap_note", "upheap_task", "upheap_reminder"],
             On::Document => &["upheap_document"],
@@ -36,7 +34,7 @@ impl On {
     }
 
     pub(crate) fn of_type(kind: &str) -> Option<Self> {
-        [On::Team, On::Heap, On::Item, On::Document, On::Version, On::Image]
+        [On::Heap, On::Item, On::Document, On::Version, On::Image]
             .into_iter()
             .find(|on| on.types().contains(&kind))
     }
@@ -55,6 +53,8 @@ pub(crate) struct Part {
     pub group: Option<&'static str>,
     /// For a group: the column that holds its owner's id; none when the owner is the root.
     pub owner: Option<&'static str>,
+    /// For a group of the root: the column a row has set when it is this group's, of a table that has another.
+    pub only: Option<&'static str>,
     /// The column that is the record's content, a text or bytes, not a field.
     pub text: Option<&'static str>,
 }
@@ -65,6 +65,7 @@ const fn record(table: &'static str, on: On, text: Option<&'static str>) -> Part
         on,
         group: None,
         owner: None,
+        only: None,
         text,
     }
 }
@@ -75,23 +76,28 @@ const fn group(table: &'static str, on: On, field: &'static str, owner: Option<&
         on,
         group: Some(field),
         owner,
+        only: None,
         text: None,
     }
 }
 
 /// Every table that is mirrored, records before the groups on them.
 pub(crate) const PARTS: &[Part] = &[
-    record("teams", On::Team, None),
     record("heaps", On::Heap, Some("context")),
     record("items", On::Item, Some("description")),
     record("item_documents", On::Document, None),
     record("document_versions", On::Version, Some("source")),
     record(IMAGE_TABLE, On::Image, Some("bytes")),
     group("users", On::Root, "upheap_users", None),
+    // The one team is nothing the person made, so it has no folder: the heaps begin at the graph's root.
+    group("teams", On::Root, "upheap_teams", None),
+    Part {
+        only: Some("team_id"),
+        ..group("tags", On::Root, "upheap_team_tags", None)
+    },
     group("agents", On::Root, "upheap_agents", None),
     group("agent_heaps", On::Root, "upheap_agent_heaps", None),
     group("agent_own_heaps", On::Root, "upheap_agent_own_heaps", None),
-    group("tags", On::Team, "tags", Some("team_id")),
     group("heap_priorities", On::Heap, "priorities", Some("heap_id")),
     group("tags", On::Heap, "tags", Some("heap_id")),
     group("item_steps", On::Item, "steps", Some("item_id")),
@@ -104,13 +110,13 @@ pub(crate) const PARTS: &[Part] = &[
     group("document_comments", On::Version, "comments", Some("version_id")),
 ];
 
-/// Fields an older graph wrote that nothing is mirrored under now: ignored when the graph is read back.
-pub(crate) fn legacy_fields(on: On) -> &'static [&'static str] {
-    match on {
-        On::Team => &["members"],
-        _ => &[],
-    }
-}
+/// The type of the folder that Grove 0.2.0 kept the team in, with the heaps below it. It is read, and the next write
+/// moves its heaps to the graph's root and deletes it.
+pub(crate) const OLD_TEAM: &str = "upheap_team";
+
+/// The groups that folder had: its tags, and its members, which nothing is mirrored under now.
+pub(crate) const OLD_TEAM_TAGS: &str = "tags";
+pub(crate) const OLD_TEAM_MEMBERS: &str = "members";
 
 /// The table rebuilt from a version's text on import, as the service fills it, rather than mirrored.
 pub(crate) const BLOCKS: &str = "document_blocks";
@@ -154,7 +160,7 @@ pub(crate) fn declarations(tables: &BTreeMap<String, Table>) -> (Map<String, Val
             fields.insert(name.to_owned(), group_declaration(&tables[part.table]));
         }
     }
-    for on in [On::Team, On::Heap, On::Item, On::Document, On::Version, On::Image] {
+    for on in [On::Heap, On::Item, On::Document, On::Version, On::Image] {
         let mut declared = Map::new();
         for part in PARTS.iter().filter(|part| part.on == on) {
             let table = &tables[part.table];

@@ -33,9 +33,18 @@ pub use error::GraphError;
 pub use grove::Grove;
 pub use import::import;
 pub use layout::{export, rows};
+pub use names::is_name;
 pub use plan::plan;
 pub use records::{Blob, Record, Records, read};
 pub use schema::Row;
+
+/// Whether `records` are laid out as Grove 0.2.0 did, with the heaps in a folder named after the person. They are read
+/// as they are, and the next `write` lays them out as now.
+pub fn is_old_layout(records: &Records) -> bool {
+    records
+        .iter()
+        .any(|record| record.kind.as_deref() == Some(mirror::OLD_TEAM))
+}
 
 /// Declares the types and fields the mirror writes, if the graph lacks them or they differ.
 pub async fn declare(grove: &Grove, db: &DatabaseConnection) -> Result<(), GraphError> {

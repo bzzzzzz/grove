@@ -60,7 +60,10 @@ impl Home {
         let port = free_port();
         let config = dir.path().join(".config/typed-graph/config.toml");
         fs::create_dir_all(config.parent().context("a folder")?)?;
-        fs::write(&config, format!("[upheap]\ngraph = \"~/Tasks\"\nport = {port}\n"))?;
+        fs::write(
+            &config,
+            format!("[upheap]\ngraph = \"~/Tasks\"\nfolder = \"Personal\"\nport = {port}\n"),
+        )?;
         Ok(Home { dir, port, grove: None })
     }
 
@@ -199,7 +202,7 @@ async fn add_chore(home: &Home) -> Result<String> {
 }
 
 fn item_file(home: &Home) -> PathBuf {
-    home.graph().join("ada/Personal/Chores/Water the plants.md")
+    home.graph().join("Personal/Chores/Water the plants.md")
 }
 
 async fn description(home: &Home, key: &str) -> Result<String> {
@@ -232,7 +235,7 @@ async fn what_is_made_is_in_the_graph_and_is_still_there_after_a_restart() -> Re
     let key = add_chore(&home).await?;
 
     // Written before the answer came.
-    expect_that!(home.graph().join("ada/Personal/Chores").is_dir(), eq(true));
+    expect_that!(home.graph().join("Personal/Chores").is_dir(), eq(true));
     let file = fs::read_to_string(item_file(&home))?;
     expect_that!(file, contains_substring("Water the plants"));
     expect_that!(file, contains_substring("Twice a week."));
@@ -605,10 +608,7 @@ async fn an_edit_made_just_before_a_change_is_kept() -> Result<()> {
         fs::read_to_string(item_file(&home))?,
         contains_substring("Every other day.")
     );
-    expect_that!(
-        home.graph().join("ada/Personal/Chores/Feed the cat.md").is_file(),
-        eq(true)
-    );
+    expect_that!(home.graph().join("Personal/Chores/Feed the cat.md").is_file(), eq(true));
     Ok(())
 }
 
@@ -675,10 +675,7 @@ async fn a_change_that_landed_although_the_write_said_it_failed_is_answered_as_m
     let made = add_to_chores(&home, "Feed the cat").await?;
 
     expect_that!(made["title"].as_str(), some(eq("Feed the cat")));
-    expect_that!(
-        home.graph().join("ada/Personal/Chores/Feed the cat.md").is_file(),
-        eq(true)
-    );
+    expect_that!(home.graph().join("Personal/Chores/Feed the cat.md").is_file(), eq(true));
     let items = home.get("/api/v1/teams/ada/heaps/chores/items").await?.to_string();
     expect_that!(items, contains_substring("Feed the cat"));
     Ok(())
@@ -692,7 +689,7 @@ async fn a_write_interrupted_after_its_journal_is_unsure_until_the_graph_can_be_
     let home = Home::new()?;
     let _server = home.serve().await?;
     add_chore(&home).await?;
-    let folder = home.graph().join("ada/Personal/Chores");
+    let folder = home.graph().join("Personal/Chores");
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555))?;
 
     let refused = client()
@@ -717,10 +714,7 @@ async fn a_write_interrupted_after_its_journal_is_unsure_until_the_graph_can_be_
     expect_that!(items, contains_substring("Walk the dog"));
     // `grove` finished the write: the graph and the database both hold the item the 503 spoke of.
     expect_that!(items, contains_substring("Feed the cat"));
-    expect_that!(
-        home.graph().join("ada/Personal/Chores/Feed the cat.md").is_file(),
-        eq(true)
-    );
+    expect_that!(home.graph().join("Personal/Chores/Feed the cat.md").is_file(), eq(true));
     Ok(())
 }
 
@@ -773,7 +767,7 @@ fn setup_keeps_one_token_and_names_the_graph_in_the_configuration_as_it_is_then(
     expect_that!(
         fs::read_to_string(&real)?,
         // The Keychain here adds the first table while setup waits for it.
-        eq("[browse]\n\n[upheap]\ngraph = \"~/New\"\nport = 4870\n")
+        eq("[browse]\n\n[upheap]\ngraph = \"~/New\"\nfolder = \"Tasks\"\nport = 4870\n")
     );
     expect_that!(
         home.path().join(".config/typed-graph/config.toml").is_symlink(),
@@ -781,6 +775,55 @@ fn setup_keeps_one_token_and_names_the_graph_in_the_configuration_as_it_is_then(
     );
     let said = String::from_utf8_lossy(&first.stdout).into_owned();
     expect_that!(said.contains(token.as_str()), eq(false));
+    Ok(())
+}
+
+#[gtest]
+fn setup_refuses_a_folder_that_holds_something_else() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let graph = home.path().join("New");
+    fs::create_dir_all(&graph)?;
+    fs::create_dir_all(home.path().join(".config/typed-graph"))?;
+    let made = Command::new(grove_binary()?).arg("init").arg(&graph).output()?;
+    ensure!(made.status.success(), "grove init failed");
+    fs::create_dir(graph.join("tasks"))?;
+    fs::write(graph.join("tasks/Mine.md"), "Mine.\n")?;
+
+    let refused = set_up(home.path())?;
+
+    expect_that!(refused.status.success(), eq(false));
+    expect_that!(
+        String::from_utf8_lossy(&refused.stderr).into_owned(),
+        contains_substring("--folder")
+    );
+    expect_that!(home.path().join("item").exists(), eq(false));
+    expect_that!(home.path().join(".config/typed-graph/config.toml").exists(), eq(false));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_folder_is_named_in_the_configuration_and_renamed_with_it_beside_what_else_there_is() -> Result<()> {
+    let home = Home::new()?;
+    fs::create_dir(home.graph().join("Lamps"))?;
+    fs::write(home.graph().join("Lamps/Desk.md"), "Mine.\n")?;
+    let server = home.serve().await?;
+    add_chore(&home).await?;
+    server.stop()?;
+    let config = home.dir.path().join(".config/typed-graph/config.toml");
+    let named = fs::read_to_string(&config)?.replace("Personal", "My work");
+    fs::write(&config, named)?;
+
+    let _server = home.serve().await?;
+
+    expect_that!(
+        home.graph().join("My work/Chores/Water the plants.md").is_file(),
+        eq(true)
+    );
+    expect_that!(home.graph().join("Personal").exists(), eq(false));
+    expect_that!(fs::read_to_string(home.graph().join("Lamps/Desk.md"))?, eq("Mine.\n"));
+    let heap = home.get("/api/v1/teams/ada/heaps/my-work").await?;
+    expect_that!(heap["name"].as_str(), some(eq("My work")));
     Ok(())
 }
 

@@ -27,7 +27,10 @@ if (made.status !== 0) {
   throw new Error(`${grove} init failed: build it with cargo build -p grove at the repository root`);
 }
 mkdirSync(join(home, ".config/typed-graph"), { recursive: true });
-writeFileSync(join(home, ".config/typed-graph/config.toml"), `[upheap]\ngraph = "~/Tasks"\nport = ${port}\n`);
+writeFileSync(
+  join(home, ".config/typed-graph/config.toml"),
+  `[upheap]\ngraph = "~/Tasks"\nfolder = "Personal"\nport = ${port}\n`,
+);
 
 const child = spawn(server, ["serve"], {
   stdio: "inherit",

@@ -63,8 +63,8 @@ What it is not:
 3. Every new user gets a personal team, shown as "\<their name\>'s team", with a first heap called "Personal". It holds
    as many heaps as they like.
 4. A team owns its heaps, and can have more than one, and its own tags, used in all of them (Tags §2).
-   Every team has one root heap, named after the team and made with it (a personal team's is "Personal"); renaming
-   the team renames it. Every other heap of the team sits under the root.
+   Every team has one root heap, named after the team and made with it (on a graph, after the folder `grove upheap setup
+   --folder` names); renaming the team renames it. Every other heap of the team sits under the root.
 5. A heap belongs to exactly one team.
 
 ## Heaps

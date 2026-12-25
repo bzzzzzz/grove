@@ -9,6 +9,8 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 pub const DEFAULT_GRAPH: &str = "~/Documents/Tasks";
 pub const DEFAULT_PORT: u16 = 4870;
+/// The folder of the graph that the tasks are in, which is the heap every other is under.
+pub const DEFAULT_FOLDER: &str = "Tasks";
 
 pub fn path(home: &Path) -> PathBuf {
     home.join(".config/typed-graph/config.toml")
@@ -54,6 +56,7 @@ struct File {
 #[derive(Deserialize)]
 struct Upheap {
     graph: Option<String>,
+    folder: Option<String>,
     port: Option<u16>,
 }
 
@@ -61,6 +64,8 @@ struct Upheap {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Served {
     pub graph: PathBuf,
+    /// `None` leaves the folder of a graph that has one as it is.
+    pub folder: Option<String>,
     pub port: u16,
 }
 
@@ -85,8 +90,12 @@ pub fn read_served(text: &str, path: &Path, home: &Path) -> Result<Served, Failu
             path.display()
         ))
     })?;
+    if let Some(folder) = &table.folder {
+        check_folder(folder)?;
+    }
     Ok(Served {
         graph: expand(&graph, home, path)?,
+        folder: table.folder,
         port: table.port.unwrap_or(DEFAULT_PORT),
     })
 }
@@ -94,6 +103,25 @@ pub fn read_served(text: &str, path: &Path, home: &Path) -> Result<Served, Failu
 /// The port `[upheap]` names, if it does.
 pub fn named_port(text: &str, path: &Path) -> Result<Option<u16>, Failure> {
     Ok(parse(text, path)?.upheap.and_then(|table| table.port))
+}
+
+/// The folder `[upheap]` names, or the default when it names no graph yet, so that a graph that is in use keeps its own.
+pub fn named_folder(text: &str, path: &Path) -> Result<Option<String>, Failure> {
+    let table = parse(text, path)?.upheap;
+    let is_new = table.as_ref().is_none_or(|table| table.graph.is_none());
+    Ok(table
+        .and_then(|table| table.folder)
+        .or_else(|| is_new.then(|| DEFAULT_FOLDER.to_owned())))
+}
+
+/// One folder in the graph's root, by a name a record can have.
+pub fn check_folder(folder: &str) -> Result<(), Failure> {
+    if graph::is_name(folder) {
+        return Ok(());
+    }
+    Err(Failure::Said(format!(
+        "{folder:?} can't name the folder of the tasks: it is one folder in the graph's root, and has none of / \\ : * ? \" < > |"
+    )))
 }
 
 /// A root is a full path, or starts with `~/`.
@@ -113,8 +141,14 @@ pub fn expand(root: &str, home: &Path, path: &Path) -> Result<PathBuf, Failure> 
     }
 }
 
-/// The configuration with `graph` in `[upheap]`, and `port` too when one is given; the rest as it was.
-pub fn with_served(text: &str, path: &Path, graph: &str, port: Option<u16>) -> Result<String, Failure> {
+/// The configuration with `graph` in `[upheap]`, and `folder` and `port` too when one is given; the rest as it was.
+pub fn with_served(
+    text: &str,
+    path: &Path,
+    graph: &str,
+    folder: Option<&str>,
+    port: Option<u16>,
+) -> Result<String, Failure> {
     let fault = |what: String| Failure::ConfigFault {
         path: path.to_path_buf(),
         fault: what,
@@ -128,6 +162,9 @@ pub fn with_served(text: &str, path: &Path, graph: &str, port: Option<u16>) -> R
         .as_table_mut()
         .ok_or_else(|| fault("upheap is not a table".to_owned()))?;
     table["graph"] = value(graph);
+    if let Some(folder) = folder {
+        table["folder"] = value(folder);
+    }
     // Who sets it up means to use it.
     table.remove("enabled");
     if let Some(port) = port {
@@ -149,7 +186,7 @@ mod tests {
 
     #[gtest]
     fn the_upheap_table_is_read_and_the_others_are_left_alone() {
-        let text = "[classify]\nollama = \"m\"\n[upheap]\ngraph = \"~/Documents/Tasks\"\nport = 4999\nlater = 1\n";
+        let text = "[classify]\nollama = \"m\"\n[upheap]\ngraph = \"~/Documents/Tasks\"\nfolder = \"My work\"\nport = 4999\nlater = 1\n";
 
         let served = served(text).expect("read");
 
@@ -157,6 +194,7 @@ mod tests {
             served,
             Served {
                 graph: PathBuf::from("/home/ann/Documents/Tasks"),
+                folder: Some("My work".to_owned()),
                 port: 4999
             }
         );
@@ -183,6 +221,25 @@ mod tests {
     }
 
     #[gtest]
+    fn a_folder_is_one_name_and_a_graph_in_use_keeps_its_own() {
+        let named = |text: &str| named_folder(text, Path::new("c")).expect("read");
+
+        expect_eq!(named(""), Some("Tasks".to_owned()));
+        expect_eq!(
+            named("[upheap]\ngraph = \"/a\"\nfolder = \"Work\"\n"),
+            Some("Work".to_owned())
+        );
+        expect_eq!(named("[upheap]\ngraph = \"/a\"\n"), None);
+        for folder in ["", "a/b", "../a", ".hidden", "a:b"] {
+            expect_that!(check_folder(folder).is_err(), eq(true), "{folder:?}");
+        }
+        expect_that!(
+            served("[upheap]\ngraph = \"/a\"\nfolder = \"a/b\"\n").is_err(),
+            eq(true)
+        );
+    }
+
+    #[gtest]
     fn a_relative_graph_is_refused() {
         let error = served("[upheap]\ngraph = \"Tasks\"\n").expect_err("refused");
 
@@ -196,17 +253,18 @@ mod tests {
     fn setup_adds_the_table_and_keeps_the_comments_and_order() {
         let text = "# mine\n[[graphs]]\nroot = \"~/Life\" # life\n";
 
-        let written = with_served(text, Path::new("c"), "~/Documents/Tasks", Some(4871)).expect("written");
+        let written =
+            with_served(text, Path::new("c"), "~/Documents/Tasks", Some("Tasks"), Some(4871)).expect("written");
 
         expect_eq!(
             written,
-            "# mine\n[[graphs]]\nroot = \"~/Life\" # life\n\n[upheap]\ngraph = \"~/Documents/Tasks\"\nport = 4871\n"
+            "# mine\n[[graphs]]\nroot = \"~/Life\" # life\n\n[upheap]\ngraph = \"~/Documents/Tasks\"\nfolder = \"Tasks\"\nport = 4871\n"
         );
     }
 
     #[gtest]
     fn setup_turns_it_on_again() {
-        let written = with_served("[upheap]\nenabled = false\n", Path::new("c"), "/b", None).expect("written");
+        let written = with_served("[upheap]\nenabled = false\n", Path::new("c"), "/b", None, None).expect("written");
 
         expect_eq!(written, "[upheap]\ngraph = \"/b\"\n");
     }
@@ -215,7 +273,7 @@ mod tests {
     fn setup_again_changes_the_graph_and_keeps_the_port_it_is_not_given() {
         let text = "[upheap]\ngraph = \"/a\" # old\nport = 4871\n";
 
-        let written = with_served(text, Path::new("c"), "/b", None).expect("written");
+        let written = with_served(text, Path::new("c"), "/b", None, None).expect("written");
 
         expect_eq!(written, "[upheap]\ngraph = \"/b\"\nport = 4871\n");
     }

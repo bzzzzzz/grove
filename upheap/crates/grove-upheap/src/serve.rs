@@ -94,14 +94,20 @@ pub async fn serve() -> Result<(), Failure> {
     });
     // The snapshot is taken before the graph is imported, so a change between the two is imported at the next request.
     server.try_import().await?;
-    let owner = match store::users::find_first_user(&db).await? {
-        Some(user) => user.id,
+    let (owner, folder, is_new) = match store::users::find_first_user(&db).await? {
+        Some(user) => (user.id, served.folder.as_deref(), false),
         None => {
-            let owner = make_owner(&services).await?;
-            server.try_write().await?;
-            owner
+            let folder = served.folder.as_deref().unwrap_or(config::DEFAULT_FOLDER);
+            (make_owner(&services).await?, Some(folder), true)
         }
     };
+    let is_renamed = match folder {
+        Some(folder) => services.name_first_heap(owner, folder).await?,
+        None => false,
+    };
+    if is_new || is_renamed || server.has_old_layout() {
+        server.try_write().await?;
+    }
     let own = services
         .keep_personal_token(owner, TOKEN_NAME, &TokenSecret::from_client(token))
         .await?;
@@ -178,6 +184,11 @@ async fn make_owner(services: &Services) -> Result<domain::UserId, Failure> {
 }
 
 impl Server {
+    /// Whether the graph still has the folder that Grove 0.2.0 kept the heaps in.
+    fn has_old_layout(&self) -> bool {
+        graph::is_old_layout(&self.snapshot.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     /// The graph's records, read off the async threads.
     async fn read(&self) -> Result<Records, GraphError> {
         let grove = self.grove.clone();

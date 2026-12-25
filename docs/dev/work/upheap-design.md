@@ -223,13 +223,14 @@ The records are the stored format, so this is what is costly to change later.
 
 | Upheap | In the graph |
 | --- | --- |
-| A heap | A folder, named by the heap, nested as the heaps are; its index file `<heap>/<heap>.md` holds the heap's fields at its top and its context as the text |
+| The root heap | A folder in the graph's root, which the person names (`folder` in `[upheap]`, `Tasks` by default), so the tasks can be beside anything else the graph holds; what else is in the graph is left alone |
+| A heap | A folder in it, named by the heap, nested as the heaps are; its index file `<heap>/<heap>.md` holds the heap's fields at its top and its context as the text |
 | An item | A Markdown file in its heap's folder, named by its title (with its key added when two titles meet), type `note`, `task` or `reminder`; its fields at its top, its context as the text |
 | Steps, questions and replies, comments, turns, runs, tags on an item | Groups in the item's fields, `many` where there are several |
 | A heap's tags and weights | Fields of the heap |
 | A document | A folder `<heap>/Documents/<item key>/<document>/`, each version a Markdown file `1.md`, `2.md`, with its block comments in its fields |
 | An item's image | A record `<heap>/Documents/<item key>/Images/<sha256>.<ext>` (`png`, `jpg`, `gif` or `webp`), type `upheap_document_image`, the bytes its content and its fields the row's other columns; written once and never changed |
-| Agents and the heaps they take work from | Fields of the graph's root record |
+| Agents and the heaps they take work from; the one team, its tags and the owner | Fields of the graph's root record. Grove 0.2.0 kept the team as a folder around the root heap: such a graph is converted at the server's next start |
 | Sign-ins, tokens, notifications, the activity feed | Not in the graph: in memory, or the Keychain; the hashes of the tokens made on the Account page, in a file, so they outlive a restart |
 
 Every record carries Upheap's id, so a renamed file is the same item. Fields are written in Upheap's own names, in

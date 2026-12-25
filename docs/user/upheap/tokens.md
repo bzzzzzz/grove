@@ -9,7 +9,7 @@ once. It works until it expires or you revoke it, also after the server restarts
 default heap:
 
 ```sh
-UPHEAP_SERVER=https://upheap.example.com UPHEAP_TOKEN=uph_... UPHEAP_HEAP=sam/personal \
+UPHEAP_SERVER=https://upheap.example.com UPHEAP_TOKEN=uph_... UPHEAP_HEAP=sam/tasks \
   upheap item add "Rotate the staging certs"
 ```
 

@@ -5,7 +5,7 @@ use rand::RngCore;
 use std::path::Path;
 use std::process::Command;
 
-pub async fn setup(graph: &str, port: Option<u16>) -> Result<(), Failure> {
+pub async fn setup(graph: &str, folder: Option<String>, port: Option<u16>) -> Result<(), Failure> {
     let home = std::env::home_dir().unwrap_or_default();
     let path = config::path(&home);
     let text = config::read(&path)?;
@@ -13,11 +13,21 @@ pub async fn setup(graph: &str, port: Option<u16>) -> Result<(), Failure> {
     let port = port
         .or(config::named_port(&text, &path)?)
         .unwrap_or(config::DEFAULT_PORT);
+    let folder = match folder {
+        Some(folder) => Some(folder),
+        None => config::named_folder(&text, &path)?,
+    };
+    if let Some(folder) = &folder {
+        config::check_folder(folder)?;
+    }
     // Before anything is kept, so a folder that can't be used leaves nothing behind.
-    config::with_served(&text, &path, graph, Some(port))?;
+    config::with_served(&text, &path, graph, folder.as_deref(), Some(port))?;
 
     let grove = secret::grove()?;
     make_graph(&root, &grove)?;
+    if let Some(folder) = &folder {
+        check_free(&root, folder, &grove)?;
+    }
     // Before the configuration, which the service follows: it starts the server once it finds both.
     if secret::kept(&grove)?.is_some() {
         println!("The token in the Keychain is kept.");
@@ -26,9 +36,12 @@ pub async fn setup(graph: &str, port: Option<u16>) -> Result<(), Failure> {
         println!("The token is kept in the Keychain.");
     }
     // As it is now: the Keychain may have waited for the person.
-    let configured = config::with_served(&config::read(&path)?, &path, graph, Some(port))?;
+    let configured = config::with_served(&config::read(&path)?, &path, graph, folder.as_deref(), Some(port))?;
     config::write(&path, &configured)?;
     println!("The graph is {}, and the configuration says so.", root.display());
+    if let Some(folder) = &folder {
+        println!("The tasks are in its folder {folder}.");
+    }
 
     let server = format!("http://127.0.0.1:{port}");
     let dir = cli::Environment::read()
@@ -41,6 +54,29 @@ pub async fn setup(graph: &str, port: Option<u16>) -> Result<(), Failure> {
         "\nThe service, if it is on, starts the server now; otherwise run grove serve on. Then: grove upheap open."
     );
     Ok(())
+}
+
+/// Refuses a name that something in the graph has, unless it is the folder of the tasks already.
+fn check_free(root: &Path, folder: &str, grove: &Path) -> Result<(), Failure> {
+    let output = Command::new(grove)
+        .arg("--graph")
+        .arg(root)
+        .args(["get", folder])
+        .output()
+        .map_err(|source| Failure::Program {
+            program: grove.display().to_string(),
+            source,
+        })?;
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    // Nothing has the name, or what has it is found by an alias and is elsewhere.
+    let is_there = output.status.success() && record["path"].as_str().is_some_and(|path| !path.contains('/'));
+    if !is_there || record["type"] == "upheap_heap" {
+        return Ok(());
+    }
+    Err(Failure::Said(format!(
+        "{} already has {folder:?}, which isn't Upheap's. Name another folder for the tasks with --folder.",
+        root.display()
+    )))
 }
 
 /// Makes `root` a graph with `grove init`, if it isn't one. Refuses a folder that holds anything but isn't a graph.

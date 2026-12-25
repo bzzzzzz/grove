@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use googletest::prelude::*;
-use graph::{Grove, export, import, plan, read, rows, write};
+use graph::{Grove, export, import, is_old_layout, plan, read, rows, write};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 
 fn grove_binary() -> PathBuf {
@@ -140,11 +140,11 @@ async fn an_item_with_an_image_is_written_read_back_and_compared_bytes_included(
         .map(|at| u8::from_str_radix(&PNG[at..at + 2], 16))
         .collect::<Result<_, _>>()?;
     expect_that!(
-        std::fs::read(root.join(format!("ada/Personal/Documents/ADA-1/Images/{SHA_ONE}.png")))?,
+        std::fs::read(root.join(format!("Personal/Documents/ADA-1/Images/{SHA_ONE}.png")))?,
         eq(&png)
     );
     expect_that!(
-        root.join(format!("ada/Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg"))
+        root.join(format!("Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg"))
             .exists(),
         eq(true)
     );
@@ -167,7 +167,7 @@ async fn an_item_with_an_image_is_written_read_back_and_compared_bytes_included(
         ]
     );
     expect_that!(
-        std::fs::read(root.join(format!("ada/Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg")))?,
+        std::fs::read(root.join(format!("Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg")))?,
         eq(&vec![0xFF, 0xD8, 0xFF, 0x00])
     );
     Ok(())
@@ -184,11 +184,11 @@ async fn a_removed_image_deletes_its_file_and_a_graph_without_the_images_folder_
 
     write_now(&grove, &db).await?;
 
-    let images = folder.path().join("ada/Personal/Documents/ADA-1/Images");
+    let images = folder.path().join("Personal/Documents/ADA-1/Images");
     expect_that!(
         folder
             .path()
-            .join(format!("ada/Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg"))
+            .join(format!("Personal/Documents/ADA-2/Images/{SHA_TWO}.jpg"))
             .exists(),
         eq(false)
     );
@@ -208,23 +208,23 @@ async fn the_graph_is_files_a_person_can_read() -> Result<()> {
     write_now(&grove, &db).await?;
 
     let root = folder.path();
-    let item = std::fs::read_to_string(root.join("ada/Personal/Same title.md"))?;
+    let item = std::fs::read_to_string(root.join("Personal/Same title.md"))?;
     expect_that!(item.starts_with("+++\ntype = \"upheap_task\"\n"), eq(true));
     expect_that!(item, contains_substring("upheap_id = \"i1\""));
     expect_that!(item, contains_substring("upheap_title = \"Measure the door\""));
     expect_that!(item, contains_substring("upheap_id = \"s1\""));
     expect_that!(item.ends_with("+++\nThe description.\n"), eq(true));
     // The second of two titles has its key added, and no description gives an empty text.
-    let second = std::fs::read_to_string(root.join("ada/Personal/Same title (ADA-2).md"))?;
+    let second = std::fs::read_to_string(root.join("Personal/Same title (ADA-2).md"))?;
     expect_that!(second.ends_with("+++\n"), eq(true));
     // A heap with children is a folder: its fields are the folder's, its text the index file's.
-    let heap = std::fs::read_to_string(root.join("ada/Personal/Personal.md"))?;
+    let heap = std::fs::read_to_string(root.join("Personal/Personal.md"))?;
     expect_that!(heap, eq("What belongs here.\n\nIn two paragraphs.\n"));
-    let heap_fields = std::fs::read_to_string(root.join("ada/Personal/.node.toml"))?;
+    let heap_fields = std::fs::read_to_string(root.join("Personal/.node.toml"))?;
     expect_that!(heap_fields, contains_substring("type = \"upheap_heap\""));
     expect_that!(heap_fields, contains_substring("upheap_id = \"h1\""));
-    expect_that!(root.join("ada/Personal/Sub heap.md").exists(), eq(true));
-    let second_version = std::fs::read_to_string(root.join("ada/Personal/Documents/ADA-1/Document 1/2.md"))?;
+    expect_that!(root.join("Personal/Sub heap.md").exists(), eq(true));
+    let second_version = std::fs::read_to_string(root.join("Personal/Documents/ADA-1/Document 1/2.md"))?;
     expect_that!(second_version.ends_with(&format!("+++\n{DOCUMENT_TWO}")), eq(true));
     Ok(())
 }
@@ -243,11 +243,8 @@ async fn a_changed_title_moves_the_file_and_a_removed_row_deletes_it() -> Result
     write_now(&grove, &db).await?;
 
     expect_that!(edits.len(), gt(0));
-    expect_that!(folder.path().join("ada/Personal/A new title.md").exists(), eq(true));
-    expect_that!(
-        folder.path().join("ada/Personal/Same title (ADA-2).md").exists(),
-        eq(false)
-    );
+    expect_that!(folder.path().join("Personal/A new title.md").exists(), eq(true));
+    expect_that!(folder.path().join("Personal/Same title (ADA-2).md").exists(), eq(false));
     expect_that!(write_now(&grove, &db).await?, eq(0));
     let rebuilt = store::testing::fresh_database().await?;
     import(&grove, &rebuilt).await?;
@@ -310,10 +307,10 @@ async fn a_write_leaves_what_was_changed_in_the_graph_meanwhile() -> Result<()> 
     let (folder, grove) = new_graph()?;
     write_now(&grove, &db).await?;
     let base = read(&grove)?;
-    let first = folder.path().join("ada/Personal/Same title.md");
+    let first = folder.path().join("Personal/Same title.md");
     let text = std::fs::read_to_string(&first)?;
     std::fs::write(&first, text.replace("The description.", "Edited outside."))?;
-    let second = folder.path().join("ada/Personal/Same title (ADA-2).md");
+    let second = folder.path().join("Personal/Same title (ADA-2).md");
     let text = std::fs::read_to_string(&second)?;
     std::fs::write(&second, format!("{text}Written outside.\n"))?;
     db.execute_unprepared("UPDATE items SET need = 'now' WHERE id = 'i1'")
@@ -333,29 +330,102 @@ async fn a_write_leaves_what_was_changed_in_the_graph_meanwhile() -> Result<()> 
         std::fs::read_to_string(&second)?,
         contains_substring("Written outside.")
     );
-    expect_that!(folder.path().join("ada/Personal/Home.md").exists(), eq(true));
+    expect_that!(folder.path().join("Personal/Home.md").exists(), eq(true));
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
-async fn a_graph_written_with_members_still_imports_and_the_one_person_owns_the_team() -> Result<()> {
-    // Arrange: the team's file as it was written before members were left out of the graph.
+async fn the_team_has_no_folder_and_its_tags_come_back() -> Result<()> {
+    let db = small_database().await?;
+    let tag = "INSERT INTO tags (id, team_id, name, name_key, color, created_at, version) VALUES ('g2', 't1', 'Everywhere', 'everywhere', 'blue', 2000, 1)";
+    db.execute_unprepared(tag).await?;
+    let (folder, grove) = new_graph()?;
+
+    write_now(&grove, &db).await?;
+    let rebuilt = store::testing::fresh_database().await?;
+    import(&grove, &rebuilt).await?;
+
+    let mut folders: Vec<_> = std::fs::read_dir(folder.path())?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.') && name != "graph.toml")
+        .collect();
+    folders.sort();
+    expect_that!(folders, elements_are![eq("Personal")]);
+    expect_that!(rows(&rebuilt).await?, eq(&rows(&db).await?));
+    Ok(())
+}
+
+/// Lays the graph out as Grove 0.2.0 did: the root heap in a folder of the team, which has the team's fields, a tag and
+/// its members.
+fn lay_out_as_before(root: &std::path::Path) -> Result<()> {
+    let team = root.join("ada");
+    std::fs::create_dir(&team)?;
+    std::fs::rename(root.join("Personal"), team.join("Personal"))?;
+    std::fs::write(
+        team.join(".node.toml"),
+        "type = \"upheap_team\"\nupheap_id = \"t1\"\nslug = \"ada\"\nupheap_name = \"Ada\"\ncreated_at = 1000\nversion = 1\n\n\
+         [[tags]]\nupheap_id = \"g2\"\nteam_id = \"t1\"\nupheap_name = \"Everywhere\"\nname_key = \"everywhere\"\n\
+         color = \"blue\"\ncreated_at = 2000\nversion = 1\n\n\
+         [[members]]\nteam_id = \"t1\"\nuser_id = \"u1\"\nrole = \"owner\"\njoined_at = 1000\n",
+    )?;
+    // A graph declares the types it was written with.
+    let text = |field: &str| format!("{field} = {{ kind = \"text\" }}\n");
+    let number = |field: &str| format!("{field} = {{ kind = \"number\" }}\n");
+    let mut declared = std::fs::read_to_string(root.join(".tree.toml"))?;
+    declared.push_str("\n[type.upheap_team]\n\n[type.upheap_team.fields]\n");
+    declared.extend(["upheap_id", "slug", "upheap_name"].map(text));
+    declared.extend(["created_at", "version"].map(number));
+    let tag = ["upheap_id", "team_id", "upheap_name", "name_key", "color"].map(|field| text(field).trim().to_owned());
+    let tag_numbers = ["created_at", "version"].map(|field| number(field).trim().to_owned());
+    declared.push_str(&format!(
+        "tags = {{ kind = \"group\", many = true, ordered = true, fields = {{ {}, {} }} }}\n",
+        tag.join(", "),
+        tag_numbers.join(", ")
+    ));
+    std::fs::write(root.join(".tree.toml"), declared)?;
+    let own = root.join("graph.toml");
+    let kept: String = std::fs::read_to_string(&own)?
+        .lines()
+        .filter(|line| !line.starts_with("upheap_teams"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(own, kept)?;
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_graph_with_a_folder_for_the_team_is_read_and_the_next_write_takes_the_folder_away() -> Result<()> {
+    // Arrange
     let (folder, grove) = new_graph()?;
     write_now(&grove, &small_database().await?).await?;
-    let team_file = folder.path().join("ada/.node.toml");
-    let written = std::fs::read_to_string(&team_file)?;
-    std::fs::write(
-        &team_file,
-        format!("{written}\n[[members]]\nteam_id = \"t1\"\nuser_id = \"u1\"\nrole = \"owner\"\njoined_at = 1000\n"),
-    )?;
+    lay_out_as_before(folder.path())?;
+    std::fs::write(folder.path().join("Mine.md"), "Not a task.\n")?;
     let rebuilt = store::testing::fresh_database().await?;
 
     // Act
+    let before = read(&grove)?;
     import(&grove, &rebuilt).await?;
+    let read_as = rows(&rebuilt).await?;
+    write(&grove, &rebuilt, &before).await?;
 
     // Assert
-    expect_that!(rows(&rebuilt).await?, eq(&rows(&small_database().await?).await?));
+    let whole = small_database().await?;
+    let tag = "INSERT INTO tags (id, team_id, name, name_key, color, created_at, version) VALUES ('g2', 't1', 'Everywhere', 'everywhere', 'blue', 2000, 1)";
+    whole.execute_unprepared(tag).await?;
+    expect_that!(read_as, eq(&rows(&whole).await?));
     expect_that!(count(&rebuilt, "team_members").await?, eq(1));
+    expect_that!(is_old_layout(&before), eq(true));
+    expect_that!(is_old_layout(&read(&grove)?), eq(false));
+    expect_that!(folder.path().join("ada").exists(), eq(false));
+    expect_that!(folder.path().join("Personal/Same title.md").is_file(), eq(true));
+    expect_that!(
+        std::fs::read_to_string(folder.path().join("Mine.md"))?,
+        eq("Not a task.\n")
+    );
+    let again = store::testing::fresh_database().await?;
+    import(&grove, &again).await?;
+    expect_that!(rows(&again).await?, eq(&read_as));
     Ok(())
 }
