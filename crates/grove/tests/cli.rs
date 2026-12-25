@@ -1,3 +1,6 @@
+mod common;
+
+use common::make_executable;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -856,7 +859,6 @@ fn init_on_a_graph_exits_1_and_leaves_it_alone() {
 
 #[gtest]
 fn an_extension_runs_with_the_arguments_and_variables_and_its_exit_code() {
-    use std::os::unix::fs::PermissionsExt;
     let work = TempDir::new().expect("a temp dir");
     let graph = work.path().join("g");
     fs::create_dir(&graph).expect("a folder");
@@ -873,7 +875,7 @@ fn an_extension_runs_with_the_arguments_and_variables_and_its_exit_code() {
         ),
     )
     .expect("a script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("executable");
+    make_executable(&script);
     let path = std::env::join_paths(
         std::iter::once(bin.path().to_owned())
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
@@ -928,13 +930,13 @@ fn an_unknown_command_exits_2() {
 
 /// A copy of `grove` in a folder of its own, with a `grove-probe` beside it that prints `beside`.
 fn grove_with_probe_beside() -> TempDir {
-    use std::os::unix::fs::PermissionsExt;
     let home = TempDir::new().expect("a temp dir");
     let copy = home.path().join("grove");
     fs::copy(env!("CARGO_BIN_EXE_grove"), &copy).expect("a copy of grove");
+    make_executable(&copy);
     let probe = home.path().join("grove-probe");
     fs::write(&probe, "#!/bin/sh\necho beside\n").expect("a script");
-    fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).expect("executable");
+    make_executable(&probe);
     home
 }
 

@@ -4,7 +4,7 @@
 use googletest::prelude::*;
 use grove_remote::api;
 use serde_json::{Value, json};
-use std::fs::{self, Permissions};
+use std::fs::{self};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -106,7 +106,7 @@ impl Home {
             &path,
             &format!("#!/bin/sh\n[ \"$1\" = --describe ] && echo '{says}' && exit\n{script}\n"),
         );
-        fs::set_permissions(self.path(&path), Permissions::from_mode(0o755)).expect("set");
+        make_executable(&self.path(&path));
         let config = self.read(".config/typed-graph/config.toml");
         self.write(".config/typed-graph/config.toml", &format!("{config}[{name}]\n"));
     }
@@ -854,4 +854,17 @@ fn a_capture_that_came_whole_is_made_though_the_connection_breaks() {
 
     let count = fs::read_dir(two.there.path("Life/Inbox/Trip")).map_or(0, Iterator::count);
     expect_eq!(count, 3000);
+}
+
+/// Makes the file a program that can be run. A process of its own writes a copy in its place: a file this process has
+/// open for writing is also open in what other tests start meanwhile, and Linux runs no file that is.
+fn make_executable(path: &std::path::Path) {
+    let done = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "cp \"$0\" \"$0.new\" && chmod 755 \"$0.new\" && mv \"$0.new\" \"$0\"",
+        ])
+        .arg(path)
+        .status();
+    assert!(done.expect("sh runs").success(), "a program");
 }

@@ -1,11 +1,14 @@
 //! `grove ask`: which agent a graph has, which models may read it, and what the agent gets.
 
+mod common;
+
+use common::make_executable;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -48,7 +51,7 @@ impl Home {
             "#!/bin/sh\nmkdir -p \"$HOME/seen\"\nls -A > \"$HOME/seen/files\"\ncat *.txt > \"$HOME/seen/text\"\n\
              cat > \"$HOME/seen/question\"\necho \"$@\" > \"$HOME/seen/args\"\nprintf 'not JSON'\n",
         );
-        fs::set_permissions(home.path("agent.sh"), fs::Permissions::from_mode(0o755)).expect("executable");
+        make_executable(&home.path("agent.sh"));
         home
     }
 

@@ -304,7 +304,6 @@ fn outside_a_repository_the_files_stay_written_and_the_reason_is_given() -> Resu
 #[cfg(unix)]
 #[gtest]
 fn a_refusing_hook_leaves_the_files_written_and_its_words_are_the_reason() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let repo = repository();
     committed_graph(repo.path(), "", ON, &[]);
     let hook = repo.path().join(".git/hooks/pre-commit");
@@ -313,7 +312,7 @@ fn a_refusing_hook_leaves_the_files_written_and_its_words_are_the_reason() -> Re
         ".git/hooks/pre-commit",
         "#!/bin/sh\necho 'not today' >&2\nexit 1\n",
     );
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("an executable hook");
+    make_executable(&hook);
 
     let written = run(repo.path(), json!([note("", "A", "a\n")]), &by(None, None));
 
@@ -348,4 +347,17 @@ fn a_capture_is_committed_once_it_is_filed() {
     expect_that!(before, starts_with("Start"));
     expect_eq!(filed.uncommitted, None);
     expect_that!(log(), contains_substring("Books/scan.pdf\nBooks/scan.pdf.toml"));
+}
+
+/// Makes the file a program that can be run. A process of its own writes a copy in its place: a file this process has
+/// open for writing is also open in what other tests start meanwhile, and Linux runs no file that is.
+fn make_executable(path: &std::path::Path) {
+    let done = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "cp \"$0\" \"$0.new\" && chmod 755 \"$0.new\" && mv \"$0.new\" \"$0\"",
+        ])
+        .arg(path)
+        .status();
+    assert!(done.expect("sh runs").success(), "a program");
 }

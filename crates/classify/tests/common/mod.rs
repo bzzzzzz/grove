@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -90,7 +89,7 @@ impl Setup {
     /// Writes a script that can be run.
     pub fn program(&self, path: &str, content: &str) {
         self.write(path, content);
-        fs::set_permissions(self.path(path), fs::Permissions::from_mode(0o755)).expect("an executable script");
+        make_executable(&self.path(path));
     }
 
     pub fn configure(&self, config: &str) {
@@ -202,4 +201,17 @@ pub fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 pub fn answer() -> Value {
     json!({"place": "Crafts/Bag Handles", "type": "template", "name": "Handle v4",
         "fields": {"material": "3 mm leather", "count": null}, "why": "It says so.", "sure": true})
+}
+
+/// Makes the file a program that can be run. A process of its own writes a copy in its place: a file this process has
+/// open for writing is also open in what other tests start meanwhile, and Linux runs no file that is.
+fn make_executable(path: &std::path::Path) {
+    let done = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "cp \"$0\" \"$0.new\" && chmod 755 \"$0.new\" && mv \"$0.new\" \"$0\"",
+        ])
+        .arg(path)
+        .status();
+    assert!(done.expect("sh runs").success(), "a program");
 }

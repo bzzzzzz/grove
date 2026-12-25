@@ -1,8 +1,10 @@
 //! `grove serve`: which extensions run, and when.
 
+mod common;
+
+use common::make_executable;
 use googletest::prelude::*;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
@@ -92,7 +94,7 @@ impl Setup {
     fn program(&self, name: &str, body: &str) {
         let path = format!("bin/{name}");
         self.write(&path, &format!("#!/bin/sh\n{body}\n"));
-        fs::set_permissions(self.path(&path), fs::Permissions::from_mode(0o755)).expect("executable");
+        make_executable(&self.path(&path));
     }
 
     fn grove(&self, args: &[&str]) -> Command {

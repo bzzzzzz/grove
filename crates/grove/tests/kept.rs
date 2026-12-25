@@ -1,5 +1,8 @@
 //! The graphs `grove serve` keeps: a command asked of it says what one that reads the folder itself says.
 
+mod common;
+
+use common::make_executable;
 use googletest::prelude::*;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -47,7 +50,7 @@ impl Home {
             "bin/grove-probe",
             "#!/bin/sh\nif [ \"$1\" = --describe ]; then echo '{\"api\": 1, \"title\": \"P\", \"about\": \"x\", \"scope\": \"graph\"}'; fi\n",
         );
-        fs::set_permissions(home.path("bin/grove-probe"), fs::Permissions::from_mode(0o755)).expect("executable");
+        make_executable(&home.path("bin/grove-probe"));
         home
     }
 

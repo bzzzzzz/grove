@@ -1,5 +1,8 @@
 //! `grove extensions`, `grove secret`, and which extensions may use a graph.
 
+mod common;
+
+use common::make_executable;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -94,7 +97,7 @@ echo "$@" >> "$HOME/security-calls"
 
     fn program(&self, path: &str, body: &str) {
         self.write(path, &format!("#!/bin/sh\n{body}\n"));
-        fs::set_permissions(self.path(path), fs::Permissions::from_mode(0o755)).expect("executable");
+        make_executable(&self.path(path));
     }
 
     /// An extension at `path`, which says this of itself and else does what `body` says.
