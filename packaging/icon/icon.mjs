@@ -1,5 +1,5 @@
 // Draws Grove's icon and writes every file made from it: grove.svg beside this script, the Mac app's icon and menu bar
-// image in app/Resources, and the reader's favicon and logo. The tree is a set of straight vectors whose arrowheads join into
+// image in app/Resources, the reader's favicon and logo, and the icons a phone's home screen shows for the pages. The tree is a set of straight vectors whose arrowheads join into
 // small crowns; below 128 pixels it blurs, so each smaller size has a simpler drawing.
 //
 // Usage: node packaging/icon/icon.mjs (on a Mac with Chrome, after `npm ci` at the root)
@@ -71,10 +71,10 @@ function tree(level, colours = COLOURS) {
     `<path fill="${colours.trunk}" d="${trunk}"/><path fill="${colours.leaf}" stroke="${colours.leaf}" stroke-width="${round}" d="${heads.map(q=>'M'+q.map(pt).join('L')+'Z').join('')}"/></g>`
 }
 const svg = body => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">${body}</svg>\n`
-function icon(level, inset, radius) {
-  const side = 1024-2*inset
+function icon(level, inset, radius, margin = inset) {
+  const side = 1024-2*inset, drawn = 1024-2*margin
   return svg(`<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1c6b4a"/><stop offset="1" stop-color="#0a3325"/></linearGradient></defs>`+
-    `<rect x="${inset}" y="${inset}" width="${side}" height="${side}" rx="${radius}" fill="url(#g)"/><g transform="translate(${inset} ${inset}) scale(${(side/1024).toFixed(4)})">${tree(level)}</g>`)
+    `<rect x="${inset}" y="${inset}" width="${side}" height="${side}" rx="${radius}" fill="url(#g)"/><g transform="translate(${margin} ${margin}) scale(${(drawn/1024).toFixed(4)})">${tree(level)}</g>`)
 }
 
 // The large ones have the margin and corners of Apple's icon shape. At 16 and 32 pixels macOS 27 takes no shape for its
@@ -93,6 +93,9 @@ writeFileSync(join(root, 'crates/browse/web/public/favicon.svg'), icon('tiny',0,
 // Beside the reader's name, at 24 pixels, or 48 on a sharp screen.
 writeFileSync(join(root, 'crates/browse/web/public/logo.svg'), icon('small',0,220))
 
+// A phone cuts the corners itself, and shows what is transparent as black, so its icons fill the square.
+const phoneTree = icon('full',0,0,72)
+
 const work = mkdtempSync(join(tmpdir(), 'grove-icon-'))
 const browser = await chromium.launch({ channel: 'chrome' })
 try {
@@ -110,6 +113,8 @@ try {
     }, [source, pixels])
     writeFileSync(path, Buffer.from(url.split(',')[1], 'base64'))
   }
+  for (const folder of ['crates/browse/web/public', 'crates/classify/web/public', 'crates/remote/src/share'])
+    await png(phoneTree, 180, join(root, folder, 'apple-touch-icon.png'))
   const iconset = join(work, 'Grove.iconset')
   mkdirSync(iconset)
   for (const size of [16, 32, 128, 256, 512]) {

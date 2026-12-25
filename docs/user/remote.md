@@ -100,8 +100,8 @@ way to reach `home`.
    tailscale serve --bg --https=4870 4873
    ```
 
-3. Scan the code with the phone's camera and press "Let this browser in". You get a list of the pages: bookmark it, or a
-   page.
+3. Scan the code with the phone's camera and press "Let this browser in". You get a list of the pages.
+4. To have one as an app, open it in Safari and choose Share, then Add to Home Screen. The list can be added too.
 
 The link works once, within 10 minutes, and lets in whoever opens it. The phone is let in for 90 days, and
 `grove share link phone` prints a new link after that, or when the first was too old. `grove share remove phone` keeps it out
@@ -110,8 +110,8 @@ at once, which is what to do when it is lost. `grove share list` says which devi
 - `grove share remove` is the only way out: signing out in Upheap lasts until the page is opened again.
 - A token for Upheap can't be made on the phone, nor on a laptop through `grove remote`: it would be good after the device
   was removed. Make it on `home`.
-- Only that browser is let in. Another one on the phone, or a page added to the home screen, which may keep cookies of its
-  own, can need a link of its own.
+- Only that browser is let in, and on an iPhone the pages added from it to the home screen. Another browser on the phone
+  needs to be let in by itself, as a device with a name of its own.
 - With a proxy in place of Tailscale, each of those ports has to lead to `127.0.0.1:4873` with HTTPS, under one host, and the
   proxy must pass on the `Host` it was asked for, with its port.
 - Tailscale's HTTPS puts the computer's name in the public logs of certificates, as every certificate does.

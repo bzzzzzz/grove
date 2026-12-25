@@ -147,7 +147,12 @@ async fn respond(app: &App, request: Request) -> Result<Response, Refused> {
         .get(header::HOST)
         .and_then(|host| host.to_str().ok()?.parse::<Authority>().ok());
     let port = host.as_ref().and_then(Authority::port_u16);
-    // The frame Mermaid draws in has an opaque origin, so its scripts are asked for without the cookie.
+    // The list's own. A page's is asked for from the page, by `is_asset`.
+    if parts.uri.path() == HOME_ICON && port.is_none_or(|port| app.ports.at(port).is_none()) {
+        return Ok(([(header::CONTENT_TYPE, "image/png")], ICON).into_response());
+    }
+    // The frame Mermaid draws in has an opaque origin, so its scripts are asked for without the cookie, and so may a
+    // phone ask for the icon.
     if parts.method == Method::GET
         && is_asset(&parts)
         && let Some(extension) = port.and_then(|port| app.ports.at(port))
@@ -203,9 +208,12 @@ fn device_of(headers: &HeaderMap) -> Option<Device> {
     devices::find_browser(devices, token, SystemTime::now())
 }
 
-/// A built script or style of an app: a file directly in `/assets`, and no path that could lead out of it. Vite names them
-/// with letters, digits, `-`, `_` and `.`.
+/// The icon of an app for a phone's home screen, or a built script or style of it: a file directly in `/assets`, and no
+/// path that could lead out of it. Vite names them with letters, digits, `-`, `_` and `.`.
 fn is_asset(parts: &Parts) -> bool {
+    if parts.uri == HOME_ICON {
+        return true;
+    }
     let name = parts.uri.path().strip_prefix("/assets/").unwrap_or_default();
     parts.uri.query().is_none()
         && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-')
@@ -457,15 +465,20 @@ fn html(status: StatusCode, body: &str) -> Response {
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+            "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         ),
     ];
     let page = format!(
         "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Grove</title>\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>{STYLE}</style>{body}"
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <link rel=\"apple-touch-icon\" href=\"{HOME_ICON}\"><style>{STYLE}</style>{body}"
     );
     (status, headers, Html(page)).into_response()
 }
+
+/// Drawn by `packaging/icon/icon.mjs`.
+const ICON: &[u8] = include_bytes!("apple-touch-icon.png");
+const HOME_ICON: &str = "/apple-touch-icon.png";
 
 const STYLE: &str = ":root{color-scheme:light dark}\
     body{font:17px/1.5 system-ui,sans-serif;max-width:28rem;margin:0 auto;padding:3rem 1.25rem}\

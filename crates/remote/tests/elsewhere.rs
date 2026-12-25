@@ -747,6 +747,18 @@ fn a_browser_is_let_in_by_a_link_and_opens_only_what_it_was_given() {
     }
     expect_eq!(ask(&format!("{host}:1"), "GET", "/", &signed_in).status, 404);
 
+    // The icons for the home screen may be asked for without the cookie, and nothing beside them.
+    for host in [host, &reader, &review] {
+        let icon = ask(host, "GET", "/apple-touch-icon.png", "");
+        expect_eq!(icon.status, 200, "{host}");
+        expect_that!(
+            icon.head.to_lowercase(),
+            contains_substring("content-type: image/png"),
+            "{host}"
+        );
+    }
+    expect_eq!(ask(&reader, "GET", "/logo.svg", "").status, 401);
+
     // One that asks for a script with a body that never comes doesn't have the page forgotten.
     for _ in 0..3 {
         let broken = format!("GET /assets/none.js HTTP/1.0\r\nHost: {reader}\r\nContent-Length: 5\r\n\r\n");

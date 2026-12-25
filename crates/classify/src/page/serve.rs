@@ -157,8 +157,9 @@ async fn admit(State(shared): App, request: Request, next: Next) -> Response {
     let needs_no_session = match *method {
         // Each has its own proof.
         Method::POST => path == ASK_PATH,
-        // The app's code is the same for everyone, and Mermaid's frame, which has no cookies, loads it too.
-        _ => path == SPEND_PATH || path.starts_with("/assets/"),
+        // The app's code is the same for everyone, and Mermaid's frame, which has no cookies, loads it too. So is the
+        // icon, which a phone may ask for without them.
+        _ => path == SPEND_PATH || path == "/apple-touch-icon.png" || path.starts_with("/assets/"),
     };
     let mut response = if !shared.own_pages.admits(request.uri(), request.headers()) {
         Refused {
