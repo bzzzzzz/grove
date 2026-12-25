@@ -10,7 +10,8 @@ and do their work through `grove`'s commands, so the core is the only code that 
 
 Each operation of the specification is one command. A command takes its arguments as flags, or as JSON on stdin
 when they are data, and writes its result as JSON on stdout: the specification's own models, in the canonical form.
-JSON is the only output for now; a human-readable mode comes later.
+JSON is the only output for now, but for `grove guide` and `grove serve`, which print text; a human-readable mode comes
+later.
 
 ```
 grove get Purchases/2026/laptop          RecordView, with `file` added: the absolute path of its file, or of its folder
@@ -29,12 +30,13 @@ grove ask < question.json                the agent's answer, as it gave it
 grove ask --who                          the graph's agent: {"agent"} or {"ollama"}
 grove serve [on|off|status]              what it does, as lines of text; `status`: {"running"}
 grove watch                              a line {"watching":true}, then {"changed":true} after each change, until stopped
-grove graphs                             the configured graphs, each with its extensions, as a JSON array
+grove graphs [--folders]                 the configured graphs, each with its extensions, as a JSON array
 grove --graph home:Life COMMAND          the command, on a graph of another machine (see remote-design.md)
 grove extensions [--status]              the extensions and how each stands, as a JSON array
 grove extensions enable|disable|mute|unmute NAME   the one extension, as in the array
 grove secret set|get|has NAME            an extension's own secret: from stdin, to stdout, by the exit code
 grove notify < notice.json               nothing: Grove.app shows the notice
+grove guide                              every command with its flags, and instructions for agents, as text
 ```
 
 A refusal is the JSON `Refusal` on stderr, with stdout left empty. Problems in an answer are part of the answer and
@@ -60,6 +62,10 @@ extension that runs outside graphs has a table there.
 When folders of two graphs have the same name, in whatever case, the folders each is in follow it, nearest first, as many
 as tell them apart: `Notes (Work)`, `Notes (Old, Work)`. The name is the same for an extension that may not use the other
 graph. One on another machine has `server` and `remote_name` too ([remote](remote-design.md#configuration)).
+`"models": "local"` is there when the configuration says so for the folder. `--folders` adds what the graph holds: the
+root's `description` and `folders`, the records at its top that have others below them or are containers, each with its
+`path` and `description`, at most 40 and then `more`. It is for an agent that has to know which graph to ask, so it reads
+no graph that only a local model may read, and none on another machine.
 `--graph` takes a name that only one configured graph has; `root` always finds the graph.
 `--service` includes the `.service` tree in the root's children, in `tree` and in `check`, and in the records
 `query` and `search` cover.
@@ -72,6 +78,11 @@ them: it copies a file or folder to the graph's `Inbox`, or writes a text there 
 name and all or nothing. The note it is given becomes the record's `description`. Like a file put there by hand, a
 capture isn't committed by the settings' `commit`, but with the `apply` that files it. `--tell` asks for a
 [notice](extensions-design.md#notices) of what becomes of it.
+
+`grove guide` is for an agent that meets `grove` for the first time: all of `--help` in one read, taken from the same
+definitions, then what it can't say, such as how a record is named, the edits and the query language. Its text is in
+`crates/grove/src/guide/`; it says how to use what is built, and changes with it. It reads no graph and no configuration,
+so it works before anything is set up.
 
 `grove query` prints the `RecordView`s a query matches, `[]` when none does, and `grove search` those where every word
 appears, best first. `--scope REF` keeps the records below REF, as a query's `from` does. `--type` may repeat. A query
@@ -159,6 +170,7 @@ takes `--graph` like any command, and `--read-only` to offer the reading tools a
 - [x] `extensions`, `secret` and which extensions a graph allows (see [extensions](extensions-design.md))
 - [x] `notify`, and `capture --tell` (see [extensions](extensions-design.md#notices))
 - [x] `ask`, and which models may read a graph (see [extensions](extensions-design.md#which-models-may-read-it))
+- [x] `guide`
 - [ ] a human-readable output mode
 - [x] the settings' `ignore`
 - [ ] the settings' graphs and media, with links into other graphs and unknown_graph

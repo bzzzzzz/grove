@@ -1,0 +1,99 @@
+For agents
+
+Which graph
+- A command works on the graph --graph names, or else on the one the current folder is in. `grove graphs` lists the
+  person's graphs, and --graph takes the `name` or the `root` it prints. `grove graphs --folders` adds what each holds.
+- A graph with a `server` in that list is on another computer. There only `get`, `tree`, `describe`, `check`, `query`,
+  `search`, `apply` and `capture` work.
+- A graph with "models": "local" in that list is to be read only by a model that runs on this
+  computer, such as one in Ollama, so that nothing in it is sent away. A hosted model, such as Claude or GPT, isn't
+  one, also when the program that uses it, such as Claude Code, runs here. `grove` holds its own agent to that and
+  can't tell what you are: if your model is hosted, leave that graph alone unless the person asks you to read it.
+
+Naming a record
+- On the command line a <REF> is a path from the graph's root, such as "Books/Meyer 1570", or id:<id>. "" is the root.
+- A name leaves out the file's extension: Books/Meyer.md is Books/Meyer. Where two files differ only in the extension,
+  write it. Case doesn't matter, and a space or a punctuation mark matches any other: books/meyer_1570 is the same.
+- In an edit a reference is {"path": "Books/Meyer 1570"} or {"id": "<id>"}.
+
+Reading
+- `grove tree --depth 1` shows what is at the top. A tree holds every record in full, so on a large graph always say
+  --depth. `grove search` finds records by words, `grove query` by type, field, link or place.
+- A record prints its `path`, `fields`, `children`, `revision`, and `file`, which only `grove get` adds: the
+  absolute path of its file or folder. The text isn't in the answer: read it from `file`. When that is a folder, the
+  record's own text, if it has any, is the file in it named like the folder.
+- `type` is there only when the record names one: `resolved` is the type it has and where that came from. `missing` is
+  what its type asks for and it lacks, `inverses` the links that point at it, and `origin.unconfirmed` what an agent
+  wrote and no person has confirmed.
+
+Queries
+- from <REF> where <condition> order by <field> limit <n>, each part optional. Conditions join with and, or, not and
+  parentheses:
+    type = note                         = != < <= > >=, and ~ for "contains"
+    due < today + 7d                    today or now, plus or minus d, w, mo or y
+    due is set, missing due             missing alone: anything its type asks for is missing
+    about -> (type = book)              a record that the field links to matches
+    under Books, text "long sword"      where it is; words in its text
+    origin.unconfirmed is set           written by an agent and not confirmed
+    problem broken_link                 has that problem; problem alone: any
+- A path with a space goes in double quotes, so put the whole query in single ones. A field's name with a space is
+  written with a _: owned_by.
+
+Writing
+- Before adding or changing records, run `grove describe` on the place: it prints the types and fields that hold there
+  and the type a new child gets. A field that isn't declared there is refused.
+- `grove apply --as agent` takes a JSON array of edits on stdin and writes all of them or none. Always say --as agent,
+  so that the person sees what you wrote; never --as person, unless you pass on what they said word for word.
+- The edits:
+    {"create": {"under": REF, "name": "Meyer", "type": "note", "title": "...", "fields": {...}, "content": BLOB}}
+    {"set": REF, "field": "topic", "value": "fencing"}      a list is replaced as a whole
+    {"unset": REF, "field": "topic"}
+    {"add": REF, "field": "tags", "value": "old"}           one value of a list; "remove" takes one away
+    {"content": REF, "blob": BLOB}                          replaces the text and keeps the fields
+    {"move": REF, "to": REF, "name": "New name"}            to a new place, a new name or both; links to it follow
+    {"copy": REF, "to": REF, "name": "New name"}
+    {"delete": REF, "subtree": true}                        subtree when there are records below it
+    {"identify": REF}                                       gives it an id, to link to it by
+  In "create" only "under" and "name" are required. BLOB is {"mediaType": "text/markdown", "bytes": "<base64>"}.
+- A date is "2026-11-30", a link {"to": {"path": "Books/Meyer"}}, a list an array of values.
+- Declarations are edited the same way, as the field "declares.types.<type>" or "declares.fields.<field>" of the folder
+  they hold below. They change what every record there means, so ask the person first.
+- When a change rests on what you read, pass that record's revision: --revision "Books/Meyer=<revision>". On a
+  `conflict`, somebody changed it since: read it again, and don't just repeat the edit.
+- Try a large change with --dry-run first. Look at `broken` and `problems` in the answer: a link that leads nowhere or
+  a missing field is reported there, and not refused.
+- Change records with `grove apply` and not by editing, moving or deleting their files: only then are the values
+  checked, the links kept and your part marked. Deleting, and confirming what an agent wrote, are the person's call.
+- `grove capture <file>` or `grove capture --text "<text>"` puts something in the graph's Inbox when you don't know where
+  it belongs. Its --note is written to the field `description`, so it is refused where that isn't declared; the
+  classifier declares it when it is turned on for a graph.
+
+Output
+- Results are JSON on stdout. This guide and `grove serve` print text, and `grove watch` a line of JSON for each change.
+- A refusal is {"code", "message"} on stderr with nothing on stdout, and for an edit also "edit", its place in the
+  array, counted from 0. Other errors are one line, "grove: <message>".
+
+Exit codes
+  0  done; `grove check` exits 0 even when it finds problems
+  1  a file or folder couldn't be read or written
+  2  the command line, or the JSON on stdin, was wrong
+  3  refused, or the reference was ambiguous; nothing was written
+  4  not found
+  5  the graph's own agent, which `grove ask` runs, couldn't be run or failed
+  6  no graph here, or its graph.toml or the configuration can't be read
+
+What isn't yours to run
+- `grove secret` and `grove notify` are for extensions. `grove serve on` and `off`, and `grove extensions enable` and
+  `disable`, change how the person's computer is set up: run them only when asked.
+
+Extensions
+- `grove extensions` lists the programs that add commands of their own, such as a classifier or a reader, and whether
+  each is on. `grove <name> --help` prints an extension's commands; one with the scope `graph` needs a graph for that
+  too.
+
+Example
+  grove graphs
+  grove --graph Life describe Books
+  grove --graph Life query 'from Books where type = note and missing topic order by title limit 10'
+  grove --graph Life get "Books/Meyer 1570"
+  echo '[{"set": {"path": "Books/Meyer 1570"}, "field": "topic", "value": "fencing"}]' | grove --graph Life apply --as agent --revision "Books/Meyer 1570=<revision>"

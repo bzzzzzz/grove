@@ -150,7 +150,12 @@ pub enum Command {
     },
     /// Print the graphs named in ~/.config/typed-graph/config.toml, and whether each can be used.
     #[serde(skip)]
-    Graphs,
+    Graphs {
+        /// Say what each holds: its folders at the top, with their `description`. Not for a graph on another computer, nor
+        /// for one that only a model on this computer may read.
+        #[arg(long)]
+        folders: bool,
+    },
     /// Print the extensions beside grove and in ~/.config/typed-graph/config.toml, and how each stands; or turn one on
     /// or off.
     #[serde(skip)]
@@ -172,6 +177,9 @@ pub enum Command {
     /// shows the file `reveal` in the Finder. One with the `key` of an earlier one takes its place.
     #[serde(skip)]
     Notify,
+    /// Print every command with its flags, and instructions for agents, in one read. It is text, and needs no graph.
+    #[serde(skip)]
+    Guide,
     /// Run the extension `grove-<name>` from the PATH, with the arguments as given.
     #[command(external_subcommand)]
     #[serde(skip)]

@@ -1,4 +1,4 @@
-//! `grove graphs`: the graphs of the configuration, and whether each can be used.
+//! `grove graphs`: the graphs of the configuration, and whether each can be used. And `grove guide`, which needs none.
 
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -118,4 +118,29 @@ fn a_telegram_table_in_the_configuration_is_left_to_the_bot() {
 
     expect_eq!((code, err.as_str()), (Some(0), ""));
     expect_eq!(out[0]["name"], json!("Life"));
+}
+
+#[gtest]
+fn the_guide_needs_no_graph_and_no_configuration_that_can_be_read() {
+    let home = TempDir::new().expect("a temp dir");
+    fs::create_dir_all(home.path().join(".config/typed-graph")).expect("a folder");
+    fs::write(
+        home.path().join(".config/typed-graph/config.toml"),
+        "not a configuration",
+    )
+    .expect("a file");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+        .arg("guide")
+        .env("HOME", home.path())
+        .current_dir(home.path())
+        .output()
+        .expect("grove runs");
+
+    let guide = String::from_utf8_lossy(&output.stdout);
+    expect_eq!(output.status.code(), Some(0));
+    expect_eq!(String::from_utf8_lossy(&output.stderr), "");
+    expect_that!(guide, starts_with("grove "));
+    expect_that!(guide, contains_substring("\nFor agents\n"));
+    expect_eq!(graphs(&home).0, Some(6));
 }

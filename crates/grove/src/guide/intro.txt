@@ -1,0 +1,8 @@
+AI agents: detailed instructions are at the end of this guide, under "For agents". Read them before the first command.
+
+A graph is a folder of ordinary files, made a graph by the graph.toml in it. Every file and folder is a record, with a
+type, fields and links to others. A folder can declare the types and fields that hold below it, so that whoever adds
+something knows what belongs there and what it must say.
+
+For an AI agent it is a way to find, read and change what the person keeps, with each change checked before it is
+written, and what an agent wrote marked until the person confirms it.

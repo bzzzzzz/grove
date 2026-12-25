@@ -15,6 +15,7 @@ On top of that come programs that do work with a graph:
 - **A reader** shows every graph in the browser.
 - **Upheap,** a ranked todo list, hands tasks to coding agents and brings back their questions and reviews.
 - **A Telegram bot** captures from the phone, and **an Obsidian plugin** shows types and links in your notes.
+- **A plugin for Claude Code** has it look things up in your graphs, and keep there what is worth keeping.
 - **Sharing** lets your laptop use graphs that are on another computer of yours.
 
 Everything runs on your own computers, for one person. A model, Telegram or a tunnel sees your data only when you set one
@@ -52,7 +53,7 @@ grove --graph ~/things search joints
 grove --graph ~/things capture --text "Build a shelf for the hall"
 ```
 
-Everything it prints is JSON, for programs and agents as much as for you.
+Everything it prints is JSON, for programs and agents as much as for you. `grove guide` tells an agent how to use it.
 
 To build it yourself, with [Rust](https://rustup.rs): `cargo install --path crates/grove` in a checkout installs `grove`
 alone. For the whole of it on a Mac, with Xcode's command-line tools and Node 24 too, `bash app/build-app.sh` builds
@@ -61,6 +62,7 @@ Grove.app; copy `app/.build/Grove.app` to `~/Applications` and open it.
 ## Documentation
 
 - [Using grove](docs/user/grove.md): the commands, the classifier, the service, Grove.app, the bot and Obsidian.
+- [From Claude Code](docs/user/claude-code.md): the plugin, `/plugin install grove --marketplace bzzzzzz/grove`.
 - [The reader](docs/user/browse.md), [the review](docs/user/classify.md), [Upheap](docs/user/upheap/README.md) and
   [graphs on another computer](docs/user/remote.md).
 - [The data model](docs/dev/work/model-design.md) and why it is shaped so, [how it looks as

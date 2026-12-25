@@ -1,0 +1,14 @@
+{
+  "name": "grove",
+  "description": "Grove's plugin for Claude Code.",
+  "owner": {
+    "name": "Eugene Jay"
+  },
+  "plugins": [
+    {
+      "name": "grove",
+      "source": "./plugins/grove",
+      "description": "Have Claude look things up in your graphs, keep what is worth finding again, and set up a graph from files you have, through the grove command-line tool."
+    }
+  ]
+}

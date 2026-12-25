@@ -27,7 +27,8 @@ grove share add|list|remove <device>  # lets another computer of yours use graph
 grove remote add <name> <address>     # uses the graphs of another computer, see remote.md
 grove extensions [--status]           # lists the extensions and how each stands
 grove extensions enable|disable <name>    # turns one on or off, see The service
-grove graphs                          # lists the graphs of your configuration, and whether each can be used
+grove graphs [--folders]              # lists the graphs of your configuration, and whether each can be used; what each holds
+grove guide                           # every command with its flags, and instructions for agents, in one read
 ```
 
 `init` writes only `graph.toml` and prints what `check` prints. An extension gets the graph's root as `GROVE_ROOT`, the
@@ -36,6 +37,10 @@ root, or `id:<id>`. Without `--graph`, `grove` looks upwards from the current fo
 your configuration (see [the service](#the-service)), the name of its folder will do: `--graph Life`. A `<query>` is in
 the query language of [the specification](../dev/work/model-spec.md#the-query-language), such as
 `where type = note order by title`.
+
+To have Claude Code look things up in your graphs and keep what is worth finding again, install [the plugin](claude-code.md).
+Tell any other agent to run `grove guide` first, for example in its `AGENTS.md`: the guide says how to find, read and
+change records, and to mark what it writes as an agent's.
 
 ## Leaving things out
 

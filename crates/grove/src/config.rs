@@ -5,7 +5,7 @@
 //! to say. What is in an extension's table is the extension's, but for `enabled`.
 
 use grove_remote::name;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ struct Entry {
 }
 
 /// Which models may read a graph. Anything else said here is an error, so a misspelt one isn't taken for any.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Models {
     /// Only those that run on this computer.

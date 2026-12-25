@@ -1,0 +1,10 @@
+{
+  "name": "grove",
+  "description": "Have Claude look things up in your graphs, keep what is worth finding again, and set up a graph from files you have, through the grove command-line tool.",
+  "author": {
+    "name": "Eugene Jay",
+    "url": "https://github.com/bzzzzzz"
+  },
+  "repository": "https://github.com/bzzzzzz/grove",
+  "license": "MIT OR Apache-2.0"
+}

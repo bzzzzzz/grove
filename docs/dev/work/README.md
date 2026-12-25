@@ -44,6 +44,9 @@
   device in to the graphs and pages it was given; `grove remote`, on the laptop, brings them to `grove` and Grove.app
   over HTTPS. A worker elsewhere reaches Upheap with a token. Built, and tried with both ends on one machine; not yet
   behind a real proxy or on Linux ([the guide](../../user/remote.md)).
+- **The Claude Code plugin** (`plugins/grove/`, see [the guide](../../user/claude-code.md)): tells a session which graphs
+  there are and what they hold, and has skills to find, to add and to set a graph up from existing files. Built. Next:
+  using it, to see whether what it adds is worth keeping.
 - **The Obsidian plugin** (`obsidian/`, see the [guide](../../user/grove.md#in-obsidian)): the open file's record and
   queries in notes, read through `grove`. Reading is all it is for.
 

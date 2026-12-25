@@ -12,6 +12,8 @@ mod config;
 mod elsewhere;
 mod extension;
 mod extensions;
+mod folders;
+mod guide;
 mod kept;
 mod notices;
 mod plan;
@@ -25,7 +27,7 @@ mod watch;
 use access::Chain;
 use clap::Parser;
 use cli::{AtSignIn, Cli, Command, Turn};
-use config::{Config, ConfigError, Elsewhere};
+use config::{Config, ConfigError, Elsewhere, Models};
 use grove_remote::name;
 use serde::Serialize;
 use serde_json::json;
@@ -212,7 +214,8 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
     let (command, graph) = (cli.command, cli.graph);
     match &command {
         Command::Serve { at_sign_in } => return serve(&home, at_sign_in.as_ref(), out),
-        Command::Graphs => return graphs(&home, &chain, out),
+        Command::Graphs { folders } => return graphs(&home, &chain, *folders, out),
+        Command::Guide => return guide::print(out),
         Command::Extensions { status, change: None } => {
             return print_json(out, &extensions::list(&home, &chain, *status)?);
         }
@@ -279,7 +282,8 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
     match command {
         Command::Init { .. }
         | Command::Serve { .. }
-        | Command::Graphs
+        | Command::Graphs { .. }
+        | Command::Guide
         | Command::Extensions { .. }
         | Command::Secret { .. }
         | Command::Notify => unreachable!("handled before the graph is read"),
@@ -344,6 +348,12 @@ struct Listed {
     problem: Option<String>,
     /// Those that run on it, as its entry lists them.
     extensions: Vec<String>,
+    /// Which models may read it, when that is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    models: Option<Models>,
+    /// What it holds, when that is asked for.
+    #[serde(flatten)]
+    holds: Option<folders::Holds>,
     /// For one on another computer, its server, and what it is called there.
     #[serde(skip_serializing_if = "Option::is_none")]
     server: Option<String>,
@@ -353,20 +363,35 @@ struct Listed {
 
 /// Prints the graphs of the configuration that the chain may use, none when there are none. Extensions run where a graph
 /// is, so they aren't told of one elsewhere. Whether that can be used isn't asked.
-fn graphs(home: &Path, chain: &Chain, out: &mut dyn Write) -> Result<(), Failure> {
+///
+/// With `folders`, also what each holds. What prints it may be read by any model, so a graph for local ones is left out.
+fn graphs(home: &Path, chain: &Chain, folders: bool, out: &mut dyn Write) -> Result<(), Failure> {
     let config = Config::read(home)?;
     let mut listed: Vec<_> = config
         .graphs
         .iter()
         .filter(|graph| access::find_refusal(&config.graphs, &graph.root, chain).is_none())
         .map(|graph| {
-            let problem = plan::find_problem(graph);
+            let mut problem = plan::find_problem(graph);
+            // As `grove ask` has it: one entry for the folder that says so is enough.
+            let models = access::find_entries(&config.graphs, &graph.root)
+                .iter()
+                .find_map(|entry| entry.models);
+            let mut holds = None;
+            if folders && problem.is_none() && models.is_none() {
+                match folders::read(home, &graph.root) {
+                    Ok(read) => holds = Some(read),
+                    Err(failure) => problem = Some(failure.to_string()),
+                }
+            }
             Listed {
                 name: plan::tell_apart(&config.graphs, &graph.root),
                 root: graph.root.clone(),
                 usable: problem.is_none(),
                 problem,
                 extensions: graph.extensions.clone(),
+                models,
+                holds,
                 server: None,
                 remote_name: None,
             }
@@ -379,6 +404,8 @@ fn graphs(home: &Path, chain: &Chain, out: &mut dyn Write) -> Result<(), Failure
             usable: true,
             problem: None,
             extensions: Vec::new(),
+            models: None,
+            holds: None,
             server: Some(graph.server.clone()),
             remote_name: Some(graph.name.clone()),
         }));

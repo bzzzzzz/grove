@@ -31,8 +31,10 @@ record's text and file, HTML blocks, signing in; Upheap uses it by path), `remot
 plugin for Obsidian in TypeScript, which only reads, and through `grove` too. `app/` is a Swift package, the Mac app for
 quick capture: `GroveCore` (no AppKit), `GroveTools` (the line to `grove`) and `Grove` (the app). `upheap/` is Upheap's
 code, a Cargo workspace of its own with a web app, moved in and cut to one person
-([upheap-design.md](docs/dev/work/upheap-design.md)). `web/shared/` holds the web parts that render a document
-(Markdown, diagrams, HTML blocks, fields, the theme), shared by the web apps; the root `package.json` makes them one npm
+([upheap-design.md](docs/dev/work/upheap-design.md)). `plugins/grove/` is the plugin for Claude
+Code, which `.claude-plugin/marketplace.json` offers: a hook that tells a session of the graphs, and skills. It knows a
+graph only through `grove`, and `crates/grove/tests/plugin.rs` tests it. `web/shared/` holds the web parts that render a
+document (Markdown, diagrams, HTML blocks, fields, the theme), shared by the web apps; the root `package.json` makes them one npm
 workspace with one lock file, and `obsidian/` stays outside it.
 
 Design docs follow the engineering base's write-up shape (`engineering/design/write-up.md` in the engineering-kit
