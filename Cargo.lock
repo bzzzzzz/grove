@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "grove"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "googletest",
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "grove-browse"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "grove-classify"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "grove-local"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -874,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "grove-remote"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "clap",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "grove-telegram"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "googletest",
@@ -2950,7 +2950,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "typed-graph-ask"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "hayro",
@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "typed-graph-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "caseless",
@@ -2987,7 +2987,7 @@ dependencies = [
 
 [[package]]
 name = "typed-graph-files"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "googletest",
