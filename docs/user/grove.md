@@ -23,7 +23,7 @@ grove watch                           # prints a line whenever the graph changes
 grove serve [on|off|status]           # runs the extensions of your graphs whenever one changes
 grove telegram setup|serve            # the Telegram bot, see From the phone
 grove browse serve|open               # a reader of all your graphs in the browser, see Reading in the browser
-grove share add|list|remove <device>  # lets another computer of yours use graphs of this one
+grove share add|link|list|remove <device>  # lets another computer or a phone of yours use graphs of this one
 grove remote add <name> <address>     # uses the graphs of another computer, see remote.md
 grove extensions [--status]           # lists the extensions and how each stands
 grove extensions enable|disable <name>    # turns one on or off, see The service

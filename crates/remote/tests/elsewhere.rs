@@ -268,13 +268,18 @@ impl Http {
 
 /// A request written by hand, as HTTP/1.0, so that the answer comes in one piece. `more` are headers, each with its end.
 fn http(port: u16, method: &str, path: &str, more: &str, body: &str) -> Http {
+    http_to(port, &format!("127.0.0.1:{port}"), method, path, more, body)
+}
+
+/// A request to `port` for the address `host`, as what is in front of a server passes it on.
+fn http_to(port: u16, host: &str, method: &str, path: &str, more: &str, body: &str) -> Http {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connected");
     let length = if body.is_empty() {
         String::new()
     } else {
         format!("Content-Length: {}\r\n", body.len())
     };
-    let host = format!("Host: 127.0.0.1:{port}\r\n");
+    let host = format!("Host: {host}\r\n");
     let request = format!("{method} {path} HTTP/1.0\r\n{host}{length}{more}\r\n{body}");
     stream.write_all(request.as_bytes()).expect("sent");
     let mut raw = Vec::new();
@@ -634,6 +639,181 @@ fn the_pages_there_open_here_and_show_only_the_graphs_given() {
         some(contains_substring("home can't be reached"))
     );
     expect_eq!(http(port, "GET", "/api/graphs", &cookie, "").status, 502);
+}
+
+#[gtest]
+fn a_browser_is_let_in_by_a_link_and_opens_only_what_it_was_given() {
+    let two = Two::new();
+    let _browse = two.there.serve_on("browse", two.browse);
+    let classify = two.there.serve_on("classify", two.classify);
+    let host = "home.example.ts.net";
+    let address = format!("https://{host}");
+    let add = |more: &[&str]| {
+        let args = ["share", "add", "phone", "--address", &address];
+        two.there.run(&[&args[..], more].concat())
+    };
+    expect_eq!(add(&["--page", "browse"]).code, Some(1));
+    expect_eq!(add(&["--graph", "Papers", "--page", "browse"]).code, Some(1));
+    let added = add(&["--graph", "Life", "--page", "browse", "--page", "classify"]);
+    assert_eq!(added.code, Some(0), "{}", added.err);
+    let link = |added: &Answer| {
+        let link = added.out.trim().strip_prefix(&address).expect("a link").to_owned();
+        let code = link.strip_prefix("/let-in?").expect("a code").to_owned();
+        (link, code)
+    };
+    let (path, code) = link(&added);
+    for port in [443, two.browse, two.classify] {
+        let line = format!("tailscale serve --bg --https={port} {}\n", two.port);
+        expect_that!(added.err, contains_substring(line));
+    }
+    let (reader, review) = (format!("{host}:{}", two.browse), format!("{host}:{}", two.classify));
+    let own = "Sec-Fetch-Site: same-origin\r\n";
+    let ask = |host: &str, method: &str, path: &str, more: &str| http_to(two.port, host, method, path, more, "");
+
+    // Nobody is let in without it, and to look at the link doesn't spend it.
+    for (host, path) in [
+        (host, "/"),
+        (&reader, "/"),
+        (&reader, "/api/graphs"),
+        (&reader, "/assets/../api/graphs"),
+        (&reader, "/assets/%2e%2e/api/graphs"),
+        (&review, "/api/graphs"),
+    ] {
+        expect_eq!(ask(host, "GET", path, own).status, 401, "{host}{path}");
+    }
+    for _ in 0..2 {
+        expect_eq!(ask(host, "GET", &path, "Sec-Fetch-Site: none\r\n").status, 200);
+    }
+    let spend = |code: &str, site: &str| http_to(two.port, host, "POST", "/let-in", site, code);
+    expect_eq!(spend(&code, "Sec-Fetch-Site: cross-site\r\n").status, 403);
+    let let_in = spend(&code, own);
+    expect_eq!(let_in.status, 303);
+    expect_eq!(let_in.header("location"), Some("/"));
+    let cookie = let_in.header("set-cookie").expect("a cookie");
+    expect_that!(cookie, starts_with("__Host-grove-share="));
+    expect_that!(
+        cookie,
+        contains_substring("; Path=/; Secure; HttpOnly; SameSite=Strict; ")
+    );
+    expect_eq!(spend(&code, own).status, 403);
+    let cookie = format!("Cookie: other=1; {}\r\n", cookie.split(';').next().unwrap_or_default());
+    let signed_in = format!("{own}{cookie}");
+
+    // A link on another website comes without the cookie. It leads on to the same address, and nowhere else.
+    let elsewhere = "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n";
+    let led = ask(&reader, "GET", "/g/Life?a=1&b=%22", elsewhere);
+    expect_eq!(led.status, 200);
+    expect_that!(led.body, contains_substring("<a href=\"/g/Life?a=1&amp;b=%22\">"));
+
+    // The list leads to the pages, each on its own port.
+    let list = ask(host, "GET", "/", &signed_in);
+    expect_that!(
+        list.body,
+        contains_substring(format!("<a href=\"//{reader}/\">Reader</a>"))
+    );
+    expect_that!(
+        list.body,
+        contains_substring(format!("<a href=\"//{review}/\">Classifier</a>"))
+    );
+    let opens =
+        format!("Sec-Fetch-Site: same-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n{cookie}");
+    for host in [&reader, &review] {
+        // Not 403: a build without the web app has no page to give.
+        let opened = ask(host, "GET", "/", &opens);
+        expect_that!(opened.status, any![eq(200), eq(404)]);
+        expect_eq!(opened.header("set-cookie"), None);
+        let graphs = ask(host, "GET", "/api/graphs", &signed_in).json();
+        let names: Vec<_> = graphs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|graph| &graph["name"])
+            .collect();
+        expect_eq!(names, [&json!("Life")]);
+        for (path, more) in [
+            ("/api/graphs/Notes", ""),
+            ("/api/graphs/Notes/children", "Grove-Graphs: Notes\r\n"),
+        ] {
+            expect_eq!(
+                ask(host, "GET", path, &format!("{signed_in}{more}")).status,
+                404,
+                "{host}{path}"
+            );
+        }
+        for site in ["cross-site", "same-site"] {
+            let other = format!("Sec-Fetch-Site: {site}\r\n{cookie}");
+            expect_eq!(ask(host, "GET", "/api/graphs", &other).status, 403, "{site}");
+        }
+    }
+    expect_eq!(ask(&format!("{host}:1"), "GET", "/", &signed_in).status, 404);
+
+    // One that asks for a script with a body that never comes doesn't have the page forgotten.
+    for _ in 0..3 {
+        let broken = format!("GET /assets/none.js HTTP/1.0\r\nHost: {reader}\r\nContent-Length: 5\r\n\r\n");
+        let mut stream = TcpStream::connect(("127.0.0.1", two.port)).expect("connected");
+        stream.write_all(broken.as_bytes()).expect("sent");
+        let mut said = String::new();
+        let _ = stream.read_to_string(&mut said);
+        expect_false!(said.starts_with("HTTP/1.0 502"), "{said}");
+        expect_that!(ask(&reader, "GET", "/assets/none.js", "").status, not(eq(401)));
+    }
+
+    // It saves a text, as the page is signed in to here.
+    expect_eq!(
+        ask(&reader, "GET", "/api/session", &signed_in).json(),
+        json!({"signedIn": true})
+    );
+    let ann = "/api/graphs/Life/records/People/Ann";
+    let revision = ask(&reader, "GET", ann, &signed_in).json()["record"]["revision"].clone();
+    let body = json!({"text": "Written on the phone.\n", "revision": revision}).to_string();
+    let save = |headers: &str, graph: &str| {
+        let headers = format!("{headers}Content-Type: application/json\r\n");
+        let path = format!("/api/graphs/{graph}/text/People/Ann");
+        http_to(two.port, &reader, "PUT", &path, &headers, &body).status
+    };
+    expect_eq!(save(&signed_in, "Life"), 403);
+    let writes = format!("{signed_in}X-CSRF-Protection: 1\r\n");
+    expect_eq!(save(&writes, "Notes"), 404);
+    expect_eq!(save(&writes, "Life"), 200);
+    expect_that!(
+        two.there.read("Life/People/Ann.md"),
+        contains_substring("Written on the phone.")
+    );
+
+    // A page that was started again has forgotten the sign-in, and a new one is made.
+    drop(classify);
+    let _classify = two.there.serve_on("classify", two.classify);
+    expect_eq!(ask(&review, "GET", "/api/graphs", &signed_in).status, 200);
+
+    // Its cookie is no token of a computer, and a computer's token no cookie.
+    let token = cookie.trim().rsplit('=').next().unwrap_or_default();
+    expect_eq!(two.ask("GET", "/v1/about", token, "", "").status, 401);
+    let laptop = two.join(&["--graph", "Life", "--page", "browse"]);
+    let as_cookie = format!("{own}Cookie: __Host-grove-share={laptop}\r\n");
+    expect_eq!(ask(&reader, "GET", "/api/graphs", &as_cookie).status, 401);
+    expect_eq!(two.there.run(&["share", "link", "laptop"]).code, Some(1));
+
+    // A new link takes the place of the sign-in once it is used, and removing the device ends it.
+    let (_, code) = link(&two.there.run(&["share", "link", "phone"]));
+    expect_eq!(ask(host, "GET", "/", &signed_in).status, 200);
+    let again = spend(&code, own);
+    expect_eq!(ask(host, "GET", "/", &signed_in).status, 401);
+    let again = again
+        .header("set-cookie")
+        .expect("a cookie")
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let signed_in = format!("{own}Cookie: {again}\r\n");
+    expect_eq!(ask(&reader, "GET", "/api/graphs", &signed_in).status, 200);
+    let rows = two.there.run(&["share", "list"]).json();
+    expect_eq!(
+        rows[0],
+        json!({"name": "phone", "graphs": ["Life"], "pages": ["browse", "classify"], "address": address, "signed_in": true})
+    );
+    expect_eq!(two.there.run(&["share", "remove", "phone"]).code, Some(0));
+    expect_eq!(ask(&reader, "GET", "/api/graphs", &signed_in).status, 401);
 }
 
 #[gtest]

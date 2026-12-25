@@ -3,7 +3,7 @@
 Your graphs can live on a computer that is always on, and you work with them from a laptop: `grove`, Grove.app's bar and
 menu, the reader, the review and notifications all work as if the graph were there. The files stay where they are.
 
-There are two sides: `grove share` on the computer with the graphs (called `home` here), and `grove remote` on the laptop.
+For a phone or a tablet, which open only the pages, see [below](#from-a-phone). Between computers there are two sides: `grove share` on the computer with the graphs (called `home` here), and `grove remote` on the laptop.
 Both come with Grove.app. Without it, `cargo install --path crates/remote` installs them.
 
 ## 1. On the computer with the graphs
@@ -77,6 +77,46 @@ The pages and notifications need the service here too (`grove serve on`). Then t
 
 `grove remote remove home` forgets the computer, its token and its graphs. Nothing changes there.
 
+## From a phone
+
+A phone or a tablet opens the reader, the review and Upheap in its own browser. It needs nothing but Tailscale, or another
+way to reach `home`.
+
+1. On `home`, turn sharing on as in [step 1](#1-on-the-computer-with-the-graphs), and find the address of `home`: with
+   Tailscale, `tailscale serve --bg 4873` prints it.
+2. Let the phone in, with that address and what it may use:
+
+   ```sh
+   grove share add phone --address https://home.example.ts.net --graph Life --page browse --page classify --page upheap
+   ```
+
+   It prints a link, its QR code, and the commands that give each page its port. Run those once. They are, with the usual
+   ports:
+
+   ```sh
+   tailscale serve --bg --https=443 4873
+   tailscale serve --bg --https=4871 4873
+   tailscale serve --bg --https=4872 4873
+   tailscale serve --bg --https=4870 4873
+   ```
+
+3. Scan the code with the phone's camera and press "Let this browser in". You get a list of the pages: bookmark it, or a
+   page.
+
+The link works once, within 10 minutes, and lets in whoever opens it. The phone is let in for 90 days, and
+`grove share link phone` prints a new link after that, or when the first was too old. `grove share remove phone` keeps it out
+at once, which is what to do when it is lost. `grove share list` says which devices are let in.
+
+- `grove share remove` is the only way out: signing out in Upheap lasts until the page is opened again.
+- A token for Upheap can't be made on the phone, nor on a laptop through `grove remote`: it would be good after the device
+  was removed. Make it on `home`.
+- Only that browser is let in. Another one on the phone, or a page added to the home screen, which may keep cookies of its
+  own, can need a link of its own.
+- With a proxy in place of Tailscale, each of those ports has to lead to `127.0.0.1:4873` with HTTPS, under one host, and the
+  proxy must pass on the `Host` it was asked for, with its port.
+- Tailscale's HTTPS puts the computer's name in the public logs of certificates, as every certificate does.
+- There are no notifications. For those there is [the Telegram bot](grove.md).
+
 ## What works, and what doesn't
 
 - Reading, searching, `apply` and `capture` work, with the same answers.
@@ -96,6 +136,8 @@ The pages and notifications need the service here too (`grove serve on`). Then t
 | what answers at … isn't grove share | The address is of something else, or a sign-in page is in front of it |
 | home doesn't let this computer in | The token was taken back: add the device there again, and run `grove remote add` here |
 | there is no graph … for this device | It wasn't given, its folder is gone, or its `allow` doesn't name `share` |
+| This browser isn't let in | Its 90 days are over, or it was removed: `grove share link` on `home` |
+| There is no page for this device at this address | It wasn't given, or it isn't running on `home` |
 | It may have been done all the same | The connection broke after a change was sent. Look before you do it again |
 
 `grove remote status` says how each computer stands.

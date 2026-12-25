@@ -42,8 +42,9 @@
   the review as a page of the classifier.
 - **Graphs on another machine** ([remote-design.md](remote-design.md)): `grove share`, where the graphs are, lets a
   device in to the graphs and pages it was given; `grove remote`, on the laptop, brings them to `grove` and Grove.app
-  over HTTPS. A worker elsewhere reaches Upheap with a token. Built, and tried with both ends on one machine; not yet
-  behind a real proxy or on Linux ([the guide](../../user/remote.md)).
+  over HTTPS. A phone's browser is let in to the pages by a link. A worker elsewhere reaches Upheap with a token. Built, and
+  tried with both ends on one machine; not yet behind a real proxy, on a real phone or on Linux
+  ([the guide](../../user/remote.md)).
 - **The Claude Code plugin** (`plugins/grove/`, see [the guide](../../user/claude-code.md)): tells a session which graphs
   there are and what they hold, and has skills to find, to add and to set a graph up from existing files. Built. Next:
   using it, to see whether what it adds is worth keeping.

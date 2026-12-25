@@ -137,6 +137,11 @@ fn describe() -> Value {
 }
 
 /// Waits until this program is asked to stop.
+/// The address of another computer or of this one as it is kept, or why it isn't one to use.
+pub(crate) fn check_address(address: &str) -> Result<String, String> {
+    server::check_address(address).map_err(|why| why.to_string())
+}
+
 pub(crate) async fn stopped() {
     use tokio::signal::unix::{SignalKind, signal};
     let interrupted = tokio::signal::ctrl_c();

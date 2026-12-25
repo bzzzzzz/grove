@@ -19,7 +19,7 @@ SSH tunnel is possible.
 change only where they are.
 
 **In scope:** the commands on a graph's records and `capture`; the pages of extensions; how the extensions stand;
-notices; access per device; Upheap for a worker on a third machine; a machine without macOS as the one with the graphs.
+notices; access per device; the pages in the browser of a phone; Upheap for a worker on a third machine; a machine without macOS as the one with the graphs.
 
 **Out of scope:** working without a connection; opening the files in Finder, Obsidian or an editor of the laptop;
 several people; certificates and addresses, which are left to what is put in front; changing the other machine's
@@ -31,6 +31,8 @@ configuration.
    Keychain, sent only over HTTPS, limited to named graphs and pages, and taken back with one command.
 2. A tunnel that ends HTTPS at its provider, as Cloudflare's does, lets that provider read what passes. Tailscale's and
    one's own proxy don't. The guide says which is which.
+3. A browser that was let in reads and writes, for 90 days, what it was given, with whoever holds the phone. It is limited
+   and taken back as a token is.
 
 ## How it's built
 
@@ -142,7 +144,7 @@ Grove.app opens only pages of this computer, and each page's server answers only
   and Upheap's server answers nothing when its own graph isn't among them.
   What a client sends in it is dropped. Nobody gains by setting it: it can only take away.
 
-The port is made from the server's and the page's name, so an open page survives a restart; when it is taken, the next
+The port on the laptop is made from the server's and the page's name, so an open page survives a restart; when it is taken, the next
 free one is used, and the one in use is in `~/.local/state/typed-graph/remote/pages.json`.
 
 **Names.** A page elsewhere is `classify@home`. `grove classify@home url` and `open` work as for any extension, and
@@ -150,6 +152,34 @@ free one is used, and the one in use is in `~/.local/state/typed-graph/remote/pa
 switch: it is turned on where it is. It can be muted here.
 
 **When the other machine can't be reached,** its extensions stay listed, as they last were, as `unusable` with why.
+
+## A phone's browser
+
+`grove remote` can't run on a phone, so there `share` serves the pages to the browser itself: every request that isn't under
+`/v1`. The browser is a device like the others, with its graphs and pages, added with `--address`.
+
+- **Letting it in.** `grove share add --address` and `grove share link` print a link with a one-time code, good for 10
+  minutes, whose hash is in `devices.json`. The link shows a page with a button, and the button spends the code, so a
+  program that only looks at the link doesn't. The browser gets a new token in the cookie `__Host-grove-share` (`Secure`,
+  `HttpOnly`, `SameSite=Strict`), good for 90 days, and any it had before ends. A new version or a restart of `share`
+  doesn't end it, as its hash is kept. It is no token for `/v1`, and a computer's is no cookie.
+- **One origin for each page.** The apps have addresses from `/`, so they can't be folders of one address. The port of the
+  address that was asked for says which page it is, and is the port the page has here: what is in front passes all of them
+  to `share`, with the `Host` as it was. So no port is configured, and nothing in front has to change when `share` does. The
+  address the device was added with lists its pages. Cookies are a host's and not a port's, so one sign-in does for all.
+- **A page's own sign-in stays here.** `share` signs in with the page's one-time link, keeps the page's cookies in memory
+  and adds them to what the browser asks. It does so anew when a page is opened and after a 401, since the pages forget
+  their sessions when they start again. So the browser holds one secret, which one command ends.
+- **Other sites.** The cookie isn't sent for them, and a request that the browser says came from another site is refused. One
+  from another port of the host, or another host of the same domain, is let in only to open a page, as the list does. A link
+  on another website comes without the cookie, and gets a page that leads on to the same address. What writes needs the pages' own header
+  too.
+- **Without the cookie** there is an answer of 401 that names nothing, and the built scripts and styles of a page, which are
+  the same for everyone: the frame Mermaid draws in asks for them without cookies. Only a plain file name directly in
+  `/assets` counts as one, so no path leads out of it.
+
+**Nothing a device makes outlives it.** Upheap makes no token for a request that comes through `share`, as the token would be
+good after the device was taken out.
 
 ## Notices
 
@@ -202,6 +232,7 @@ file whose picture only macOS can draw shows its name and size.
 - [x] 3. Notices.
 - [x] 4. Grove.app: graphs and pages elsewhere in the bar, the menu and Settings.
 - [x] 5. Upheap for a worker elsewhere, secrets without a Keychain.
+- [x] 6. The pages in a phone's browser.
 
 Each works without the next. The way back is to delete the entries: nothing a graph holds changes.
 
@@ -209,4 +240,4 @@ Each works without the next. The way back is to delete the entries: nothing a gr
 
 - A queue on the laptop for captures made without a connection, sent by themselves.
 - Asking the graph's agent, and running an extension's other commands, from elsewhere.
-- An app for the phone, over the same API.
+- An app for the phone, over the same API, with notifications and captures.

@@ -1,10 +1,11 @@
-//! `grove share serve`. Every request carries a device's token, and does only what that device was given.
+//! `grove share serve`. Every request carries a device's token, and does only what that device was given: a computer's
+//! under `/v1`, and a browser's anywhere else (`browser`).
 //!
 //! The log holds the start and failures by kind: never a name of a graph, a record or a device, nor what was asked.
 
 use super::devices::{self, Device};
 use super::pages::{self, Ports};
-use super::{Failure, Graph, capture, given, graphs, home, notices};
+use super::{Failure, Graph, browser, capture, given, graphs, home, notices};
 use crate::api::{self, ANSWERS, About, Notices, PAGE, PagePath, Ran, Rows, Run};
 use crate::command::Command;
 use crate::grove::Grove;
@@ -40,13 +41,15 @@ pub struct App {
     pub grove: Grove,
     pub http: reqwest::Client,
     pub ports: Ports,
+    pub signed_in: browser::SignedIn,
     turns: Semaphore,
 }
 
 type Shared = State<Arc<App>>;
 
 pub async fn serve(grove: Grove) -> Result<(), Failure> {
-    let port = grove_local::config::port(&home(), "share", 4873).map_err(|e| Failure::Said(e.to_string()))?;
+    let port =
+        grove_local::config::port(&home(), crate::SHARE, super::PORT).map_err(|e| Failure::Said(e.to_string()))?;
     let http = reqwest::Client::builder()
         // It asks only this computer.
         .no_proxy()
@@ -58,6 +61,7 @@ pub async fn serve(grove: Grove) -> Result<(), Failure> {
         grove,
         http,
         ports: Ports::default(),
+        signed_in: browser::SignedIn::default(),
         turns: Semaphore::new(AT_ONCE),
     });
     let listener = TcpListener::bind(("127.0.0.1", port))
@@ -82,14 +86,19 @@ fn router(app: Arc<App>) -> Router {
         .route(api::NOTICES, get(wait_for_notices))
         .route("/v1/pages/{extension}/url", post(page_url))
         .route("/v1/pages/{extension}/request", any(page_request))
-        .fallback(|| async {
-            Refused::new(
-                StatusCode::NOT_FOUND,
-                "unsupported",
-                "grove share there doesn't know this; it may be older".to_owned(),
-            )
-        })
+        .route(
+            "/v1/{*unknown}",
+            any(|| async {
+                Refused::new(
+                    StatusCode::NOT_FOUND,
+                    "unsupported",
+                    "grove share there doesn't know this; it may be older".to_owned(),
+                )
+            }),
+        )
+        // Of what is above alone: a browser has a cookie in place of a token.
         .layer(middleware::from_fn(admit))
+        .fallback(browser::answer)
         .with_state(app)
 }
 
@@ -145,7 +154,7 @@ impl Refused {
         Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", why.to_owned())
     }
 
-    fn not_let_in() -> Refused {
+    pub fn not_let_in() -> Refused {
         let message = "this device isn't let in".to_owned();
         Refused::new(StatusCode::UNAUTHORIZED, "not_allowed", message)
     }
@@ -162,9 +171,19 @@ impl IntoResponse for Refused {
     }
 }
 
+impl Refused {
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
 impl App {
     /// The graphs the device may use now.
-    async fn graphs_of(&self, device: &Device) -> Result<Vec<Graph>, Refused> {
+    pub async fn graphs_of(&self, device: &Device) -> Result<Vec<Graph>, Refused> {
         // Why isn't said there: it may name what the device wasn't given.
         let listed = graphs(&self.grove)
             .await

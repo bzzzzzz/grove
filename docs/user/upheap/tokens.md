@@ -24,4 +24,5 @@ revoked, has expired or isn't one the server knows.
 
 The server listens on its own machine only, so something in front has to give it an address: `tailscale serve`, a proxy
 or a tunnel, as in [the guide to other machines](../remote.md#a-worker-on-a-third-machine). Through that address there
-is only the API, and only with a token. The web app opens on the server's own machine, or through `grove remote`.
+is only the API, and only with a token. The web app opens on the server's own machine, through
+`grove remote`, or in [a phone's browser](../remote.md#from-a-phone) that was let in.

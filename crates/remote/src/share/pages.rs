@@ -17,9 +17,16 @@ use std::sync::{Mutex, PoisonError};
 pub struct Ports(Mutex<HashMap<String, u16>>);
 
 impl Ports {
-    fn get(&self, extension: &str) -> Option<u16> {
+    pub fn get(&self, extension: &str) -> Option<u16> {
         let ports = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         ports.get(extension).copied()
+    }
+
+    /// The page that is served on `port`, among those asked for already.
+    pub fn at(&self, port: u16) -> Option<String> {
+        let ports = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (extension, _) = ports.iter().find(|(_, on)| **on == port)?;
+        Some(extension.clone())
     }
 
     fn put(&self, extension: &str, port: Option<u16>) {
@@ -33,6 +40,14 @@ impl Ports {
 
 fn is_down(why: String) -> Refused {
     Refused::new(StatusCode::BAD_GATEWAY, "page_down", why)
+}
+
+/// The port and the path of a link that an extension's `url` printed, when it is one of this computer.
+pub fn read_link(printed: &str) -> Option<(u16, AppPath)> {
+    let rest = printed.trim().strip_prefix("http://127.0.0.1:")?;
+    let (port, path) = rest.split_at(rest.find('/')?);
+    let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
+    Some((port, path.parse().ok()?))
 }
 
 /// Asks the extension for a link to a page of its own, and returns the link without the host.
@@ -56,11 +71,7 @@ pub async fn link(app: &App, extension: &str, page: &AppPath) -> Result<PagePath
         .print(&args, None)
         .await
         .map_err(|_| is_down(format!("{extension} gives no link there: look whether it is running")))?;
-    let rest = printed.trim().strip_prefix("http://127.0.0.1:").unwrap_or_default();
-    let (port, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let port = port.parse::<u16>().ok().filter(|port| *port != 0);
-    let path: Option<AppPath> = path.parse().ok();
-    let (Some(port), Some(path)) = (port, path) else {
+    let Some((port, path)) = read_link(&printed) else {
         return Err(is_down(format!(
             "grove {extension} url gave no address of this computer"
         )));
@@ -69,21 +80,33 @@ pub async fn link(app: &App, extension: &str, page: &AppPath) -> Result<PagePath
     Ok(PagePath { path: path.to_string() })
 }
 
-/// Passes the request on, as one for the page's own address, limited to the graphs of the device.
+/// Passes the request on, as one for the page's own address, limited to `graphs`: those of the device that asks.
 pub async fn pass(app: &App, extension: &str, graphs: &[String], request: Request) -> Result<Response, Refused> {
+    let limit = HeaderValue::from_str(&encode_graphs(graphs)).unwrap_or(HeaderValue::from_static(""));
+    send(app, extension, Some(limit), request).await
+}
+
+/// Gets one of the scripts and styles of the page's app, for whoever asks: they are the same for everyone. The
+/// caller has made sure that the path is of one of them.
+pub async fn asset(app: &App, extension: &str, request: Request) -> Result<Response, Refused> {
+    send(app, extension, None, request).await
+}
+
+async fn send(app: &App, extension: &str, limit: Option<HeaderValue>, request: Request) -> Result<Response, Refused> {
     let (parts, body) = request.into_parts();
     let path = proxy::text(&parts.headers, PATH).and_then(|path| path.parse::<AppPath>().ok());
     let path = path.ok_or_else(|| Refused::invalid("the request names no path of the page"))?;
     if app.ports.get(extension).is_none() {
         link(app, extension, &AppPath::default()).await?;
     }
-    let port = app.ports.get(extension).unwrap_or_default();
+    let port = app
+        .ports
+        .get(extension)
+        .ok_or_else(|| is_down("it has no port".to_owned()))?;
     let mut headers = proxy::request_headers(&parts.headers);
-    let limit = encode_graphs(graphs);
-    headers.insert(
-        GRAPHS_HEADER,
-        HeaderValue::from_str(&limit).unwrap_or(HeaderValue::from_static("")),
-    );
+    if let Some(limit) = limit {
+        headers.insert(GRAPHS_HEADER, limit);
+    }
     let own = format!("127.0.0.1:{port}");
     let host = HeaderValue::from_str(&own).map_err(|_| is_down("it has no port".to_owned()))?;
     headers.insert(header::HOST, host);
@@ -99,9 +122,11 @@ pub async fn pass(app: &App, extension: &str, graphs: &[String], request: Reques
         .body(body)
         .send()
         .await
-        .map_err(|_| {
-            // It may be on another port when it is back.
-            app.ports.put(extension, None);
+        .map_err(|error| {
+            // It may be on another port when it is back. Not when what was asked broke off, which is no fault of the page.
+            if error.is_connect() {
+                app.ports.put(extension, None);
+            }
             is_down(format!("{extension} doesn't answer there"))
         })?;
     let mut answer = Response::new(Body::empty());

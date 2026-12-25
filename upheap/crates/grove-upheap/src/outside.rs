@@ -4,11 +4,13 @@
 //!
 //! It keeps a page on another site that rebinds its name to 127.0.0.1 out too: it names its own host and has no token.
 
+use crate::kept_tokens::PATHS as TOKENS_PATH;
 use crate::sign_in::ASK_PATH;
 use api::ApiError;
+use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::uri::Authority;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use grove_local::graph_limit::GraphLimit;
@@ -37,6 +39,13 @@ pub async fn keep_out(State(inside): State<Inside>, mut request: Request, next: 
         let why = "The graph with Upheap's tasks isn't given to this computer. Where the graph is, name it in \
                    ~/.config/typed-graph/config.toml and give it with grove share add --graph.";
         return (StatusCode::FORBIDDEN, why).into_response();
+    }
+    if limit.is_set() && request.method() == Method::POST && request.uri().path().starts_with(TOKENS_PATH) {
+        // It would let in whoever has it after grove share remove.
+        let title = "A token is made on the computer that runs Upheap: open its Account page there.";
+        let problem = serde_json::json!({"code": "forbidden", "title": title, "status": 403});
+        let kind = [(header::CONTENT_TYPE, "application/problem+json")];
+        return (StatusCode::FORBIDDEN, kind, Json(problem)).into_response();
     }
     let authority = request.uri().authority();
     if is_inside(authority, request.headers(), inside.port) {

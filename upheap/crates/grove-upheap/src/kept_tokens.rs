@@ -13,7 +13,7 @@ use std::sync::Arc;
 use store::DatabaseConnection;
 use store::personal_tokens::{NewPersonalToken, insert_personal_token, list_live_personal_tokens};
 
-const PATHS: &str = "/api/v1/me/personal-tokens";
+pub const PATHS: &str = "/api/v1/me/personal-tokens";
 
 #[derive(Serialize, Deserialize)]
 struct Kept {

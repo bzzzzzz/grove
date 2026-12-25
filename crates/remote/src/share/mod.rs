@@ -1,18 +1,25 @@
 //! `grove share`: where the graphs are. Its server lets in the devices the person added, each to what it was given.
 
+mod browser;
 mod capture;
 mod devices;
 mod notices;
 mod pages;
 mod serve;
 
+use crate::SHARE;
 use crate::grove::Grove;
 use crate::name::is_name;
 #[cfg(test)]
 pub(crate) use capture::take as take_capture;
 use clap::{Parser, Subcommand};
 use serde::Deserialize;
+use std::io::IsTerminal;
 use std::path::PathBuf;
+use std::time::SystemTime;
+
+/// Where it listens when `[share]` names no port.
+const PORT: u16 = 4873;
 
 #[derive(Debug, Parser)]
 #[command(name = "grove-share", bin_name = "grove share", version)]
@@ -38,7 +45,15 @@ enum Command {
         /// shows only the device's graphs. Repeat for each.
         #[arg(long = "page", value_name = "EXTENSION")]
         pages: Vec<String>,
+        /// Let in the browser of a phone or a tablet, where grove remote can't run: print a link and its QR code in place
+        /// of a token. The https:// address that this computer has for your devices, such as the one tailscale serve
+        /// prints.
+        #[arg(long, value_name = "URL")]
+        address: Option<String>,
     },
+    /// Print a new link for a device that was added with --address: when the first was too old, or the browser has been
+    /// signed out. The browser that had been let in is out once the new link is used.
+    Link { name: String },
     /// Print the devices, and what each may use.
     List,
     /// Let a device in no more. Its token stops working at once.
@@ -50,7 +65,7 @@ enum Failure {
     #[error("{0}")]
     Said(String),
     #[error("the devices can't be read or written: {0}")]
-    Devices(std::io::Error),
+    Devices(#[from] std::io::Error),
 }
 
 /// A graph of this computer that `share` may use, as `grove graphs` prints it.
@@ -112,7 +127,13 @@ pub async fn run() -> u8 {
         )),
         Some(grove) => match command {
             Command::Serve => serve::serve(grove).await,
-            Command::Add { name, graphs, pages } => add(&grove, name, &graphs, pages).await,
+            Command::Add {
+                name,
+                graphs,
+                pages,
+                address,
+            } => add(&grove, name, &graphs, pages, address).await,
+            Command::Link { name } => link(&grove, &name).await,
             Command::List => list(&grove).await,
             Command::Remove { name } => remove(&name),
         },
@@ -130,7 +151,13 @@ fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
 
-async fn add(grove: &Grove, name: String, wanted: &[String], pages: Vec<String>) -> Result<(), Failure> {
+async fn add(
+    grove: &Grove,
+    name: String,
+    wanted: &[String],
+    pages: Vec<String>,
+    address: Option<String>,
+) -> Result<(), Failure> {
     if !is_name(&name) {
         return Err(Failure::Said(format!(
             "{name:?} isn't a name: letters, digits, - and _"
@@ -144,6 +171,12 @@ async fn add(grove: &Grove, name: String, wanted: &[String], pages: Vec<String>)
     if let Some(page) = pages.iter().find(|page| !is_name(page)) {
         return Err(Failure::Said(format!("{page:?} isn't the name of an extension")));
     }
+    let address = address.as_deref().map(browser::check_address).transpose()?;
+    if address.is_some() && (pages.is_empty() || wanted.is_empty()) {
+        return Err(Failure::Said(
+            "a browser opens pages, which show the graphs it was given: name both, with --page and --graph".to_owned(),
+        ));
+    }
     if !pages.is_empty() {
         let rows = extensions(grove, false).await.map_err(Failure::Said)?;
         let is_one = |page: &String| rows.iter().any(|row| row["name"] == page.as_str() && is_shareable(row));
@@ -152,12 +185,6 @@ async fn add(grove: &Grove, name: String, wanted: &[String], pages: Vec<String>)
                 "{page} has no page here that keeps to the graphs a device was given, so it can't be shared"
             )));
         }
-    }
-    let mut devices = devices::read(&home()).map_err(Failure::Devices)?;
-    if devices.iter().any(|device| device.name == name) {
-        return Err(Failure::Said(format!(
-            "there is a device {name} already. To give it something else, run grove share remove {name} first"
-        )));
     }
     let listed = graphs(grove).await.map_err(Failure::Said)?;
     let mut roots = Vec::new();
@@ -175,16 +202,74 @@ async fn add(grove: &Grove, name: String, wanted: &[String], pages: Vec<String>)
                 .map_err(|e| Failure::Said(format!("the folder of {graph} can't be read: {}", e.kind())))?,
         );
     }
-    let (device, token) = devices::make(name, roots, pages);
+    let (device, token) = match address {
+        Some(address) => (devices::make_browser(name, roots, pages, address), None),
+        None => {
+            let (device, token) = devices::make(name, roots, pages);
+            (device, Some(token))
+        }
+    };
     let name = device.name.clone();
-    devices.push(device);
-    devices::write(&home(), &devices).map_err(Failure::Devices)?;
+    devices::update(&home(), |devices| {
+        if devices.iter().any(|device| device.name == name) {
+            return Err(Failure::Said(format!(
+                "there is a device {name} already. To give it something else, run grove share remove {name} first"
+            )));
+        }
+        devices.push(device);
+        Ok(())
+    })?;
+    let Some(token) = token else {
+        return link(grove, &name).await;
+    };
     println!("{token}");
     eprintln!(
         "This is the token of {name}. It isn't shown again.\n\
          On {name}, run grove remote add <a name for this computer> <its https:// address> and give it the token.\n\
          Sharing runs once grove extensions enable share was run here."
     );
+    Ok(())
+}
+
+/// Prints a new link for a browser, and what has to be in front of this computer for its pages.
+async fn link(grove: &Grove, name: &str) -> Result<(), Failure> {
+    let (address, pages, code) = devices::update(&home(), |devices| {
+        let device = devices.iter_mut().find(|device| device.name == name);
+        let device = device.ok_or_else(|| Failure::Said(format!("there is no device {name}")))?;
+        let code = device.make_code(SystemTime::now());
+        let (Some(browser), Some(code)) = (&device.browser, code) else {
+            return Err(Failure::Said(format!(
+                "{name} has a token and no link. To let in its browser, add it under another name with --address"
+            )));
+        };
+        Ok::<_, Failure>((browser.address.clone(), device.pages.clone(), code))
+    })?;
+    let link = browser::link(&address, &code);
+    println!("{link}");
+    if std::io::stderr().is_terminal() {
+        eprintln!("\n{}", browser::qr_code(&link));
+    }
+    eprintln!(
+        "Open this on {name}, such as with its camera. The link works once, within {} minutes, and lets in whoever opens \
+         it: don't send it to anybody.\n",
+        devices::LINK_GOOD_FOR.as_secs() / 60
+    );
+    let own = grove_local::config::port(&home(), SHARE, PORT).map_err(|e| Failure::Said(e.to_string()))?;
+    let mut fronts = vec![browser::port_of(&address)];
+    for page in &pages {
+        let printed = grove.print(&[page, "url"], None).await;
+        match printed.ok().and_then(|printed| pages::read_link(&printed)) {
+            Some((port, _)) => fronts.push(port),
+            None => eprintln!("{page} isn't running, so its port isn't known: look with grove extensions.\n"),
+        }
+    }
+    eprintln!(
+        "Each page is on its own port of that address, and all of them lead to port {own} here. With Tailscale, once:\n"
+    );
+    for port in fronts {
+        eprintln!("  tailscale serve --bg --https={port} {own}");
+    }
+    eprintln!("\nSharing runs once grove extensions enable share was run here.");
     Ok(())
 }
 
@@ -195,7 +280,12 @@ async fn list(grove: &Grove) -> Result<(), Failure> {
         .iter()
         .map(|device| {
             let graphs: Vec<_> = given(&listed, device).map(|graph| &graph.name).collect();
-            serde_json::json!({"name": device.name, "graphs": graphs, "pages": device.pages})
+            let mut row = serde_json::json!({"name": device.name, "graphs": graphs, "pages": device.pages});
+            if let Some(browser) = &device.browser {
+                row["address"] = browser.address.as_str().into();
+                row["signed_in"] = device.is_signed_in(SystemTime::now()).into();
+            }
+            row
         })
         .collect();
     println!("{:#}", serde_json::Value::from(rows));
@@ -203,13 +293,14 @@ async fn list(grove: &Grove) -> Result<(), Failure> {
 }
 
 fn remove(name: &str) -> Result<(), Failure> {
-    let mut devices = devices::read(&home()).map_err(Failure::Devices)?;
-    let before = devices.len();
-    devices.retain(|device| device.name != name);
-    if devices.len() == before {
-        return Err(Failure::Said(format!("there is no device {name}")));
-    }
-    devices::write(&home(), &devices).map_err(Failure::Devices)?;
+    devices::update(&home(), |devices| {
+        let before = devices.len();
+        devices.retain(|device| device.name != name);
+        if devices.len() == before {
+            return Err(Failure::Said(format!("there is no device {name}")));
+        }
+        Ok(())
+    })?;
     println!("{name} is let in no more.");
     Ok(())
 }

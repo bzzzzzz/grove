@@ -532,6 +532,18 @@ async fn another_computer_gets_the_web_app_only_with_the_graph_of_the_tasks() ->
         let me = ask(graphs).await?[0];
         expect_that!(me, eq(status), "{graphs:?}");
     }
+
+    // It makes no token: that would be good after it was taken out.
+    let made = client()
+        .post(home.url("/api/v1/me/personal-tokens"))
+        .header("cookie", &session)
+        .header("x-csrf-protection", "1")
+        .header("grove-graphs", "Tasks")
+        .json(&json!({"name": "worker", "expires_in": "30_days"}))
+        .send()
+        .await?;
+    expect_that!(made.status().as_u16(), eq(403));
+    expect_that!(made.json::<Value>().await?["code"].as_str(), some(eq("forbidden")));
     Ok(())
 }
 
