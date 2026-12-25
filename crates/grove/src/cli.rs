@@ -75,7 +75,8 @@ pub enum Command {
         #[arg(long)]
         service: bool,
     },
-    /// Print the records where every word appears in the name, title, aliases, fields or text, best first.
+    /// Print the records where every word appears in the name, title, aliases, fields or text, also inside a longer
+    /// word and across Latin and Cyrillic letters, best first.
     Search {
         #[arg(value_name = "TEXT")]
         text: String,

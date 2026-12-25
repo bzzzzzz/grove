@@ -1,9 +1,10 @@
-//! Search by words: the records where every word of a text appears, best first.
+//! Search by words: the records where every word of a text appears, whole or inside another word, best first.
 
 use crate::graph::Graph;
 use crate::input::{FieldValue, Number};
 use crate::key::key_of;
 use crate::query::Reach;
+use crate::sounds::{is_cyrillic, rough};
 use crate::values::REPLACED_BY;
 use std::collections::HashSet;
 
@@ -26,6 +27,50 @@ const ALIAS: u32 = 3;
 const FIELD: u32 = 2;
 const TEXT: u32 = 1;
 
+// What is added for how the word is held. A whole word beats the start of one in any part, and that beats the inside.
+const WHOLE: u32 = 8;
+const START: u32 = 4;
+const INSIDE: u32 = 0;
+
+/// A word to find, with its rough spelling for the words written in other letters.
+struct Wanted {
+    word: String,
+    rough: String,
+    is_cyrillic: bool,
+}
+
+impl Wanted {
+    fn new(word: String) -> Wanted {
+        Wanted {
+            rough: rough(&word),
+            is_cyrillic: is_cyrillic(&word),
+            word,
+        }
+    }
+
+    /// How `held` has the word, or `None` when it hasn't.
+    fn closeness(&self, held: &str) -> Option<u32> {
+        if is_cyrillic(held) == self.is_cyrillic {
+            return closeness(&self.word, held);
+        }
+        // A lone soft sign has no Latin spelling, and nothing is in every word.
+        if self.rough.is_empty() {
+            return None;
+        }
+        closeness(&self.rough, &rough(held))
+    }
+}
+
+fn closeness(word: &str, held: &str) -> Option<u32> {
+    if held == word {
+        Some(WHOLE)
+    } else if held.starts_with(word) {
+        Some(START)
+    } else {
+        held.contains(word).then_some(INSIDE)
+    }
+}
+
 /// The words of a text: runs of letters, marks and numbers, folded as keys are.
 pub(crate) fn words(text: &str) -> Vec<String> {
     key_of(text)
@@ -36,10 +81,10 @@ pub(crate) fn words(text: &str) -> Vec<String> {
 }
 
 impl Graph {
-    /// The records where every word of `text` appears, in some part, best first and then by path. A text with no
-    /// word matches nothing.
+    /// The records where every word of `text` appears, in some part, best first and then by path. A word also matches
+    /// inside a longer one, and across Latin and Cyrillic letters. A text with no word matches nothing.
     pub fn search(&self, text: &str, options: &SearchOptions) -> Vec<usize> {
-        let wanted = words(text);
+        let wanted: Vec<Wanted> = words(text).into_iter().map(Wanted::new).collect();
         if wanted.is_empty() {
             return Vec::new();
         }
@@ -61,7 +106,7 @@ impl Graph {
     }
 
     /// The sum over the words of the best score of a part holding it; `None` when a word is in no part.
-    fn score(&self, idx: usize, wanted: &[String]) -> Option<u32> {
+    fn score(&self, idx: usize, wanted: &[Wanted]) -> Option<u32> {
         let node = &self.nodes[idx];
         let mut parts: Vec<(u32, HashSet<String>)> = vec![
             (NAME_OR_TITLE, words_of([node.input.name.as_str(), &self.title_of(idx)])),
@@ -76,8 +121,10 @@ impl Graph {
             .map(|word| {
                 parts
                     .iter()
-                    .filter(|(_, held)| held.contains(word))
-                    .map(|(score, _)| *score)
+                    .filter_map(|(score, held)| {
+                        let best = held.iter().filter_map(|held| word.closeness(held)).max()?;
+                        Some(score + best)
+                    })
                     .max()
             })
             .sum()

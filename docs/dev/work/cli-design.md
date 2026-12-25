@@ -85,7 +85,7 @@ definitions, then what it can't say, such as how a record is named, the edits an
 so it works before anything is set up.
 
 `grove query` prints the `RecordView`s a query matches, `[]` when none does, and `grove search` those where every word
-appears, best first. `--scope REF` keeps the records below REF, as a query's `from` does. `--type` may repeat. A query
+appears, also inside a longer word and across Latin and Cyrillic letters, best first. `--scope REF` keeps the records below REF, as a query's `from` does. `--type` may repeat. A query
 that doesn't parse is `invalid_query`, with the character it stopped at. A query that asks for what the graph doesn't
 read yet is `unsupported`: the `is <trait>` test. `search` leaves out a record that another replaces, unless
 `--replaced`; `query` leaves out nothing. `--by` comes with the vector index; until then `search` is by words.

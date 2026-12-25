@@ -667,7 +667,10 @@ model Place {
    passes, so after `A/B` moves to `C/B`, `A/B/x` still finds `C/B/x` by the alias `A/B` that the move left. When
    `x` has moved on from `C/B` since, the path `C/B/x` is tried the same way, so it is found by the alias that
    move left.
-3. **`search` ranks; `query` matches.** By words, every word must appear, as a query's `text` says; by meaning, the
+3. **`search` ranks; `query` matches.** By words, every word must appear in the name, title,
+   aliases, fields or text, ignoring case. Unlike in a query's `text`, a word also matches inside a longer one, and
+   across Latin and Cyrillic letters by its usual spellings: `ola` finds `Viola` and `Оладьи`. Whole words rank first,
+   then starts of words, then the rest. By meaning, the
    records nearest the question in the vector index are taken, however few words they share with it, so a search
    by meaning always answers something, and its ranking says how near. `both` merges the two rankings. What a vector
    index holds and which model embeds is the representation's and the tool's (see "What the operations cost");

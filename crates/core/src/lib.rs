@@ -23,6 +23,7 @@ mod query;
 mod relink;
 mod scope;
 mod search;
+mod sounds;
 mod values;
 mod view;
 

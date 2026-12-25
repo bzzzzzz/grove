@@ -114,13 +114,42 @@ fn fields_are_searched_in_lists_and_groups_and_by_every_value_kind() {
 }
 
 #[gtest]
-fn only_whole_words_match_and_case_and_punctuation_do_not() {
+fn a_word_matches_inside_another_and_case_and_punctuation_do_not_matter() {
     let graph = graph(vec![note(0, "A", "Falconry, and FALCON-like birds")]);
 
     expect_eq!(find(&graph, "falcon", &anywhere()), paths(&["A"]));
-    expect_eq!(find(&graph, "falc", &anywhere()), paths(&[]));
-    expect_eq!(find(&graph, "con", &anywhere()), paths(&[]));
+    expect_eq!(find(&graph, "falc", &anywhere()), paths(&["A"]));
+    expect_eq!(find(&graph, "con", &anywhere()), paths(&["A"]));
+    expect_eq!(find(&graph, "falcons", &anywhere()), paths(&[]));
     expect_eq!(find(&graph, "like Falcon", &anywhere()), paths(&["A"]));
+}
+
+#[gtest]
+fn a_whole_word_comes_before_the_start_of_one_and_that_before_the_inside() {
+    let graph = graph(vec![
+        record(0, "Viola"),
+        record(0, "Olaf"),
+        note(0, "Z", "ola"),
+        note(0, "Y", "an olive"),
+    ]);
+
+    expect_eq!(find(&graph, "ola", &anywhere()), paths(&["Z", "Olaf", "Viola"]));
+}
+
+#[gtest]
+fn a_word_is_found_across_latin_and_cyrillic_letters() {
+    let graph = graph(vec![
+        record(0, "Оладьи"),
+        note(0, "Parts", "Viola strings"),
+        record(0, "Toy"),
+    ]);
+
+    expect_eq!(find(&graph, "ola", &anywhere()), paths(&["Оладьи", "Parts"]));
+    expect_eq!(find(&graph, "Oladyi", &anywhere()), paths(&["Оладьи"]));
+    expect_eq!(find(&graph, "виола", &anywhere()), paths(&["Parts"]));
+    // Words of the same letters are compared as they are written.
+    expect_eq!(find(&graph, "toi", &anywhere()), paths(&[]));
+    expect_eq!(find(&graph, "ъ", &anywhere()), paths(&[]));
 }
 
 #[gtest]

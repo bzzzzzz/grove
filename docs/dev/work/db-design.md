@@ -174,7 +174,9 @@ create index texts_words on texts using gin (words);
    PDF's text, keeps its own index.
 2. **The index narrows, the library decides.** For `text` in a query, the index gives the blobs holding every word,
    and the library reads only those blobs to confirm each match as the specification says, so a tokenizer's quirks
-   never change an answer. `search` ranks by the index's own ranking, `bm25` in SQLite and `ts_rank` in Postgres,
+   never change an answer. `search` also matches inside words and across Latin and Cyrillic letters, which an index of
+   whole words can't narrow: it needs one of trigrams (FTS5's `trigram` tokenizer, `pg_trgm`), over the text and its
+   Latin spelling, and reads every text for a word under three letters. `search` ranks by the index's own ranking, `bm25` in SQLite and `ts_rank` in Postgres,
    with names, titles, aliases and fields searched in the cache; a ranking may differ from the files
    representation's, the set of matches never does.
 3. **No stemming and no language:** the `simple` configuration and the `unicode61` tokenizer fold case only, as the
