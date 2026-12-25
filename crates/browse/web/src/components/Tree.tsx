@@ -1,6 +1,6 @@
 // The graph's tree, read one level at a time: a record's children are asked for when it is opened. The record on
 // screen is highlighted, and the records above it are open.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, File, FileText, Folder, Image } from "lucide-react";
 import { useState } from "react";
@@ -24,9 +24,19 @@ function Node({ graph, child, current, depth }: { graph: string; child: Child; c
   const [toggled, setToggled] = useState<{ open: boolean; at: string } | null>(null);
   const open = child.hasChildren && (toggled && (toggled.at === current || !above) ? toggled.open : above);
   const isCurrent = child.path === current;
+  const queryClient = useQueryClient();
+  // As the pointer comes over it, so that it opens at once.
+  const preload = () => {
+    if (child.hasChildren && !open) void queryClient.prefetchQuery(childrenQuery(graph, child.path));
+  };
   return (
     <li>
-      <div className="flex items-center" style={{ paddingLeft: `${depth * 0.75}rem` }}>
+      <div
+        className="flex items-center"
+        onPointerEnter={preload}
+        onFocus={preload}
+        style={{ paddingLeft: `${depth * 0.75}rem` }}
+      >
         {child.hasChildren ? (
           <button
             type="button"
@@ -65,7 +75,7 @@ function Level({ graph, path, current, depth }: { graph: string; path: string; c
   if (children.isPending) {
     return (
       <p className="py-1 text-xs text-muted" style={indent}>
-        Loading…
+        <span className="late">Loading…</span>
       </p>
     );
   }

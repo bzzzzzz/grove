@@ -1,19 +1,21 @@
 //! `grove browse serve`: the API and the web app on 127.0.0.1.
 //!
-//! Every request reads the graph again through `grove`, with no cache, so a page shows the graph as it is when it is
-//! loaded. Nothing is ever written.
+//! Every request asks `grove` again, with no cache here: `grove serve` keeps the graphs read, and answers from what is
+//! on disk. An open page is told when its graph changes, and asks again. Nothing is ever written.
 //!
 //! The log holds the start, and errors by kind only: never a record's text, name or path, nor a graph's folder, as
 //! some graphs are private (their content must not reach a log).
 
 use crate::grove::{self, Graph, Grove, GroveError};
 use crate::{Failure, assets};
+use axum::body::Body;
 use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use futures_util::stream;
 use grove_local::fences::MAX_HTML_BYTES;
 use grove_local::graph_limit::GraphLimit;
 use grove_local::guard::Guard;
@@ -22,11 +24,15 @@ use grove_local::{asked_by_frame, blocks, html_block};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 /// What the handlers share.
 struct App {
     grove: Grove,
+    /// Turns true as the server ends, for the answers that have no end of their own.
+    is_ending: watch::Receiver<bool>,
 }
 
 pub async fn serve() -> Result<(), Failure> {
@@ -40,8 +46,12 @@ pub async fn serve() -> Result<(), Failure> {
         .await
         .map_err(|source| Failure::Said(format!("can't listen on 127.0.0.1:{port}: {source}")))?;
     tracing::info!("serving the graphs on http://127.0.0.1:{port}/");
-    axum::serve(listener, router(Arc::new(App { grove }), port))
-        .with_graceful_shutdown(shutdown_signal())
+    let (end, is_ending) = watch::channel(false);
+    axum::serve(listener, router(Arc::new(App { grove, is_ending }), port))
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            end.send_replace(true);
+        })
         .await
         .map_err(|source| Failure::Said(format!("the server failed: {source}")))
 }
@@ -59,6 +69,7 @@ fn router(app: Arc<App>, port: u16) -> Router {
         .route("/api/graphs/{graph}/named-blob", get(named_blob))
         .route("/api/graphs/{graph}/resolve", get(resolve))
         .route("/api/graphs/{graph}/search", get(search))
+        .route("/api/graphs/{graph}/changes", get(changes))
         .route("/api/graphs/{graph}/frames", get(root_frame))
         .route("/api/graphs/{graph}/frames/", get(root_frame))
         .route("/api/graphs/{graph}/frames/{*path}", get(frame))
@@ -422,6 +433,36 @@ async fn search(
         })
         .collect();
     Ok(Json(json!({"records": records, "truncated": found.len() > MAX_FOUND})).into_response())
+}
+
+/// Server-sent events, one after each change to the graph, until the page goes. What changed isn't said: the page asks
+/// again for what it shows.
+async fn changes(State(app): State<Arc<App>>, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
+    let graph = find_graph(&app, &limit, &graph).await?;
+    let mut child = app.grove.watch(&graph.root)?;
+    let lines = child.stdout.take().map(|out| BufReader::new(out).lines());
+    // The child goes with the stream, and the stream with the connection.
+    let events = stream::unfold(
+        (child, lines, app.is_ending.clone()),
+        |(child, mut lines, mut is_ending)| async move {
+            let line = tokio::select! {
+                line = lines.as_mut()?.next_line() => line.ok()??,
+                _ = is_ending.wait_for(|is_ending| *is_ending) => return None,
+            };
+            // The first line, that it watches, is a comment, which starts the answer and is no event.
+            let event = if line.contains("changed") {
+                "data: changed\n\n"
+            } else {
+                ": watching\n\n"
+            };
+            Some((Ok::<_, std::convert::Infallible>(event), (child, lines, is_ending)))
+        },
+    );
+    let headers = [
+        (header::CONTENT_TYPE, "text/event-stream"),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    Ok((headers, Body::from_stream(events)).into_response())
 }
 
 #[derive(Deserialize)]

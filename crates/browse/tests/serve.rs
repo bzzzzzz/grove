@@ -785,3 +785,71 @@ fn of_two_graphs_with_one_folder_name_each_opens_by_its_own() {
     // The bare name is neither's, and nothing is guessed.
     expect_eq!(home.get("/api/graphs/Plans/records/Today").status, 404);
 }
+
+/// How many `grove watch` run on the graph `Notes` of this home.
+fn count_watching(home: &Home) -> usize {
+    let listed = Command::new("ps")
+        .args(["-axww", "-o", "command="])
+        .output()
+        .expect("ps runs");
+    let folder = home
+        .dir
+        .path()
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|line| line.contains(&folder) && line.ends_with(" watch"))
+        .count()
+}
+
+#[gtest]
+fn a_page_is_told_of_each_change_and_leaves_nothing_running() {
+    let home = Home::new();
+    let mut server = home.serve();
+    let open = || {
+        let mut stream = TcpStream::connect(("127.0.0.1", home.port)).expect("a connection");
+        stream.set_read_timeout(Some(Duration::from_secs(20))).expect("set");
+        let host = home.port;
+        write!(
+            stream,
+            "GET /api/graphs/Notes/changes HTTP/1.1\r\nHost: 127.0.0.1:{host}\r\n\r\n"
+        )
+        .expect("sent");
+        stream
+    };
+    let read_until = |stream: &mut TcpStream, wanted: &str| {
+        let mut read = String::new();
+        let mut part = [0; 1024];
+        while !read.contains(wanted) {
+            let n = stream.read(&mut part).expect("an answer in time");
+            assert!(n > 0, "it ended after {read:?}");
+            read.push_str(&String::from_utf8_lossy(&part[..n]));
+        }
+        read
+    };
+    let mut stream = open();
+    let start = read_until(&mut stream, ": watching");
+    expect_that!(start, contains_substring("content-type: text/event-stream"));
+
+    write(&home.dir.path().join("Notes/New.md"), b"new\n");
+    read_until(&mut stream, "data: changed");
+    expect_that!(count_watching(&home), eq(1));
+
+    drop(stream);
+    let until = Instant::now() + Duration::from_secs(10);
+    while count_watching(&home) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    expect_that!(count_watching(&home), eq(0));
+
+    // One that is open doesn't keep the server from ending.
+    let mut stream = open();
+    read_until(&mut stream, ": watching");
+    let asked = Instant::now();
+    let _ = Command::new("kill").arg(server.child.id().to_string()).status();
+    server.child.wait().expect("it ends");
+    expect_that!(asked.elapsed(), lt(Duration::from_secs(3)));
+}

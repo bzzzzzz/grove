@@ -4,7 +4,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { BookOpen, Menu, Search, X } from "lucide-react";
 import { useCallback, useState } from "react";
 
-import { useGraphs } from "../api";
+import { useChanges, useGraphs } from "../api";
 import { RecordPage } from "./RecordPage";
 import { MAC, SearchPalette, useSearchShortcut } from "./SearchPalette";
 import { Tree } from "./Tree";
@@ -93,6 +93,7 @@ export function Shell({ graph, path, or }: { graph: string; path: string; or?: s
     setSearching(true);
   }, []);
   useSearchShortcut(openSearch);
+  useChanges(graph);
   return (
     <div className="lg:bg-[linear-gradient(to_right,var(--sunken)_50%,var(--canvas)_50%)]">
       <div className="min-h-dvh sm:flex lg:mx-auto lg:max-w-[92rem]">
@@ -125,7 +126,7 @@ export function Shell({ graph, path, or }: { graph: string; path: string; or?: s
             </button>
           </header>
           <main className="mx-auto max-w-3xl px-4 pb-24 sm:px-6 lg:mx-0 lg:max-w-none">
-            <RecordPage key={`${graph}/${path}?${or ?? ""}`} graph={graph} path={path} or={or} />
+            <RecordPage graph={graph} path={path} or={or} />
           </main>
         </div>
       </div>

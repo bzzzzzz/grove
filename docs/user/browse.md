@@ -40,8 +40,11 @@ it with Ctrl-C. Grove.app carries the reader too.
 To keep a graph out of the reader, give the graph an `allow` that doesn't name `browse`, such as
 `allow = ["classify"]`: it then isn't listed, and `grove` refuses it to the reader.
 
-The reader reads every graph again on each page, so a page shows the graph as it is when it loads. When files change,
-reload the page.
+A page shows the graph as it is, and follows it: when a file changes, the page on screen changes within a moment, with no
+reload.
+
+The reader is quick when the service runs, as the service keeps your graphs read. With `grove browse serve` alone each
+click reads the whole graph, which takes about half a second for a gigabyte.
 
 ## What it shows
 

@@ -1,12 +1,13 @@
 // The reader's addresses: `/` goes to the first graph that can be used, and `/g/<graph>/<path>` is a record, so a
 // record's address can be bookmarked.
-import { createRootRoute, createRoute, createRouter, Navigate, Outlet } from "@tanstack/react-router";
+import type { QueryClient } from "@tanstack/react-query";
+import { createRootRouteWithContext, createRoute, createRouter, Navigate, Outlet } from "@tanstack/react-router";
 
-import { useGraphs } from "./api";
+import { recordQuery, useGraphs } from "./api";
 import { Shell } from "./components/Shell";
 import { Centred, ErrorText } from "@grove/web-shared/states";
 
-const rootRoute = createRootRoute({ component: Outlet });
+const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
 function Home() {
   const graphs = useGraphs();
@@ -37,6 +38,11 @@ export const recordRoute = createRoute({
   // `or`: where a link in text names its record from the root, tried when the path finds nothing (links.ts, readPath).
   validateSearch: (search: Record<string, unknown>): { or?: string } =>
     typeof search.or === "string" ? { or: search.or } : {},
+  // Starts to load the record as the pointer comes over a link to it. Not waited for: the page says how it stands.
+  loaderDeps: ({ search }) => ({ or: search.or }),
+  loader: ({ context, params, deps }) => {
+    void context.queryClient.prefetchQuery(recordQuery(params.graph, params._splat ?? "", deps.or));
+  },
   component: RecordRoute,
 });
 
@@ -46,8 +52,16 @@ function NotFound() {
 
 const routeTree = rootRoute.addChildren([homeRoute, recordRoute]);
 
-export function createAppRouter() {
-  return createRouter({ routeTree, defaultNotFoundComponent: NotFound, scrollRestoration: true });
+export function createAppRouter(queryClient: QueryClient) {
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    defaultNotFoundComponent: NotFound,
+    defaultPreload: "intent",
+    // The queries know how fresh each record is.
+    defaultPreloadStaleTime: 0,
+    scrollRestoration: true,
+  });
 }
 
 declare module "@tanstack/react-router" {

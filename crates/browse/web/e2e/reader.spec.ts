@@ -1,4 +1,7 @@
 // The reader's golden paths: the tree, a record, links between records, an image, the graph switcher and the guard.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { expect, test } from "./fixtures";
 
 /** The tree on screen: the sidebar on a wide screen, the drawer on a phone, which this opens. */
@@ -161,4 +164,35 @@ test("of two graphs with one folder name, each opens from the switcher and by it
 
   await page.goto("/g/Plans%20(Work)/Today");
   await expect(page.getByText("Planned at work.")).toBeVisible();
+});
+
+test("a record on screen follows its file", async ({ page, server }) => {
+  const watching = page.waitForResponse((response) => response.url().endsWith("/changes"));
+  await page.goto("/g/Other/Live");
+  await expect(page.getByText("As it was.")).toBeVisible();
+  await watching;
+
+  writeFileSync(join(server.home, "Other/Live.md"), "As it is now.\n");
+
+  await expect(page.getByText("As it is now.")).toBeVisible();
+  writeFileSync(join(server.home, "Other/Live.md"), "As it was.\n");
+});
+
+test("the record on screen stays until the next one is there", async ({ page }) => {
+  await page.goto("/g/Notes/Projects/Beta");
+  await expect(page.getByText("The beta text.")).toBeVisible();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/records/Gamma", async (route) => {
+    await held;
+    await route.continue();
+  });
+
+  await (await tree(page)).getByRole("link", { name: "Gamma" }).click();
+
+  await expect(page).toHaveURL(/\/g\/Notes\/Gamma$/);
+  await expect(page.getByText("The beta text.")).toBeVisible();
+  answer();
+  await expect(page.getByText("Gamma's own text.")).toBeVisible();
+  await expect(page.getByText("The beta text.")).toHaveCount(0);
 });

@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 /// The `grove` the extension was run by.
 #[derive(Clone)]
@@ -100,6 +100,21 @@ impl Grove {
                 }),
             }),
         }
+    }
+
+    /// `grove watch` on the graph, which says on its standard output that the graph changed, and ends when it is dropped.
+    pub fn watch(&self, root: &Path) -> Result<Child, GroveError> {
+        Command::new(&self.bin)
+            .arg("--graph")
+            .arg(root)
+            .arg("watch")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            // It may name the graph's folder, which isn't for the log.
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(GroveError::Spawn)
     }
 
     /// The graphs of the configuration, in its order.

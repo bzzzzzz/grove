@@ -2,7 +2,8 @@
 // names, all read through `grove`. A record is `grove get`'s JSON as it is (model-spec.md, RecordView).
 import { ApiError, askJson, encodePath } from "@grove/web-shared/http";
 import type { TextPart } from "@grove/web-shared/RecordText";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 export interface GraphEntry {
   name: string;
@@ -43,6 +44,8 @@ export interface RecordView {
 }
 
 export interface RecordAnswer {
+  /** The graph it was asked of, as an answer stays on screen while the next one loads. Added here. */
+  graph: string;
   record: RecordView;
   text?: string;
   /** `markdown`, or `plain` for any other text, shown as code. */
@@ -113,7 +116,16 @@ export const graphsQuery = queryOptions({
 export function recordQuery(graph: string, path: string, or?: string) {
   return queryOptions({
     queryKey: ["record", graph, path, or],
-    queryFn: () => getJson<RecordAnswer>(`${graphBase(graph)}/records/${encodePath(path)}${orQuery(or)}`),
+    queryFn: async ({ client }) => {
+      const answer = await getJson<Omit<RecordAnswer, "graph">>(
+        `${graphBase(graph)}/records/${encodePath(path)}${orQuery(or)}`,
+      );
+      const found = { ...answer, graph };
+      // It is shown at its own address, which needn't be asked for again.
+      const own = answer.record.path;
+      if (own !== path) client.setQueryData(["record", graph, own, undefined], found);
+      return found;
+    },
   });
 }
 
@@ -141,3 +153,28 @@ export function resolveQuery(graph: string, name: string) {
 }
 
 export const useGraphs = () => useQuery(graphsQuery);
+
+/** Asks again for what is on screen when the graph changes. Only while the page is seen: a browser opens few connections
+ * to one server, and a page that comes back into view asks again anyway. */
+export function useChanges(graph: string) {
+  const client = useQueryClient();
+  useEffect(() => {
+    let source: EventSource | undefined;
+    const follow = () => {
+      if (document.visibilityState === "visible") {
+        if (source) return;
+        source = new EventSource(`${graphBase(graph)}/changes`);
+        source.onmessage = () => void client.invalidateQueries({ predicate: (query) => query.queryKey[1] === graph });
+      } else {
+        source?.close();
+        source = undefined;
+      }
+    };
+    follow();
+    document.addEventListener("visibilitychange", follow);
+    return () => {
+      document.removeEventListener("visibilitychange", follow);
+      source?.close();
+    };
+  }, [client, graph]);
+}

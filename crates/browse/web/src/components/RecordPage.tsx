@@ -1,6 +1,6 @@
 // A record, laid out as Upheap lays out a document (DocumentPage.tsx): its title and type, its fields, its text, then
 // its children and the links that point at it.
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "@tanstack/react-router";
 import { FieldList } from "@grove/web-shared/Fields";
 import { ApiError } from "@grove/web-shared/http";
@@ -168,10 +168,17 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   );
 }
 
-/** The record at `path`, or with `or`, the one there when `path` finds none, as a link in text names it. */
+/** The record at `path`, or with `or`, the one there when `path` finds none, as a link in text names it. The record that
+ * was on screen stays until this one is there. */
 export function RecordPage({ graph, path, or }: { graph: string; path: string; or?: string }) {
-  const read = useQuery(recordQuery(graph, path, or));
-  if (read.isPending) return <Centred>Loading…</Centred>;
+  const read = useQuery({ ...recordQuery(graph, path, or), placeholderData: keepPreviousData });
+  if (read.isPending) {
+    return (
+      <Centred>
+        <span className="late">Loading…</span>
+      </Centred>
+    );
+  }
   if (read.isError) {
     const error = read.error;
     if (error instanceof ApiError && error.code === "not_found") {
@@ -198,8 +205,13 @@ export function RecordPage({ graph, path, or }: { graph: string; path: string; o
     return <ErrorText error={error} />;
   }
   // A path written another way, such as with its extension or in other case, shows at the record's own address.
-  if (read.data.record.path !== path) {
+  if (!read.isPlaceholderData && read.data.record.path !== path) {
     return <Navigate to="/g/$graph/$" params={{ graph, _splat: read.data.record.path }} replace />;
   }
-  return <Record graph={graph} answer={read.data} />;
+  const { graph: shownGraph, record } = read.data;
+  return (
+    <div aria-busy={read.isPlaceholderData} className="late-dim">
+      <Record key={`${shownGraph}/${record.path}`} graph={shownGraph} answer={read.data} />
+    </div>
+  );
 }

@@ -1,6 +1,6 @@
 // What the tests share: for each worker a home of its own, with two graphs made by `grove init` and a configuration
 // naming them, and `grove browse serve` on a free port, which every page of the worker's tests is opened from. The
-// reader only reads, so the tests of one worker can share it.
+// reader only reads, so the tests of one worker can share it; one that changes a file has a record of its own.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -40,6 +40,7 @@ const FILES: Record<string, string | Buffer> = {
   "Notes/Purchases/Sofa from Ikea.md": "A grey one.\n",
   "Notes/Purchases/C# and 100%.md": "Odd characters.\n",
   "Other/Hello.md": "Hello from the other graph.\n",
+  "Other/Live.md": "As it was.\n",
   // Two graphs whose folders have one name.
   "Work/Plans/Today.md": "Planned at work.\n",
   "Home/Plans/Today.md": "Planned at home.\n",
@@ -115,7 +116,7 @@ async function waitUntilReady(baseURL: string) {
   throw new Error(`the reader at ${baseURL} wasn't ready after 30 s`);
 }
 
-export const test = base.extend<{ cspViolations: string[] }, { server: string }>({
+export const test = base.extend<{ cspViolations: string[] }, { server: { baseURL: string; home: string } }>({
   /** The page's console errors about the reader's Content-Security-Policy: the policy is part of the app, so a test
    * fails if it blocked anything. */
   cspViolations: [
@@ -154,7 +155,7 @@ export const test = base.extend<{ cspViolations: string[] }, { server: string }>
       const baseURL = `http://127.0.0.1:${port}`;
       try {
         await waitUntilReady(baseURL);
-        await use(baseURL);
+        await use({ baseURL, home });
       } finally {
         const exited = new Promise((done) => child.once("exit", done));
         child.kill("SIGTERM");
@@ -165,7 +166,7 @@ export const test = base.extend<{ cspViolations: string[] }, { server: string }>
     { scope: "worker", timeout: 60_000 },
   ],
   baseURL: async ({ server }, use) => {
-    await use(server);
+    await use(server.baseURL);
   },
 });
 

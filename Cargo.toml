@@ -17,6 +17,7 @@ caseless = "0.2.2"
 clap = { version = "4.6.10", features = ["derive"] }
 # As loose as Upheap's workspace needs, which locks its own versions.
 getrandom = "0.4"
+futures-util = { version = "0.3", default-features = false }
 googletest = "0.14.4"
 hayro = "0.10.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
