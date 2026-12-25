@@ -1,6 +1,7 @@
 //! The command line.
 
 use clap::{Parser, Subcommand, ValueEnum};
+use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use typed_graph_core::Writer;
@@ -17,9 +18,11 @@ pub struct Cli {
     pub command: Command,
 }
 
-#[derive(Debug, Subcommand)]
+/// Those that only read are asked of the service too, as they are.
+#[derive(Clone, Debug, Deserialize, Serialize, Subcommand)]
 pub enum Command {
     /// Make a folder a graph by writing its graph.toml, then report the problems in what it holds.
+    #[serde(skip)]
     Init {
         /// The folder. Default: `--graph`, else the current folder.
         dir: Option<PathBuf>,
@@ -90,6 +93,7 @@ pub enum Command {
         replaced: bool,
     },
     /// Apply the edits given as a JSON array on stdin, and print what changed. Writes all of them or none.
+    #[serde(skip)]
     Apply {
         /// Check the edits and print the answer as if written, but write nothing.
         #[arg(long)]
@@ -110,6 +114,7 @@ pub enum Command {
         who: Option<Who>,
     },
     /// Copy a file or folder, or write a text, into the graph's `Inbox`, and print the record it became.
+    #[serde(skip)]
     Capture {
         /// The file or folder. It stays where it is too.
         #[arg(required_unless_present = "text")]
@@ -127,20 +132,28 @@ pub enum Command {
     /// Ask the graph's agent, a command or a model on this computer, the question given as JSON on stdin, and print its
     /// answer as it gave it. The question is `{"question", "schema", "record"}`: the agent gets a copy of the record's
     /// files and nothing else of the graph. With `sample`, a text, in place of `record` it is only tried.
+    #[serde(skip)]
     Ask {
         /// Print which agent that is, as the configuration names it, and ask nothing.
         #[arg(long)]
         who: bool,
     },
+    /// Stay running, and print a line of JSON after each change to the graph. The first line is `{"watching":true}`, and
+    /// each after it `{"changed":true}`.
+    #[serde(skip)]
+    Watch,
     /// Stay running, and run the extensions of the graphs named in ~/.config/typed-graph/config.toml when one changes.
+    #[serde(skip)]
     Serve {
         #[command(subcommand)]
         at_sign_in: Option<AtSignIn>,
     },
     /// Print the graphs named in ~/.config/typed-graph/config.toml, and whether each can be used.
+    #[serde(skip)]
     Graphs,
     /// Print the extensions beside grove and in ~/.config/typed-graph/config.toml, and how each stands; or turn one on
     /// or off.
+    #[serde(skip)]
     Extensions {
         /// Ask each that is on what waits for you in it, for at most five seconds.
         #[arg(long)]
@@ -149,6 +162,7 @@ pub enum Command {
         change: Option<Turn>,
     },
     /// Keep a secret of the extension that runs this in the login Keychain, or give it back.
+    #[serde(skip)]
     Secret {
         #[command(subcommand)]
         step: SecretStep,
@@ -156,13 +170,15 @@ pub enum Command {
     /// Have Grove.app show a notification of the extension that runs this. It is JSON on stdin: `{"title", "body", "open",
     /// "reveal", "key"}`, of which only `title` must be there. A click opens the extension's page at the path `open`, or
     /// shows the file `reveal` in the Finder. One with the `key` of an earlier one takes its place.
+    #[serde(skip)]
     Notify,
     /// Run the extension `grove-<name>` from the PATH, with the arguments as given.
     #[command(external_subcommand)]
+    #[serde(skip)]
     Extension(Vec<OsString>),
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 pub enum AtSignIn {
     /// Have it run in the background, now and from each sign-in on. Again, to have it run the `grove` and the PATH of now.
     On,
@@ -179,7 +195,7 @@ pub enum AtSignIn {
 }
 
 /// Each writes the configuration, which a running service follows, and prints the extension as the list does.
-#[derive(Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 pub enum Turn {
     /// Turn it on. One that runs on a graph is turned on for the graph `--graph` names.
     Enable { name: String },
@@ -191,7 +207,7 @@ pub enum Turn {
     Unmute { name: String },
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 pub enum SecretStep {
     /// Keep the secret on stdin, in place of one kept before.
     Set { name: String },

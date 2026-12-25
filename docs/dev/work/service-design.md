@@ -12,8 +12,9 @@ and is the first use of the project on real data.
 A **typed graph** is a tree of records, each with a name, a type, fields and links to others. Here it is a folder of
 ordinary files: a file or folder is a record, and what doesn't fit in the file itself sits in a small `.toml` file
 beside it. `grove`, the command-line tool, is the only code that writes a graph. It reads, queries, searches and edits
-one, and each call reads the whole folder. It already records which parts of a record an agent wrote and no person has
-confirmed.
+one, and each call read the whole folder, until the service came to
+[keep the graphs](cli-design.md#the-service-keeps-the-graphs). It already records which parts of a record an agent wrote
+and no person has confirmed.
 
 Nothing runs between calls, nothing reacts to a change, and no extension exists yet. An extension is planned as an
 executable named `grove-<name>` that reads and writes only through `grove`. Imports and traits, by which an extension's
@@ -376,7 +377,7 @@ run that finds nothing to do prints nothing, as most changes lead to one.
 
 | Part | Job |
 | --- | --- |
-| Service | Watches the graphs, decides when an extension runs, and runs one at a time for each graph |
+| Service | Watches the graphs, decides when an extension runs, runs one at a time for each graph, and keeps the graphs read for `grove` |
 | `grove` | The only writer of a graph, the judge of whether a change is allowed, and the only one that asks the agent |
 | Classifier | Finds what is waiting, asks the agent, checks the answer, files; and the review, in a terminal and as a page |
 | Agent | Reads one capture and answers: a command, or a model on this computer, asked by `grove` |
@@ -429,7 +430,7 @@ once at start, and loses nothing.
 | --- | --- |
 | An agent command answers in a fixed shape | Yes: Claude Code, with a JSON Schema |
 | An agent can be held to its own folder | Yes: Claude Code in its restricted mode refused a file outside it, named in the capture, by `@` in the question or by a symlink |
-| Reading the whole graph at each call is fast enough | Yes: under 0.4 s for 296 files and 340 MB |
+| Reading the whole graph at each call is fast enough | Not on larger ones: 0.5 s for 1,468 files and 1 GB. So the service [keeps the graphs](cli-design.md#the-service-keeps-the-graphs), and a call takes some 15 ms |
 | An agent can judge a 3D model, which it can't read | By its name and the names around it: of ten real files, five were filed, all where they had been, and five left as unsure |
 | A local model answers well enough | In part: of 31 made-up documents, 28 of them clear, Qwen3.5 9B filed 22 right and 2 a folder too high, and Claude Haiku 24 right and none wrong. Qwen does best without thinking, at temperature 0, held to the graph's places and types, and with the file before the question, as it else took orders from one. Real files are the next test |
 

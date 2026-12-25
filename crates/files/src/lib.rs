@@ -1,7 +1,8 @@
 //! The files representation: reads a graph folder into the core's input, and writes the core's changes back.
 //!
-//! Each run walks the whole folder and hashes every blob. That fits the assumed size of a graph, thousands of
-//! records; the sidecar index will replace the walk later. Reading never refuses a folder for what it holds: a
+//! Each run walks the whole folder and hashes every blob whose hash isn't known already ([`Hashes`]). That fits the
+//! assumed size of a graph, thousands of records; the sidecar index will replace the walk later. A process that stays
+//! running keeps the graph it read, and reads again only after a change ([`KeptGraph`]). Reading never refuses a folder for what it holds: a
 //! file it can't make sense of becomes a problem on its record.
 //!
 //! An `apply` is written all or nothing: see [`journal`].
@@ -12,8 +13,10 @@ mod capture;
 mod commit;
 mod declarations;
 mod error;
+mod hashes;
 mod ignore;
 mod journal;
+mod kept;
 mod metadata;
 mod read;
 mod render;
@@ -23,9 +26,11 @@ mod write;
 
 pub use capture::{Capture, capture};
 pub use error::{ApplyError, ReadError, WriteError};
+pub use hashes::Hashes;
 pub use ignore::Ignored;
 pub use journal::recover;
-pub use read::{Layout, MetadataPlace, ReadFolder, beside, find_root, read_folder, read_graph};
+pub use kept::{KeptGraph, SETTLES_WITHIN};
+pub use read::{Layout, MetadataPlace, ReadFolder, beside, find_root, read_folder, read_folder_with, read_graph};
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -47,6 +52,16 @@ pub struct Written {
 /// When the settings say `commit`, the files it changed are then committed, still under the lock; a commit that
 /// can't be made leaves the files written and says why in `uncommitted`.
 pub fn apply(root: &Path, edits: &[Edit], options: &ApplyOptions) -> Result<Written, ApplyError> {
+    apply_with(root, edits, options, &mut Hashes::default())
+}
+
+/// The same, hashing only the blobs whose hash isn't known, and learning those.
+pub fn apply_with(
+    root: &Path,
+    edits: &[Edit],
+    options: &ApplyOptions,
+    hashes: &mut Hashes,
+) -> Result<Written, ApplyError> {
     let _lock = if options.dry_run {
         None
     } else {
@@ -55,12 +70,18 @@ pub fn apply(root: &Path, edits: &[Edit], options: &ApplyOptions) -> Result<Writ
         journal::run_pending(root)?;
         Some(lock)
     };
-    apply_locked(root, edits, options, true)
+    apply_locked(root, edits, options, true, hashes)
 }
 
 /// `apply` for a caller that holds the lock, or writes nothing. Without `may_commit` the settings' `commit` is left out.
-fn apply_locked(root: &Path, edits: &[Edit], options: &ApplyOptions, may_commit: bool) -> Result<Written, ApplyError> {
-    let ReadFolder { records, layout } = read_folder(root)?;
+fn apply_locked(
+    root: &Path,
+    edits: &[Edit],
+    options: &ApplyOptions,
+    may_commit: bool,
+    hashes: &mut Hashes,
+) -> Result<Written, ApplyError> {
+    let ReadFolder { records, layout } = read_folder_with(root, hashes)?;
     let mut new_id = || ulid::Ulid::generate().to_string().to_lowercase();
     let read_problems: Vec<Vec<Problem>> = records.iter().map(|record| record.problems.clone()).collect();
     let mut outcome = typed_graph_core::apply(records, edits, options, &mut new_id)?;

@@ -2,12 +2,13 @@
 
 use crate::declarations;
 use crate::error::ReadError;
+use crate::hashes::Hashes;
 use crate::ignore::Ignored;
 use crate::metadata::{apply_table, body, front_matter, parse_table};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, BufRead};
+use std::io;
 use std::path::{Path, PathBuf};
 use typed_graph_core::{BlobInfo, Level, Problem, RecordInput, SERVICE, key_of};
 
@@ -71,12 +72,18 @@ pub fn read_graph(root: &Path) -> Result<Vec<RecordInput>, ReadError> {
 
 /// Reads the graph at `root` into records, with the place of each on disk.
 pub fn read_folder(root: &Path) -> Result<ReadFolder, ReadError> {
+    read_folder_with(root, &mut Hashes::default())
+}
+
+/// The same, hashing only the blobs whose hash isn't known, and learning those.
+pub fn read_folder_with(root: &Path, hashes: &mut Hashes) -> Result<ReadFolder, ReadError> {
     let root = fs::canonicalize(root).map_err(io_error(root))?;
     let table = read_graph_file(&root)?;
 
     let mut reader = Reader {
         root: root.clone(),
         ignored: Ignored::read(&root)?,
+        hashes,
         records: Vec::new(),
         layout: Vec::new(),
     };
@@ -140,6 +147,7 @@ pub(crate) fn read_service(root: &Path) -> Result<Vec<RecordInput>, ReadError> {
     let mut reader = Reader {
         root: root.to_path_buf(),
         ignored: Ignored::default(),
+        hashes: &mut Hashes::default(),
         records: vec![RecordInput::default()],
         layout: vec![root_layout(root)],
     };
@@ -225,14 +233,15 @@ impl Folder {
     }
 }
 
-struct Reader {
+struct Reader<'a> {
     root: PathBuf,
     ignored: Ignored,
+    hashes: &'a mut Hashes,
     records: Vec<RecordInput>,
     layout: Vec<Layout>,
 }
 
-impl Reader {
+impl Reader<'_> {
     /// Reads a folder, without what the settings ignore. The metadata beside an ignored file goes with it.
     fn read_entries(&self, dir: &Path, name: Option<&str>) -> Result<Folder, ReadError> {
         let (ignored, mut entries): (Vec<Entry>, Vec<Entry>) =
@@ -355,7 +364,7 @@ impl Reader {
     /// Reads a record's blob and metadata. Metadata may sit at the top of a markdown blob and in the files of
     /// `parts.metadata_files`; the first place that holds any is read, and a second is `files.metadata_twice`.
     /// Returns the place the metadata that is read came from.
-    fn read_record(&self, record: &mut RecordInput, parts: &Parts) -> Result<MetadataPlace, ReadError> {
+    fn read_record(&mut self, record: &mut RecordInput, parts: &Parts) -> Result<MetadataPlace, ReadError> {
         let mut tables = Vec::new();
         for path in &parts.metadata_files {
             if let Some(table) = self.read_metadata_file(path, record)? {
@@ -376,7 +385,7 @@ impl Reader {
                 let bytes = fs::read(&file.path).map_err(io_error(&file.path))?;
                 (bytes.len() as u64, hash_of(&bytes), Some(bytes))
             } else {
-                let (size, hash) = stream_hash(&file.path)?;
+                let (size, hash) = self.hashes.find(&file.path).map_err(io_error(&file.path))?;
                 (size, hash, None)
             };
             if let Some(text) = text.and_then(|bytes| String::from_utf8(bytes).ok()) {
@@ -535,26 +544,7 @@ pub(crate) fn hash_of(bytes: &[u8]) -> String {
     format!("sha256:{}", hex(&Sha256::digest(bytes)))
 }
 
-/// The size and hash of a file, read in a stream so a large blob isn't held in memory.
-fn stream_hash(path: &Path) -> Result<(u64, String), ReadError> {
-    let file = fs::File::open(path).map_err(io_error(path))?;
-    let mut reader = io::BufReader::new(file);
-    let mut hasher = Sha256::new();
-    let mut size = 0;
-    loop {
-        let chunk = reader.fill_buf().map_err(io_error(path))?;
-        if chunk.is_empty() {
-            break;
-        }
-        hasher.update(chunk);
-        let read = chunk.len();
-        reader.consume(read);
-        size += read as u64;
-    }
-    Ok((size, format!("sha256:{}", hex(&hasher.finalize()))))
-}
-
-fn hex(digest: &[u8]) -> String {
+pub(crate) fn hex(digest: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

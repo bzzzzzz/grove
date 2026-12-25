@@ -6,6 +6,7 @@
 use crate::Failure;
 use crate::access;
 use crate::config::{self, Config, ConfigError, Models};
+use crate::kept;
 use serde::de::{self, IgnoredAny};
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
@@ -13,7 +14,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use typed_graph_ask::{Agent, Given, Question};
 use typed_graph_core::{Graph, Ref};
-use typed_graph_files::read_folder;
+use typed_graph_files::read_folder_with;
 
 /// What to put in the configuration, for Claude Code. It may read files in the folder it is started in, and has no
 /// other tool; `--safe-mode` keeps a `CLAUDE.md` among the files from being read as instructions.
@@ -110,7 +111,7 @@ pub fn ask(home: &Path, root: &Path, input: &mut dyn Read, out: &mut dyn Write) 
     let given = match asked.record {
         None => Given::sample(&asked.sample.unwrap_or_default()),
         Some(reference) => {
-            let read = read_folder(root)?;
+            let read = read_folder_with(root, &mut kept::hashes(home, root))?;
             let idx = Graph::load(read.records).resolve(&Ref::parse(&reference))?;
             if read.layout[idx].home.is_none() {
                 return Err(Refused::Root.into());

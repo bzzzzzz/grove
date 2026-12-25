@@ -28,6 +28,7 @@ grove capture PATH [--note TEXT] [--tell]   RecordView   (or --text TEXT in plac
 grove ask < question.json                the agent's answer, as it gave it
 grove ask --who                          the graph's agent: {"agent"} or {"ollama"}
 grove serve [on|off|status]              what it does, as lines of text; `status`: {"running"}
+grove watch                              a line {"watching":true}, then {"changed":true} after each change, until stopped
 grove graphs                             the configured graphs, each with its extensions, as a JSON array
 grove --graph home:Life COMMAND          the command, on a graph of another machine (see remote-design.md)
 grove extensions [--status]              the extensions and how each stands, as a JSON array
@@ -94,6 +95,27 @@ Every command first completes an `apply` that was interrupted (see [the files re
 The first version is built in this order: `get`, `tree`, `describe` and `check`; then `apply` with the journal; then
 `query` and `search`; then the index with `changes`; then `grove mcp`; then search by meaning; then extensions.
 
+## The service keeps the graphs
+
+Reading a folder means hashing every blob in it, which takes most of a second on a graph of a gigabyte. So `grove serve`
+keeps each graph it has read, and the commands ask it, over the socket `ask.sock` beside its state in
+`~/.local/state/typed-graph`. Every app that calls `grove` gains by it without knowing of it.
+
+- **Commands that read** (`get`, `tree`, `describe`, `check`, `query`, `search`) print what the service answers.
+  **Those that write,** and `ask`, read the folder themselves, and take only the blobs' hashes from the service.
+- **An answer is never old.** Before each one the service looks at the size, times and inode of every file, a few
+  milliseconds for some thousand files, and reads the folder again when one differs. A file changed within the last two
+  seconds counts as different, as some file systems count time in steps that long. It also watches the folder, only to
+  read it again before somebody asks.
+- **The service only saves time.** Without it, when it doesn't answer, or when it runs from another build of `grove`, the
+  command reads the folder itself. So the output is the same, and nothing has to start or stop it.
+- **What it holds** is the records and their text, not the other blobs' bytes. It reads the configured graphs as it
+  starts and keeps them; another graph is dropped after an hour in which nobody asks for it.
+- **Who may use a graph** is checked by the command, before it asks. Only the person's own account can open the socket.
+
+`grove watch` is for an app that shows a graph and wants to know when to ask again. It says that something changed, not
+what, and needs no service.
+
 ## Agents: the MCP server
 
 `grove mcp` serves the operations to agents as MCP tools over stdio, the way coding agents such as Claude Code, Codex
@@ -132,6 +154,7 @@ takes `--graph` like any command, and `--read-only` to offer the reading tools a
 - [x] running an extension
 - [x] `capture`
 - [x] `serve`: running extensions when their graph changes (see [the service](service-design.md))
+- [x] graphs kept by the service, and `watch`
 - [x] describing extensions, listing them with `grove extensions` and refusing one by version
 - [x] `extensions`, `secret` and which extensions a graph allows (see [extensions](extensions-design.md))
 - [x] `notify`, and `capture --tell` (see [extensions](extensions-design.md#notices))

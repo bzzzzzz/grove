@@ -481,6 +481,10 @@ keep an index beside the graph, `.typed-graph/index.sqlite`, a SQLite file that 
    went at. A cursor is the index's own identity and a count, so a cursor from a rebuilt index, or another clone's,
    answers `reset`. Edits by hand show up once caught up, at the next call or the watcher's next event.
 
+Until it is built, `grove serve` keeps the graphs in memory and catches up by the same fingerprints
+([the command-line tool](cli-design.md#the-service-keeps-the-graphs)). Without the service, each command reads the folder
+in full.
+
 ## Converting
 
 A folder can't hold everything the model can store: a file system has one name per path, and a few names that the

@@ -19,6 +19,7 @@ grove [--graph <dir>] search <words> [--scope <ref>] [--type <type>]... [--servi
 grove [--graph <dir>] apply [--dry-run] [--revision <ref>=<rev>]... [--author <author>] [--reason <text>] [--as person|agent]    # the edits as JSON on stdin
 grove [--graph <dir>] capture <file or folder> [--note <text>] [--tell]    # or --text <text>: copies it to the graph's Inbox
 grove [--graph <dir>] <name> [<args>...]    # runs the extension grove-<name>, from beside grove or the PATH
+grove watch                           # prints a line whenever the graph changes, until you stop it
 grove serve [on|off|status]           # runs the extensions of your graphs whenever one changes
 grove telegram setup|serve            # the Telegram bot, see From the phone
 grove browse serve|open               # a reader of all your graphs in the browser, see Reading in the browser
@@ -178,6 +179,11 @@ says why. They are tried again at the next change in the graph, when the service
 A graph can have an agent of its own, as `ask.agent` in its entry. Without one it gets the agent under `[ask]`. An agent
 named under `classify` in either place, as it was before, counts where `ask` names none. `grove classify on` prints which
 agent a graph has, and a change holds from the next question on.
+
+The service also keeps your graphs read, so that `grove` and every app that uses it (the reader, Grove.app, Obsidian, the
+classifier, the Telegram bot and Upheap) get an answer in milliseconds, and not after reading the whole folder. You see
+no difference but the time: what is on disk is what you get, also right after a file changed. After you update `grove`,
+run `grove serve on` once: a service of the old version doesn't answer the new one.
 
 ## A model on your own computer
 

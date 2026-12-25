@@ -10,9 +10,11 @@
 use crate::Failure;
 use crate::config::{self, Config};
 use crate::extension::Description;
+use crate::kept;
 use crate::notices::{self, Notice};
 use crate::plan::{Kept, Plan, Watched, name_of};
 use crate::state::{Board, Running};
+use crate::watch::watch;
 use notify::{RecursiveMode, Watcher};
 use rustix::process::{Pid, Signal, kill_process};
 use signal_hook::consts::{SIGINT, SIGTERM};
@@ -25,8 +27,6 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
-use typed_graph_core::SERVICE;
-use typed_graph_files::Ignored;
 
 /// How long a change waits for others to come with it, as one copy is many of them.
 const GATHER: Duration = Duration::from_secs(1);
@@ -76,6 +76,15 @@ pub fn serve(home: &Path) -> Result<(), Failure> {
         path: home.join(".local/state/typed-graph"),
         source,
     })?;
+    // Read just before, so it can be: without it each graph is read when it is first asked for.
+    let graphs = Config::read(home).map(|config| config.graphs).unwrap_or_default();
+    let roots = graphs.into_iter().map(|graph| graph.root);
+    if let Err(why) = kept::serve(home, roots) {
+        say(
+            ITSELF,
+            &format!("graphs aren't kept, so each command reads its own: {why}"),
+        );
+    }
     let service = Arc::new(Service {
         home: home.to_path_buf(),
         bin,
@@ -212,6 +221,7 @@ impl Service {
     /// Ends all that runs, and lets nothing start any more.
     fn end(&self) {
         self.board.close();
+        kept::close(&self.home);
         let mut children = lock(&self.children);
         children.is_ending = true;
         for child in children.running.values() {
@@ -536,7 +546,11 @@ impl Server {
             }
         };
         if self.watcher.is_none() {
-            self.watcher = Some(watch(&watched.root, sender.clone())?);
+            let sender = sender.clone();
+            self.watcher = Some(watch(&watched.root, move || {
+                // Nobody is left to tell when the process is ending.
+                let _ = sender.send(());
+            })?);
         }
         say(
             &name_of(&watched.root),
@@ -587,47 +601,6 @@ fn tell_run(service: &Service, root: &Path, name: &str, failure: Option<String>)
         failure,
         retry_at: None,
     });
-}
-
-/// Watches a graph's folder: one message for each change.
-fn watch(root: &Path, sender: Sender<()>) -> Result<notify::RecommendedWatcher, String> {
-    // Changes are told by their real paths.
-    let real = root.canonicalize().map_err(|e| e.to_string())?;
-    let watched = real.clone();
-    // When the settings can't be read, every change counts: a run too many does no harm.
-    let mut ignored = Ignored::read(&real).unwrap_or_default();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        // An error may mean that changes were missed, of the settings too.
-        let may_change_settings = event.as_ref().map_or(true, |event| touches_settings(event, &watched));
-        if may_change_settings {
-            ignored = Ignored::read(&watched).unwrap_or_default();
-        }
-        if event.is_ok_and(|event| !is_of_interest(&event, &watched, &ignored)) {
-            return;
-        }
-        // Nobody is left to tell when the process is ending.
-        let _ = sender.send(());
-    })
-    .map_err(|e| e.to_string())?;
-    watcher
-        .watch(&real, RecursiveMode::Recursive)
-        .map_err(|e| e.to_string())?;
-    Ok(watcher)
-}
-
-/// Whether an event is a change to the graph: not a file being read, nor one in what isn't part of it. The folders
-/// `grove` and git work in aren't: a run writes there too, and would lead to the next.
-fn is_of_interest(event: &notify::Event, root: &Path, ignored: &Ignored) -> bool {
-    let is_outside = |path: &PathBuf| path.strip_prefix(root).is_ok_and(|below| ignored.is_outside(below));
-    let is_aside = !event.paths.is_empty() && event.paths.iter().all(is_outside);
-    !event.kind.is_access() && !is_aside
-}
-
-/// Whether an event may have changed the settings: it is in the service tree, or says only that something in the root
-/// or nowhere in particular did.
-fn touches_settings(event: &notify::Event, root: &Path) -> bool {
-    let is_there = |path: &PathBuf| path.starts_with(root.join(SERVICE)) || path == root;
-    !event.kind.is_access() && (event.paths.is_empty() || event.paths.iter().any(is_there))
 }
 
 /// Runs the graph's extensions, one after another, now and after each change. What changes during a run is seen after

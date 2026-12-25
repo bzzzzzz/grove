@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
 use typed_graph_core::{ApplyOptions, Edit};
-use typed_graph_files::{Capture, Written, apply, capture};
+use typed_graph_files::{Capture, Hashes, Written, apply, capture};
 
 /// A repository whose own config holds an identity, so nothing of the person's is read or changed.
 fn repository() -> TempDir {
@@ -340,7 +340,7 @@ fn a_capture_is_committed_once_it_is_filed() {
     let log = || git(repo.path(), &["log", "--format=%s", "--name-only", "-1"]);
 
     let scan = Capture::Path(repo.path().join("scan.pdf"));
-    capture(repo.path(), &scan, Some("a note"), false).expect("captured");
+    capture(repo.path(), &scan, Some("a note"), false, &mut Hashes::default()).expect("captured");
     let before = log();
     let filing = edits(json!([{"move": {"path": "Inbox/scan.pdf"}, "to": {"path": "Books"}}]));
     let filed = apply(repo.path(), &filing, &ApplyOptions::default()).expect("applied");

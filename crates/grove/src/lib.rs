@@ -12,12 +12,15 @@ mod config;
 mod elsewhere;
 mod extension;
 mod extensions;
+mod kept;
 mod notices;
 mod plan;
+mod reading;
 mod secret;
 mod serve;
 mod sign_in;
 mod state;
+mod watch;
 
 use access::Chain;
 use clap::Parser;
@@ -30,11 +33,10 @@ use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use typed_graph_core::{
-    ApplyOptions, ApplyRefusal, Edit, Graph, QueryOptions, RecordView, Ref, Refusal, SearchOptions,
-};
+use typed_graph_core::{ApplyOptions, ApplyRefusal, Edit, Graph, Ref, Refusal};
 use typed_graph_files::{
-    ApplyError, Capture, ReadError, WriteError, apply, capture, find_root, init, read_folder, read_graph, recover,
+    ApplyError, Capture, ReadError, WriteError, apply_with, capture, find_root, init, read_folder_with, read_graph,
+    recover,
 };
 
 /// The version of what `grove` gives an extension: the variables it sets and the commands it takes with `--graph`.
@@ -100,9 +102,12 @@ enum Failure {
     /// What isn't done, for a reason a program can tell by its code.
     #[error("{message}")]
     Denied { code: &'static str, message: String },
-    /// What `grove` said on the computer that has the graph, or why it can't be asked. Said as it is, with its exit code.
+    /// What another `grove` said: the service, or the one on the computer that has the graph, or why that can't be asked.
+    /// Said as it is, with its exit code.
     #[error("{said}")]
     There { code: u8, said: String },
+    #[error("the graph can't be watched: {why}")]
+    Unwatched { why: String },
     #[error("the Keychain: {0}")]
     Keychain(String),
     #[error("none of the graphs can be served")]
@@ -177,6 +182,7 @@ fn report(failure: Failure, err: &mut dyn Write) -> u8 {
         | Failure::Extension { .. }
         | Failure::NotStarted { .. }
         | Failure::NotOn
+        | Failure::Unwatched { .. }
         | Failure::NotStopped
         | Failure::OwnPath(_)
         | Failure::Keychain(_)
@@ -277,61 +283,13 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
         | Command::Extensions { .. }
         | Command::Secret { .. }
         | Command::Notify => unreachable!("handled before the graph is read"),
-        Command::Get { reference, service } => {
-            let read = read_folder(&root)?;
-            let graph = Graph::load(read.records);
-            let idx = graph.resolve(&Ref::parse(&reference))?;
-            // The graph's records are in the order of the layout.
-            let mut view = serde_json::to_value(graph.view(idx, service)).map_err(|e| Failure::Output(e.into()))?;
-            view["file"] = json!(read.layout[idx].path);
-            print_json(out, &view)
-        }
-        Command::Tree {
-            reference,
-            depth,
-            service,
-        } => {
-            let graph = load(&root)?;
-            let idx = graph.resolve(&Ref::parse(&reference.unwrap_or_default()))?;
-            print_json(out, &graph.tree(idx, depth, service))
-        }
-        Command::Describe { reference } => {
-            let graph = load(&root)?;
-            let idx = graph.resolve(&Ref::parse(&reference.unwrap_or_default()))?;
-            print_json(out, &graph.describe(idx))
-        }
-        Command::Check { reference, service } => {
-            let graph = load(&root)?;
-            let idx = graph.resolve(&Ref::parse(&reference.unwrap_or_default()))?;
-            print_json(out, &graph.check(idx, service))
-        }
-        Command::Query { query, scope, service } => {
-            let graph = load(&root)?;
-            let options = QueryOptions {
-                scope: resolve_scope(&graph, scope)?,
-                service,
-                now: jiff::ZonedDateTime::now(),
-            };
-            let found = graph.query(&query, &options)?;
-            print_json(out, &views(&graph, &found, service))
-        }
-        Command::Search {
-            text,
-            scope,
-            types,
-            service,
-            replaced,
-        } => {
-            let graph = load(&root)?;
-            let options = SearchOptions {
-                scope: resolve_scope(&graph, scope)?,
-                types,
-                service,
-                replaced,
-            };
-            let found = graph.search(&text, &options);
-            print_json(out, &views(&graph, &found, service))
-        }
+        Command::Get { .. }
+        | Command::Tree { .. }
+        | Command::Describe { .. }
+        | Command::Check { .. }
+        | Command::Query { .. }
+        | Command::Search { .. } => read(&home, &root, command, out),
+        Command::Watch => watch::print_changes(&root, out),
         Command::Apply {
             dry_run,
             revisions,
@@ -347,7 +305,7 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
                 reason,
                 r#as: who.map(Into::into),
             };
-            let written = apply(&root, &edits, &options)?;
+            let written = apply_with(&root, &edits, &options, &mut kept::hashes(&home, &root))?;
             if let Some(why) = written.uncommitted {
                 // The change is written, so a failure to say so isn't one.
                 let _ = writeln!(err, "grove: the change is written but not committed: {why}");
@@ -364,8 +322,9 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
                     let entries = access::find_entries(&config.graphs, &root);
                     entries.iter().any(|graph| !graph.extensions.is_empty())
                 });
-            let captured = capture(&root, &what, note, is_told)?;
-            let graph = load(&root)?;
+            let mut hashes = kept::hashes(&home, &root);
+            let captured = capture(&root, &what, note, is_told, &mut hashes)?;
+            let graph = Graph::load(read_folder_with(&root, &mut hashes)?.records);
             print_json(out, &graph.view(graph.resolve(&Ref::parse(&captured))?, false))
         }
         Command::Ask { who: true } => ask::who(&home, &root, out),
@@ -522,13 +481,19 @@ fn run_extension(root: Option<&Path>, args: &[OsString], chain: &Chain) -> Resul
     Err(Failure::Extension { name, source })
 }
 
-/// The record `--scope` names, if given.
-fn resolve_scope(graph: &Graph, scope: Option<String>) -> Result<Option<usize>, Failure> {
-    Ok(scope.map(|scope| graph.resolve(&Ref::parse(&scope))).transpose()?)
-}
-
-fn views(graph: &Graph, found: &[usize], service: bool) -> Vec<RecordView> {
-    found.iter().map(|&idx| graph.view(idx, service)).collect()
+/// Prints what a command that reads asks for: the service's answer when it runs, else from the folder.
+fn read(home: &Path, root: &Path, command: Command, out: &mut dyn Write) -> Result<(), Failure> {
+    let now = jiff::ZonedDateTime::now();
+    let Some(printed) = kept::read(home, root, &command, &now) else {
+        return reading::read(root, command, now, out);
+    };
+    if printed.code != 0 {
+        return Err(Failure::There {
+            code: printed.code,
+            said: printed.err,
+        });
+    }
+    out.write_all(printed.out.as_bytes()).map_err(Failure::Output)
 }
 
 fn load(root: &Path) -> Result<Graph, Failure> {

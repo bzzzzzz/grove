@@ -1,6 +1,7 @@
 //! Putting something in a graph's inbox, for the classifier or the person to file.
 
 use crate::error::{ApplyError, ReadError, WriteError};
+use crate::hashes::Hashes;
 use crate::ignore::Ignored;
 use crate::read::{beside, read_graph_file, split_name};
 use crate::{apply_locked, journal};
@@ -38,7 +39,13 @@ pub enum Capture {
 ///
 /// With `tell`, a file of its own in `.typed-graph/tell` says that what becomes of this capture is wanted: `{"path"}`,
 /// the path returned here. The classifier takes it away when it tells, and any capture takes away the old ones.
-pub fn capture(root: &Path, capture: &Capture, note: Option<&str>, tell: bool) -> Result<String, ApplyError> {
+pub fn capture(
+    root: &Path,
+    capture: &Capture,
+    note: Option<&str>,
+    tell: bool,
+    hashes: &mut Hashes,
+) -> Result<String, ApplyError> {
     // Or a folder that isn't a graph would be written to.
     read_graph_file(root)?;
     let name = match capture {
@@ -48,7 +55,7 @@ pub fn capture(root: &Path, capture: &Capture, note: Option<&str>, tell: bool) -
     // Makes the folder to copy to.
     drop(journal::WriteLock::take(root)?);
     let staged = journal::state_path(root, "tmp");
-    let placed = stage(capture, &staged).and_then(|()| place(root, &staged, &name, note, tell));
+    let placed = stage(capture, &staged).and_then(|()| place(root, &staged, &name, note, tell, hashes));
     if placed.is_err() {
         // What it failed for is what matters.
         let _ = remove(&staged);
@@ -139,7 +146,14 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// Moves what was staged into the inbox and gives it the note, under one lock: nothing else that writes sees it without.
-fn place(root: &Path, staged: &Path, name: &str, note: Option<&str>, tell: bool) -> Result<String, ApplyError> {
+fn place(
+    root: &Path,
+    staged: &Path,
+    name: &str,
+    note: Option<&str>,
+    tell: bool,
+    hashes: &mut Hashes,
+) -> Result<String, ApplyError> {
     let _lock = journal::WriteLock::take(root)?;
     journal::run_pending(root)?;
     let inbox = root.join(INBOX);
@@ -158,7 +172,7 @@ fn place(root: &Path, staged: &Path, name: &str, note: Option<&str>, tell: bool)
             field: "description".to_owned(),
             value: note.into(),
         };
-        if let Err(error) = apply_locked(root, &[describe], &ApplyOptions::default(), false) {
+        if let Err(error) = apply_locked(root, &[describe], &ApplyOptions::default(), false, hashes) {
             let _ = remove(&target);
             return Err(error);
         }
