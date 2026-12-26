@@ -318,21 +318,6 @@ impl CliError {
                     .to_owned(),
             );
         }
-        if let Some(problem) = self.problem()
-            && !in_run
-            && problem.code == "item_held"
-            && let Some(key) = &problem.item_key
-        {
-            return Some(format!("upheap item take-back {key}"));
-        }
-        if let Some(problem) = self.problem()
-            && problem.code == "item_changed"
-            && let Some(changed_at) = &problem.hint
-        {
-            return Some(format!(
-                "read the item with `upheap item show`, then run the same command again with --changed-at {changed_at}"
-            ));
-        }
         if let Some(hint) = self.problem().and_then(run_hint) {
             return Some(hint);
         }
@@ -637,22 +622,6 @@ mod tests {
             error.to_message().last(),
             some(eq(
                 "hint: split it into smaller html blocks, or make its data: images smaller"
-            ))
-        );
-    }
-
-    #[gtest]
-    fn a_send_refused_as_changed_says_to_read_the_item_and_repeat_with_the_new_changed_at() {
-        let ClientError::Problem { mut problem, body } = problem(409, "item_changed") else {
-            unreachable!()
-        };
-        problem.hint = Some("1798804800000".to_owned());
-        let error = CliError::Client(ClientError::Problem { problem, body });
-
-        expect_that!(
-            error.to_message().last(),
-            some(eq(
-                "hint: read the item with `upheap item show`, then run the same command again with --changed-at 1798804800000"
             ))
         );
     }

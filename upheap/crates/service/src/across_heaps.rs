@@ -241,9 +241,7 @@ impl Services {
                 hidden_count: heap_hidden,
                 in_progress_count: heap_in_progress,
                 ..
-            } = self
-                .rank_heap_list(viewable.heap.clone(), principal.user_id, as_of, now, view)
-                .await?;
+            } = self.rank_heap_list(viewable.heap.clone(), as_of, now, view).await?;
             let priority = priorities
                 .get(&viewable.heap.id)
                 .copied()
@@ -348,7 +346,7 @@ impl Services {
         now: Timestamp,
         view: &ListView,
     ) -> Result<RankedList, ServiceError> {
-        let parent = self.rank_heap_list(heap, principal.user_id, as_of, now, view).await?;
+        let parent = self.rank_heap_list(heap, as_of, now, view).await?;
         let parent_heap = parent.heap.clone();
 
         let heaps: Vec<Heap> = store::heaps::list_heaps_for_teams(&self.db, &[parent.heap.team_id])
@@ -381,9 +379,7 @@ impl Services {
 
         let mut lists = HashMap::from([(parent.heap.id, parent)]);
         for child in heaps.iter().filter(|child| child.id != parent_heap.id) {
-            let list = self
-                .rank_heap_list_unchecked(child.clone(), principal.user_id, as_of, now, view)
-                .await?;
+            let list = self.rank_heap_list_unchecked(child.clone(), as_of, now, view).await?;
             lists.insert(child.id, list);
         }
 

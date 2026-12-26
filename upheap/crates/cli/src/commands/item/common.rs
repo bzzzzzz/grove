@@ -359,15 +359,10 @@ pub(super) fn heap_label(heap: &ItemHeapDto) -> String {
 }
 
 /// ` · with Ada's agent` when the item is in an agent's hands, to follow its state as in `Open · with Ada's agent`
-/// (` · with an agent` when the holder isn't known); empty when it has no open turn. An item with no turn of its own
-/// that the note it was split from holds names the note's holder the same way.
+/// (` · with an agent` when the holder isn't known); empty when it has no open turn.
 pub(super) fn with_holder_text(item: &ItemDto) -> String {
     match (item.agent_state, &item.holder) {
-        (AgentStateDto::None, _) => item
-            .held_with_note
-            .as_ref()
-            .map(|held| format!(" · with {}'s agent", held.holder.display_name))
-            .unwrap_or_default(),
+        (AgentStateDto::None, _) => String::new(),
         (_, Some(holder)) => format!(" · with {}'s agent", holder.display_name),
         (_, None) => " · with an agent".to_owned(),
     }
@@ -401,12 +396,8 @@ pub(super) mod tests {
 
     use super::*;
 
-    /// An item whose own turn is `agent_state` with `holder`, and that its note's turn may hold for `held_by`.
-    pub(in crate::commands::item) fn held_item(
-        agent_state: &str,
-        holder: Option<&str>,
-        held_by: Option<&str>,
-    ) -> googletest::Result<ItemDto> {
+    /// An item whose own turn is `agent_state` with `holder`.
+    pub(in crate::commands::item) fn held_item(agent_state: &str, holder: Option<&str>) -> googletest::Result<ItemDto> {
         let user = |name: &str| serde_json::json!({ "id": Uuid::new_v4(), "display_name": name });
         Ok(serde_json::from_value(serde_json::json!({
             "id": Uuid::new_v4(), "key": "k3x9a", "heap_id": Uuid::new_v4(), "title": "Rotate certs",
@@ -417,21 +408,16 @@ pub(super) mod tests {
             "version": 1, "allowed_actions": [], "arrives_at": null,
             "agent_state": agent_state,
             "holder": holder.map(user),
-            "held_with_note": held_by.map(|name| serde_json::json!({ "holder": user(name), "opened_label": "14:02" })),
         }))?)
     }
 
     #[gtest]
-    fn the_state_names_whose_agent_has_the_item_or_its_note() -> googletest::Result<()> {
+    fn the_state_names_whose_agent_has_the_item() -> googletest::Result<()> {
         verify_that!(
-            with_holder_text(&held_item("running", Some("Ben"), None)?),
+            with_holder_text(&held_item("running", Some("Ben"))?),
             eq(" · with Ben's agent")
         )?;
-        verify_that!(
-            with_holder_text(&held_item("none", None, Some("Ada"))?),
-            eq(" · with Ada's agent")
-        )?;
-        verify_that!(with_holder_text(&held_item("none", None, None)?), eq(""))
+        verify_that!(with_holder_text(&held_item("none", None)?), eq(""))
     }
 
     #[gtest]

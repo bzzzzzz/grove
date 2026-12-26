@@ -131,7 +131,6 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
                 None => None,
             },
             accept_heap: false,
-            changed_at: None,
         }),
         false => None,
     };

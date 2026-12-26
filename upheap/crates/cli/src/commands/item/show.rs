@@ -65,7 +65,7 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
             history.body.trim()
         ))?,
         (Mode::Human, history) => {
-            let marks = AuthorMarks::for_run(app, item.value.holder.as_ref());
+            let marks = AuthorMarks::for_run(app);
             render_item(&item.value, app.env.now, marks, out)?;
             if let Some(history) = history {
                 render_history(&history.value, out)?;
@@ -196,21 +196,13 @@ fn turn_end_text(turn: &ItemTurnDto) -> String {
 }
 
 /// Whose agent has the item and where it stands, as `Ada's, queued since 14:02, no run`; none when no agent has
-/// it. An unknown holder reads `an agent`, and an unknown person `its person`. An item with no turn of its own that
-/// the note it was split from holds reads `Held with its note by Ada's agent, since 14:02`.
+/// it. An unknown holder reads `an agent`, and an unknown person `its person`.
 fn agent_text(item: &ItemDto) -> Option<String> {
     let holder = item.holder.as_ref().map(|holder| holder.display_name.as_str());
     let whose = holder.map_or_else(|| "an agent".to_owned(), |name| format!("{name}'s"));
     let turn = item.turn.as_ref();
     let state = match item.agent_state {
-        AgentStateDto::None => {
-            return item.held_with_note.as_ref().map(|held| {
-                format!(
-                    "Held with its note by {}'s agent, since {}",
-                    held.holder.display_name, held.opened_label
-                )
-            });
-        }
+        AgentStateDto::None => return None,
         AgentStateDto::Running => ", in a run".to_owned(),
         AgentStateDto::Queued => {
             // Queued since the send only while no run has had it; after a run it may have been back in the queue
@@ -386,7 +378,7 @@ fn render_steps(item: &ItemDto, marks: AuthorMarks, out: &mut Output) -> std::io
             StepStateDto::Dropped => "[-]",
             StepStateDto::Unknown => "[?]",
         };
-        let line = if matches!(marks, AuthorMarks::RelativeTo(_)) {
+        let line = if matches!(marks, AuthorMarks::On) {
             // Marked by who last wrote its words: the last editor when there is one, else who added it.
             let author = match &step.edited_by {
                 Some(editor) => publisher(Some(editor), step.edited_run_id, marks),
@@ -618,9 +610,6 @@ fn fields(item: &ItemDto, now: jiff::Timestamp) -> Vec<Vec<Cell>> {
             Cell::new(with_author(label, item.closed_by.as_ref())),
         ]);
     }
-    if let Some(changed_at) = item.changed_at {
-        rows.push(vec![Cell::new("Changed at"), Cell::new(changed_at.to_string())]);
-    }
     rows
 }
 
@@ -750,16 +739,12 @@ mod tests {
     use super::*;
 
     #[gtest]
-    fn the_agent_row_says_the_item_is_held_with_its_note() -> googletest::Result<()> {
+    fn the_agent_row_says_whose_agent_has_the_item() -> googletest::Result<()> {
         verify_that!(
-            agent_text(&held_item("none", None, Some("Ada"))?),
-            some(eq("Held with its note by Ada's agent, since 14:02"))
-        )?;
-        verify_that!(
-            agent_text(&held_item("running", Some("Ben"), None)?),
+            agent_text(&held_item("running", Some("Ben"))?),
             some(eq("Ben's, in a run"))
         )?;
-        verify_that!(agent_text(&held_item("none", None, None)?), none())
+        verify_that!(agent_text(&held_item("none", None)?), none())
     }
 
     fn answered(replied_by: Uuid) -> googletest::Result<QuestionDto> {
@@ -776,17 +761,13 @@ mod tests {
     }
 
     #[gtest]
-    fn a_reply_is_marked_by_account_with_marks_on_and_unchanged_with_them_off() -> googletest::Result<()> {
-        let holder = Uuid::from_u128(1);
-        let question = answered(Uuid::from_u128(2))?;
-        let by_holder = answered(holder)?;
-        let marks = AuthorMarks::RelativeTo(Some(holder));
+    fn a_reply_is_marked_with_marks_on_and_unchanged_with_them_off() -> googletest::Result<()> {
+        let question = answered(Uuid::from_u128(1))?;
 
-        let lines = |question, marks| question_lines("k3x9a", question, marks);
+        let lines = |marks| question_lines("k3x9a", &question, marks);
 
-        verify_that!(lines(&question, marks).last(), some(eq("→ (a teammate) A \"ok\"")))?;
-        verify_that!(lines(&by_holder, marks).last(), some(eq("→ (the person) A \"ok\"")))?;
-        verify_that!(lines(&question, AuthorMarks::Off).last(), some(eq("→ A \"ok\"")))
+        verify_that!(lines(AuthorMarks::On).last(), some(eq("→ (the person) A \"ok\"")))?;
+        verify_that!(lines(AuthorMarks::Off).last(), some(eq("→ A \"ok\"")))
     }
 
     fn with_steps() -> googletest::Result<ItemDto> {
@@ -814,16 +795,13 @@ mod tests {
     }
 
     #[gtest]
-    fn a_step_is_marked_by_account_with_marks_on_and_unchanged_with_them_off() -> googletest::Result<()> {
+    fn a_step_is_marked_with_marks_on_and_unchanged_with_them_off() -> googletest::Result<()> {
         let item = with_steps()?;
         let now = jiff::Timestamp::UNIX_EPOCH;
-        let marked = item_text(&item, now, AuthorMarks::RelativeTo(Some(Uuid::from_u128(1))));
+        let marked = item_text(&item, now, AuthorMarks::On);
         let plain = item_text(&item, now, AuthorMarks::Off);
 
-        verify_that!(
-            marked,
-            contains_substring("[ ] k3x9a.1  (a teammate) Someone: Inventory")
-        )?;
+        verify_that!(marked, contains_substring("[ ] k3x9a.1  (unknown) Someone: Inventory"))?;
         verify_that!(
             marked,
             contains_substring("[ ] k3x9a.2  (the person's agent) Ada's agent: Run in staging")

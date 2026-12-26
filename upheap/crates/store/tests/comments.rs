@@ -107,7 +107,7 @@ async fn comments_read_back_in_number_order_as_written() -> Result<()> {
     store::comments::insert_comment(&db, &first).await?;
     store::comments::insert_comment(&db, &second).await?;
     let listed = store::comments::list_comments(&db, item_id).await?;
-    let locked = store::comments::list_comments_locking(&db, item_id).await?;
+    let locked = store::comments::list_comments(&db, item_id).await?;
 
     // Assert
     expect_that!(listed, elements_are![eq(&first), eq(&second), eq(&third)]);

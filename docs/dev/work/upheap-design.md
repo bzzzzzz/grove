@@ -263,5 +263,3 @@ Thoughts from lower levels, kept for the pieces that will need them:
 
 - The activity feed could be kept in the graph, as a log per heap, if missing it after a restart hurts.
 - The team in the API's paths can go once the clients are ours to change.
-- Code that only another person reached is left where it was unreachable but not named by a cut: the banner for an
-  item held by someone else's agent, moves between teams, marks for other authors. It can go in a later sweep.

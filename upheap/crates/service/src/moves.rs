@@ -1,21 +1,18 @@
-//! Moving an item to another heap, of its team or another (architecture.md, Handles, Cycle detection and locking,
-//! Audit log).
-
-use std::collections::HashMap;
+//! Moving an item to another heap, of its team or another (architecture.md, Handles, Blocking and moves, Audit log).
 
 use domain::audit::AuditAction;
 use domain::heap::Heap;
 use domain::item::{ItemError, Kind};
 use domain::item_move::carry_over;
 use domain::run::{RunError, RunForbidden};
-use domain::turn::{TakeBackWhy, Turn};
+use domain::turn::TakeBackWhy;
 use domain::{HeapId, ItemId, Timestamp, Version};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, ensure_active, ensure_not_held, find_item_locking_in};
+use crate::access::{authorize_heap, ensure_active};
 use crate::agent_heaps::{heaps_below, holder_takes_work_from};
 use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
-use crate::items::{ItemChildren, ItemView, build_item_view, ensure_tags_in_use, new_item_key};
+use crate::items::{ItemChildren, ItemView, build_item_view, new_item_key};
 use crate::{Principal, ServiceError, Services};
 
 /// What [`Services::move_item`] did, with the item as it is now.
@@ -73,45 +70,27 @@ impl Services {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let current = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let from_heap = current.heap_id;
-        authorize_heap(&txn, principal, from_heap).await?;
+        let from_heap = item.heap_id;
+        let source = authorize_heap(&txn, principal, from_heap).await?.heap;
         if to_heap == from_heap {
-            if current.version != expected {
+            if item.version != expected {
                 return Err(ServiceError::VersionConflict {
                     expected,
-                    current: current.version,
+                    current: item.version,
                 });
             }
             drop(txn);
             return self.find_item(principal, item_id).await.map(MoveOutcome::AlreadyThere);
         }
         // A heap that is missing and one in a team the caller isn't in get the same error, so IDs can't be probed.
-        match authorize_heap(&txn, principal, to_heap).await {
+        let target = match authorize_heap(&txn, principal, to_heap).await {
             Err(ServiceError::NotFound) => return Err(ServiceError::MoveTargetNotFound { heap_id: to_heap }),
-            other => other.map(drop)?,
+            other => other?.heap,
         };
 
-        // Both heap locks first, with the heaps made from the item and below them (whose turns the move can take
-        // back), all in heap ID order as `claim_run` takes them, so a move can't wait for a claim or another move that
-        // waits for it. Every read after them sees what committed while this waited.
-        let below = heaps_below_item(&txn, item_id).await?;
-        let mut order: Vec<HeapId> = below.iter().copied().chain([from_heap, to_heap]).collect();
-        order.sort();
-        order.dedup();
-        let mut locked: HashMap<HeapId, Heap> = HashMap::new();
-        for id in order {
-            if let Some(heap) = store::heaps::lock_heap(&txn, id).await? {
-                locked.insert(id, heap);
-            }
-        }
-        let source = locked.get(&from_heap).cloned().ok_or(ServiceError::NotFound)?;
-        let target = locked.get(&to_heap).cloned().ok_or(ServiceError::NotFound)?;
-        ensure_not_held(&txn, principal, &current).await?;
-
-        let item = find_item_locking_in(&txn, item_id, from_heap, expected).await?;
         if item.version != expected {
             return Err(ServiceError::VersionConflict {
                 expected,
@@ -135,8 +114,6 @@ impl Services {
         let source_tags = store::tags::list_tags(&txn, from_heap).await?;
         let target_tags = store::tags::list_tags(&txn, to_heap).await?;
         let carried = carry_over(&item.tags, &source_tags, &target_tags);
-
-        ensure_tags_in_use(&txn, &carried.tags).await?;
 
         let now = self.now();
         self.take_back_unfit_turn(&txn, &source, &target, principal, item_id, now)
@@ -178,7 +155,7 @@ impl Services {
         };
         let entry = self.item_audit_entry(&target, principal, AuditAction::ItemMoved, &saved, diff, now);
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let children = ItemChildren::read_locking(&txn, saved.id).await?;
+        let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, &target, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -195,10 +172,9 @@ impl Services {
         Ok(MoveOutcome::Moved(view))
     }
 
-    /// Takes back the item's open turn, with its entry in `source`, the heap the turn belonged to, when it can't stay
-    /// in `target`: its person may not edit items in `target`'s team, or their agent doesn't take work from `target`
-    /// (a turn with a live run stays then, and is taken back when the run ends). A turn whose opener can't be traced
-    /// goes too.
+    /// Takes back the item's open turn, with its entry in `source`, the heap the turn belonged to, when its
+    /// person's agent doesn't take work from `target`. A turn with a live run stays, and is taken back when the run ends.
+    /// A turn whose opener can't be traced goes too.
     async fn take_back_unfit_turn(
         &self,
         txn: &store::DatabaseTransaction,
@@ -208,18 +184,13 @@ impl Services {
         item_id: ItemId,
         now: Timestamp,
     ) -> Result<(), ServiceError> {
-        let Some(turn) = store::turns::find_open_turn_locking(txn, item_id).await? else {
+        let Some(turn) = store::turns::find_open_turn(txn, item_id).await? else {
             return Ok(());
         };
-        if source.team_id != target.team_id && !self.may_edit_in(txn, &turn, target).await? {
-            self.take_back_turn(txn, source, principal, &turn, TakeBackWhy::Moved, now)
-                .await?;
-            return Ok(());
-        }
         if holder_takes_work_from(txn, turn.opened_by, target.id).await? {
             return Ok(());
         }
-        if store::runs::list_unended_runs_for_turn_locking(txn, turn.id)
+        if store::runs::list_unended_runs_for_turn(txn, turn.id)
             .await?
             .iter()
             .any(|run| run.is_live(now))
@@ -234,9 +205,6 @@ impl Services {
     /// After the item's heap changed: takes back the open turns in the heaps made from it, and below them, whose
     /// person's agent no longer takes work from their heap
     /// ([`Services::take_back_turns_outside_agent_heaps`]).
-    ///
-    /// The heaps below are read again under the move's locks: one made since the first read is locked here, out of
-    /// order, which is rare enough that a deadlock aborting one transaction is accepted.
     async fn take_back_turns_in_made_heaps(
         &self,
         txn: &store::DatabaseTransaction,
@@ -248,20 +216,6 @@ impl Services {
         self.take_back_turns_outside_agent_heaps(txn, principal, &below, now)
             .await?;
         Ok(())
-    }
-
-    /// Whether the person who opened `turn` belongs to `target`'s team.
-    async fn may_edit_in(
-        &self,
-        txn: &store::DatabaseTransaction,
-        turn: &Turn,
-        target: &Heap,
-    ) -> Result<bool, ServiceError> {
-        let Some(person) = turn.opened_by else {
-            return Ok(false);
-        };
-        let membership = store::teams::find_membership(txn, target.team_id, person).await?;
-        Ok(membership.is_some())
     }
 }
 

@@ -33,60 +33,37 @@ pub async fn insert_run(db: &impl ConnectionTrait, run: &Run) -> Result<(), Stor
     Ok(())
 }
 
-/// The run `id`, as a locking read (`FOR SHARE` on MySQL and Postgres), which sees the latest committed row rather
-/// than the transaction's snapshot. A write in a run calls it after [`crate::heaps::lock_heap`], so on MySQL
-/// (REPEATABLE READ) it doesn't work from the snapshot fixed by an earlier plain read. SQLite has no row locks and
-/// needs none (see `lock_heap`).
-pub async fn find_run_locking(db: &impl ConnectionTrait, id: RunId) -> Result<Option<Run>, StoreError> {
-    let row = crate::items::shared_if(item_runs::Entity::find_by_id(id_to_db(id.as_uuid())), true)
-        .one(db)
-        .await?;
-    row.map(to_run).transpose()
-}
-
-/// The run `id` as a plain read, to find which item it holds before the heap is locked.
+/// The run `id`.
 pub async fn find_run(db: &impl ConnectionTrait, id: RunId) -> Result<Option<Run>, StoreError> {
     let row = item_runs::Entity::find_by_id(id_to_db(id.as_uuid())).one(db).await?;
     row.map(to_run).transpose()
 }
 
-/// The first run of the turn `turn_id`, the one that started earliest, as a locking read (see [`find_run_locking`]).
-pub async fn find_earliest_run_for_turn_locking(
-    db: &impl ConnectionTrait,
-    turn_id: TurnId,
-) -> Result<Option<Run>, StoreError> {
+/// The first run of the turn `turn_id`, the one that started earliest.
+pub async fn find_earliest_run_for_turn(db: &impl ConnectionTrait, turn_id: TurnId) -> Result<Option<Run>, StoreError> {
     let query = item_runs::Entity::find()
         .filter(item_runs::Column::TurnId.eq(id_to_db(turn_id.as_uuid())))
         .order_by_asc(item_runs::Column::StartedAt)
         .order_by_asc(item_runs::Column::Id);
-    let row = crate::items::shared_if(query, true).one(db).await?;
+    let row = query.one(db).await?;
     row.map(to_run).transpose()
 }
 
-/// The runs of the turn `turn_id` that have not ended, as locking reads (see [`find_run_locking`]). A turn has at most
-/// one in practice: a claim skips an item with a live run, and writes a lapsed one before choosing.
-pub async fn list_unended_runs_for_turn_locking(
-    db: &impl ConnectionTrait,
-    turn_id: TurnId,
-) -> Result<Vec<Run>, StoreError> {
+/// The runs of the turn `turn_id` that have not ended. A turn has at most one in practice: a claim skips an item with a
+/// live run, and writes a lapsed one before choosing.
+pub async fn list_unended_runs_for_turn(db: &impl ConnectionTrait, turn_id: TurnId) -> Result<Vec<Run>, StoreError> {
     let query = item_runs::Entity::find()
         .filter(item_runs::Column::TurnId.eq(id_to_db(turn_id.as_uuid())))
         .filter(item_runs::Column::EndedAt.is_null())
         .order_by_asc(item_runs::Column::StartedAt);
-    crate::items::shared_if(query, true)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_run)
-        .collect()
+    query.all(db).await?.into_iter().map(to_run).collect()
 }
 
-/// The runs that have not ended among the turns `turn_ids`, in one query per [`IN_LIST_CHUNK`] turns, as locking reads
-/// when `lock` is set. Live ones and lapsed ones both: the caller tells them apart by time.
+/// The runs that have not ended among the turns `turn_ids`, in one query per [`IN_LIST_CHUNK`] turns. Live ones and
+/// lapsed ones both: the caller tells them apart by time.
 pub async fn list_unended_runs_for_turns(
     db: &impl ConnectionTrait,
     turn_ids: &[TurnId],
-    lock: bool,
 ) -> Result<Vec<Run>, StoreError> {
     let ids: Vec<String> = turn_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let mut runs = Vec::new();
@@ -96,19 +73,18 @@ pub async fn list_unended_runs_for_turns(
             .filter(item_runs::Column::EndedAt.is_null())
             .order_by_asc(item_runs::Column::StartedAt)
             .order_by_asc(item_runs::Column::Id);
-        for row in crate::items::shared_if(query, lock).all(db).await? {
+        for row in query.all(db).await? {
             runs.push(to_run(row)?);
         }
     }
     Ok(runs)
 }
 
-/// The runs that have not ended on the items of `heap_ids`, in one query per [`IN_LIST_CHUNK`] heaps, as locking reads
-/// when `lock` is set. Live ones and lapsed ones both: the caller tells them apart by time.
+/// The runs that have not ended on the items of `heap_ids`, in one query per [`IN_LIST_CHUNK`] heaps. Live ones and
+/// lapsed ones both: the caller tells them apart by time.
 pub async fn list_unended_runs_in_heaps(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
-    lock: bool,
 ) -> Result<Vec<Run>, StoreError> {
     let ids: Vec<String> = heap_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let mut runs = Vec::new();
@@ -125,7 +101,7 @@ pub async fn list_unended_runs_in_heaps(
             .filter(item_runs::Column::EndedAt.is_null())
             .order_by_asc(item_runs::Column::StartedAt)
             .order_by_asc(item_runs::Column::Id);
-        for row in crate::items::shared_if(query, lock).all(db).await? {
+        for row in query.all(db).await? {
             runs.push(to_run(row)?);
         }
     }
@@ -158,8 +134,7 @@ pub async fn end_run(db: &impl ConnectionTrait, run: &Run) -> Result<bool, Store
     Ok(result.rows_affected == 1)
 }
 
-/// Writes that the review of the run `id` started at `at`. The caller holds the lock of the run's heap and has checked
-/// that the run has no review, so racing starts are serialized and the second sees the first.
+/// Writes that the review of the run `id` started at `at`.
 pub async fn start_review(db: &impl ConnectionTrait, id: RunId, at: Timestamp) -> Result<(), StoreError> {
     item_runs::Entity::update_many()
         .set(item_runs::ActiveModel {
@@ -172,8 +147,7 @@ pub async fn start_review(db: &impl ConnectionTrait, id: RunId, at: Timestamp) -
     Ok(())
 }
 
-/// Writes how the review of the run `id` finished: `review` has its end, cost, model, failure and links. The caller
-/// holds the lock of the run's heap and has checked that the review isn't finished.
+/// Writes how the review of the run `id` finished: `review` has its end, cost, model, failure and links.
 pub async fn finish_review(db: &impl ConnectionTrait, id: RunId, review: &RunReview) -> Result<(), StoreError> {
     let links = (!review.links.is_empty()).then(|| links_to_db(&review.links));
     item_runs::Entity::update_many()
@@ -264,28 +238,21 @@ pub async fn set_run_tool_times(
     Ok(())
 }
 
-/// The runs of the item `item_id`, newest first (by start, then id), each with the goal of its turn, as locking reads
-/// when `lock` is set.
-pub async fn list_runs_for_item(
-    db: &impl ConnectionTrait,
-    item_id: ItemId,
-    lock: bool,
-) -> Result<Vec<(Run, Goal)>, StoreError> {
+/// The runs of the item `item_id`, newest first (by start, then id), each with the goal of its turn.
+pub async fn list_runs_for_item(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<(Run, Goal)>, StoreError> {
     let query = item_runs::Entity::find()
         .filter(item_runs::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .order_by_desc(item_runs::Column::StartedAt)
         .order_by_desc(item_runs::Column::Id);
-    let rows = crate::items::shared_if(query, lock).all(db).await?;
+    let rows = query.all(db).await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
     // The item's turns are few, and no relation joins them to runs: read their goals and match by id.
-    let turns = crate::items::shared_if(
-        item_turns::Entity::find().filter(item_turns::Column::ItemId.eq(id_to_db(item_id.as_uuid()))),
-        lock,
-    )
-    .all(db)
-    .await?;
+    let turns = item_turns::Entity::find()
+        .filter(item_turns::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .all(db)
+        .await?;
     let goals: HashMap<&str, &str> = turns
         .iter()
         .map(|turn| (turn.id.as_str(), turn.goal.as_str()))

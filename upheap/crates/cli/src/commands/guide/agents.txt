@@ -51,13 +51,8 @@ Comments while you work
 - Don't throw away upheap's stderr (no `2>/dev/null`): a new comment from the person is printed there. A subagent that
   is shown one must pass it on.
 
-Held items
-- While an item's turn is open, the item is its holder's: the person who opened the turn, and their agent. Any other
-  write to it is refused with 3 and the code item_held, naming the holder: "Ada's agent has this item".
-  `upheap item show` names them too, in its Agent row.
-- The person can still rank a held item by hand, mark another item blocked by it and rename its tags.
-- Don't work around a hold: no copy of the item, no writing what was meant for it somewhere else. Leave it, or
-  tell the person.
+Items an agent has
+- While an item's turn is open, an agent has the item. `upheap item show` says whose, in its Agent row.
 - `upheap item take-back <item>` ends the turn: it withdraws the agent's questions and stops its run. Taking an
   item back is the person's call: run it only when they ask you to.
 

@@ -66,45 +66,29 @@ pub async fn set_position(
 
 /// The steps of `item_id` in position order.
 pub async fn list_steps(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Step>, StoreError> {
-    read_steps(db, item_id, false).await
-}
-
-/// The steps of `item_id` in position order, read with a locking read (`FOR SHARE` on MySQL and Postgres), which
-/// sees the latest committed rows rather than the transaction's snapshot. A step write calls it after
-/// [`crate::heaps::lock_heap`], so on MySQL (REPEATABLE READ) it doesn't work from the snapshot fixed by an earlier
-/// plain read: two racing adds then can't pick the same number, and the cap of
-/// [`domain::step::MAX_STEPS`] holds. SQLite has no row locks and needs none (see `lock_heap`).
-pub async fn list_steps_locking(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Step>, StoreError> {
-    read_steps(db, item_id, true).await
-}
-
-/// [`list_steps`], or with `lock` [`list_steps_locking`].
-async fn read_steps(db: &impl ConnectionTrait, item_id: ItemId, lock: bool) -> Result<Vec<Step>, StoreError> {
     let query = item_steps::Entity::find()
         .filter(item_steps::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .order_by_asc(item_steps::Column::Position)
         .order_by_asc(item_steps::Column::Number);
-    let rows = crate::items::shared_if(query, lock).all(db).await?;
+    let rows = query.all(db).await?;
     rows.into_iter().map(to_step).collect()
 }
 
 /// The steps made from any of `origins` (their `origin_id` is one of them) with the task each is a step of, in
-/// whichever heap that task is now, oldest first. With `lock` the steps are read with locking reads, as
-/// [`list_steps_locking`] reads them.
+/// whichever heap that task is now, oldest first.
 ///
 /// Size assumption: a note becomes a step once, and the callers pass one note or one page of closed items (at most
 /// 200), so the result is small.
 pub async fn list_steps_made_from(
     db: &impl ConnectionTrait,
     origins: &[ItemId],
-    lock: bool,
 ) -> Result<Vec<(Step, ItemSummary)>, StoreError> {
     let ids: Vec<String> = origins.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let mut steps = Vec::new();
     for chunk in ids.chunks(IN_LIST_CHUNK) {
         let query =
             item_steps::Entity::find().filter(item_steps::Column::OriginId.is_in(chunk.iter().map(String::as_str)));
-        for row in crate::items::shared_if(query, lock).all(db).await? {
+        for row in query.all(db).await? {
             steps.push(to_step(row)?);
         }
     }

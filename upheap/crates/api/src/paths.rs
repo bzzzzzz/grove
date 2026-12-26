@@ -163,7 +163,7 @@ impl FromRequestParts<AppState> for ItemPath {
 }
 
 /// `{team}/heaps/{heap}/items/{item}/steps/{step}`: a step, by its number, of an item as [`ItemPath`] finds it. The
-/// step itself isn't looked up here: whether the item has it is the service's to say, under the heap's lock.
+/// step itself isn't looked up here: whether the item has it is the service's to say.
 pub(crate) struct StepPath {
     pub principal: Principal,
     pub item_id: ItemId,
@@ -190,9 +190,8 @@ impl FromRequestParts<AppState> for StepPath {
     }
 }
 
-/// `{team}/heaps/{heap}/items/{item}/questions/{question}`: a question, by its number, of an item as [`ItemPath`]
-/// finds it. The question itself isn't looked up here: whether the item has it is the service's to say, under the
-/// heap's lock.
+/// `{team}/heaps/{heap}/items/{item}/questions/{question}`: a question, by its number, of an item as [`ItemPath`] finds
+/// it. The question itself isn't looked up here: whether the item has it is the service's to say.
 pub(crate) struct QuestionPath {
     pub principal: Principal,
     pub item_id: ItemId,

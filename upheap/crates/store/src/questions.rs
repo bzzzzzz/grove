@@ -33,16 +33,11 @@ pub async fn insert_question(db: &impl ConnectionTrait, question: &Question) -> 
 
 /// The questions of `item_id` in number order.
 pub async fn list_questions(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Question>, StoreError> {
-    read_questions(db, item_id, false).await
-}
-
-/// The questions of `item_id` in number order, read with a locking read (`FOR SHARE` on MySQL and Postgres), which
-/// sees the latest committed rows rather than the transaction's snapshot. A question write calls it after
-/// [`crate::heaps::lock_heap`], so on MySQL (REPEATABLE READ) it doesn't work from the snapshot fixed by an earlier
-/// plain read: two racing questions then can't pick the same number, and the cap of
-/// [`domain::question::MAX_QUESTIONS`] holds. SQLite has no row locks and needs none (see `lock_heap`).
-pub async fn list_questions_locking(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Question>, StoreError> {
-    read_questions(db, item_id, true).await
+    let query = item_questions::Entity::find()
+        .filter(item_questions::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .order_by_asc(item_questions::Column::Number);
+    let rows = query.all(db).await?;
+    rows.into_iter().map(to_question).collect()
 }
 
 /// A question row with the heap of its item.
@@ -93,9 +88,9 @@ pub async fn list_open_questions_on_open_items(
     Ok(found)
 }
 
-/// The open questions asked in a run of the turn `turn_id`, in number order, as locking reads (see
-/// [`list_questions_locking`]). Taking a turn back withdraws these and leaves the person's own questions open.
-pub async fn list_open_questions_for_runs_of_turn_locking(
+/// The open questions asked in a run of the turn `turn_id`, in number order. Taking a turn back withdraws these and
+/// leaves the person's own questions open.
+pub async fn list_open_questions_for_runs_of_turn(
     db: &impl ConnectionTrait,
     turn_id: TurnId,
 ) -> Result<Vec<Question>, StoreError> {
@@ -110,16 +105,14 @@ pub async fn list_open_questions_for_runs_of_turn_locking(
         .filter(item_runs::Column::TurnId.eq(id_to_db(turn_id.as_uuid())))
         .filter(item_questions::Column::State.eq(QuestionState::Open.code()))
         .order_by_asc(item_questions::Column::Number);
-    let rows = crate::items::shared_if(query, true).all(db).await?;
+    let rows = query.all(db).await?;
     rows.into_iter().map(to_question).collect()
 }
 
-/// Whether any question, in any state, was asked in the run `run_id`, as a locking read (`FOR SHARE` on MySQL and
-/// Postgres, which see the latest committed rows rather than the transaction's snapshot). A plain count would read
-/// from the snapshot, and an aggregate can't be locked, so it looks for one row.
-pub async fn run_asked_locking(db: &impl ConnectionTrait, run_id: RunId) -> Result<bool, StoreError> {
+/// Whether any question, in any state, was asked in the run `run_id`.
+pub async fn run_asked(db: &impl ConnectionTrait, run_id: RunId) -> Result<bool, StoreError> {
     let query = item_questions::Entity::find().filter(item_questions::Column::RunId.eq(id_to_db(run_id.as_uuid())));
-    Ok(crate::items::shared_if(query, true).limit(1).one(db).await?.is_some())
+    Ok(query.limit(1).one(db).await?.is_some())
 }
 
 /// How many open questions each of `item_ids` has, in one grouped query per [`IN_LIST_CHUNK`] items, without loading
@@ -150,15 +143,6 @@ pub async fn count_open_questions(
         }
     }
     Ok(counts)
-}
-
-/// [`list_questions`], or with `lock` [`list_questions_locking`].
-async fn read_questions(db: &impl ConnectionTrait, item_id: ItemId, lock: bool) -> Result<Vec<Question>, StoreError> {
-    let query = item_questions::Entity::find()
-        .filter(item_questions::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
-        .order_by_asc(item_questions::Column::Number);
-    let rows = crate::items::shared_if(query, lock).all(db).await?;
-    rows.into_iter().map(to_question).collect()
 }
 
 /// Writes `question`'s reply or withdrawal if the stored row still has version `expected`, and returns it with its

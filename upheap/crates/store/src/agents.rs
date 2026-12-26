@@ -6,10 +6,7 @@ use domain::agent::Agent;
 use domain::device_name::DeviceName;
 use domain::{AgentId, HeapId, Timestamp, UserId};
 use sea_orm::sea_query::Expr;
-use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    TryInsertResult,
-};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
@@ -18,8 +15,7 @@ use crate::entities::{agent_own_heaps, agents};
 const TABLE: &str = "agents";
 
 /// The id of `user_id`'s agent named `name`, made with `new_id` at `now` when there is none, and brought back when it
-/// was removed. Two calls that race to
-/// make it leave one row: the insert does nothing on a conflict and the row is read back.
+/// was removed.
 pub async fn find_or_insert_agent(
     db: &impl ConnectionTrait,
     user_id: UserId,
@@ -27,7 +23,7 @@ pub async fn find_or_insert_agent(
     new_id: AgentId,
     now: Timestamp,
 ) -> Result<AgentId, StoreError> {
-    if let Some(row) = find_agent_row(db, user_id, name.as_str(), false).await? {
+    if let Some(row) = find_agent_row(db, user_id, name.as_str()).await? {
         let id = row_agent_id(&row)?;
         if row.removed_at.is_some() {
             agents::Entity::update_many()
@@ -46,24 +42,13 @@ pub async fn find_or_insert_agent(
         last_claim_at: Set(None),
         removed_at: Set(None),
     };
-    agents::Entity::insert(row)
-        .on_conflict_do_nothing_on([agents::Column::UserId, agents::Column::Name])
-        .exec_without_returning(db)
-        .await?;
-    // A row the insert lost to is committed by now. A locking read sees it: on MySQL (REPEATABLE READ) a plain read
-    // would use the snapshot of the read above, from before that commit.
-    read_agent_id(db, user_id, name.as_str(), true).await?.ok_or_else(|| {
-        RowReader {
-            table: TABLE,
-            id: name.as_str(),
-        }
-        .corrupt("an agent made a moment ago is gone".to_owned())
-    })
+    agents::Entity::insert(row).exec_without_returning(db).await?;
+    Ok(new_id)
 }
 
 /// Whether `user_id` has an agent named `name` that is not removed.
 pub async fn has_live_agent(db: &impl ConnectionTrait, user_id: UserId, name: &DeviceName) -> Result<bool, StoreError> {
-    Ok(find_agent_row(db, user_id, name.as_str(), false)
+    Ok(find_agent_row(db, user_id, name.as_str())
         .await?
         .is_some_and(|row| row.removed_at.is_none()))
 }
@@ -95,19 +80,7 @@ pub async fn find_agent_by_name(
     user_id: UserId,
     name: &str,
 ) -> Result<Option<AgentId>, StoreError> {
-    find_agent_row(db, user_id, name, false)
-        .await?
-        .map(|row| row_agent_id(&row))
-        .transpose()
-}
-
-async fn read_agent_id(
-    db: &impl ConnectionTrait,
-    user_id: UserId,
-    name: &str,
-    lock: bool,
-) -> Result<Option<AgentId>, StoreError> {
-    find_agent_row(db, user_id, name, lock)
+    find_agent_row(db, user_id, name)
         .await?
         .map(|row| row_agent_id(&row))
         .transpose()
@@ -117,12 +90,11 @@ async fn find_agent_row(
     db: &impl ConnectionTrait,
     user_id: UserId,
     name: &str,
-    lock: bool,
 ) -> Result<Option<agents::Model>, StoreError> {
     let query = agents::Entity::find()
         .filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())))
         .filter(agents::Column::Name.eq(name));
-    Ok(crate::items::shared_if(query, lock).one(db).await?)
+    Ok(query.one(db).await?)
 }
 
 fn row_agent_id(row: &agents::Model) -> Result<AgentId, StoreError> {
@@ -131,17 +103,6 @@ fn row_agent_id(row: &agents::Model) -> Result<AgentId, StoreError> {
         id: &row.id,
     };
     Ok(AgentId::from_uuid(read.uuid(&row.id)?))
-}
-
-/// Locks the agent's row against other locks until the transaction ends (as [`crate::heaps::lock_heap`] does a heap's)
-/// and says whether it is removed. A row that is gone counts as removed. Two writers of the agent's own heaps meet
-/// here: take it after any heap locks, before reading the own rows.
-pub async fn lock_agent(db: &impl ConnectionTrait, agent_id: AgentId) -> Result<bool, StoreError> {
-    let row = agents::Entity::find_by_id(id_to_db(agent_id.as_uuid()))
-        .lock_exclusive()
-        .one(db)
-        .await?;
-    Ok(row.is_none_or(|row| row.removed_at.is_some()))
 }
 
 /// Marks the agent removed at `now`. Returns whether it changed: false when it already was.
@@ -187,47 +148,26 @@ pub async fn list_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<V
 /// The heaps in `agent_id`'s own set. As [`list_all_own_heaps`], they are read all at once, and the order is not
 /// defined.
 pub async fn list_own_heaps(db: &impl ConnectionTrait, agent_id: AgentId) -> Result<Vec<HeapId>, StoreError> {
-    read_own_heaps(db, vec![id_to_db(agent_id.as_uuid())], false).await
-}
-
-/// [`list_own_heaps`] as a locking read, as [`list_all_own_heaps`] with `lock`: it sees what a concurrent
-/// transaction committed, not the transaction's snapshot.
-pub async fn list_own_heaps_locking(db: &impl ConnectionTrait, agent_id: AgentId) -> Result<Vec<HeapId>, StoreError> {
-    read_own_heaps(db, vec![id_to_db(agent_id.as_uuid())], true).await
+    read_own_heaps(db, vec![id_to_db(agent_id.as_uuid())]).await
 }
 
 /// The heaps in the own sets of all of `user_id`'s agents; a heap in two sets comes twice. The order is not defined.
-/// `lock` makes both reads locking reads, as [`crate::agent_heaps::list_agent_heaps_locking`] is: the agents are
-/// read first, since MySQL wouldn't lock a subquery and would read it from the transaction's snapshot.
 ///
 /// Reads them all at once: a person has a few agents, each with a few heaps, tens of rows at most.
-pub async fn list_all_own_heaps(
-    db: &impl ConnectionTrait,
-    user_id: UserId,
-    lock: bool,
-) -> Result<Vec<HeapId>, StoreError> {
+pub async fn list_all_own_heaps(db: &impl ConnectionTrait, user_id: UserId) -> Result<Vec<HeapId>, StoreError> {
     let query = agents::Entity::find().filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())));
-    let agent_ids: Vec<String> = crate::items::shared_if(query, lock)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|row| row.id)
-        .collect();
+    let agent_ids: Vec<String> = query.all(db).await?.into_iter().map(|row| row.id).collect();
     if agent_ids.is_empty() {
         return Ok(Vec::new());
     }
-    read_own_heaps(db, agent_ids, lock).await
+    read_own_heaps(db, agent_ids).await
 }
 
-async fn read_own_heaps(
-    db: &impl ConnectionTrait,
-    agent_ids: Vec<String>,
-    lock: bool,
-) -> Result<Vec<HeapId>, StoreError> {
+async fn read_own_heaps(db: &impl ConnectionTrait, agent_ids: Vec<String>) -> Result<Vec<HeapId>, StoreError> {
     let query = agent_own_heaps::Entity::find()
         .filter(agent_own_heaps::Column::AgentId.is_in(agent_ids))
         .filter(agent_own_heaps::Column::RemovedAt.is_null());
-    crate::items::shared_if(query, lock)
+    query
         .all(db)
         .await?
         .into_iter()
@@ -242,7 +182,7 @@ async fn read_own_heaps(
 }
 
 /// Puts `heap_id` in `agent_id`'s own set at `now`. Returns whether it changed: false when it was already in,
-/// including when a concurrent write inserted the row first.
+///.
 pub async fn add_own_heap(
     db: &impl ConnectionTrait,
     agent_id: AgentId,
@@ -273,11 +213,8 @@ pub async fn add_own_heap(
                 added_at: Set(now.as_millis()),
                 removed_at: Set(None),
             };
-            let inserted = agent_own_heaps::Entity::insert(row)
-                .on_conflict_do_nothing_on([Column::AgentId, Column::HeapId])
-                .exec_without_returning(db)
-                .await?;
-            Ok(matches!(inserted, TryInsertResult::Inserted(_)))
+            agent_own_heaps::Entity::insert(row).exec_without_returning(db).await?;
+            Ok(true)
         }
     }
 }

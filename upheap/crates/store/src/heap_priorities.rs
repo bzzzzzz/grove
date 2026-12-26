@@ -52,7 +52,7 @@ pub async fn copy_heap_priorities(
     to: HeapId,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    // Well under the bind-parameter limits of SQLite and MySQL at 4 columns a row.
+    // Well under SQLite's bind-parameter limit at 4 columns a row.
     const CHUNK: usize = 1000;
     let rows: Vec<heap_priorities::ActiveModel> = heap_priorities::Entity::find()
         .filter(Column::HeapId.eq(id_to_db(from.as_uuid())))

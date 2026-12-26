@@ -150,7 +150,7 @@ pub(crate) async fn heaps_below(db: &impl ConnectionTrait, made: Vec<Heap>) -> R
     Ok(below)
 }
 
-/// The open turns of some heaps, read under their locks, with the heaps.
+/// The open turns of some heaps, with the heaps.
 #[derive(Default)]
 struct OpenTurns {
     heaps: HashMap<HeapId, Heap>,
@@ -160,27 +160,23 @@ struct OpenTurns {
     rest: Vec<(HeapId, Turn)>,
 }
 
-/// Locks `heaps` in the order given (heap ID order) and reads their open turns, as locking reads, in heap then turn
-/// order, split into those with a live run at `now` and the rest. A heap already locked by the transaction is locked
-/// again, which changes nothing.
+/// Reads `heaps` and their open turns, in heap then turn order, split into those with a live run at `now` and the rest.
 async fn read_open_turns(
     txn: &impl ConnectionTrait,
     heaps: &[HeapId],
     now: Timestamp,
 ) -> Result<OpenTurns, ServiceError> {
     let mut open = OpenTurns::default();
-    for &id in heaps {
-        if let Some(heap) = store::heaps::lock_heap(txn, id).await? {
-            open.heaps.insert(id, heap);
-        }
+    for heap in store::heaps::find_heaps(txn, heaps).await? {
+        open.heaps.insert(heap.id, heap);
     }
-    let live: HashSet<TurnId> = store::runs::list_unended_runs_in_heaps(txn, heaps, true)
+    let live: HashSet<TurnId> = store::runs::list_unended_runs_in_heaps(txn, heaps)
         .await?
         .into_iter()
         .filter(|run| run.is_live(now))
         .map(|run| run.turn_id)
         .collect();
-    let mut turns = store::turns::list_open_turns_in_heaps(txn, heaps, true).await?;
+    let mut turns = store::turns::list_open_turns_in_heaps(txn, heaps).await?;
     turns.sort_by_key(|(heap_id, turn)| (*heap_id, turn.id));
     for (heap_id, turn) in turns {
         if live.contains(&turn.id) {
@@ -194,18 +190,10 @@ async fn read_open_turns(
 
 /// The heaps `user_id`'s agents take work from, all of them together: the default set and every agent's own heaps,
 /// through [`effective_agent_heaps`]. What the invariant and sends check, not one agent's queue (see
-/// [`working_set`]). With `lock`, both stored sets are read with locking reads.
-pub(crate) async fn person_reach(
-    db: &impl ConnectionTrait,
-    user_id: UserId,
-    lock: bool,
-) -> Result<Vec<Heap>, ServiceError> {
-    let default = if lock {
-        store::agent_heaps::list_agent_heaps_locking(db, user_id).await?
-    } else {
-        store::agent_heaps::list_agent_heaps(db, user_id).await?
-    };
-    let own = store::agents::list_all_own_heaps(db, user_id, lock).await?;
+/// [`working_set`]).
+pub(crate) async fn person_reach(db: &impl ConnectionTrait, user_id: UserId) -> Result<Vec<Heap>, ServiceError> {
+    let default = store::agent_heaps::list_agent_heaps(db, user_id).await?;
+    let own = store::agents::list_all_own_heaps(db, user_id).await?;
     let stored: Vec<HeapId> = default
         .into_iter()
         .chain(own)
@@ -234,14 +222,13 @@ pub(crate) async fn working_set(
     effective_agent_heaps(db, user_id, &stored).await
 }
 
-/// Whether the agents of `user_id` take work from `heap_id`: it is in their [`person_reach`]. Reads the sets with
-/// locking reads, so every caller holds a heap's lock in a transaction.
+/// Whether the agents of `user_id` take work from `heap_id`: it is in their [`person_reach`].
 pub(crate) async fn takes_work_from(
     db: &impl ConnectionTrait,
     user_id: UserId,
     heap_id: HeapId,
 ) -> Result<bool, ServiceError> {
-    let heaps = person_reach(db, user_id, true).await?;
+    let heaps = person_reach(db, user_id).await?;
     Ok(heaps.iter().any(|heap| heap.id == heap_id))
 }
 
@@ -260,8 +247,7 @@ pub(crate) async fn holder_takes_work_from(
 impl Services {
     /// The id of `user_id`'s agent named `name`, made or brought back when it isn't live. Fails with
     /// [`ServiceError::TooManyAgents`] when that would make a live agent beyond [`MAX_AGENTS`]. Naming a live agent
-    /// always works. The count takes no lock, so two requests that race to name new agents at 49 may both pass: the
-    /// cap is a soft bound, as [`domain::heap::MAX_TEAM_HEAPS`] is.
+    /// always works.
     pub(crate) async fn find_or_insert_agent_within_cap(
         &self,
         db: &impl ConnectionTrait,
@@ -347,8 +333,6 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        // The personal team first, as for the default heap: two requests of one person write one row and one entry.
-        store::teams::lock_team(&txn, personal_team).await?;
         authorize_heap(&txn, principal, heap_id).await?;
         let now = self.now();
         let (changed, agent_id) = match agent {
@@ -394,11 +378,10 @@ impl Services {
     ///
     /// The turns the caller opened in the heap, and in the heaps made from its items that the rest of the reach
     /// ([`effective_agent_heaps`]: the default set and every agent's own heaps, less this one row) doesn't reach, are
-    /// read under those heaps' locks. Those with a live run `finishing`: they stay open and are
-    /// taken back when their last run ends without ending the turn. The rest are `taken_back`. Without `take_back`,
-    /// when either list isn't empty, nothing changes and the answer has `changed: false` and the lists: a preview.
-    /// With it, the heap is taken out and the `taken_back` turns are taken back, with their runs' questions
-    /// withdrawn. Answers with the set written.
+    /// what leaves with it. Those with a live run are `finishing`: they stay open and are taken back when their last
+    /// run ends without ending the turn. The rest are `taken_back`. Without `take_back`, when either list isn't empty,
+    /// nothing changes and the answer has `changed: false` and the lists: a preview. With it, the heap is taken out and
+    /// the `taken_back` turns are taken back, with their runs' questions withdrawn. Answers with the set written.
     pub async fn remove_agent_heap(
         &self,
         principal: Principal,
@@ -411,8 +394,6 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        // The personal team first, as for the default heap: two requests of one person write one row and one entry.
-        store::teams::lock_team(&txn, personal_team).await?;
         let access = authorize_heap(&txn, principal, heap_id).await?;
         let agent_id = match agent {
             None => None,
@@ -428,7 +409,7 @@ impl Services {
         };
         let default = store::agent_heaps::list_agent_heaps(&txn, principal.user_id).await?;
         let mut rest = default.clone();
-        rest.extend(store::agents::list_all_own_heaps(&txn, principal.user_id, false).await?);
+        rest.extend(store::agents::list_all_own_heaps(&txn, principal.user_id).await?);
         let in_set = match agent_id {
             None => default.contains(&heap_id),
             Some(id) => store::agents::list_own_heaps(&txn, id).await?.contains(&heap_id),
@@ -504,7 +485,6 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        store::teams::lock_team(&txn, personal_team).await?;
         let agent = store::agents::list_agents(&txn, principal.user_id)
             .await?
             .into_iter()
@@ -512,7 +492,7 @@ impl Services {
             .ok_or(ServiceError::NotFound)?;
         let own = store::agents::list_own_heaps(&txn, agent.id).await?;
         let mut rest = store::agent_heaps::list_agent_heaps(&txn, principal.user_id).await?;
-        rest.extend(store::agents::list_all_own_heaps(&txn, principal.user_id, false).await?);
+        rest.extend(store::agents::list_all_own_heaps(&txn, principal.user_id).await?);
         for &heap_id in &own {
             remove_one(&mut rest, heap_id);
         }
@@ -528,14 +508,7 @@ impl Services {
             });
         }
         let now = self.now();
-        // A run making a heap from its item adds an own row without the personal team's lock, and the heap locks
-        // don't order the two (the run may hold a heap this one doesn't). The agent row does: the run's
-        // `join_agent_heaps` takes it too, after its heap locks. Take it, then read the rows again, and take out every
-        // one that is there now; a run after this sees the agent removed and joins the default set.
-        if store::agents::lock_agent(&txn, agent.id).await? {
-            return Err(ServiceError::NotFound);
-        }
-        for heap_id in store::agents::list_own_heaps_locking(&txn, agent.id).await? {
+        for heap_id in own {
             if store::agents::remove_own_heap(&txn, agent.id, heap_id, now).await? {
                 let entry = self.agent_heap_entry(
                     principal,
@@ -578,9 +551,9 @@ impl Services {
     }
 
     /// The open turns `user_id` opened in `starts` and the heaps made below them that `rest` (stored heaps, through
-    /// [`effective_agent_heaps`]) doesn't reach, read under those heaps' locks. Walked from `starts` themselves, not
-    /// from the set before: a heap that no longer counts (archived, or one the caller may no longer edit) still gives
-    /// back the turns the caller holds in it.
+    /// [`effective_agent_heaps`]) doesn't reach. Walked from `starts` themselves, not from the set before: a heap that
+    /// no longer counts (archived, or one the caller may no longer edit) still gives back the turns the caller holds in
+    /// it.
     async fn read_leaving(
         &self,
         txn: &impl ConnectionTrait,
@@ -620,8 +593,7 @@ impl Services {
         Ok(())
     }
 
-    /// Locks `heaps` in the order given (heap ID order) and reads the open turns `user_id` opened in them, as locking
-    /// reads, split into those with a live run and the rest.
+    /// Reads `heaps` and the open turns `user_id` opened in them, split into those with a live run and the rest.
     async fn read_held(
         &self,
         txn: &impl ConnectionTrait,
@@ -701,10 +673,8 @@ impl Services {
         Ok(taken_back)
     }
 
-    /// Adds the heap to `principal`'s set when it isn't one the agent takes work from (see
-    /// [`takes_work_from`]), if `accept_heap` says so, and refuses with [`ServiceError::HeapNotAgents`] otherwise.
-    /// The caller holds the heap's lock, which serializes two sends that add it; it doesn't take the personal team's
-    /// lock (the leave path takes it before the heap's, so taking the heap's first here would invert the order).
+    /// Adds the heap to `principal`'s set when it isn't one the agent takes work from (see [`takes_work_from`]), if
+    /// `accept_heap` says so, and refuses with [`ServiceError::HeapNotAgents`] otherwise.
     pub(crate) async fn require_agent_heap(
         &self,
         txn: &impl ConnectionTrait,
@@ -723,9 +693,7 @@ impl Services {
     }
 
     /// Puts the heap in `principal`'s set, with `agent_heap_added` in their personal team when the row is new: in the
-    /// own set of the agent `agent_id` if it has any own heaps, else in the default set. Like
-    /// [`Self::require_agent_heap`], it doesn't take the personal team's lock: the caller holds the heap's lock, or
-    /// made the heap in the same transaction.
+    /// own set of the agent `agent_id` if it has any own heaps, else in the default set.
     pub(crate) async fn join_agent_heaps(
         &self,
         txn: &impl ConnectionTrait,
@@ -738,18 +706,9 @@ impl Services {
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(txn, &user).await?;
-        // The agent's own set when it has one, else the default set (also when it was removed). The agent row orders
-        // this against `remove_agent`, which takes the row after its heap locks and before reading the own rows (the
-        // heap locks alone don't: the two may hold different heaps), and orders two runs of the agent against each
-        // other, which would otherwise deadlock on MySQL's range locks. Then a locking read: the transaction's
-        // snapshot may not show a removal of its last own heap, or a first add, committed since.
+        // The agent's own set when it has one, else the default set (also when it was removed, which emptied its own).
         let own = match agent_id {
-            Some(id)
-                if !store::agents::lock_agent(txn, id).await?
-                    && !store::agents::list_own_heaps_locking(txn, id).await?.is_empty() =>
-            {
-                Some(id)
-            }
+            Some(id) if !store::agents::list_own_heaps(txn, id).await?.is_empty() => Some(id),
             _ => None,
         };
         let (added, name) = match own {
@@ -813,9 +772,9 @@ impl Services {
         )
     }
 
-    /// Ends the turn of a run whose heap is outside its holder's agent heaps, if the run's end left it open: taken
-    /// back as the holder, with `agent_heap_removed`. Says whether it took it back. The caller holds the heap's lock
-    /// and has written the run's end, the turn's only unended run (a claim never starts a second).
+    /// Ends the turn of a run whose heap is outside its holder's agent heaps, if the run's end left it open: taken back
+    /// as the holder, with `agent_heap_removed`. Says whether it took it back. The caller has written the run's end,
+    /// the turn's only unended run (a claim never starts a second).
     pub(crate) async fn release_if_outside_agent_heaps(
         &self,
         txn: &impl ConnectionTrait,
@@ -838,17 +797,16 @@ impl Services {
             .await
     }
 
-    /// The heaps outside `user_id`'s [`person_reach`] where they hold an open turn whose run has lapsed: what
-    /// their claim sweeps (see [`Services::claim_run`]). Plain reads, ordered by heap ID: the caller locks them and
-    /// reads again. Runs on every claim; reading the person's open turns assumes they hold few, and that the turns
-    /// table stays small enough to scan by opener.
+    /// The heaps outside `user_id`'s [`person_reach`] where they hold an open turn whose run has lapsed: what their
+    /// claim sweeps (see [`Services::claim_run`]). Runs on every claim; reading the person's open turns assumes they
+    /// hold few, and that the turns table stays small enough to scan by opener. Ordered by heap ID.
     pub(crate) async fn heaps_with_lapsed_turns_outside(
         &self,
         db: &impl ConnectionTrait,
         user_id: UserId,
         now: Timestamp,
     ) -> Result<Vec<HeapId>, ServiceError> {
-        let effective: HashSet<HeapId> = person_reach(db, user_id, false)
+        let effective: HashSet<HeapId> = person_reach(db, user_id)
             .await?
             .into_iter()
             .map(|heap| heap.id)
@@ -862,7 +820,7 @@ impl Services {
             return Ok(Vec::new());
         }
         let turn_ids: Vec<TurnId> = outside.iter().map(|(_, turn)| turn.id).collect();
-        let lapsed: HashSet<TurnId> = store::runs::list_unended_runs_for_turns(db, &turn_ids, false)
+        let lapsed: HashSet<TurnId> = store::runs::list_unended_runs_for_turns(db, &turn_ids)
             .await?
             .into_iter()
             .filter(|run| run.is_lapsed(now))
@@ -878,8 +836,8 @@ impl Services {
         Ok(heaps)
     }
 
-    /// Writes the lapsed runs of the open turns `user_id` holds in `heaps`, read again under their locks, which the
-    /// caller holds: [`Services::end_lapsed_run`] takes back each turn left outside their agent heaps with no live run.
+    /// Writes the lapsed runs of the open turns `user_id` holds in `heaps`: [`Services::end_lapsed_run`] takes back
+    /// each turn left outside their agent heaps with no live run.
     pub(crate) async fn sweep_lapsed_turns_outside(
         &self,
         txn: &impl ConnectionTrait,
@@ -892,7 +850,7 @@ impl Services {
         }
         let heap_ids: Vec<HeapId> = heaps.iter().map(|heap| heap.id).collect();
         let mut heap_of: HashMap<TurnId, &Heap> = HashMap::new();
-        for (heap_id, turn) in store::turns::list_open_turns_in_heaps(txn, &heap_ids, true).await? {
+        for (heap_id, turn) in store::turns::list_open_turns_in_heaps(txn, &heap_ids).await? {
             if turn.opened_by == Some(user_id)
                 && let Some(heap) = heaps.iter().find(|heap| heap.id == heap_id)
             {
@@ -900,7 +858,7 @@ impl Services {
             }
         }
         let turn_ids: Vec<TurnId> = heap_of.keys().copied().collect();
-        for run in store::runs::list_unended_runs_for_turns(txn, &turn_ids, true).await? {
+        for run in store::runs::list_unended_runs_for_turns(txn, &turn_ids).await? {
             if run.is_lapsed(now) {
                 self.end_lapsed_run(txn, heap_of[&run.turn_id], &run, now).await?;
             }

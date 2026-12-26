@@ -11,7 +11,7 @@ use domain::item::Item;
 use domain::{CommentId, ItemId, Timestamp};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
+use crate::access::authorize_heap_write;
 use crate::audit::describe_new_comment;
 use crate::items::{ItemChildren, ItemView, build_item_view, in_run};
 use crate::{Principal, ServiceError, Services};
@@ -29,22 +29,18 @@ impl Services {
         body: CommentBody,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id)
+        let access = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
-        ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
-        // the first read above, not what committed while this waited for the lock.
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
         let now = self.now();
         let comment = self
             .write_comment(&txn, &access.heap, principal, &item, body, now)
             .await?;
-        let children = ItemChildren::read_locking(&txn, item.id).await?;
+        let children = ItemChildren::read(&txn, item.id).await?;
         let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -58,8 +54,7 @@ impl Services {
         Ok(view)
     }
 
-    /// Numbers and inserts a comment on `item` by the caller, with its audit entry. The caller holds the lock of
-    /// `heap`, the item's.
+    /// Numbers and inserts a comment on `item` by the caller, with its audit entry.
     pub(crate) async fn write_comment(
         &self,
         txn: &impl ConnectionTrait,
@@ -69,7 +64,7 @@ impl Services {
         body: CommentBody,
         now: Timestamp,
     ) -> Result<Comment, ServiceError> {
-        let comments = store::comments::list_comments_locking(txn, item.id).await?;
+        let comments = store::comments::list_comments(txn, item.id).await?;
         let number = number_comment(&comments)?;
         let comment = Comment::new(
             CommentId::from_uuid(self.new_id(now)),

@@ -166,7 +166,7 @@ impl Services {
             TokenState::Revoked => return Err(ServiceError::TokenRevoked),
             TokenState::Expired => return Err(ServiceError::TokenExpired),
         }
-        // The write is conditional too; skipping the call keeps a busy token from taking the write lock per request.
+        // The write is conditional too; skipping the call keeps a busy token from writing on every request.
         let fresh = token
             .last_used_at
             .is_some_and(|used| now.checked_sub(LAST_USED_PRECISION).is_some_and(|stale| used > stale));

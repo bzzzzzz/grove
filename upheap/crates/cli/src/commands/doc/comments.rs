@@ -53,9 +53,7 @@ pub async fn run(args: CommentsArgs, app: &App, out: &mut Output) -> Result<(), 
     let list = api
         .get_document_comments(&at.key, name.number, args.since_version)
         .await?;
-    let marks = api
-        .run_marks(app, &name.item_typed, &at.key, out.mode() == Mode::Human)
-        .await?;
+    let marks = AuthorMarks::for_run(app);
     let threads = threads(&list.value);
     let document = format!("{}.d{}", at.key, name.number);
     match out.mode() {

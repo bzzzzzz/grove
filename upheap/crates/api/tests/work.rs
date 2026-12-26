@@ -906,6 +906,39 @@ async fn a_turn_of_one_state_leaves_the_item_to_the_person_when_reached() -> Res
 
 #[gtest]
 #[tokio::test]
+async fn a_run_whose_item_was_taken_back_and_sent_again_is_over() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let key = w.add_sent("Rotate the certs").await?;
+    let run = w.claimed().await?;
+    let path = w.item_path(&key).await?;
+    let taken = w
+        .app
+        .send(Method::DELETE, &format!("{path}/turn"), Some(&w.session), None)
+        .await?;
+    anyhow::ensure!(taken.status == StatusCode::OK, "take back failed: {}", taken.body);
+    w.send_turn(&key).await?;
+
+    // Act
+    let comment = w
+        .app
+        .send_with(
+            Method::POST,
+            &format!("{path}/comments"),
+            Some(&w.session),
+            Some(json!({ "body": "Use the internal CA." })),
+            &[CSRF, ("upheap-run", &run)],
+        )
+        .await?;
+
+    // Assert
+    expect_that!(comment.status, eq(StatusCode::CONFLICT), "{}", comment.body);
+    expect_that!(code(&comment), some(eq("run_over")), "{}", comment.body);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn the_next_turn_goes_to_done_after_the_person_defined_the_task_while_the_agent_worked() -> Result<()> {
     // Arrange: a note sent all the way, which the person makes a defined task while the agent works.
     let w = world().await?;

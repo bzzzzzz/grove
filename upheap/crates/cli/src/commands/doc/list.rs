@@ -5,7 +5,7 @@
 use api_types::documents::DocumentListDto;
 use clap::Args;
 
-use super::document_rows;
+use super::{AuthorMarks, document_rows};
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::common::locate_item;
 use crate::commands::{HeapArgs, SharedArgs};
@@ -37,9 +37,7 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
         heap: &heap,
     };
     let list = api.get_documents::<DocumentListDto>(&args.item, &at.key, None).await?;
-    let marks = api
-        .run_marks(app, &args.item, &at.key, out.mode() == Mode::Human)
-        .await?;
+    let marks = AuthorMarks::for_run(app);
     let key = &at.key;
     match out.mode() {
         Mode::Json => out.json(&list.body)?,

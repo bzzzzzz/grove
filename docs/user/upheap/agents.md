@@ -130,13 +130,6 @@ In the web app, a send in such a heap (the item's Send to an agent form, or the 
 take work from the heap and offers "Add <heap> and send". An add in a heap that prepares says the item was not sent
 and offers the same.
 
-A send can be refused when someone else changed the item after you read it, so your agent doesn't work on text you
-never saw. The item's Send to an agent and Changes asked forms in the web app do this for you: the refusal names the
-change, the item reloads, and sending again goes through. The robot on a list row and the bulk send don't check; open
-the item to send with the check. On the command line, `upheap item show` prints `Changed at`, the time of the newest
-change to the item; pass it to `upheap item send --changed-at`, and a send refused as changed prints the value to use
-next. A send without `--changed-at` is never refused for this.
-
 A blocked item can be sent too. The agent holds it but doesn't start: `item send` says the turn waits until the item
 is unblocked, and the list and the item say "waits until unblocked". When its blocker is closed as done, the item is
 open again and the agent takes it with nothing more to do. If the blocker is closed as won't do, becomes other items
@@ -155,17 +148,13 @@ Your loop takes only what you sent, or what was prepared when you added it. `wor
 show it.
 
 `item show` has an `Agent` row for an item your agent holds, and `item list` says `with an agent` beside the state.
-Waiting for me, and the "waiting for you" count your loop prints, hold the items you hold, and items nobody holds.
 `item show` also lists the item's turns, with who held each and who ended it.
 
 The web app shows it the same way. The robot on the row has no state or Done button and no swipe. While no run has
 taken the item yet, it has a banner saying it is with your agent and queued since when, so you can tell that no loop of
 yours is running: start one with `upheap work run`, or take it back there.
 
-The items split from a note your agent has are held with it, while the note's turn is open. When that note was sent all
-the way, its turn goes on to the tasks made from it. Such an item shows a banner that names the note, with a link to
-it, which is where Take back is. In the CLI, `item show` has an `Agent` row such as `Held with its note, since 14:02`;
-take it back on the note.
+When a note is sent all the way, its turn goes on to the tasks made from it.
 
 ## What goes back and forth
 

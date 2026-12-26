@@ -264,7 +264,7 @@ which loses what the item waited for.
 **Consequences.** `blocked_by_item_id` can name an item of another heap of the same team, so blockers are read
 without a heap scope, while setting one still needs an open item of the same heap. Reopening a done blocker doesn't
 block what it freed again. A blocker moved away and then closed as done there doesn't free what it left behind; those
-items keep waiting ([architecture.md](architecture.md#cycle-detection-and-locking) §2–3).
+items keep waiting ([architecture.md](architecture.md#blocking-and-moves) §2–3).
 
 ## 36. A closed state "became", not an open parent
 
@@ -592,6 +592,20 @@ place. It began as exactly what the 88 migrations before it made. Replaces decis
 **Instead of.** Keeping the three databases and the migrations, in case Upheap is hosted for teams again.
 
 **Consequences.** A change to the schema is one edit, and what it does to a graph written before it is for `crates/graph`
-to settle, as that is where the data is. The locks and locking reads that MySQL and Postgres needed are still in `service`
-and `store`, where they do nothing. Hosting Upheap on a database that lasts would need migrations again, from this schema
+to settle, as that is where the data is. The locks and locking reads that MySQL and Postgres needed are gone (63).
+Hosting Upheap on a database that lasts would need migrations again, from this schema
 on, and a new look at every write that two people can make at once.
+
+## 63. One person, so no locks and no holds
+
+**Context.** One person uses Upheap, through one connection to a database in memory (62). Locks, locking reads and
+retries after an insert race guarded against writes that can't happen at once. Refusing everyone but a turn's holder,
+`changed_at` on a send, and marks for teammates guarded against people who aren't there.
+
+**Decision.** They are removed. A transaction has the database to itself, and whoever is signed in may write to every
+item. A turn still has a holder, since a person's agents take only what that person sent.
+
+**Instead of.** Keeping them unused, in case Upheap is hosted for teams again.
+
+**Consequences.** An item an agent has can be edited while it works, as before for the person. A second person, or a
+database that takes two writes at once, needs all of it back.

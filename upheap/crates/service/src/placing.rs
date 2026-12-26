@@ -7,7 +7,7 @@ use domain::run::{RunError, RunForbidden};
 use domain::{ItemId, Timestamp, Version};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, find_item_locking_in};
+use crate::access::authorize_heap_write;
 use crate::audit::diff_placed;
 use crate::items::{ItemChildren, ItemView, build_item_view, ordered_tags};
 use crate::{Principal, ServiceError, Services};
@@ -37,19 +37,15 @@ impl Services {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id).await?;
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, expected).await?;
+        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
         check_placeable(&item, expected)?;
 
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
-        // Locking reads of the item rows after the heap lock, so concurrent placements work from each other's
-        // placements even on MySQL. Tags are plain reads: a concurrent edit to them can put the item a place
-        // off, which placing it again fixes.
-        let ranked: Vec<Item> = store::items::list_items_in_states_locking(&txn, access.heap.id, &StateKind::OPEN)
+        let ranked: Vec<Item> = store::items::list_items_in_states(&txn, access.heap.id, &StateKind::OPEN)
             .await?
             .into_iter()
             .filter(|open| !open.is_to_come(now))
@@ -74,7 +70,7 @@ impl Services {
         let saved = self
             .save_placement(&txn, &access.heap, principal, &item, placed, now)
             .await?;
-        let children = ItemChildren::read_locking(&txn, saved.id).await?;
+        let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, &access.heap, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -103,11 +99,10 @@ impl Services {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id).await?;
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, expected).await?;
+        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
         check_placeable(&item, expected)?;
 
         let now = self.now();
@@ -121,7 +116,7 @@ impl Services {
         } else {
             item
         };
-        let children = ItemChildren::read_locking(&txn, saved.id).await?;
+        let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, &access.heap, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 

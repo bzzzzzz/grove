@@ -921,7 +921,7 @@ is stuck, and every blocked item whose blocker is gone, with the ways out.
    reply draft in another row survives a stuck row leaving.
 8. **A blocker row** is a blocked item whose blocker was closed as won't do or became, moved to another heap, or
    closed as done without freeing it (it was blocked before that rule, or its blocker had moved away)
-   ([architecture.md](architecture.md#cycle-detection-and-locking) §3): it stays blocked, hidden from the list, until
+   ([architecture.md](architecture.md#blocking-and-moves) §3): it stays blocked, hidden from the list, until
    the person moves it on. It is ranked and counted as a stuck row is. Its head line says the blocker closed or moved,
    and under it what it waits for and how that ended, the blocker's title a link to it, in the heap it is in now. Then
    **Unblock**, the primary button, which moves the item to open at once, and **Open**, which opens the item to close

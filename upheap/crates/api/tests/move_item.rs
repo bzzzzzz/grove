@@ -1061,35 +1061,27 @@ async fn history_reads_each_teams_part_by_who_the_reader_is() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn a_turn_stays_when_its_person_moves_the_item_and_another_person_may_not_move_it() -> Result<()> {
-    // Arrange: Ada's turn on one item, Bob's, who is not in the second team, on another.
+async fn a_turn_stays_when_the_item_moves_to_another_team() -> Result<()> {
+    // Arrange
     let w = across().await?;
-    let bobs = w.app.new_item(&w.ada, &w.from, json!({ "title": "Bob's" })).await?;
-    for (session, item) in [(&w.ada, &w.item), (&w.bob, &bobs)] {
-        let sent = w
-            .app
-            .send(
-                Method::POST,
-                &format!("{}/turn", w.app.item_url(id(item)).await?),
-                Some(session),
-                Some(json!({ "reach": "one", "accept_heap": true })),
-            )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
-    }
-
+    let sent = w
+        .app
+        .send(
+            Method::POST,
+            &format!("{}/turn", w.app.item_url(id(&w.item)).await?),
+            Some(&w.ada),
+            Some(json!({ "reach": "one", "accept_heap": true })),
+        )
+        .await?;
+    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
     w.app.accept_heap(&w.ada, &w.to).await?;
 
     // Act
-    let adas_moved = w.moved().await?;
-    let bobs_moved = move_current(&w.app, &w.ada, &w.app.item_url(id(&bobs)).await?, &w.to).await?;
-    let log = w.app.audit_entries(&id(&bobs)).await?;
+    let moved = w.moved().await?;
 
     // Assert
-    expect_that!(adas_moved.body["turn"].is_object(), eq(true));
-    expect_that!(bobs_moved.status, eq(StatusCode::CONFLICT));
-    expect_that!(bobs_moved.body["code"], eq(&json!("item_held")));
-    expect_that!(log.iter().any(|(action, _)| action == "turn_taken_back"), eq(false));
+    expect_that!(moved.status, eq(StatusCode::OK), "{}", moved.body);
+    expect_that!(moved.body["turn"].is_object(), eq(true));
     Ok(())
 }
 

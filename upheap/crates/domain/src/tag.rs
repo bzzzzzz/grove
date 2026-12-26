@@ -29,9 +29,8 @@ impl TagName {
 
     /// The form uniqueness is checked on: lowercase, so "Infra" and "infra" are the same tag.
     ///
-    /// Stored next to the name rather than left to the database collation, because MySQL ignores case by
-    /// default and SQLite doesn't, and both must behave the same. The store compares the key exactly, so
-    /// "resume" and "résumé" stay two tags.
+    /// Stored next to the name rather than left to the database, which folds only ASCII case. The store compares the
+    /// key exactly, so "resume" and "résumé" stay two tags.
     pub fn to_key(&self) -> String {
         self.0.to_lowercase()
     }

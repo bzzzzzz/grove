@@ -21,23 +21,10 @@ pub async fn insert_comment(db: &impl ConnectionTrait, comment: &Comment) -> Res
 
 /// The comments of `item_id` in number order.
 pub async fn list_comments(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Comment>, StoreError> {
-    read_comments(db, item_id, false).await
-}
-
-/// The comments of `item_id` in number order, read with a locking read (`FOR SHARE` on MySQL and Postgres), which
-/// sees the latest committed rows rather than the transaction's snapshot. Adding a comment calls it after
-/// [`crate::heaps::lock_heap`], so on MySQL (REPEATABLE READ) it doesn't work from the snapshot fixed by an earlier
-/// plain read: two racing comments then can't pick the same number, and the cap of
-/// [`domain::comment::MAX_COMMENTS`] holds. SQLite has no row locks and needs none (see `lock_heap`).
-pub async fn list_comments_locking(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Comment>, StoreError> {
-    read_comments(db, item_id, true).await
-}
-
-async fn read_comments(db: &impl ConnectionTrait, item_id: ItemId, lock: bool) -> Result<Vec<Comment>, StoreError> {
     let query = item_comments::Entity::find()
         .filter(item_comments::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .order_by_asc(item_comments::Column::Number);
-    let rows = crate::items::shared_if(query, lock).all(db).await?;
+    let rows = query.all(db).await?;
     rows.into_iter().map(to_comment).collect()
 }
 

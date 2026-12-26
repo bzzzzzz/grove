@@ -1,7 +1,4 @@
 //! Changing teams: creating and renaming them.
-//!
-//! Every team write locks the team row before it reads anything else, so two changes in one team run one after the
-//! other (see `lock_team_for`).
 
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
@@ -11,12 +8,12 @@ use domain::text::Name;
 use domain::validation::Field;
 use domain::{HeapId, TeamId, Timestamp, Version};
 use serde_json::json;
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use store::{StoreError, TransactionTrait};
 
 use super::{TeamDetail, load_team_detail};
 use crate::access::authorize_team;
 use crate::error::handle_taken_on_duplicate;
-use crate::handles::{free_team_slug, retry_derived_slug};
+use crate::handles::free_team_slug;
 use crate::{Principal, ServiceError, Services};
 
 /// A change to a team's name and slug. `None` leaves it as it is.
@@ -31,16 +28,6 @@ impl Services {
     /// Creates a team with the caller as its only member, and its root heap, named and slugged after the team. Without
     /// a `slug`, one is made from the name. Fails with [`ServiceError::HandleTaken`] when the slug is taken, by a team or a username.
     pub async fn create_team(
-        &self,
-        principal: Principal,
-        name: Name,
-        slug: Option<Handle>,
-    ) -> Result<TeamDetail, ServiceError> {
-        let derived = slug.is_none();
-        retry_derived_slug(derived, || self.try_create_team(principal, name.clone(), slug.clone())).await
-    }
-
-    async fn try_create_team(
         &self,
         principal: Principal,
         name: Name,
@@ -129,18 +116,11 @@ impl Services {
         patch: TeamPatch,
         expected: Version,
     ) -> Result<TeamDetail, ServiceError> {
-        // The root heap is locked before the team row, the order every write takes (architecture.md, Cycle detection
-        // and locking): an item write in the root holds its row and then needs the team row's key. It is found before
-        // the transaction, so no plain read inside it fixes the snapshot on MySQL; the root of a team never changes.
-        let root_id = store::heaps::find_root_heap(&self.db, team_id)
-            .await?
-            .map(|root| root.id);
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let root = match root_id {
-            Some(root_id) => store::heaps::lock_heap(&txn, root_id).await?,
-            None => None,
-        };
-        let current = lock_team_for(&txn, principal, team_id).await?;
+        authorize_team(&txn, principal, team_id).await?;
+        let current = store::teams::find_team(&txn, team_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
         if current.version != expected {
             return Err(ServiceError::VersionConflict {
                 expected,
@@ -180,7 +160,9 @@ impl Services {
                 current: expected.next(),
             })?;
         let now = self.now();
-        let root = root.ok_or(ServiceError::NotFound)?;
+        let root = store::heaps::find_root_heap(&txn, team_id)
+            .await?
+            .ok_or(ServiceError::NotFound)?;
         self.follow_team_in_root(&txn, principal, root, &current, &saved, now)
             .await?;
         let entry = self.team_audit_entry(
@@ -200,7 +182,7 @@ impl Services {
         Ok(detail)
     }
 
-    /// Carries the team's new name and slug to its root heap, which the caller has locked. A slug another heap of the
+    /// Carries the team's new name and slug to its root heap. A slug another heap of the
     /// team holds gives the root the first free `-2`, `-3`, ... instead.
     async fn follow_team_in_root(
         &self,
@@ -253,22 +235,4 @@ impl Services {
         .await?;
         Ok(())
     }
-}
-
-/// Locks the team row and checks the team is the caller's.
-///
-/// The lock comes before any other read on purpose. On MySQL the first plain read of a transaction fixes the snapshot
-/// that later plain reads see.
-///
-/// A team the caller doesn't belong to gets [`ServiceError::NotFound`], like a team that doesn't exist.
-pub(super) async fn lock_team_for(
-    db: &impl ConnectionTrait,
-    principal: Principal,
-    team_id: TeamId,
-) -> Result<Team, ServiceError> {
-    let team = store::teams::lock_team(db, team_id)
-        .await?
-        .ok_or(ServiceError::NotFound)?;
-    authorize_team(db, principal, team_id).await?;
-    Ok(team)
 }

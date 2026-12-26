@@ -89,8 +89,7 @@ The tables and columns are in `crates/store/src/schema.sql`. These are the conve
   `number` is its name (`k3x9a.3`) and is never changed or reused; its place in the order is kept apart, so
   reordering never renames a step. Steps are never deleted: a dropped one stays. A task has at most 100, which is
   the size assumption that lets a single-item response carry all of them; lists carry only the progress. A step
-  write takes the heap lock like any item write ([Cycle detection and locking](#cycle-detection-and-locking)). A
-  step or a heap made from a note keeps the note as its origin, as an item does.
+  or a heap made from a note keeps the note as its origin, as an item does.
 - **An item's questions are rows of their own** in `item_questions`, built like steps: a question write never bumps
   the item's `version` and an item write never bumps a question's, and a question's `number` is never reused.
   Questions are never deleted: an answered one keeps its reply, and closing an item withdraws its open ones in the
@@ -122,7 +121,7 @@ The tables and columns are in `crates/store/src/schema.sql`. These are the conve
 - **A document's images belong to its item** (`document_images`), addressed by the SHA-256 of their bytes and stored
   in the database (decisions.md, 55); one no version names stays. The CLI uploads them before it publishes, and the
   source names them `image:<sha256>`, so an unchanged image keeps its block's key and a source read back publishes
-  again. A publish naming an `image:` the item doesn't have is refused, checked under the heap's lock. The type is
+  again. A publish naming an `image:` the item doesn't have is refused. The type is
   found from the bytes, never from the request, and is one of PNG, JPEG, GIF and WebP: an SVG can carry script. They are
   served with that fixed type, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and cached as
   immutable, since an address's bytes never change. The web app builds an image's URL from the page's own item, so a
@@ -151,7 +150,7 @@ The tables and columns are in `crates/store/src/schema.sql`. These are the conve
 - **An item's turns are rows of their own** in `item_turns`: an item handed to an agent, for one stable state or all
   the way to done. A turn write never bumps the item's `version`, so sending an item and taking it back never
   conflict with an edit and need no `If-Match`, and turns are never deleted. An item has at most one open turn,
-  which the service keeps under the heap lock every item write takes, so no constraint is needed; starting or
+  which the service keeps, so no constraint is needed; starting or
   closing the item, or archiving its heap, takes the open turn back in the same transaction. A turn sent all the way
   still goes one stable state at a time, but when a run reaches it the next turn opens in the same transaction, so
   the item never has a moment with the person between stages. The turns of one send share its `send_id`, which is
@@ -161,13 +160,9 @@ The tables and columns are in `crates/store/src/schema.sql`. These are the conve
   gets two turns. The request's steps are written in that transaction too, before the turn, so an agent never finds
   the task without them.
   **A turn's holder** is its `opened_by`: the person whose send opened it, who added the item to a heap that prepares,
-  or who asked for changes. The sender holds it, not the first loop to claim, so the sender knows whose machine,
-  access and cost the work gets; changes asked by someone else are theirs, so the work doesn't go to someone who
-  didn't ask for it. It is set when the turn opens and never changes, and the next turn of an all-the-way send keeps
-  it, so the item is never unheld between stages. Only the holder's runs claim the turn, so the person holds it,
-  whichever of their agents (see below) runs it. Holding is read off the open turn, never stored: an item is held
-  exactly while its turn is open, and taking back ends both, with no second state to keep in step. A turn with no
-  recorded opener is held by nobody; the upgrade that brought holders took back the open ones.
+  or who asked for changes. It is set when the turn opens and never changes, and the next turn of an all-the-way send
+  keeps it. Only the holder's runs claim the turn, whichever of their agents (see below) runs it. A turn with no
+  recorded opener has no holder; the upgrade that brought holders took back the open ones.
 - **A person's agents** are named: one per person and name, the host name the CLI sends, made by the first claim
   that names it and recorded on the run it starts. A claim with no name has no agent. **The default set** is the
   heaps the person chose, rows of their own in `agent_heaps`: added by `work run` for the heaps it is started with,
@@ -207,7 +202,7 @@ The tables and columns are in `crates/store/src/schema.sql`. These are the conve
   (`Turn::counting_lapse`), so a turn whose last run went quiet is stuck at once, everywhere. A stuck turn leaves the
   queue and waits for the person.
   **A write in a run** carries `Upheap-Run`. What a run may write is listed in one place, `RUN_ALLOWED_WRITES` in
-  `crates/api/src/extract.rs`, and every other write is the person's. The service then checks, under the heap lock,
+  `crates/api/src/extract.rs`, and every other write is the person's. The service then checks
   that the run is the caller's, live, with its turn open, and that the item is its own or one it made. Ending a run
   is one transaction with what it reports (the item's stage, a note closing as became, the next turn of a send), so
   a run that dies half-way leaves nothing half-done.
@@ -238,7 +233,7 @@ The tables and columns are in `crates/store/src/schema.sql`. These are the conve
   one row written. A heap's tags are its own and its team's.
 - **Case-insensitive uniqueness** (tag names per owner) is a lowercased key column with a unique index rather than a
   collation. Where an index can't express
-  the rule (a name unique across a team's tags and its heaps'), the service checks under the locks of [Cycle detection and locking](#cycle-detection-and-locking).
+  the rule (a name unique across a team's tags and its heaps'), the service checks it.
 - **A merged heap tag** keeps its row and names the team tag it was merged into. Its name key is changed so the name
   is free for a new heap tag, and its name stays, so the history from before the merge still names it. Only the
   history reads merged tags.
@@ -269,12 +264,10 @@ Display names, team names and heap names stay free text that can repeat. Only ha
 1. **A username is the slug of its user's personal team**, so one unique index covers both and `/teams/ada` is
    always Ada's personal team. The personal team is private, and its slug can't change, since usernames never do.
 2. **Format.** Input is checked, never fixed silently: `My-Team` is refused with `my-team` as the hint. A team or
-   heap created without a slug gets one derived from its name, with `-2`, `-3`… where that's taken. Two creates of
-   one name at once can both find the same slug free; the one the unique index refuses starts again with the next
-   suffix, so only a slug the caller chose is ever refused as taken.
+   heap created without a slug gets one derived from its name, with `-2`, `-3`… where that's taken. Only a slug the caller chose is ever refused as taken.
 3. **Item keys** are five random characters, easy to read aloud and type, that can't spell real words, and say
-   nothing about when an item was made or how many a heap has. The key is drawn under the heap lock every item write
-   takes and checked against the unique index; a clash is retried. The service draws the bytes from the random
+   nothing about when an item was made or how many a heap has. The key is checked against the unique index, and a
+   clash is drawn again. The service draws the bytes from the random
    source it's given, like its clock, so tests can script them. An item that moves keeps its key unless the target
    heap has an item with it.
 4. **Nothing is reserved.** Every handle sits after a fixed word in the URL (`teams/`, `heaps/`, `items/`), so it
@@ -403,41 +396,21 @@ a fixed time.
 5. The server lists the rough due choices a picker offers, each with its date in the request's timezone and the
    label it reads back with, so "Next week" can never come back as "in a few days".
 
-### Cycle detection and locking
+### Blocking and moves
 
-1. **One lock order.** Every item write first locks the heap row, before touching any
-   other row, so writes in one heap run one after the other and always take locks in the same order. The write
-   checks that the heap isn't archived under that lock, and archiving takes the same lock. Reads that a rule depends
-   on are locking reads too. Both are from when Upheap also ran on MySQL and Postgres: on SQLite, which has one writer at
-   a time and no row locks, they do nothing.
-   A write that reaches every heap of a team (a team tag write, which may merge or archive across
-   the heaps) locks each heap of the team in heap ID order. Locking the team row instead would deadlock with an item
-   write, which holds its heap row and then needs the team row's key for its audit entry. A heap tag
-   write first takes a shared lock on the team's lowest heap, so it meets a team-wide write there even in
-   a heap made after that write read the team's heaps; heap IDs rise with time, so the lowest stays the lowest. A
-   merge holds every heap lock of the team while it works, which is fine for merges of up to a few hundred items:
-   that is the size assumption. A parent change, an archive and an unarchive lock every heap of the team in the same
-   way, since they read the team's tree and write the heaps in it, and the cycle check runs under those locks. A
-   heap made under a parent locks the parent, and the heap of the note it is made from, in heap ID order, so it meets
-   an archive of the parent there. A team rename locks the team's root heap before the team row, since it renames
-   the root too. Name checks take no locking reads, which would take gap locks that deadlock the
-   tag writes of two teams. `service::access` has the details.
-   An agent's row comes after the heaps and before its own-heap rows: a heap a run makes joins its agent's set under
-   that row, and removing an agent takes it after the heaps it locks, so the two see each other's writes. Claims lock
-   their heaps before they read any agent row.
-2. **A move** to another heap locks both heaps in heap ID order, as the agent's queue locks several, so two moves in
-   opposite directions can't wait for each other. The heaps made from the moved item, and below them, are locked in
-   the same order, since the move takes back the turns there that leave their holder's agent heaps with it. The items that waited for the moved item keep it as their blocker,
-   so they wait for the person (§3), and a move back makes it hold them again. A blocker in another team than the
-   item it blocks is never named, to anyone. Since an item's heap can change, a write that finds the heap through a
-   read before the lock reads the item again under the lock and refuses when it has left that heap.
+1. **One write at a time.** The database has one connection, which a transaction holds to its end, so what a write
+   reads can't change before it commits, and nothing takes a lock or reads a row again. A database with more than one
+   writer would need both, in every write.
+2. **A move** to another heap takes back the turns in the heaps made from the moved item, and below them, that leave
+   their holder's agent heaps with it. The items that waited for the moved item keep it as their blocker, so they wait
+   for the person (§3), and a move back makes it hold them again. A blocker in another team than the item it blocks is
+   never named.
 3. **Blocking.** Setting a blocker walks the chain inside that transaction and refuses a request that would reach
    the item itself. A blocker must be an open item of the same heap when it is set, and leaving the blocked state
-   clears it. Closing a blocker as done frees what it blocks, except an item someone else holds
-   ([Held items](#held-items)), in the same transaction and each with its own audit entry. Closing it as won't do
+   clears it. Closing a blocker as done frees what it blocks, in the same
+   transaction and each with its own audit entry. Closing it as won't do
    frees nothing: an item whose blocker is closed that way, or is in another heap after a move (§2), stays blocked
-   and waits for the person until they unblock it, which is read off the item and its blocker, never stored. A held
-   item left blocked by a close as done waits for its holder the same way.
+   and waits for the person until they unblock it, which is read off the item and its blocker, never stored.
 4. Ranking still tolerates a cycle in stored data, by ignoring the edge that closes it, so one bad row can't break
    the list.
 
@@ -514,7 +487,7 @@ passwords: `grove upheap setup` keeps the owner's token, and a session starts fr
 ### Archived heaps
 
 1. An archived heap is read-only. Every write on a heap and its contents checks that
-   the heap is active under the heap lock.
+   the heap is active.
 2. Unarchiving is the only write allowed on an archived heap, so `allowed_actions` offers nothing else there.
 3. Archiving a heap archives the active heaps under it too, in the same transaction, and unarchiving it brings those
    back, so an active heap never has an archived parent. A heap whose parent is archived can't be unarchived first.
@@ -522,55 +495,8 @@ passwords: `grove upheap setup` keeps the owner's token, and a session starts fr
 ### Rules that depend on state
 
 Rules such as closed items being read-only, no blocking cycles and unique names run in the same transaction as the
-write, after the access check, with the rows they depend on locked as
-described under [Cycle detection and locking](#cycle-detection-and-locking). The rules themselves are in `domain`,
+write, after the access check ([Blocking and moves](#blocking-and-moves)). The rules themselves are in `domain`,
 and each failure has a stable code in `crates/api/src/error.rs`.
-
-### Held items
-
-While an item's turn is open, only the turn's holder ([Data model](#data-model), turns) and the holder's runs write
-to it ([product.md](product.md#the-agent-loop) §6). The point is that an agent acts on the item as its person sent it,
-and not on what someone else added while it worked.
-
-1. **One check, `access::ensure_not_held`,** runs in every write to an item and what hangs from it: its fields,
-   context, tags, steps and state, comments, questions and replies, documents and their comments, sending, retrying,
-   becoming, splitting, making a heap from it, moving it, and firing its watch. Anyone but the holder gets `409
-item_held`, its title naming the holder. The hold covers every write rather than only what a run reads, so no
-   client has to explain a list of exceptions.
-2. It runs after the heap lock and reads the open turn with a locking read. Under the lock, the next turn of an all-the-way
-   send, opened in the transaction that ended the previous one, is always seen. Inside a run it runs after the run's
-   own checks, so a run whose item someone else sent again hears `run_over`.
-3. **Taking back stays open** to everyone who may edit items, holder or not, so an item never stays held by
-   someone who is away. These aren't writes to the item and stay open too: placing it by hand, which is the heap's
-   order; marking another item as blocked by it; renaming or merging a tag it carries.
-4. **What a reader may do follows the same rule.** `allowed_actions` are the reader's own: on an open item held by
-   someone else they hold only `take_back`, and its questions offer no reply, so clients hide controls without
-   knowing the rule. An item held with its note (point 7) gives anyone else no actions at all, as taking it back is
-   done on the note, and `held_with_note` names the holder.
-5. **A send and a redo may carry `changed_at`,** the time of the newest history entry of the item the client read. The
-   hold starts only when the turn is written, so what someone else added between the read and the send is not yet held
-   back: under the heap lock, a later entry by someone else (read with a locking read, for the reason in point 2)
-   refuses with `item_changed`, so an agent never works on what its sender didn't see. Comments and steps don't change
-   the item's `version`, so `If-Match` can't catch them; the audit log records every write about the item. Without
-   `changed_at` the send goes on, so older clients keep working. Sends from a list row (the robot) and bulk sends pass
-   none on purpose, and only the item page's Send is checked: a row shows the title and fields, never the context,
-   comments or steps, so the check would protect nothing the sender read.
-6. **Reads are untouched.** Everyone who may read the item reads all of it, and every response that gives an item's
-   agent state gives the holder with it. Waiting for me and the agents' queue and log are the caller's own: what they
-   hold, and what nobody holds, so both leave out an item held with its note too.
-7. **An item split from a note is held with the note** while the note's turn is open and the item has no open turn
-   of its own: `ensure_not_held` then reads the origin's open turn the same way. The holder's agent acts on what the
-   holder sent, and its `became` may pass the turn on to the items made from the note, so no one else can rewrite
-   one meanwhile. An item with its own open turn is held by that turn alone, so its holder keeps working on it. An
-   item added without a split isn't held through its origin, and the items are open to everyone again once the
-   note's turn ends. The origin may be in another heap, a heap made from the note, whose lock most writes don't
-   take: a note sent in the same instant may be missed, and the write stands as if made just before the send. A
-   split into that heap locks the note's heap too, in heap ID order, so a send of the note made meanwhile is seen.
-8. **`became` in a run touches only what the holder may.** The turn of an all-the-way send goes on only to the open
-   tasks the holder made; tasks made by anyone else are defined but get no turn. A made task whose open turn
-   someone else holds is left as it is: its stage and its turn. A made task that had a turn of someone else's open
-   at any time since the send began gets no turn either: that person sent it before the note, so it wasn't held with
-   the note, and may have rewritten it; the holder's agent mustn't take their text over.
 
 ### Personal tokens
 
@@ -691,12 +617,11 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    - **The server's text is fenced.** Heaps' contexts and links and the item sit between two lines carrying a marker
      made at random per run, so a heading in them can't pass for one of the brief's own. The person's line comes
      after them, under the run's goal and fenced on its own, so no one else can write one that passes for it.
-     Steps, comments, replies and document authors in the brief are marked relative to the turn's holder by user
-     ID, mark first, since anyone can set their display name to anything. A step is marked by who last wrote its
+     Steps, comments, replies and document authors in the brief are marked as the person's, their agent's or unknown,
+     mark first, so an agent never takes its own earlier words for the person's. A step is marked by who last wrote its
      title or context, and a step made from a note by the note's author. The commands an agent reads the item back
      with inside a run (`UPHEAP_RUN` set: `item show`, `comment list`, `doc list`, `doc show`, `doc comments`) mark
-     them the same way in human output, relative to the item's holder; outside a run, and in JSON, nothing is
-     marked.
+     them the same way in human output; outside a run, and in JSON, nothing is marked.
 8. **A newer server's values.** A new enum value is additive
    ([engineering principles](engineering-principles.md#the-contract), The contract §4), so a CLI built before it
    must still read the response: the shared response types read a value they don't know as `Unknown`, which is
@@ -709,7 +634,7 @@ principles; the commands and flags are in `upheap --help`. This section is how i
    `as_of` doesn't change the relative order of the others.
 2. **Access control:** a table-driven test runs every endpoint signed out, as a user outside the heap's team and as
    the owner, and every write endpoint against an archived heap. Expected statuses come from the table, so an endpoint
-   added without a row fails the test. Another runs every item write on a held item as its holder and as someone else.
+   added without a row fails the test.
 3. **Store and service:** the store and API suites (the API suite drives the services) run against the
    server's own database, SQLite in memory, a new one for each test (`store::open`).
 4. **API contract:** `openapi.json` and the generated TypeScript types are checked in, and CI fails if either

@@ -88,36 +88,6 @@ pub async fn find_root_heap(db: &impl ConnectionTrait, team_id: TeamId) -> Resul
     row.map(to_heap).transpose()
 }
 
-/// Reads the heap and locks its row until the transaction ends, so writes that must see the whole heap at once, such
-/// as the blocking-cycle check, run one at a time per heap.
-///
-/// Every item and heap tag write takes this lock before touching any other row but, for a heap tag write, its
-/// team's (architecture.md, Cycle detection and locking). Their audit entries reference the heap,
-/// so a write that locked an item first and the heap second could deadlock with one that went the other way.
-///
-/// MySQL and Postgres take a row lock (`FOR UPDATE`). SQLite has no row locks and allows one writer at a time
-/// anyway: a second transaction that read before the first committed fails on its write instead of overwriting it.
-///
-/// The heap returned is read under the lock, so whether it is archived can't change before the transaction ends.
-pub async fn lock_heap(db: &impl ConnectionTrait, id: HeapId) -> Result<Option<Heap>, StoreError> {
-    let row = heaps::Entity::find_by_id(id_to_db(id.as_uuid()))
-        .lock_exclusive()
-        .one(db)
-        .await?;
-    row.map(to_heap).transpose()
-}
-
-/// Locks the heap row against exclusive locks until the transaction ends (`FOR SHARE` on MySQL and Postgres), and
-/// returns it. A shared lock waits for an exclusive one and holds off new ones, as [`lock_heap`] does, and doesn't
-/// wait for other shared ones.
-pub async fn lock_heap_shared(db: &impl ConnectionTrait, id: HeapId) -> Result<Option<Heap>, StoreError> {
-    let row = heaps::Entity::find_by_id(id_to_db(id.as_uuid()))
-        .lock_shared()
-        .one(db)
-        .await?;
-    row.map(to_heap).transpose()
-}
-
 /// Writes the slug, name, context, links, prepare setting, weights, parent and archive state if the stored row still has version `expected`, and
 /// returns the heap with its new version. Returns `None` when the stored version differs, and fails with
 /// [`StoreError::Duplicate`] when another heap of the team has the slug.

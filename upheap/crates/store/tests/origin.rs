@@ -119,8 +119,8 @@ async fn items_made_from_a_note_read_back_oldest_first_with_their_origin() -> Re
     store::items::insert_item(&db, &second).await?;
 
     // Act
-    let made = store::items::list_items_made_from(&db, &[note.id], false).await?;
-    let none_made = store::items::list_items_made_from(&db, &[first.id], true).await?;
+    let made = store::items::list_items_made_from(&db, &[note.id]).await?;
+    let none_made = store::items::list_items_made_from(&db, &[first.id]).await?;
 
     // Assert
     expect_that!(

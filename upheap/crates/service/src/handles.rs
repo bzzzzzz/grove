@@ -130,30 +130,6 @@ pub(crate) async fn free_heap_slug(
     })
 }
 
-/// How many times a create with a derived slug starts again after losing that slug to a create running alongside.
-const RACE_RETRIES: u32 = 3;
-
-/// Runs `create` and, when it made its own slug (`derived`) and fails with [`ServiceError::HandleTaken`], runs it
-/// again. Finding a free slug and inserting it aren't atomic: two creates of "Backlog" at once can both find
-/// `backlog` free, and the unique index refuses the second. Run again, it sees the first one's slug and takes
-/// `backlog-2`. A slug the caller chose isn't retried, as it really is taken.
-pub(crate) async fn retry_derived_slug<T, F, Fut>(derived: bool, mut create: F) -> Result<T, ServiceError>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<T, ServiceError>>,
-{
-    let mut retries = 0;
-    loop {
-        match create().await {
-            Err(ServiceError::HandleTaken { .. }) if derived && retries < RACE_RETRIES => {
-                retries += 1;
-                tracing::debug!(retries, "derived slug taken alongside, trying again");
-            }
-            result => return result,
-        }
-    }
-}
-
 /// The handle made from `name`, or from `fallback` when the name gives none, then the same with `-2` up to
 /// `-{MAX_SUFFIX}`.
 fn candidates(name: &Name, fallback: &str) -> Result<impl Iterator<Item = Handle>, ServiceError> {

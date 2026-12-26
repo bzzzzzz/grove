@@ -97,28 +97,16 @@ pub async fn find_document(
 
 /// The documents of `item_id` in number order.
 pub async fn list_documents(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Document>, StoreError> {
-    read_documents(db, item_id, false).await
-}
-
-/// The documents of `item_id` in number order, read with a locking read (`FOR SHARE` on MySQL and Postgres), which
-/// sees the latest committed rows rather than the transaction's snapshot. Publishing calls it after
-/// [`crate::heaps::lock_heap`], as adding a comment does with [`crate::comments::list_comments_locking`], so two
-/// racing publishes can't pick the same number.
-pub async fn list_documents_locking(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Document>, StoreError> {
-    read_documents(db, item_id, true).await
-}
-
-async fn read_documents(db: &impl ConnectionTrait, item_id: ItemId, lock: bool) -> Result<Vec<Document>, StoreError> {
     let query = item_documents::Entity::find()
         .filter(item_documents::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .order_by_asc(item_documents::Column::Number);
-    let rows = crate::items::shared_if(query, lock).all(db).await?;
+    let rows = query.all(db).await?;
     rows.into_iter().map(to_document).collect()
 }
 
-/// The numbers of the versions of `document_id`, in no particular order, with a locking read, as
-/// [`list_documents_locking`] reads. Only the numbers: a version's source can be large.
-pub async fn list_version_numbers_locking(
+/// The numbers of the versions of `document_id`, in no particular order, as [`list_documents`] reads. Only the numbers:
+/// a version's source can be large.
+pub async fn list_version_numbers(
     db: &impl ConnectionTrait,
     document_id: DocumentId,
 ) -> Result<Vec<VersionNumber>, StoreError> {
@@ -126,7 +114,7 @@ pub async fn list_version_numbers_locking(
         .select_only()
         .column(document_versions::Column::Number)
         .filter(document_versions::Column::DocumentId.eq(id_to_db(document_id.as_uuid())));
-    let numbers = crate::items::shared_if(query, true).into_tuple::<i32>().all(db).await?;
+    let numbers = query.into_tuple::<i32>().all(db).await?;
     numbers
         .into_iter()
         .map(|raw| {
@@ -177,16 +165,6 @@ pub async fn list_versions(
     read_headers(db, query).await
 }
 
-/// [`list_versions`] with a locking read, as [`list_version_numbers_locking`] reads: on MySQL a plain read inside a
-/// transaction sees the snapshot of its first read, not a version published while it waited for the lock.
-pub async fn list_versions_locking(
-    db: &impl ConnectionTrait,
-    document_id: DocumentId,
-) -> Result<Vec<DocumentVersion>, StoreError> {
-    let query = version_headers().filter(document_versions::Column::DocumentId.eq(id_to_db(document_id.as_uuid())));
-    read_headers_in(db, query, true).await
-}
-
 fn version_headers() -> sea_orm::Select<document_versions::Entity> {
     document_versions::Entity::find().select_only().columns([
         document_versions::Column::Id,
@@ -203,15 +181,8 @@ async fn read_headers(
     db: &impl ConnectionTrait,
     query: sea_orm::Select<document_versions::Entity>,
 ) -> Result<Vec<DocumentVersion>, StoreError> {
-    read_headers_in(db, query, false).await
-}
-
-async fn read_headers_in(
-    db: &impl ConnectionTrait,
-    query: sea_orm::Select<document_versions::Entity>,
-    lock: bool,
-) -> Result<Vec<DocumentVersion>, StoreError> {
-    let rows = crate::items::shared_if(query.order_by_asc(document_versions::Column::Number), lock)
+    let rows = query
+        .order_by_asc(document_versions::Column::Number)
         .into_model::<VersionHeader>()
         .all(db)
         .await?;
@@ -352,27 +323,10 @@ pub async fn list_document_comments(
     db: &impl ConnectionTrait,
     document_id: DocumentId,
 ) -> Result<Vec<DocumentComment>, StoreError> {
-    read_document_comments(db, document_id, false).await
-}
-
-/// The comments of `document_id` in number order, read with a locking read, as [`list_documents_locking`] reads.
-/// Adding a comment calls it after [`crate::heaps::lock_heap`], so two racing comments can't pick the same number.
-pub async fn list_document_comments_locking(
-    db: &impl ConnectionTrait,
-    document_id: DocumentId,
-) -> Result<Vec<DocumentComment>, StoreError> {
-    read_document_comments(db, document_id, true).await
-}
-
-async fn read_document_comments(
-    db: &impl ConnectionTrait,
-    document_id: DocumentId,
-    lock: bool,
-) -> Result<Vec<DocumentComment>, StoreError> {
     let query = document_comments::Entity::find()
         .filter(document_comments::Column::DocumentId.eq(id_to_db(document_id.as_uuid())))
         .order_by_asc(document_comments::Column::Number);
-    let rows = crate::items::shared_if(query, lock).all(db).await?;
+    let rows = query.all(db).await?;
     rows.into_iter().map(to_document_comment).collect()
 }
 
@@ -440,7 +394,7 @@ fn to_document_comment(row: document_comments::Model) -> Result<DocumentComment,
 }
 
 /// Stores an image of an item under its address. When the item has it already (the same bytes are the same address),
-/// the row that is there is left as it is. Needs no lock, so concurrent uploads of the same bytes are both fine.
+/// the row that is there is left as it is.
 pub async fn insert_image(
     db: &impl ConnectionTrait,
     id: uuid::Uuid,
@@ -469,12 +423,9 @@ pub async fn insert_image(
 }
 
 /// How many images the item stores and their bytes together, every one counted whether a version names it or not.
-/// Reads each image's length, not its bytes; the count of images per item is capped, so the rows are few. A locking
-/// read (`FOR SHARE`, which Postgres refuses with an aggregate, hence one row per image), so that under the heap's
-/// lock it sees what committed while the caller waited, not an older snapshot.
+/// Reads each image's length, not its bytes; the count of images per item is capped, so the rows are few.
 pub async fn measure_item_images(db: &impl ConnectionTrait, item_id: ItemId) -> Result<(u64, u64), StoreError> {
     let lengths = document_images::Entity::find()
-        .lock_shared()
         .select_only()
         .expr(image_length())
         .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
@@ -490,11 +441,9 @@ fn image_length() -> sea_orm::sea_query::SimpleExpr {
     Expr::cust("LENGTH(bytes)")
 }
 
-/// Whether the item has the image with hash `sha`. Reads no bytes. A locking read, as
-/// [`measure_item_images`] is.
+/// Whether the item has the image with hash `sha`. Reads no bytes.
 pub async fn has_image(db: &impl ConnectionTrait, item_id: ItemId, sha: &str) -> Result<bool, StoreError> {
     let found = document_images::Entity::find()
-        .lock_shared()
         .select_only()
         .column(document_images::Column::Id)
         .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))

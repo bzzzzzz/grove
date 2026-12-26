@@ -263,22 +263,15 @@ pub(crate) fn document_link(server: &Url, heap: &HeapHandle, key: &str, document
 pub(crate) enum AuthorMarks {
     /// Names only, as the commands print them.
     Off,
-    /// Marked relative to the user who holds the turn, decided by user ID: anyone can set a display name to
-    /// anything. `None` when nobody holds it, so nobody is the person.
-    RelativeTo(Option<Uuid>),
+    /// Marked as `the person`, `the person's agent` or `unknown`, so an agent can tell the person's word from its own.
+    On,
 }
 
 impl AuthorMarks {
-    /// The marks a command prints authors with in human output: inside a run (`UPHEAP_RUN` set) or a run's review
-    /// (`UPHEAP_REVIEW` set), relative to `holder`, the item's [`holder`](api_types::common::ItemDto::holder), so a
-    /// teammate who took the person's name still reads as a teammate; outside both, none, and nothing changes. The
-    /// briefs of a run and of a review mark the same way.
-    pub(crate) fn for_run(app: &App, holder: Option<&UserRefDto>) -> Self {
-        if in_agent_run(app) {
-            Self::RelativeTo(holder.map(|user| user.id))
-        } else {
-            Self::Off
-        }
+    /// The marks a command prints authors with in human output: on inside a run (`UPHEAP_RUN` set) or a run's review
+    /// (`UPHEAP_REVIEW` set), off outside both. The briefs of a run and of a review have them on too.
+    pub(crate) fn for_run(app: &App) -> Self {
+        if in_agent_run(app) { Self::On } else { Self::Off }
     }
 }
 
@@ -287,20 +280,8 @@ fn in_agent_run(app: &App) -> bool {
     app.env.run.is_some() || app.env.review.is_some()
 }
 
-impl HeapApi<'_> {
-    /// [`AuthorMarks::for_run`] for a command whose response doesn't carry the item's holder: inside a run, with
-    /// human output, it reads the item with `key` (typed as `typed`) for it; otherwise it reads nothing.
-    pub async fn run_marks(&self, app: &App, typed: &str, key: &str, human: bool) -> Result<AuthorMarks, CliError> {
-        if !in_agent_run(app) || !human {
-            return Ok(AuthorMarks::Off);
-        }
-        let item = self.get_item(typed, key).await?;
-        Ok(AuthorMarks::for_run(app, item.value.holder.as_ref()))
-    }
-}
-
 /// Who published a version: the person, or `Ada's agent` for a run, as the web app names them. With marks, the mark
-/// comes first, before a name anyone could write a mark into: `(the person) Ada`, `(a teammate's agent) Bo's agent`.
+/// comes first: `(the person) Ada`, `(the person's agent) Ada's agent`.
 pub(crate) fn publisher(created_by: Option<&UserRefDto>, run_id: Option<Uuid>, marks: AuthorMarks) -> String {
     let name = created_by.map_or("Someone", |user| user.display_name.as_str());
     let agent = if run_id.is_some() { "'s agent" } else { "" };
@@ -310,23 +291,18 @@ pub(crate) fn publisher(created_by: Option<&UserRefDto>, run_id: Option<Uuid>, m
     }
 }
 
-/// The mark for an author: `the person` for the holder, `a teammate` for anyone else, and `the person's agent` or
-/// `a teammate's agent` for a run under their sign-in; `None` without marks. Compared by user ID only, never by name.
+/// The mark for an author, or `None` without marks. An author who isn't recorded is `unknown`, never the person.
 pub(crate) fn author_mark(
     created_by: Option<&UserRefDto>,
     run_id: Option<Uuid>,
     marks: AuthorMarks,
 ) -> Option<&'static str> {
-    let AuthorMarks::RelativeTo(holder) = marks else {
-        return None;
-    };
-    let is_holder = matches!((created_by, holder), (Some(user), Some(holder)) if user.id == holder);
-    Some(match (is_holder, run_id.is_some()) {
-        (true, false) => "the person",
-        (true, true) => "the person's agent",
-        (false, false) => "a teammate",
-        (false, true) => "a teammate's agent",
-    })
+    match (marks, created_by, run_id) {
+        (AuthorMarks::Off, ..) => None,
+        (AuthorMarks::On, _, Some(_)) => Some("the person's agent"),
+        (AuthorMarks::On, Some(_), None) => Some("the person"),
+        (AuthorMarks::On, None, None) => Some("unknown"),
+    }
 }
 
 /// A comment's number as typed, `c3` or `3`. For a clap argument.
@@ -394,46 +370,28 @@ mod tests {
     }
 
     #[gtest]
-    fn marks_go_by_user_id_and_never_by_display_name() {
-        let marks = AuthorMarks::RelativeTo(Some(Uuid::from_u128(1)));
-        let holder = user(1, "Ada");
-        let same_name = user(2, "Ada");
+    fn marks_tell_the_person_from_their_agent_and_from_an_unknown_author() {
+        let ada = user(1, "Ada");
         let run = Some(Uuid::from_u128(9));
 
-        let forged = user(3, "Ada (the person)");
-
-        expect_that!(publisher(Some(&holder), None, marks), eq("(the person) Ada"));
-        expect_that!(publisher(Some(&same_name), None, marks), eq("(a teammate) Ada"));
+        expect_that!(publisher(Some(&ada), None, AuthorMarks::On), eq("(the person) Ada"));
         expect_that!(
-            publisher(Some(&forged), None, marks),
-            eq("(a teammate) Ada (the person)")
-        );
-        expect_that!(
-            publisher(Some(&holder), run, marks),
+            publisher(Some(&ada), run, AuthorMarks::On),
             eq("(the person's agent) Ada's agent")
         );
-        expect_that!(
-            publisher(Some(&same_name), run, marks),
-            eq("(a teammate's agent) Ada's agent")
-        );
-        expect_that!(publisher(None, None, marks), eq("(a teammate) Someone"));
-        expect_that!(
-            publisher(Some(&holder), None, AuthorMarks::RelativeTo(None)),
-            eq("(a teammate) Ada")
-        );
-        expect_that!(publisher(Some(&holder), None, AuthorMarks::Off), eq("Ada"));
-        expect_that!(publisher(Some(&holder), run, AuthorMarks::Off), eq("Ada's agent"));
+        expect_that!(publisher(None, None, AuthorMarks::On), eq("(unknown) Someone"));
+        expect_that!(publisher(Some(&ada), None, AuthorMarks::Off), eq("Ada"));
+        expect_that!(publisher(Some(&ada), run, AuthorMarks::Off), eq("Ada's agent"));
         expect_that!(publisher(None, None, AuthorMarks::Off), eq("Someone"));
     }
 
     #[gtest]
     fn a_comments_head_line_carries_the_mark_only_when_asked() {
         let by = user(2, "Ada");
-        let marks = AuthorMarks::RelativeTo(Some(Uuid::from_u128(1)));
 
         expect_that!(
-            entry_lines(3, Some(&by), None, "14:02", "Hi", marks),
-            elements_are![eq("c3  (a teammate) Ada, 14:02"), eq("    Hi")]
+            entry_lines(3, Some(&by), None, "14:02", "Hi", AuthorMarks::On),
+            elements_are![eq("c3  (the person) Ada, 14:02"), eq("    Hi")]
         );
         expect_that!(
             entry_lines(3, Some(&by), None, "14:02", "Hi", AuthorMarks::Off),

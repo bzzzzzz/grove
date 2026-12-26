@@ -11,9 +11,10 @@ use domain::step::{
 use domain::{ItemId, StepId, Version};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
+use crate::access::authorize_heap_write;
 use crate::audit::{describe_new_step, diff_steps};
 use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
+use crate::work::find_own_run;
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
@@ -30,38 +31,28 @@ impl Services {
         fields: NewStep,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        // In a run the heap of the run's item and this item's lock in heap ID order, as `claim_run`, `move_item` and
-        // `create_item` do: the step may go on an item the run added in another heap.
+        // The step may go on an item the run added in another heap.
         let run_heap = match principal.run {
-            Some(run_id) => Some(
-                self.lock_run_and(&txn, principal, run_id, Some(found.heap_id))
-                    .await?
-                    .1
-                    .id,
-            ),
+            Some(run_id) => Some(find_own_run(&txn, principal, run_id).await?.1.id),
             None => None,
         };
         // Only the run's own heap being archived means the run is over; another archived heap is just archived.
-        let access = authorize_heap_write(&txn, principal, found.heap_id)
+        let access = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| {
-                if run_heap == Some(found.heap_id) {
+                if run_heap == Some(item.heap_id) {
                     in_run(principal, error)
                 } else {
                     error
                 }
             })?;
         // A run may add steps to an item it added, as well as to its own.
-        self.check_run_step_add(&txn, principal, &found, self.now()).await?;
-        ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
-        // the first read above, not what committed while this waited for the lock.
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
+        self.check_run_step_add(&txn, principal, &item, self.now()).await?;
         check_steps_editable(&item)?;
-        let steps = store::steps::list_steps_locking(&txn, item.id).await?;
+        let steps = store::steps::list_steps(&txn, item.id).await?;
         let placement = place_step(&item, &steps, fields.after)?;
 
         let now = self.now();
@@ -88,7 +79,7 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let children = ItemChildren::read_locking(&txn, item.id).await?;
+        let children = ItemChildren::read(&txn, item.id).await?;
         let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -121,18 +112,14 @@ impl Services {
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id)
+        let access = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
-        ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
-        // the first read above, not what committed while this waited for the lock.
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
-        let steps = store::steps::list_steps_locking(&txn, item.id).await?;
+        let steps = store::steps::list_steps(&txn, item.id).await?;
         let current = steps
             .iter()
             .find(|step| step.number == number)
@@ -169,11 +156,10 @@ impl Services {
         let Some(edited) = edited else {
             let children = ItemChildren {
                 steps,
-                questions: store::questions::list_questions_locking(&txn, item.id).await?,
-                comments: store::comments::list_comments_locking(&txn, item.id).await?,
-                runs: store::runs::list_runs_for_item(&txn, item.id, true).await?,
-                open_turn: store::turns::find_open_turn_locking(&txn, item.id).await?,
-                locking: true,
+                questions: store::questions::list_questions(&txn, item.id).await?,
+                comments: store::comments::list_comments(&txn, item.id).await?,
+                runs: store::runs::list_runs_for_item(&txn, item.id).await?,
+                open_turn: store::turns::find_open_turn(&txn, item.id).await?,
             };
             let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
@@ -202,7 +188,7 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let children = ItemChildren::read_locking(&txn, item.id).await?;
+        let children = ItemChildren::read(&txn, item.id).await?;
         let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 

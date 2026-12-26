@@ -126,7 +126,7 @@ async fn a_new_run_reads_back_as_started() -> Result<()> {
 
     // Act
     let (_, _, run) = run_on_new_item(&world, "k3x9a", 5_000).await?;
-    let found = store::runs::find_run_locking(&world.db, run.id).await?;
+    let found = store::runs::find_run(&world.db, run.id).await?;
     let plain = store::runs::find_run(&world.db, run.id).await?;
     let missing = store::runs::find_run(&world.db, RunId::from_uuid(Uuid::now_v7())).await?;
 
@@ -260,10 +260,9 @@ async fn the_runs_that_have_not_ended_are_listed_by_heap_and_turn() -> Result<()
     .await?;
 
     // Act
-    let in_heap = store::runs::list_unended_runs_in_heaps(&world.db, &[world.heap.id], true).await?;
-    let elsewhere =
-        store::runs::list_unended_runs_in_heaps(&world.db, &[HeapId::from_uuid(Uuid::now_v7())], false).await?;
-    let of_turn = store::runs::list_unended_runs_for_turn_locking(&world.db, turn.id).await?;
+    let in_heap = store::runs::list_unended_runs_in_heaps(&world.db, &[world.heap.id]).await?;
+    let elsewhere = store::runs::list_unended_runs_in_heaps(&world.db, &[HeapId::from_uuid(Uuid::now_v7())]).await?;
+    let of_turn = store::runs::list_unended_runs_for_turn(&world.db, turn.id).await?;
 
     // Assert
     expect_that!(in_heap, elements_are![eq(&live)]);
@@ -361,7 +360,7 @@ async fn a_turns_failed_runs_are_stored_and_only_an_open_turn_takes_them() -> Re
     store::turns::end_turn(&world.db, &found.reached(world.user, at(9_000)?)).await?;
     let late = store::turns::set_failed_runs(&world.db, turn.id, 0).await?;
     let ended = store::turns::find_turn(&world.db, turn.id).await?.context("turn")?;
-    let in_heap = store::turns::list_open_turns_in_heaps(&world.db, &[world.heap.id], true).await?;
+    let in_heap = store::turns::list_open_turns_in_heaps(&world.db, &[world.heap.id]).await?;
 
     // Assert
     expect_that!(set, eq(true));
@@ -412,8 +411,8 @@ async fn a_question_remembers_the_run_it_was_asked_in() -> Result<()> {
 
     // Act
     let listed = store::questions::list_questions(&world.db, item.id).await?;
-    let of_turn = store::questions::list_open_questions_for_runs_of_turn_locking(&world.db, turn.id).await?;
-    let asked = store::questions::run_asked_locking(&world.db, run.id).await?;
+    let of_turn = store::questions::list_open_questions_for_runs_of_turn(&world.db, turn.id).await?;
+    let asked = store::questions::run_asked(&world.db, run.id).await?;
 
     // Assert
     expect_that!(listed, elements_are![eq(&agents), eq(&person)]);

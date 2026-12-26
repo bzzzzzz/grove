@@ -1,5 +1,4 @@
-//! A note becoming the items made from it, or a step of a task (architecture.md, Data model and Cycle detection and
-//! locking).
+//! A note becoming the items made from it, or a step of a task (architecture.md, Data model and Blocking and moves).
 //!
 //! The items are made with `create_item` from an origin. This closes the note as became. A person's close takes back
 //! the note's turn like any close. In a run it is also the run's report that the turn is reached: the check that every
@@ -20,7 +19,7 @@ use domain::turn::{TakeBackWhy, TurnSource};
 use domain::{HeapId, ItemId, StepId, Timestamp, TurnId, ValidationError};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active, ensure_not_held};
+use crate::access::authorize_heap_write;
 use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_new_step, describe_new_turn, describe_reached, diff_items};
 use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
@@ -39,18 +38,15 @@ impl Services {
     /// the note must be the run's item, and it is refused with [`ServiceError::NotReached`] (and the run only heard
     /// from) unless it has no open question and every open task made from it has a context and a step that isn't
     /// dropped (those still in the note's heap or in a heap made from the note; one moved away is the person's), and
-    /// each heap made from the note has a context and an open item made from the note, and each open note made from
-    /// it there has a context ([`domain::run::made_heaps_check`]). A made heap the person archived is ignored. Made
-    /// heaps are locked with the note's, in heap ID order. Otherwise each of those tasks becomes
-    /// defined, the note closes as became, and the run and the turn end as reached; no next turn opens on the note.
-    /// Each of those tasks with an open turn that defined meets has it ended as reached, as a person's stage edit
-    /// would ([`Services::end_met_turn`], how `became`); one whose open turn someone else holds is left as it is,
-    /// its stage and its turn. When the note's turn was sent all the way, each of those
-    /// tasks that the holder made, isn't started, has no open turn and had no turn of anyone else's open since the
-    /// send began gets one of its own
-    /// ([`domain::turn::Turn::passed_on`]),
-    /// including one whose ended turn was the heap's prepare turn, which the person didn't send; one whose ended
-    /// turn the person sent on stays as they left it, with no turn or with that turn's own follow-on.
+    /// each heap made from the note has a context and an open item made from the note, and each open note made from it
+    /// there has a context ([`domain::run::made_heaps_check`]). A made heap the person archived is ignored. Otherwise
+    /// each of those tasks becomes defined, the note closes as became, and the run and the turn end as reached; no next
+    /// turn opens on the note. Each of those tasks with an open turn that defined meets has it ended as reached, as a
+    /// person's stage edit would ([`Services::end_met_turn`], how `became`). When the note's turn was sent all the way,
+    /// each of those tasks that the holder made, isn't started and has no open turn gets one of its own
+    /// ([`domain::turn::Turn::passed_on`]), including one whose ended turn was the heap's prepare turn, which the
+    /// person didn't send; one whose ended turn the person sent on stays as they left it, with no turn or with that
+    /// turn's own follow-on.
     pub async fn became_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let became = self.became_item_in_txn(principal, item_id).await;
         match principal.run {
@@ -61,61 +57,40 @@ impl Services {
 
     async fn became_item_in_txn(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let note = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        authorize_heap(&txn, principal, found.heap_id)
+        let access = authorize_heap_write(&txn, principal, note.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
-        // A run's became writes the tasks of the heaps made from the note, so those heaps are read before any lock
-        // and locked with the note's, in heap ID order (as `lock_run_and` does), and checked again under the lock.
+        let heap = &access.heap;
+        // A run's became writes the tasks of the heaps made from the note.
         let candidates = if principal.run.is_some() {
             store::heaps::list_heaps_made_from(&txn, &[item_id]).await?
         } else {
             Vec::new()
         };
-        let mut lock_ids = vec![found.heap_id];
-        lock_ids.extend(candidates.iter().filter(|made| !made.is_archived()).map(|made| made.id));
-        lock_ids.sort();
-        lock_ids.dedup();
-        let mut locked = Vec::new();
-        for heap_id in lock_ids {
-            locked.push(
-                store::heaps::lock_heap(&txn, heap_id)
-                    .await?
-                    .ok_or(ServiceError::NotFound)?,
-            );
-        }
-        let heap = locked
+        // The made heaps still active. A heap the person archived is theirs: it isn't checked and its items aren't
+        // defined.
+        let mut made_heaps: Vec<Heap> = candidates
             .iter()
-            .find(|locked| locked.id == found.heap_id)
-            .ok_or(ServiceError::NotFound)?;
-        ensure_active(heap).map_err(|error| in_run(principal, error))?;
-        // The made heaps still active and still made from the note, as read under the lock. A heap the person
-        // archived is theirs: it isn't checked and its items aren't defined.
-        let made_heaps: Vec<Heap> = locked
-            .iter()
-            .filter(|locked| locked.id != heap.id && !locked.is_archived() && locked.origin_id == Some(item_id))
+            .filter(|made| made.id != heap.id && !made.is_archived())
             .cloned()
             .collect();
+        made_heaps.sort_by_key(|made| made.id);
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
         if let Some(scope) = &scope {
             self.ensure_comments_shown(&txn, &scope.run).await?;
         }
-        ensure_not_held(&txn, principal, &found).await?;
-        let note = store::items::find_item_locking(&txn, item_id)
-            .await?
-            .filter(|note| note.heap_id == heap.id)
-            .ok_or(ServiceError::NotFound)?;
 
         let Some(became) = note.became(principal.user_id, now)? else {
-            let children = ItemChildren::read_locking(&txn, note.id).await?;
+            let children = ItemChildren::read(&txn, note.id).await?;
             let view = build_item_view(&txn, heap, principal.user_id, note, children, now).await?;
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
         };
-        let made = store::items::list_items_made_from(&txn, &[note.id], true).await?;
+        let made = store::items::list_items_made_from(&txn, &[note.id]).await?;
         if made.is_empty() {
             return Err(ServiceError::NothingMade { item_id });
         }
@@ -131,14 +106,14 @@ impl Services {
         let mut turns_ended = 0_usize;
         let mut sent_on: Vec<ItemId> = Vec::new();
         if scope.is_some() {
-            let open_questions = store::questions::list_questions_locking(&txn, note.id)
+            let open_questions = store::questions::list_questions(&txn, note.id)
                 .await?
                 .iter()
                 .filter(|question| question.state() == domain::question::QuestionState::Open)
                 .count();
             let mut checked = Vec::new();
             for task in made.iter().filter(|item| to_define(item, &defining)) {
-                let steps = store::steps::list_steps_locking(&txn, task.id).await?;
+                let steps = store::steps::list_steps(&txn, task.id).await?;
                 let live = steps.iter().filter(|step| step.state != StepState::Dropped).count();
                 checked.push((task.clone(), live));
             }
@@ -161,14 +136,7 @@ impl Services {
                     .filter(|item| to_define(item, &defining) && item.stage != Stage::Defined),
             );
             for task in &defined {
-                let open_turn = store::turns::find_open_turn_locking(&txn, task.id).await?;
-                // A task another person's agent holds is left as it is: its stage, its turn.
-                if open_turn
-                    .as_ref()
-                    .is_some_and(|turn| turn.is_held_by_another(principal.user_id))
-                {
-                    continue;
-                }
+                let open_turn = store::turns::find_open_turn(&txn, task.id).await?;
                 tasks_defined += 1;
                 let edited = Item {
                     stage: Stage::Defined,
@@ -267,28 +235,13 @@ impl Services {
             // that turn.
             // Only where the holder's agent takes work from the note's heap.
             if holder_takes_work_from(&txn, scope.turn.opened_by, heap.id).await? {
-                // The send began with its first turn: for a note, the turn itself, but an earlier stage of an
-                // all-the-way send may have run on it, and those stages copy the first turn's ID.
-                let send_opened_at = store::turns::find_turn(&txn, scope.turn.send_id)
-                    .await?
-                    .ok_or(ServiceError::NotFound)?
-                    .opened_at;
                 for task in made.iter().filter(|item| {
                     open_task_in(item, heap.id)
                         && item.state.kind() != StateKind::InProgress
                         && !sent_on.contains(&item.id)
                         && item.created_by == scope.turn.opened_by
                 }) {
-                    if store::turns::find_open_turn_locking(&txn, task.id).await?.is_some() {
-                        continue;
-                    }
-                    // A task someone else had a turn on while the note was sent may hold their text, which the
-                    // holder's agent mustn't take over: it stays as it is, unsent.
-                    let turns = store::turns::list_turns_for_item(&txn, task.id).await?;
-                    if turns
-                        .iter()
-                        .any(|turn| turn.was_held_by_another_since(scope.turn.opened_by, send_opened_at))
-                    {
+                    if store::turns::find_open_turn(&txn, task.id).await?.is_some() {
                         continue;
                     }
                     let task = Item {
@@ -314,7 +267,7 @@ impl Services {
             }
         }
 
-        let children = ItemChildren::read_locking(&txn, saved.id).await?;
+        let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, heap, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -367,10 +320,10 @@ impl Services {
         task_id: ItemId,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let note = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id)
+        let access = authorize_heap_write(&txn, principal, note.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         let now = self.now();
@@ -378,28 +331,22 @@ impl Services {
         if let Some(scope) = &scope {
             self.ensure_comments_shown(&txn, &scope.run).await?;
         }
-        ensure_not_held(&txn, principal, &found).await?;
         let heap = &access.heap;
-        let note = store::items::find_item_locking(&txn, item_id)
-            .await?
-            .filter(|note| note.heap_id == heap.id)
-            .ok_or(ServiceError::NotFound)?;
         let became = note
             .became(principal.user_id, now)?
             .ok_or(ItemError::Closed { item_id })?;
-        let task = store::items::find_item_locking(&txn, task_id)
+        let task = store::items::find_item(&txn, task_id)
             .await?
             .filter(|task| task.heap_id == heap.id)
             .ok_or(ServiceError::StepTaskNotInHeap { item_id: task_id })?;
-        ensure_not_held(&txn, principal, &task).await?;
         check_steps_editable(&task)?;
-        let steps = store::steps::list_steps_locking(&txn, task.id).await?;
+        let steps = store::steps::list_steps(&txn, task.id).await?;
         let placement = place_step(&task, &steps, None)?;
 
         let mut turns_taken_back = 0_usize;
         let mut questions_withdrawn = 0_usize;
         if scope.is_some() {
-            let open_questions = store::questions::list_questions_locking(&txn, note.id)
+            let open_questions = store::questions::list_questions(&txn, note.id)
                 .await?
                 .iter()
                 .any(|question| question.state() == QuestionState::Open);
@@ -487,7 +434,7 @@ impl Services {
             self.reach_turn(&txn, heap, principal, &scope, &saved, now).await?;
         }
 
-        let children = ItemChildren::read_locking(&txn, saved.id).await?;
+        let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, heap, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 

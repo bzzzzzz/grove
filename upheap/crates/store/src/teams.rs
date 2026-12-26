@@ -5,7 +5,7 @@ use domain::team::{Membership, Team};
 use domain::text::Name;
 
 use domain::{TeamId, UserId, Version};
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db, version_to_db};
@@ -42,17 +42,6 @@ pub async fn find_team_by_slug(db: &impl ConnectionTrait, slug: &Handle) -> Resu
     row.map(to_team).transpose()
 }
 
-/// Reads the team and locks its row until the transaction ends, so membership changes in one team run one at a
-/// time and the last-admin check sees every change that committed before it. See [`crate::heaps::lock_heap`] for
-/// how this works on SQLite.
-pub async fn lock_team(db: &impl ConnectionTrait, id: TeamId) -> Result<Option<Team>, StoreError> {
-    let row = teams::Entity::find_by_id(id_to_db(id.as_uuid()))
-        .lock_exclusive()
-        .one(db)
-        .await?;
-    row.map(to_team).transpose()
-}
-
 /// Writes the slug and name if the stored row still has version `expected`, and returns the team with its new
 /// version. Returns `None` when the stored version differs, and fails with [`StoreError::Duplicate`] when the slug
 /// is taken.
@@ -81,13 +70,11 @@ pub async fn update_team(
     Ok((result.rows_affected == 1).then_some(saved))
 }
 
-/// Inserts a membership. Fails with [`StoreError::Duplicate`] when the user is already a member. The `role` column is
-/// no longer read; a new row gets `admin`, as every row had one.
+/// Inserts a membership. Fails with [`StoreError::Duplicate`] when the user is already a member.
 pub async fn insert_membership(db: &impl ConnectionTrait, membership: &Membership) -> Result<(), StoreError> {
     let row = team_members::ActiveModel {
         team_id: Set(id_to_db(membership.team_id.as_uuid())),
         user_id: Set(id_to_db(membership.user_id.as_uuid())),
-        role: Set("admin".to_owned()),
         joined_at: Set(membership.joined_at.as_millis()),
     };
     team_members::Entity::insert(row).exec_without_returning(db).await?;

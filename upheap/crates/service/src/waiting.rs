@@ -1,6 +1,5 @@
 //! Waiting for me: every open question on an open item, every item whose agent turn is stuck, and every blocked item
-//! whose blocker is gone, across the caller's heaps, most important first. An item whose open turn is held by someone
-//! else, or that is held with the note it was split from, waits for them, so it is left out.
+//! whose blocker is gone, across the caller's heaps, most important first.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -13,7 +12,6 @@ use domain::turn::{Goal, Turn, with_agent};
 use domain::user::User;
 use domain::{HeapId, ItemId, Timestamp, TurnId, UserId};
 
-use crate::access::list_held_elsewhere;
 use crate::across_heaps::heaps_to_rank;
 use crate::items::{GoneBlocker, OpenRanking, QuestionView, TurnView, gone_blockers, rank_open_items, turn_views};
 use crate::{Principal, ServiceError, Services};
@@ -158,10 +156,6 @@ impl Services {
     /// ranks by right now. A reminder to come has no score: its rows come after the ranked ones, by the reminder's
     /// date, soonest first.
     ///
-    /// An item whose open turn is held by someone other than the caller, or that is held with the note it was split
-    /// from, has no rows, whatever it waits for; an item with no open turn, or one whose holder can't be traced, waits
-    /// for every member.
-    ///
     /// Ranking costs one pass over a heap's open items, so only heaps with something waiting are ranked, and at most
     /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) of them: past that the caller's highest
     /// heap priorities are kept, ties by heap order, and the rows of the others are left out of the list and the
@@ -187,24 +181,19 @@ impl Services {
         let mut waiting = store::questions::list_open_questions_on_open_items(&self.db, &heap_ids).await?;
         let as_of = self.now();
         // A turn with a lapsed run counts it as failed, so it can be stuck before the lapse is written.
-        let lapsed: HashSet<TurnId> = store::runs::list_unended_runs_in_heaps(&self.db, &heap_ids, false)
+        let lapsed: HashSet<TurnId> = store::runs::list_unended_runs_in_heaps(&self.db, &heap_ids)
             .await?
             .into_iter()
             .filter(|run| run.is_lapsed(as_of))
             .map(|run| run.turn_id)
             .collect();
-        let open_turns: Vec<(HeapId, Turn)> =
-            store::turns::list_open_turns_in_heaps(&self.db, &heap_ids, false).await?;
-        let held_elsewhere =
-            list_held_elsewhere(&self.db, open_turns.iter().map(|(_, turn)| turn), principal.user_id).await?;
-        waiting.retain(|(_, question)| !held_elsewhere.contains(&question.item_id));
+        let open_turns: Vec<(HeapId, Turn)> = store::turns::list_open_turns_in_heaps(&self.db, &heap_ids).await?;
         let mut stuck: Vec<(HeapId, Turn)> = open_turns
             .into_iter()
             .map(|(heap_id, turn)| (heap_id, turn.counting_lapse(lapsed.contains(&turn.id))))
-            .filter(|(_, turn)| turn.is_stuck() && !held_elsewhere.contains(&turn.item_id))
+            .filter(|(_, turn)| turn.is_stuck())
             .collect();
         let mut gone = list_gone_blockers(&self.db, &heap_ids).await?;
-        gone.retain(|(item, ..)| !held_elsewhere.contains(&item.id));
         if waiting.is_empty() && stuck.is_empty() && gone.is_empty() {
             return Ok(WaitingView {
                 count: 0,
@@ -394,7 +383,6 @@ impl Services {
             &self.db,
             store::turns::list_open_turns(&self.db, &item_ids).await?.into_values(),
             as_of,
-            false,
         )
         .await?;
 
@@ -411,8 +399,7 @@ impl Services {
                             .step
                             .and_then(|step| step_titles.get(&(candidate.item.id, step)).cloned());
                         let view = QuestionView {
-                            // Waiting for me already leaves out every item held by someone else (`held_elsewhere`).
-                            allowed_actions: allowed_question_actions(&candidate.item, heap, question.state(), false),
+                            allowed_actions: allowed_question_actions(&candidate.item, heap, question.state()),
                             asked_by: question.asked_by.and_then(|id| users.get(&id).cloned()),
                             replied_by: None,
                             changed_since_last_run: false,
@@ -423,18 +410,11 @@ impl Services {
                         (WaitingSubject::Question(Box::new(view)), step_title, 1, false)
                     }
                     CandidateSubject::Stuck(stuck_turn) => {
-                        let allowed_actions = allowed_item_actions(
-                            &candidate.item,
-                            heap,
-                            Some(OpenTurn {
-                                stuck: true,
-                                held_by_another: false,
-                            }),
-                            as_of,
-                        )
-                        .into_iter()
-                        .filter(|action| matches!(action, ItemAction::Retry | ItemAction::TakeBack))
-                        .collect();
+                        let allowed_actions =
+                            allowed_item_actions(&candidate.item, heap, Some(OpenTurn { stuck: true }), as_of)
+                                .into_iter()
+                                .filter(|action| matches!(action, ItemAction::Retry | ItemAction::TakeBack))
+                                .collect();
                         let view = StuckView {
                             failed_runs: stuck_turn.failed_runs,
                             reason: turn.as_ref().and_then(|turn| turn.stuck_reason.clone()),
@@ -448,10 +428,7 @@ impl Services {
                         let allowed_actions = allowed_item_actions(
                             &candidate.item,
                             heap,
-                            turn.as_ref().map(|_| OpenTurn {
-                                stuck: turn_is_stuck,
-                                held_by_another: false,
-                            }),
+                            turn.as_ref().map(|_| OpenTurn { stuck: turn_is_stuck }),
                             as_of,
                         )
                         .into_iter()

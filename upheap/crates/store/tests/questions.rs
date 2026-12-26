@@ -135,7 +135,7 @@ async fn questions_read_back_in_number_order_as_written() -> Result<()> {
     store::questions::insert_question(&db, &second).await?;
     store::questions::insert_question(&db, &question(item_id, asker, 1, QuestionKind::Question, &[], false)?).await?;
     let listed = store::questions::list_questions(&db, item_id).await?;
-    let locked = store::questions::list_questions_locking(&db, item_id).await?;
+    let locked = store::questions::list_questions(&db, item_id).await?;
 
     // Assert
     expect_that!(

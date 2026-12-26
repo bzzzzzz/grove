@@ -11,7 +11,7 @@ pub(crate) fn parse_positive(raw: &str) -> Option<u32> {
     raw.parse().ok()
 }
 
-/// Trims `raw` and checks it is non-empty, at most `max` characters long and free of NUL, which Postgres can't store.
+/// Trims `raw` and checks it is non-empty, at most `max` characters long and free of NUL.
 pub(crate) fn parse_required(raw: &str, field: Field, max: usize) -> Result<String, ValidationError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

@@ -8,7 +8,6 @@ pub struct Model {
     pub team_id: String,
     #[sea_orm(primary_key, auto_increment = false)]
     pub user_id: String,
-    pub role: String,
     pub joined_at: i64,
 }
 

@@ -16,7 +16,7 @@ use domain::validation::Field;
 use domain::{ItemId, QuestionId, Version};
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
+use crate::access::authorize_heap_write;
 use crate::audit::{describe_new_question, describe_reply, describe_reply_change};
 use crate::items::{ItemChildren, ItemView, TurnOnClose, build_item_view, in_run};
 use crate::{Principal, ServiceError, Services};
@@ -54,46 +54,40 @@ impl Services {
         fields: NewQuestion,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id)
+        let access = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         let run = self.check_run_write(&txn, principal, item_id, self.now()).await?;
         if let Some(scope) = &run {
             self.ensure_comments_shown(&txn, &scope.run).await?;
         }
-        ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
-        // the first read above, not what committed while this waited for the lock.
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
         check_questions_editable(&item)?;
-        let questions = store::questions::list_questions_locking(&txn, item.id).await?;
+        let questions = store::questions::list_questions(&txn, item.id).await?;
         let steps = if fields.step.is_some() || fields.kind == QuestionKind::DoneProposal {
-            store::steps::list_steps_locking(&txn, item.id).await?
+            store::steps::list_steps(&txn, item.id).await?
         } else {
             Vec::new()
         };
         let step_numbers: Vec<_> = steps.iter().map(|step| step.number).collect();
         // The goal of the turn the run works to; the run check above made sure that turn is open.
         let goal = match run {
-            Some(_) => store::turns::find_open_turn_locking(&txn, item.id)
-                .await?
-                .map(|turn| turn.goal),
+            Some(_) => store::turns::find_open_turn(&txn, item.id).await?.map(|turn| turn.goal),
             None => None,
         };
         // A document review asks about the document's latest version and takes the document's name as its piece,
         // which the rounds and the close check count by.
         let (fields, version) = match fields.document {
             Some(number) => {
-                let document = store::documents::list_documents_locking(&txn, item.id)
+                let document = store::documents::list_documents(&txn, item.id)
                     .await?
                     .into_iter()
                     .find(|document| document.number == number)
                     .ok_or(ServiceError::NotFound)?;
                 if fields.kind == QuestionKind::DocumentReview {
-                    let latest = store::documents::list_version_numbers_locking(&txn, document.id)
+                    let latest = store::documents::list_version_numbers(&txn, document.id)
                         .await?
                         .into_iter()
                         .max()
@@ -161,7 +155,7 @@ impl Services {
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let children = ItemChildren::read_locking(&txn, item.id).await?;
+        let children = ItemChildren::read(&txn, item.id).await?;
         let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -197,15 +191,11 @@ impl Services {
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id).await?;
-        ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
-        // the first read above, not what committed while this waited for the lock.
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
-        let questions = store::questions::list_questions_locking(&txn, item.id).await?;
+        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let questions = store::questions::list_questions(&txn, item.id).await?;
         let current = questions
             .iter()
             .find(|question| question.number == number)
@@ -226,7 +216,7 @@ impl Services {
         }
 
         if current.is_same_reply(picked, comment.as_ref()) {
-            let children = ItemChildren::read_locking(&txn, item.id).await?;
+            let children = ItemChildren::read(&txn, item.id).await?;
             let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, self.now()).await?;
             txn.commit().await.map_err(StoreError::from)?;
             return Ok(view);
@@ -260,7 +250,7 @@ impl Services {
         } else {
             item
         };
-        let children = ItemChildren::read_locking(&txn, item.id).await?;
+        let children = ItemChildren::read(&txn, item.id).await?;
         let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -279,7 +269,7 @@ impl Services {
 
     /// Closes `item` as done on the person's agreement to a done proposal, by the same transition as their own Done:
     /// the open turn ends as reached, other open questions are withdrawn, the items it blocks are freed, and the item
-    /// is written with its entry. Returns the closed item. The caller holds the heap lock.
+    /// is written with its entry. Returns the closed item.
     async fn close_on_proposal(
         &self,
         txn: &store::DatabaseTransaction,

@@ -234,11 +234,11 @@ fn split_heaps(raw: &str) -> Vec<String> {
 }
 
 /// Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET
-/// /work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that
-/// nobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets
-/// `404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs
-/// are their own record. A claim that names an `agent` makes it when it is new and sets when it last claimed, whether or
-/// not a run starts, and the run is recorded as the agent's.
+/// /work/next` chooses. Before choosing, it writes every run on those heaps that nobody has heard from for 30 minutes
+/// as failed. The run belongs to the caller; another user who uses its ID gets `404`. `201` with the run, or `200` with
+/// `run` `null` when nothing waits for an agent. A claim is not audited: runs are their own record. A claim that names
+/// an `agent` makes it when it is new and sets when it last claimed, whether or not a run starts, and the run is
+/// recorded as the agent's.
 #[utoipa::path(post, path = "/work/runs", tag = "work", security(("session" = [])),
     request_body = ClaimRequestDto,
     responses(
@@ -447,9 +447,9 @@ struct WatchParams {
     turn: String,
 }
 
-/// Fires the watch of a turn: under the heap's lock, when the turn is open and has a watch, clears it and adds a
-/// comment on the item as the caller, outside any run: `Back from watching <url>:`, a blank line, then `what`. No audit
-/// entry of its own: the comment's is recorded. The item is in the queue again at its ranked place.
+/// Fires the watch of a turn: when the turn is open and has a watch, clears it and adds a comment on the item as the
+/// caller, outside any run: `Back from watching <url>:`, a blank line, then `what`. No audit entry of its own: the
+/// comment's is recorded. The item is in the queue again at its ranked place.
 #[utoipa::path(post, path = "/work/watches/{turn}/fire", tag = "work", security(("session" = [])),
     params(WatchParams), request_body = FireWatchRequestDto,
     responses(
@@ -457,7 +457,7 @@ struct WatchParams {
         (status = 400, description = "`invalid_body`", body = Problem),
         (status = 403, description = "`forbidden`, or from inside a run `run_forbidden`", body = Problem),
         (status = 404, description = "No such turn, or not in the caller's teams", body = Problem),
-        (status = 409, description = "`watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)", body = Problem),
+        (status = 409, description = "`watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`", body = Problem),
         (status = 422, description = "`field_empty` or `field_too_long` (`field` `what`, or `body` when the whole comment is too long)", body = Problem),
     ))]
 async fn fire_watch(

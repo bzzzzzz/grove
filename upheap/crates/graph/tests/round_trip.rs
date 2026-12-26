@@ -33,7 +33,7 @@ async fn small_database() -> Result<DatabaseConnection> {
     let statements = [
         "INSERT INTO users (id, email, display_name, created_at, version, item_opening) VALUES ('u1', 'ada@example.com', 'Ada', 1000, 1, 'sheet')",
         "INSERT INTO teams (id, slug, name, created_at, version) VALUES ('t1', 'ada', 'Ada', 1000, 1)",
-        "INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES ('t1', 'u1', 'owner', 1000)",
+        "INSERT INTO team_members (team_id, user_id, joined_at) VALUES ('t1', 'u1', 1000)",
         "INSERT INTO heaps (id, team_id, slug, name, need_weight, age_weight, deadline_weight, value_weight, tags_weight, context, agents_prepare, created_at, version) VALUES ('h1', 't1', 'personal', 'Personal', 1, 2, 3, 4, 5, 'What belongs here.\n\nIn two paragraphs.\n', 1, 2000, 1)",
         "INSERT INTO heaps (id, team_id, slug, name, need_weight, age_weight, deadline_weight, value_weight, tags_weight, agents_prepare, created_at, parent_id, version) VALUES ('h2', 't1', 'sub', 'Sub heap', 1, 1, 1, 1, 1, 0, 2100, 'h1', 1)",
         "INSERT INTO heap_priorities (user_id, heap_id, priority, updated_at) VALUES ('u1', 'h1', 3, 2000)",

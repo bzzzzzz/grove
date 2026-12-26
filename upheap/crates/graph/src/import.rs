@@ -76,8 +76,8 @@ pub async fn import(grove: &Grove, db: &DatabaseConnection) -> Result<(), GraphE
 /// The graph doesn't carry who is in a team: with one person in the database, every team that has no member is theirs.
 async fn restore_membership(txn: &impl ConnectionTrait) -> Result<(), GraphError> {
     txn.execute_unprepared(
-        "INSERT INTO team_members (team_id, user_id, role, joined_at) \
-         SELECT t.id, u.id, 'admin', t.created_at FROM teams t JOIN users u \
+        "INSERT INTO team_members (team_id, user_id, joined_at) \
+         SELECT t.id, u.id, t.created_at FROM teams t JOIN users u \
          WHERE (SELECT COUNT(*) FROM users) = 1 \
            AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id)",
     )

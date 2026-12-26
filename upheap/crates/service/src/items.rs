@@ -27,7 +27,7 @@ use store::{ConnectionTrait, StoreError, TransactionTrait};
 
 pub use store::items::ClosedCursor;
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_origin_turn};
+use crate::access::{authorize_heap, authorize_heap_write};
 use crate::agent_heaps::takes_work_from;
 use crate::audit::{
     GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
@@ -92,7 +92,7 @@ pub struct ItemView {
     /// only the open turn.
     pub turns: Option<Vec<ItemTurnView>>,
     /// Whether the item is open, in an active heap, and has an open question, a stuck turn or a gone blocker (see
-    /// [`domain::question::waits_for_you`]), and its open turn, if any, isn't held by someone other than the caller.
+    /// [`domain::question::waits_for_you`]).
     pub waits_for_you: bool,
     /// The item's open turn, when an agent has been sent it and it hasn't been taken back. Closed items have none.
     pub turn: Option<TurnView>,
@@ -114,19 +114,6 @@ pub struct ItemView {
     pub step_editors: HashMap<StepNumber, User>,
     /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
     pub not_sent: Option<NotSent>,
-    /// The time of the newest entry of the item's history, as a response for one item reads it. `None` in lists, and on
-    /// an item with no history.
-    pub changed_at: Option<Timestamp>,
-    /// The open turn of the note the item was split from, when it holds the item for the caller: the item has no turn
-    /// of its own and someone else holds the note's. `None` otherwise, and for the holder.
-    pub held_with_note: Option<HeldWithNote>,
-}
-
-/// The open turn of the note an item was split from, which holds the item for the reader: someone else holds it.
-#[derive(Clone, Debug)]
-pub struct HeldWithNote {
-    pub holder: User,
-    pub opened_at: Timestamp,
 }
 
 /// Why an item added to a heap that prepares was not sent to an agent.
@@ -178,7 +165,7 @@ pub struct GoneBlocker {
     /// went to another team, which is never named.
     pub moved_to: Option<Heap>,
     /// Whether the blocker is in another team than the blocked item. Then it is shown to nobody: not as the item's
-    /// blocker, and not named in a row (architecture.md, Cycle detection and locking).
+    /// blocker, and not named in a row (architecture.md, Blocking and moves).
     pub other_team: bool,
 }
 
@@ -339,14 +326,13 @@ pub struct ClosedPage {
 }
 
 impl Services {
-    /// Fails with [`ServiceError::HeapFull`] when `heap_id` already holds the most non-closed items it may. The caller
-    /// holds the heap's lock, and the count is a locking read, so it can't change before the write.
+    /// Fails with [`ServiceError::HeapFull`] when `heap_id` already holds the most non-closed items it may.
     pub(crate) async fn ensure_heap_has_room(
         &self,
         db: &impl ConnectionTrait,
         heap_id: HeapId,
     ) -> Result<(), ServiceError> {
-        let held = store::items::count_non_closed_items_locking(db, heap_id).await?;
+        let held = store::items::count_non_closed_items(db, heap_id).await?;
         if usize::try_from(held).unwrap_or(usize::MAX) >= self.max_open_items {
             return Err(ServiceError::HeapFull);
         }
@@ -373,8 +359,7 @@ impl Services {
                 .list_ranked_with_children(principal, access.heap, as_of, now, view)
                 .await;
         }
-        self.rank_heap_list(access.heap, principal.user_id, as_of, now, view)
-            .await
+        self.rank_heap_list(access.heap, as_of, now, view).await
     }
 
     /// The time a list ranks at: `requested_as_of` unless it's in the future or more than [`MAX_AS_OF_AGE`] old, then
@@ -385,40 +370,36 @@ impl Services {
             .unwrap_or(now)
     }
 
-    /// [`list_ranked`](Self::list_ranked) after the caller's right to view `heap` is settled: `caller` is their user, `as_of` the time to rank at and `now` the time their labels and actions are
+    /// [`list_ranked`](Self::list_ranked) after the caller's right to view `heap` is settled: `as_of` is the time to rank at and `now` the time their labels and actions are
     /// worked out at.
     pub(crate) async fn rank_heap_list(
         &self,
         heap: Heap,
-        caller: UserId,
         as_of: Timestamp,
         now: Timestamp,
         view: &ListView,
     ) -> Result<RankedList, ServiceError> {
         let open = rank_open_items(&self.db, &heap, as_of, now).await?;
         ensure_view_in_heap(&open.tags, view)?;
-        self.show_ranking(heap, caller, as_of, now, view, open).await
+        self.show_ranking(heap, as_of, now, view, open).await
     }
 
     /// [`rank_heap_list`](Self::rank_heap_list) without checking that the view's tags belong to `heap`, for a heap ranked under the view of another.
     pub(crate) async fn rank_heap_list_unchecked(
         &self,
         heap: Heap,
-        caller: UserId,
         as_of: Timestamp,
         now: Timestamp,
         view: &ListView,
     ) -> Result<RankedList, ServiceError> {
         let open = rank_open_items(&self.db, &heap, as_of, now).await?;
-        self.show_ranking(heap, caller, as_of, now, view, open).await
+        self.show_ranking(heap, as_of, now, view, open).await
     }
 
     /// The heap's `open` ranking, filtered, grouped and sorted as `view` says.
-    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
     async fn show_ranking(
         &self,
         heap: Heap,
-        caller: UserId,
         as_of: Timestamp,
         now: Timestamp,
         view: &ListView,
@@ -447,50 +428,14 @@ impl Services {
 
         // The agent filters need every item's open turn and questions, listed or not. Nothing waits, and no agent has
         // anything, in an archived heap, so its items need no read.
-        let (open_questions, mut open_turns, mut held_with_note) = if heap.is_archived() {
-            (HashMap::new(), HashMap::new(), HashMap::new())
+        let (open_questions, mut open_turns) = if heap.is_archived() {
+            (HashMap::new(), HashMap::new())
         } else {
             let ids: Vec<ItemId> = items.iter().chain(&to_come).map(|item| item.id).collect();
             let turns = store::turns::list_open_turns(&self.db, &ids).await?;
-            // An item made in a split with no turn of its own is held by its note's open turn, if there is one.
-            let origins: HashMap<ItemId, ItemId> = items
-                .iter()
-                .chain(&to_come)
-                .filter(|item| item.made_in_split && !turns.contains_key(&item.id))
-                .filter_map(|item| Some((item.id, item.origin_id?)))
-                .collect();
-            let origin_ids: Vec<ItemId> = origins.values().copied().collect::<BTreeSet<_>>().into_iter().collect();
-            let origin_turns = store::turns::list_open_turns(&self.db, &origin_ids).await?;
-            let holder_ids: Vec<UserId> = origin_turns
-                .values()
-                .filter(|turn| turn.is_held_by_another(caller))
-                .filter_map(|turn| turn.opened_by)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            let holders: HashMap<UserId, User> = store::users::list_users(&self.db, &holder_ids)
-                .await?
-                .into_iter()
-                .map(|user| (user.id, user))
-                .collect();
-            let held_with_note: HashMap<ItemId, HeldWithNote> = origins
-                .into_iter()
-                .filter_map(|(id, origin)| {
-                    let turn = origin_turns.get(&origin)?;
-                    let holder = pick_user(&holders, turn.opened_by.filter(|_| turn.is_held_by_another(caller)))?;
-                    Some((
-                        id,
-                        HeldWithNote {
-                            holder,
-                            opened_at: turn.opened_at,
-                        },
-                    ))
-                })
-                .collect();
             (
                 store::questions::count_open_questions(&self.db, &ids).await?,
-                turn_views(&self.db, turns.into_values(), now, false).await?,
-                held_with_note,
+                turn_views(&self.db, turns.into_values(), now).await?,
             )
         };
         let agent_facts = |item: &Item| -> (AgentState, Option<Goal>) {
@@ -571,8 +516,6 @@ impl Services {
                 step_creators: HashMap::new(),
                 step_editors: HashMap::new(),
                 not_sent: None,
-                changed_at: None,
-                held_with_note: None,
             }
         };
 
@@ -633,8 +576,7 @@ impl Services {
             view.step_progress = step_progress.remove(&id);
             let stuck = turn.as_ref().is_some_and(TurnView::is_stuck);
             let blocker_gone = view.blocker_gone.is_some();
-            view.waits_for_you = waits_for_you(&view.item, &heap, open_questions, stuck, blocker_gone)
-                && !turn.as_ref().is_some_and(|turn| turn.turn.is_held_by_another(caller));
+            view.waits_for_you = waits_for_you(&view.item, &heap, open_questions, stuck, blocker_gone);
             view.with_agent = with_agent(&view.item, &heap, open_questions, turn.is_some(), stuck, blocker_gone);
             view.agent_state = agent_state(
                 turn.is_some(),
@@ -644,19 +586,9 @@ impl Services {
                 turn.as_ref().is_some_and(|turn| turn.turn.watch.is_some()),
                 view.item.state.kind() == StateKind::Blocked,
             );
-            let open_turn = turn.as_ref().map(|turn| OpenTurn {
-                stuck,
-                held_by_another: turn.turn.is_held_by_another(caller),
-            });
+            let open_turn = turn.as_ref().map(|_| OpenTurn { stuck });
             view.allowance = item_allowance(&view.item, &heap, open_turn, None, now);
             view.turn = turn;
-            // The note's turn holds the item, and taking it back is done on the note, so the caller may do nothing
-            // here (architecture.md, Held items).
-            if let Some(held) = held_with_note.remove(&id) {
-                view.waits_for_you = false;
-                view.allowance = ItemAllowance::default();
-                view.held_with_note = Some(held);
-            }
         }
 
         tracing::debug!(%heap_id, items = item_count, as_of = as_of.as_millis(), "ranked heap");
@@ -776,12 +708,12 @@ impl Services {
         let users = load_item_users(&self.db, &items).await?;
         let item_ids: Vec<ItemId> = items.iter().map(|item| item.id).collect();
         let viewable = viewable_teams(&self.db, principal.user_id).await?;
-        let made_items = store::items::list_items_made_from(&self.db, &item_ids, false).await?;
+        let made_items = store::items::list_items_made_from(&self.db, &item_ids).await?;
         let mut made = made_from_by_origin(&self.db, &viewable, &made_items).await?;
         let mut made_steps = made_steps_by_origin(
             &self.db,
             &viewable,
-            &store::steps::list_steps_made_from(&self.db, &item_ids, false).await?,
+            &store::steps::list_steps_made_from(&self.db, &item_ids).await?,
         )
         .await?;
         let mut made_heaps = made_heaps_by_origin(
@@ -833,8 +765,6 @@ impl Services {
                     step_creators: HashMap::new(),
                     step_editors: HashMap::new(),
                     not_sent: None,
-                    changed_at: None,
-                    held_with_note: None,
                 }
             })
             .collect();
@@ -876,43 +806,15 @@ impl Services {
     ) -> Result<ItemView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let now = self.now();
-        // In a run the heaps lock first, in heap ID order, then the run is read and checked live.
-        let run = self.check_run_add(&txn, principal, heap_id, &fields, now).await?;
+        let run = self.check_run_add(&txn, principal, &fields, now).await?;
         if send.is_some() && run.is_some() {
             return Err(run_forbidden(RunForbidden::AddSent));
         }
-        // Outside a run, an item split from the note this heap was made from locks the note's heap too, in heap ID
-        // order (as `lock_run_and` does), so `ensure_not_held` below sees a send of the note made meanwhile. A run
-        // splits only its own item, whose heap `check_run_add` already locked.
-        let origin_read = match (fields.origin, &run) {
-            (Some(origin), None) => origin_of_made_heap(&txn, heap_id, origin.item_id).await?,
-            _ => None,
-        };
-        let origin_heap_id = origin_read
-            .as_ref()
-            .map(|read| read.heap_id)
-            .filter(|other| *other != heap_id);
-        if let Some(other) = origin_heap_id.filter(|other| *other < heap_id) {
-            store::heaps::lock_heap(&txn, other).await?;
-        }
         let access = authorize_heap_write(&txn, principal, heap_id).await?;
-        if let Some(other) = origin_heap_id.filter(|other| *other > heap_id) {
-            store::heaps::lock_heap(&txn, other).await?;
-        }
         let origin_item = match fields.origin {
             Some(origin) => Some(self.find_origin(&txn, &fields, &access.heap, origin).await?),
             None => None,
         };
-        if let (Some(read), Some(origin)) = (&origin_read, &origin_item)
-            && origin.heap_id != read.heap_id
-        {
-            // The note moved to another heap after it was read, so the heap it is in may not be locked: the caller
-            // may try again.
-            return Err(ServiceError::VersionConflict {
-                expected: read.version,
-                current: origin.version,
-            });
-        }
         if let Some(run) = &run {
             // A run splits only its own item, and gives no need above it (Moves §2 and §3).
             if let Some(origin) = &origin_item {
@@ -930,12 +832,7 @@ impl Services {
                 ensure_made_in_turn(&txn, blocker, run).await?;
             }
         }
-        // After the run's checks, so a run splitting another item hears that first.
-        if let Some(origin) = &origin_item {
-            ensure_not_held(&txn, principal, origin).await?;
-        }
         let tags = load_heap_tags(&txn, heap_id, &fields.tags).await?;
-        ensure_tags_in_use(&txn, &fields.tags).await?;
 
         if let (Some(origin), Some(item)) = (fields.origin, &origin_item) {
             fields.arrives_at = origin.age.arrives_at(item);
@@ -1075,10 +972,7 @@ impl Services {
             &item,
             &access.heap,
             // The creator opened it, so it is theirs.
-            turn.is_some().then_some(OpenTurn {
-                stuck: false,
-                held_by_another: false,
-            }),
+            turn.is_some().then_some(OpenTurn { stuck: false }),
             None,
             now,
         );
@@ -1090,7 +984,6 @@ impl Services {
             .collect();
         // New items have no closer and nothing made from them, and their blocker is not gone.
         Ok(ItemView {
-            held_with_note: None,
             became: Some(Vec::new()),
             became_steps: Some(Vec::new()),
             became_heaps: Some(Vec::new()),
@@ -1129,12 +1022,11 @@ impl Services {
             step_editors: HashMap::new(),
             not_sent,
             // The time of its `item_created` entry.
-            changed_at: Some(now),
         })
     }
 
-    /// The open note `origin` names, read under the heap lock, for an item about to be made in `heap` from it. The
-    /// note is an item of `heap`, or the note `heap` was made from.
+    /// The open note `origin` names for an item about to be made in `heap` from it. The note is an item of `heap`, or
+    /// the note `heap` was made from.
     async fn find_origin(
         &self,
         txn: &impl ConnectionTrait,
@@ -1146,7 +1038,7 @@ impl Services {
             return Err(ValidationError::FieldInvalid { field: Field::Origin }.into());
         }
         let item_id = origin.item_id;
-        let found = store::items::find_item_locking(txn, item_id)
+        let found = store::items::find_item(txn, item_id)
             .await?
             .filter(|found| found.heap_id == heap.id || heap.origin_id == Some(item_id))
             .ok_or(ServiceError::OriginNotInHeap { item_id })?;
@@ -1160,11 +1052,6 @@ impl Services {
     }
 
     pub async fn find_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
-        // The newest entry's time is read before the item and its children, not after: these reads hold no lock and
-        // share no snapshot, so a change can commit between them. Read first, the value is then at worst older than
-        // the body, which costs one needless refusal. Read last, it could cover a change the body lacks, and a send
-        // with it would pass over that change. It replaces the value `build_item_view` reads.
-        let changed_at = store::audit::find_latest_entry_time(&self.db, *item_id.as_uuid()).await?;
         let item = store::items::find_item(&self.db, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
@@ -1172,7 +1059,7 @@ impl Services {
         let steps = store::steps::list_steps(&self.db, item.id).await?;
         let questions = store::questions::list_questions(&self.db, item.id).await?;
         let comments = store::comments::list_comments(&self.db, item.id).await?;
-        let runs = store::runs::list_runs_for_item(&self.db, item.id, false).await?;
+        let runs = store::runs::list_runs_for_item(&self.db, item.id).await?;
         let open_turn = store::turns::find_open_turn(&self.db, item.id).await?;
         build_item_view(
             &self.db,
@@ -1185,12 +1072,10 @@ impl Services {
                 comments,
                 runs,
                 open_turn,
-                locking: false,
             },
             self.now(),
         )
         .await
-        .map(|view| ItemView { changed_at, ..view })
     }
 
     /// Applies a partial edit if the item is still at version `expected`. New tags must belong to the item's
@@ -1220,7 +1105,6 @@ impl Services {
             check_run_patch(&patch)?;
             self.check_run_write(&txn, principal, item_id, self.now()).await?;
         }
-        ensure_not_held(&txn, principal, &current).await?;
         if current.version != expected {
             return Err(ServiceError::VersionConflict {
                 expected,
@@ -1235,9 +1119,6 @@ impl Services {
         let now = self.now();
         // The patch is applied first, so editing an item that stays closed fails with `item_closed`.
         let edited = current.apply_patch(&patch, principal.user_id, now)?;
-        if let Some(tags) = &patch.tags {
-            ensure_tags_in_use(&txn, tags).await?;
-        }
         if edited.as_ref().is_some_and(|e| current.is_closed() && !e.is_closed()) {
             self.ensure_heap_has_room(&txn, current.heap_id).await?;
         }
@@ -1248,7 +1129,7 @@ impl Services {
             check_blocker(&txn, &current, blocker).await?;
         }
         let Some(edited) = edited else {
-            let children = ItemChildren::read_locking(&txn, current.id).await?;
+            let children = ItemChildren::read(&txn, current.id).await?;
             let view = build_item_view(&txn, &access.heap, principal.user_id, current, children, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
@@ -1278,7 +1159,7 @@ impl Services {
         // A person setting the stage to a turn's goal or past it is the agent's work done by hand: the turn ends as
         // reached, after the item's entry so the history reads in order. Starting or closing took the turn back above.
         if principal.run.is_none() && saved.stage != current.stage {
-            let open = store::turns::find_open_turn_locking(&txn, saved.id)
+            let open = store::turns::find_open_turn(&txn, saved.id)
                 .await?
                 .filter(|turn| turn.goal_met_by(saved.stage));
             if let Some(turn) = open {
@@ -1295,7 +1176,7 @@ impl Services {
                 .await?;
             }
         }
-        let children = ItemChildren::read_locking(&txn, saved.id).await?;
+        let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, &access.heap, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
@@ -1303,9 +1184,9 @@ impl Services {
         Ok(view)
     }
 
-    /// What closing `current` ends: its open turn, which `on_turn` says how, and its open questions, withdrawn. Says how
-    /// many turns it ended and how many questions it withdrew. The caller holds the heap lock and goes on to
-    /// [`Self::save_edited_item`], so the history reads in the order things happened.
+    /// What closing `current` ends: its open turn, which `on_turn` says how, and its open questions, withdrawn. Says
+    /// how many turns it ended and how many questions it withdrew. The caller goes on to [`Self::save_edited_item`], so
+    /// the history reads in the order things happened.
     pub(crate) async fn end_work_for_close(
         &self,
         txn: &store::DatabaseTransaction,
@@ -1327,8 +1208,8 @@ impl Services {
     }
 
     /// Writes `edited`, the new form of `current`, with its `item_updated` entry, if `current` is still the stored
-    /// version. An item closed as done frees the items it blocks first, except those someone else holds. Says
-    /// the saved item and how many items it freed. The caller holds the heap lock.
+    /// version. An item closed as done frees the items it blocks first. Says the saved item and how many items it
+    /// freed.
     pub(crate) async fn save_edited_item(
         &self,
         txn: &store::DatabaseTransaction,
@@ -1400,10 +1281,8 @@ impl Services {
         }
     }
 
-    /// Frees every item of `heap` that `blocker`, which is being closed as done, blocks: each goes to open, gets its next
-    /// version, and an `item_updated` entry naming the blocker as the reason. An item held by someone other than the
-    /// caller (as [`ensure_not_held`] reads it) stays blocked, untouched: it then reads as a blocker gone, which waits for
-    /// its holder. Says how many it freed. The caller holds the heap lock.
+    /// Frees every item of `heap` that `blocker`, which is being closed as done, blocks: each goes to open, gets its
+    /// next version, and an `item_updated` entry naming the blocker as the reason. Says how many it freed.
     async fn free_blocked_items(
         &self,
         txn: &store::DatabaseTransaction,
@@ -1412,16 +1291,9 @@ impl Services {
         blocker: &Item,
         now: Timestamp,
     ) -> Result<usize, ServiceError> {
-        let blocked = store::items::list_items_blocked_by_locking(txn, heap.id, blocker.id).await?;
+        let blocked = store::items::list_items_blocked_by(txn, heap.id, blocker.id).await?;
         let mut freed = 0;
         for before in &blocked {
-            let mut turn = store::turns::find_open_turn_locking(txn, before.id).await?;
-            if turn.is_none() {
-                turn = find_origin_turn(txn, before, true).await?;
-            }
-            if turn.is_some_and(|turn| turn.is_held_by_another(principal.user_id)) {
-                continue;
-            }
             let after = store::items::update_item(txn, &before.freed(), before.version, now)
                 .await?
                 .ok_or(ServiceError::VersionConflict {
@@ -1443,8 +1315,7 @@ impl Services {
     }
 
     /// Withdraws every open question of `item`, which is being closed: each gets its next version and a
-    /// `question_withdrawn` entry. Answered questions stay as they are. Says how many it withdrew. The caller holds
-    /// the heap lock.
+    /// `question_withdrawn` entry. Answered questions stay as they are. Says how many it withdrew.
     pub(crate) async fn withdraw_open_questions(
         &self,
         txn: &store::DatabaseTransaction,
@@ -1453,7 +1324,7 @@ impl Services {
         item: &Item,
         now: Timestamp,
     ) -> Result<usize, ServiceError> {
-        let questions = store::questions::list_questions_locking(txn, item.id).await?;
+        let questions = store::questions::list_questions(txn, item.id).await?;
         let mut withdrawn_count = 0;
         for question in questions.iter().filter(|q| q.state() == QuestionState::Open) {
             let withdrawn = question.withdraw(principal.user_id, now);
@@ -1496,22 +1367,17 @@ pub(crate) struct ItemChildren {
     pub runs: Vec<(Run, Goal)>,
     /// The item's open turn, if it has one.
     pub open_turn: Option<Turn>,
-    /// Whether these were read with locking reads after the heap lock, so the turn's runs are read the same way.
-    /// A plain read, such as `GET` of the item, takes no lock.
-    pub locking: bool,
 }
 
 impl ItemChildren {
-    /// The steps, questions, comments and open turn of `item_id` as they are now, with locking reads (see
-    /// [`store::steps::list_steps_locking`]). A write calls it after the heap lock.
-    pub(crate) async fn read_locking(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Self, StoreError> {
+    /// The steps, questions, comments and open turn of `item_id` as they are now.
+    pub(crate) async fn read(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Self, StoreError> {
         Ok(Self {
-            steps: store::steps::list_steps_locking(db, item_id).await?,
-            questions: store::questions::list_questions_locking(db, item_id).await?,
-            comments: store::comments::list_comments_locking(db, item_id).await?,
-            runs: store::runs::list_runs_for_item(db, item_id, true).await?,
-            open_turn: store::turns::find_open_turn_locking(db, item_id).await?,
-            locking: true,
+            steps: store::steps::list_steps(db, item_id).await?,
+            questions: store::questions::list_questions(db, item_id).await?,
+            comments: store::comments::list_comments(db, item_id).await?,
+            runs: store::runs::list_runs_for_item(db, item_id).await?,
+            open_turn: store::turns::find_open_turn(db, item_id).await?,
         })
     }
 }
@@ -1527,22 +1393,6 @@ async fn find_origin(
         return Ok(None);
     };
     find_viewable_item(db, viewer, origin_id).await
-}
-
-/// The note `origin_id`, read without a lock, when `heap_id` was made from it: when it is in another heap, that heap
-/// must be locked too before the note's hold is checked (see [`ensure_not_held`]). `None` otherwise.
-async fn origin_of_made_heap(
-    db: &impl ConnectionTrait,
-    heap_id: HeapId,
-    origin_id: ItemId,
-) -> Result<Option<Item>, ServiceError> {
-    let made_from_it = store::heaps::find_heap(db, heap_id)
-        .await?
-        .is_some_and(|heap| heap.origin_id == Some(origin_id));
-    if !made_from_it {
-        return Ok(None);
-    }
-    Ok(store::items::find_item(db, origin_id).await?)
 }
 
 /// The item `item_id` with its heap and team, when it exists and `viewer` may view that heap; none otherwise.
@@ -1571,25 +1421,6 @@ pub(crate) async fn find_viewable_item(
     }))
 }
 
-/// `turn`, the open turn of a note, as holding an item for `reader`: `Some` when someone else holds it, with the
-/// holder loaded.
-async fn held_with_note_of(
-    db: &impl ConnectionTrait,
-    turn: &Turn,
-    reader: UserId,
-) -> Result<Option<HeldWithNote>, ServiceError> {
-    let Some(holder) = turn.opened_by.filter(|_| turn.is_held_by_another(reader)) else {
-        return Ok(None);
-    };
-    let holder = store::users::find_user(db, holder)
-        .await?
-        .ok_or(ServiceError::NotFound)?;
-    Ok(Some(HeldWithNote {
-        holder,
-        opened_at: turn.opened_at,
-    }))
-}
-
 /// The view of `item`, with its steps, questions and comments, as the caller sees it in `heap` at `now`. It reads the heap's tags,
 /// the blocker and the users, so it can run inside the transaction that wrote the item.
 pub(crate) async fn build_item_view(
@@ -1606,38 +1437,22 @@ pub(crate) async fn build_item_view(
         comments,
         runs,
         open_turn,
-        locking,
     } = children;
     // The turn reads with a lapsed run counted as failed, so everything below agrees on whether it is stuck.
     let turn = match open_turn {
-        Some(turn) => turn_views(db, vec![turn], now, locking).await?.remove(&item.id),
+        Some(turn) => turn_views(db, vec![turn], now).await?.remove(&item.id),
         None => None,
     };
     let stuck = turn.as_ref().is_some_and(TurnView::is_stuck);
     // Changes can be asked only of an open item with no turn open that isn't a reminder, so only that one is worth the
     // extra read.
     let latest = if turn.is_none() && !item.is_closed() && item.kind != Kind::Reminder {
-        store::turns::find_latest_turn(db, item.id, locking).await?
+        store::turns::find_latest_turn(db, item.id).await?
     } else {
         None
     };
-    let held_with_note = match &turn {
-        None => match find_origin_turn(db, &item, locking).await? {
-            Some(origin_turn) => held_with_note_of(db, &origin_turn, viewer).await?,
-            None => None,
-        },
-        Some(_) => None,
-    };
-    // The note's turn holds the item, and taking it back is done on the note, so the reader may do nothing here
-    // (architecture.md, Held items).
-    let held_by_another =
-        held_with_note.is_some() || turn.as_ref().is_some_and(|turn| turn.turn.is_held_by_another(viewer));
-    let allowance = if held_with_note.is_some() {
-        ItemAllowance::default()
-    } else {
-        let open_turn = turn.as_ref().map(|_| OpenTurn { stuck, held_by_another });
-        item_allowance(&item, heap, open_turn, latest.as_ref(), now)
-    };
+    let open_turn = turn.as_ref().map(|_| OpenTurn { stuck });
+    let allowance = item_allowance(&item, heap, open_turn, latest.as_ref(), now);
     let tags = load_heap_tags(db, item.heap_id, &item.tags).await?;
     let blocker = find_blocker(db, &item).await?;
     let blocker_gone = match &blocker {
@@ -1652,7 +1467,7 @@ pub(crate) async fn build_item_view(
     let became = made_from_by_origin(
         db,
         &viewable,
-        &store::items::list_items_made_from(db, &[item.id], locking).await?,
+        &store::items::list_items_made_from(db, &[item.id]).await?,
     )
     .await?
     .remove(&item.id)
@@ -1662,7 +1477,7 @@ pub(crate) async fn build_item_view(
         made_steps_by_origin(
             db,
             &viewable,
-            &store::steps::list_steps_made_from(db, &[item.id], locking).await?,
+            &store::steps::list_steps_made_from(db, &[item.id]).await?,
         )
         .await?
         .remove(&item.id)
@@ -1718,7 +1533,7 @@ pub(crate) async fn build_item_view(
         .collect();
     let (created_by, closed_by) = find_item_users(db, &item).await?;
     let open_questions = questions.iter().filter(|q| q.state() == QuestionState::Open).count();
-    let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some()) && !held_by_another;
+    let waits_for_you = waits_for_you(&item, heap, open_questions, stuck, blocker_gone.is_some());
     let blocked = item.state.kind() == StateKind::Blocked;
     let with_agent = with_agent(
         &item,
@@ -1733,13 +1548,12 @@ pub(crate) async fn build_item_view(
         .filter(|(run, _)| run.ended.is_some())
         .map(|(run, _)| run.started_at)
         .max();
-    let questions = build_question_views(db, heap, &item, held_by_another, questions, last_ended_run_start).await?;
+    let questions = build_question_views(db, heap, &item, questions, last_ended_run_start).await?;
     let comments = build_comment_views(db, comments).await?;
     let documents = build_document_views(db, item.id).await?;
     let runs = runs.into_iter().map(|(run, goal)| ItemRunView { run, goal }).collect();
     let origin = find_origin(db, viewer, &item).await?;
     let turns = build_item_turn_views(db, item.id).await?;
-    let changed_at = store::audit::find_latest_entry_time(db, *item.id.as_uuid()).await?;
     Ok(ItemView {
         origin,
         item,
@@ -1753,8 +1567,6 @@ pub(crate) async fn build_item_view(
         step_creators,
         step_editors,
         not_sent: None,
-        changed_at,
-        held_with_note,
         created_by,
         closed_by,
         allowance,
@@ -1808,14 +1620,12 @@ async fn build_item_turn_views(db: &impl ConnectionTrait, item_id: ItemId) -> Re
 /// The open `turns` with the users who opened them, by item, in one query each for the users, the runs, the runs that
 /// went quiet and the failures. Turns are opened by the team's members, so the users are few.
 ///
-/// Each view's turn is read as of `now` ([`Turn::counting_lapse`]): a turn with a lapsed run counts it as failed, so
-/// it may be stuck though its stored count says otherwise, and its reason is the lapse. `lock` makes the read of the
-/// runs a locking one, for a caller that has taken the heap lock.
+/// Each view's turn is read as of `now` ([`Turn::counting_lapse`]): a turn with a lapsed run counts it as failed, so it
+/// may be stuck though its stored count says otherwise, and its reason is the lapse.
 pub(crate) async fn turn_views(
     db: &impl ConnectionTrait,
     turns: impl IntoIterator<Item = Turn>,
     now: Timestamp,
-    lock: bool,
 ) -> Result<HashMap<ItemId, TurnView>, ServiceError> {
     let turns: Vec<Turn> = turns.into_iter().collect();
     let ids: Vec<UserId> = turns
@@ -1830,7 +1640,7 @@ pub(crate) async fn turn_views(
         .map(|user| (user.id, user))
         .collect();
     let turn_ids: Vec<TurnId> = turns.iter().map(|turn| turn.id).collect();
-    let unended = store::runs::list_unended_runs_for_turns(db, &turn_ids, lock).await?;
+    let unended = store::runs::list_unended_runs_for_turns(db, &turn_ids).await?;
     let lapsed: HashSet<TurnId> = unended
         .iter()
         .filter(|run| run.is_lapsed(now))
@@ -1875,13 +1685,12 @@ pub(crate) async fn turn_views(
 }
 
 /// `questions` of `item` with the users who asked and replied, what may be done with each and whether a changed reply
-/// is news since `last_ended_run_start`. `held_by_another` says another person's agent has the item. The questions of
+/// is news since `last_ended_run_start`. The questions of
 /// an item are few ([`domain::question::MAX_QUESTIONS`]) and so are the people who answer them.
 async fn build_question_views(
     db: &impl ConnectionTrait,
     heap: &Heap,
     item: &Item,
-    held_by_another: bool,
     questions: Vec<Question>,
     last_ended_run_start: Option<Timestamp>,
 ) -> Result<Vec<QuestionView>, ServiceError> {
@@ -1909,7 +1718,7 @@ async fn build_question_views(
     Ok(questions
         .into_iter()
         .map(|question| QuestionView {
-            allowed_actions: allowed_question_actions(item, heap, question.state(), held_by_another),
+            allowed_actions: allowed_question_actions(item, heap, question.state()),
             changed_since_last_run: changed_since(&question, last_ended_run_start),
             asked_by: pick_user(&users, question.asked_by),
             replied_by: pick_user(&users, question.reply.as_ref().and_then(|reply| reply.replied_by)),
@@ -2073,17 +1882,14 @@ fn to_position(position: usize) -> u32 {
 
 /// Checks that `item` may wait for `blocker`: a non-closed item of the same heap that doesn't wait, directly or
 /// through others, for `item`.
-///
-/// The caller must hold the heap lock ([`store::heaps::lock_heap`]), so two writes that would close a cycle between
-/// them can't both pass the check.
 async fn check_blocker(db: &impl ConnectionTrait, item: &Item, blocker: ItemId) -> Result<(), ServiceError> {
-    let link = store::items::find_item_summary_locking(db, item.heap_id, blocker)
+    let link = store::items::find_item_summary(db, item.heap_id, blocker)
         .await?
         .ok_or(ServiceError::BlockerNotInHeap { item_id: blocker })?;
     if link.state.kind().is_closed() {
         return Err(ServiceError::BlockerClosed { item_id: blocker });
     }
-    let edges = store::items::list_blocking_edges_locking(db, item.heap_id).await?;
+    let edges = store::items::list_blocking_edges(db, item.heap_id).await?;
     let mut seen = HashSet::new();
     let mut at = link.id;
     loop {
@@ -2361,20 +2167,6 @@ pub(crate) fn ensure_view_in_heap(heap_tags: &[Tag], view: &ListView) -> Result<
     ensure_tags_in_heap(heap_tags, &view.filter.tags)
 }
 
-/// Fails with [`ServiceError::TagNotInHeap`] for any of `ids` that is no longer a tag in use, read with a locking
-/// read, so a merge that committed while this write waited for its heap lock is seen. Called after the heap lock and
-/// the other checks, by every write that stores tag IDs. An empty set reads nothing.
-pub(crate) async fn ensure_tags_in_use(db: &impl ConnectionTrait, ids: &BTreeSet<TagId>) -> Result<(), ServiceError> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let found = store::tags::lock_tags_in_use(db, ids).await?;
-    match ids.difference(&found).next() {
-        Some(&tag_id) => Err(ServiceError::TagNotInHeap { tag_id }),
-        None => Ok(()),
-    }
-}
-
 /// The tags `ids` names, by name. Fails with [`ServiceError::TagNotInHeap`] if any of them isn't a tag of
 /// `heap_id`, which also covers IDs that don't exist at all.
 pub(crate) async fn load_heap_tags(
@@ -2405,7 +2197,7 @@ fn select_tags(heap_tags: &[Tag], ids: &BTreeSet<TagId>) -> Vec<Tag> {
     heap_tags.iter().filter(|tag| ids.contains(&tag.id)).cloned().collect()
 }
 
-/// A random key no item of `heap_id` has. The caller holds the heap lock, so no other insert can take it first.
+/// A random key no item of `heap_id` has.
 ///
 /// With 5,000 items in a heap about one draw in 5,000 is taken, so a second draw is rare.
 pub(crate) async fn new_item_key(
@@ -2430,7 +2222,7 @@ pub(crate) async fn new_item_key(
 /// (Blocks §1: an agent sets blocks only among the items it made in the same turn). A run that failed and was tried
 /// again can still chain on what the first one made.
 async fn ensure_made_in_turn(db: &impl ConnectionTrait, blocker: ItemId, run: &Run) -> Result<(), ServiceError> {
-    let made = match store::items::find_item_locking(db, blocker).await? {
+    let made = match store::items::find_item(db, blocker).await? {
         Some(found) => split_in_turn(db, &found, run).await?,
         None => false,
     };

@@ -41,7 +41,7 @@ pub fn database_error_kind(err: &DbErr) -> String {
     }
 }
 
-/// The code the database gave, such as SQLite's 5 for a locked database.
+/// The code the database gave, such as SQLite's 2067 for a broken unique index.
 fn database_code(err: &RuntimeErr) -> Option<String> {
     match err {
         RuntimeErr::SqlxError(error) => Some(error.as_database_error()?.code()?.into_owned()),

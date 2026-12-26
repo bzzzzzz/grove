@@ -20,7 +20,7 @@ use domain::user::User;
 use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_not_held, find_item_locking_in};
+use crate::access::{authorize_heap, authorize_heap_write};
 use crate::audit::describe_new_document_version;
 use crate::diff_budget::DiffBudget;
 use crate::items::in_run;
@@ -115,19 +115,15 @@ impl Services {
             return Err(ValidationError::TooManyImages { max: max_images }.into());
         }
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id)
+        let access = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
-        ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
-        // the first read above, not what committed while this waited for the lock.
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
-        // Under the heap's lock, as an upload is, so an image found here is still there when the version that names it
-        // commits, and from then on the version keeps it.
+        // In the write's transaction, so an image found here is still there when the version that names it commits, and
+        // from then on the version keeps it.
         let mut missing = Vec::new();
         for destination in &images {
             let found = match ImageAddress::parse(destination) {
@@ -161,7 +157,7 @@ impl Services {
     }
 
     /// Numbers and inserts a version of a document of `item`, and the document itself when `existing` is `None`, with
-    /// the entry for it. The caller holds the lock of `heap`, the item's.
+    /// the entry for it.
     async fn write_document_version(
         &self,
         txn: &impl ConnectionTrait,
@@ -177,14 +173,14 @@ impl Services {
                 let document = store::documents::find_document(txn, item.id, number)
                     .await?
                     .ok_or(ServiceError::NotFound)?;
-                let versions = store::documents::list_version_numbers_locking(txn, document.id).await?;
+                let versions = store::documents::list_version_numbers(txn, document.id).await?;
                 if versions.len() >= MAX_VERSIONS {
                     return Err(ServiceError::TooManyVersions);
                 }
                 (document, VersionNumber::after(versions))
             }
             None => {
-                let documents = store::documents::list_documents_locking(txn, item.id).await?;
+                let documents = store::documents::list_documents(txn, item.id).await?;
                 if documents.len() >= MAX_DOCUMENTS {
                     return Err(ServiceError::TooManyDocuments);
                 }
@@ -286,11 +282,10 @@ impl Services {
     }
 
     /// Stores `bytes` as an image of the item and gives its address, which is the same when the item has the image
-    /// already. The caller checks the size. [`ValidationError::UnsupportedImage`] unless the bytes are a PNG, JPEG,
-    /// GIF or WebP image. For an image the item doesn't have yet,
-    /// fails with [`ServiceError::TooManyItemImages`] when the item stores the most images it may, and with
-    /// [`ServiceError::ItemImagesTooLarge`] when this one would take its images past the most bytes they may take
-    /// together ([`DocumentLimits`](crate::DocumentLimits)); both are read under the heap's lock.
+    /// already. The caller checks the size. [`ValidationError::UnsupportedImage`] unless the bytes are a PNG, JPEG, GIF
+    /// or WebP image. For an image the item doesn't have yet, fails with [`ServiceError::TooManyItemImages`] when the
+    /// item stores the most images it may, and with [`ServiceError::ItemImagesTooLarge`] when this one would take its
+    /// images past the most bytes they may take together ([`DocumentLimits`](crate::DocumentLimits)).
     pub async fn upload_document_image(
         &self,
         principal: Principal,
@@ -303,14 +298,10 @@ impl Services {
         let found = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id)
+        authorize_heap_write(&txn, principal, found.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
-        ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, with locking reads as publishing does: on MySQL a plain read would see the
-        // snapshot fixed by the first read above, and two uploads could both pass the caps.
-        find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
         if !store::documents::has_image(&txn, item_id, address.sha()).await? {
             let limits = self.document_limits();
             let (count, stored_bytes) = store::documents::measure_item_images(&txn, item_id).await?;

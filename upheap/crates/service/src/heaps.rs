@@ -1,8 +1,4 @@
 //! Heap use cases: creating, renaming, moving under another heap, archiving and unarchiving. Heaps are never deleted.
-//!
-//! Every write locks the heap row, like item and tag writes do, so archiving waits for writes in flight and writes
-//! that come after it see the heap archived ([`crate::access::authorize_heap_write`]). A parent change, an archive and
-//! an unarchive read the tree they act on, so they lock every heap of the team ([`crate::access::begin_team_write`]).
 
 use domain::audit::{AuditAction, AuditField, EntityType};
 use domain::handle::Handle;
@@ -22,15 +18,12 @@ use std::collections::BTreeSet;
 use store::audit::NewAuditEntry;
 use store::{StoreError, TransactionTrait};
 
-use crate::access::{
-    authorize_heap, authorize_heap_write, authorize_team, begin_team_write, ensure_active, ensure_not_held,
-    find_item_locking_in,
-};
+use crate::access::{authorize_heap, authorize_heap_write, authorize_team, authorize_team_write};
 use crate::agent_heaps::heaps_below;
 use crate::audit::diff_policies;
 use crate::error::handle_taken_on_duplicate;
-use crate::handles::{free_heap_slug, retry_derived_slug};
-use crate::items::{ensure_tags_in_use, load_heap_tags};
+use crate::handles::free_heap_slug;
+use crate::items::load_heap_tags;
 use crate::teams::{HeapView, count_heap_open_items, load_heap_priority, load_heap_view, to_heap_view, with_origin};
 use crate::{Principal, ServiceError, Services};
 
@@ -88,32 +81,6 @@ impl Services {
         origin: Option<ItemId>,
         parent_id: Option<HeapId>,
     ) -> Result<HeapView, ServiceError> {
-        let derived = slug.is_none();
-        retry_derived_slug(derived, || {
-            self.try_create_heap(
-                principal,
-                team_id,
-                name.clone(),
-                slug.clone(),
-                context.clone(),
-                origin,
-                parent_id,
-            )
-        })
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)] // Every one is a field of the new heap.
-    async fn try_create_heap(
-        &self,
-        principal: Principal,
-        team_id: TeamId,
-        name: Name,
-        slug: Option<Handle>,
-        context: Option<Context>,
-        origin: Option<ItemId>,
-        parent_id: Option<HeapId>,
-    ) -> Result<HeapView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         authorize_team(&txn, principal, team_id).await?;
         let now = self.now();
@@ -138,48 +105,15 @@ impl Services {
                     .id
             }
         };
-        // The parent is locked, so an archive of it (which holds every heap of the team) comes before this heap or
-        // after it, and in the second case finds the new heap under it. The note's heap is locked too, so the hold
-        // check on the note below runs under the heap lock, as in every item write; both are locked in heap ID order,
-        // once if they are the same.
-        let mut ids: Vec<HeapId> = std::iter::once(parent_id)
-            .chain(origin_item.as_ref().map(|note| note.heap_id))
-            .collect();
-        ids.sort();
-        ids.dedup();
-        let mut parent = None;
-        for heap_id in ids {
-            let locked = store::heaps::lock_heap(&txn, heap_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
-            if heap_id == parent_id {
-                if locked.team_id != team_id {
-                    return Err(ServiceError::NotFound);
-                }
-                parent = Some(locked);
-            }
-        }
-        let parent = parent.ok_or(ServiceError::NotFound)?;
-        // Only the parent is locked, not the team, and the team's heaps are read without a lock: two creates at 999
-        // heaps can both succeed, and a create racing a parent change of an ancestor can end a level past the cap.
-        // The caps bound size, which a few extra heaps don't threaten, so this doesn't lock the team.
+        let parent = store::heaps::find_heap(&txn, parent_id)
+            .await?
+            .filter(|parent| parent.team_id == team_id)
+            .ok_or(ServiceError::NotFound)?;
         let team_heaps = store::heaps::list_heaps_for_teams(&txn, &[team_id]).await?;
         if team_heaps.len() >= MAX_TEAM_HEAPS {
             return Err(ServiceError::TooManyHeaps);
         }
         check_parent(None, &parent, &team_heaps)?;
-        // The note was found before the lock: read it again under it, refused if it moved meanwhile, and check it is
-        // still an open note. Making a heap from a note changes what a run's `became` counts, so it is the holder's to
-        // do.
-        let origin_item = match origin_item {
-            Some(found) => {
-                let note = find_item_locking_in(&txn, found.id, found.heap_id, found.version).await?;
-                check_origin_note(&note)?;
-                ensure_not_held(&txn, principal, &note).await?;
-                Some(note)
-            }
-            None => None,
-        };
         let slug = match slug {
             Some(slug) => slug,
             None => free_heap_slug(&txn, team_id, &name).await?,
@@ -266,12 +200,11 @@ impl Services {
     ///
     /// A new parent must be a heap of the same team ([`ServiceError::NotFound`] otherwise), active, and not the heap or
     /// one under it ([`HeapParentError`]). A parent change that takes the heap and what is under it below
-    /// [`domain::heap::MAX_TREE_LEVELS`], and deeper than they are now, fails with [`HeapParentError::TooDeep`]. A
-    /// parent change reads the whole tree, so it locks every heap of the team.
-    /// Only the team's root heap has no parent: clearing another heap's fails with [`HeapParentError::Missing`], and
-    /// the root, which has every other heap below it, can't take one. The root follows the team's name and slug, so a
-    /// new name or slug on it fails with [`ServiceError::RootHeapFixed`]; its context and prepare setting change as
-    /// on any heap. Both checks run before anything is written.
+    /// [`domain::heap::MAX_TREE_LEVELS`], and deeper than they are now, fails with [`HeapParentError::TooDeep`]. Only
+    /// the team's root heap has no parent: clearing another heap's fails with [`HeapParentError::Missing`], and the
+    /// root, which has every other heap below it, can't take one. The root follows the team's name and slug, so a new
+    /// name or slug on it fails with [`ServiceError::RootHeapFixed`]; its context and prepare setting change as on any
+    /// heap. Both checks run before anything is written.
     pub async fn update_heap(
         &self,
         principal: Principal,
@@ -279,24 +212,13 @@ impl Services {
         patch: HeapPatch,
         expected: Version,
     ) -> Result<HeapView, ServiceError> {
-        let (txn, current, team_heaps) = if patch.parent.is_some() {
-            let heap = store::heaps::find_heap(&self.db, heap_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
-            let (txn, team_heaps) = begin_team_write(&self.db, principal, heap.team_id).await?;
-            let current = team_heaps
-                .iter()
-                .find(|heap| heap.id == heap_id)
-                .cloned()
-                .ok_or(ServiceError::NotFound)?;
-            (txn, current, team_heaps)
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let current = authorize_heap_write(&txn, principal, heap_id).await?.heap;
+        let team_heaps = if patch.parent.is_some() {
+            authorize_team_write(&txn, principal, current.team_id).await?
         } else {
-            let txn = self.db.begin().await.map_err(StoreError::from)?;
-            authorize_heap(&txn, principal, heap_id).await?;
-            let current = lock(&txn, heap_id).await?;
-            (txn, current, Vec::new())
+            Vec::new()
         };
-        ensure_active(&current)?;
         if current.version != expected {
             return Err(ServiceError::VersionConflict {
                 expected,
@@ -336,7 +258,7 @@ impl Services {
             })
             .transpose()
         };
-        // A parent in another team isn't in the team's heaps, which are locked and read.
+        // A parent in another team isn't in the team's heaps.
         let parent_diff = match parent {
             Some(after) => {
                 let after = heap_named(after)?;
@@ -458,7 +380,6 @@ impl Services {
                     return Err(ValidationError::DuplicateTag.into());
                 }
                 load_heap_tags(&txn, heap_id, &distinct).await?;
-                ensure_tags_in_use(&txn, &distinct).await?;
                 order.clone()
             }
             None => heap.tag_order.clone(),
@@ -508,9 +429,6 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        // The personal team first, as the other writes to it lock it, so they take locks in one order; it also
-        // serialises two sets of the same person, so each audit entry's "before" is the value it replaced.
-        store::teams::lock_team(&txn, personal_team).await?;
         let access = authorize_heap(&txn, principal, heap_id).await?;
         let before = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         if before == priority {
@@ -559,8 +477,6 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        // The personal team first, for the lock order and so each entry's "before" is the value it replaced.
-        store::teams::lock_team(&txn, personal_team).await?;
         let access = authorize_heap(&txn, principal, heap_id).await?;
         let before = store::users::find_default_heap(&txn, principal.user_id).await?;
         let after = if set {
@@ -635,9 +551,7 @@ impl Services {
     /// Archiving also takes the heaps made from items in the archived heaps, and below them, out of every agent heaps
     /// they were reached through. Their open turns whose person's agent no longer takes work from them are taken back
     /// ([`Services::take_back_turns_outside_agent_heaps`]), checked after the archive is written so that a turn still
-    /// reached by another path stays. Those heaps may be in other teams: they are locked after the team's, out of the
-    /// heap ID order a claim takes, which is rare enough that a deadlock aborting one transaction is accepted, as for
-    /// a move.
+    /// reached by another path stays.
     async fn set_archived(
         &self,
         principal: Principal,
@@ -645,15 +559,9 @@ impl Services {
         archived: bool,
         with_descendants: bool,
     ) -> Result<HeapView, ServiceError> {
-        let heap = store::heaps::find_heap(&self.db, heap_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let (txn, team_heaps) = begin_team_write(&self.db, principal, heap.team_id).await?;
-        let current = team_heaps
-            .iter()
-            .find(|heap| heap.id == heap_id)
-            .cloned()
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let current = authorize_heap(&txn, principal, heap_id).await?.heap;
+        let team_heaps = authorize_team_write(&txn, principal, current.team_id).await?;
         if current.is_archived() == archived {
             return load_heap_view(&txn, current, principal.user_id, self.now()).await;
         }
@@ -745,7 +653,7 @@ impl Services {
         // no agent keeps an item in it. Unarchiving opens nothing.
         let mut turns_taken_back = 0_usize;
         if archived {
-            for turn in store::turns::list_open_turns_in_heap_locking(txn, heap.id).await? {
+            for turn in store::turns::list_open_turns_in_heap(txn, heap.id).await? {
                 if self
                     .take_back_turn(txn, heap, principal, &turn, TakeBackWhy::HeapArchived, now)
                     .await?
@@ -772,7 +680,7 @@ impl Services {
         Ok((saved, turns_taken_back))
     }
 
-    /// Writes `heap` and its audit entry, without committing. The caller holds the heap lock.
+    /// Writes `heap` and its audit entry, without committing.
     #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
     pub(crate) async fn write_heap(
         &self,
@@ -847,13 +755,6 @@ const fn check_origin_note(note: &Item) -> Result<(), ServiceError> {
         return Err(ServiceError::OriginClosed { item_id: note.id });
     }
     Ok(())
-}
-
-/// The heap as read under its row lock.
-async fn lock(txn: &store::DatabaseTransaction, heap_id: HeapId) -> Result<Heap, ServiceError> {
-    store::heaps::lock_heap(txn, heap_id)
-        .await?
-        .ok_or(ServiceError::NotFound)
 }
 
 /// The links as the audit diff records them: `"<name> <<url>>"`, in order.

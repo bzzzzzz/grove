@@ -105,34 +105,13 @@ pub async fn find_item_id_by_former_key(
     .transpose()
 }
 
-/// Whether an item of `heap_id` already has `key`. Run under the heap lock, so a new item can take the key safely.
+/// Whether an item of `heap_id` already has `key`.
 pub async fn is_key_taken(db: &impl ConnectionTrait, heap_id: HeapId, key: ItemKey) -> Result<bool, StoreError> {
     Ok(find_item_id_by_key(db, heap_id, key).await?.is_some())
 }
 
 pub async fn find_item(db: &impl ConnectionTrait, id: ItemId) -> Result<Option<Item>, StoreError> {
-    read_item(db, id, false).await
-}
-
-/// The item `id` with its tags and values, like [`find_item`], with the item row read with a locking read (`FOR
-/// SHARE` on MySQL and Postgres), which sees the latest committed row rather than the transaction's snapshot. A write
-/// that depends on the item's state (closed or open) calls it after [`crate::heaps::lock_heap`], so on MySQL
-/// (REPEATABLE READ) it sees what committed while it waited for the lock. SQLite has no row locks and needs none (see
-/// `lock_heap`).
-///
-/// The tags and values are plain reads, from the same snapshot as the reads that name them in a response, so none of
-/// their IDs is ever missing there. One set while the write waited may be left out of its answer, as for any item
-/// write, and so may a blocker or closer the locked row names that the snapshot doesn't have yet (it shows as
-/// `null`); the next read has them.
-pub async fn find_item_locking(db: &impl ConnectionTrait, id: ItemId) -> Result<Option<Item>, StoreError> {
-    read_item(db, id, true).await
-}
-
-/// [`find_item`], or with `lock` [`find_item_locking`], which locks the item row only.
-async fn read_item(db: &impl ConnectionTrait, id: ItemId, lock: bool) -> Result<Option<Item>, StoreError> {
-    let row = shared_if(items::Entity::find_by_id(id_to_db(id.as_uuid())), lock)
-        .one(db)
-        .await?;
+    let row = items::Entity::find_by_id(id_to_db(id.as_uuid())).one(db).await?;
     let Some(item) = row.map(to_item).transpose()? else {
         return Ok(None);
     };
@@ -140,11 +119,6 @@ async fn read_item(db: &impl ConnectionTrait, id: ItemId, lock: bool) -> Result<
     attach_tags(db, &mut items).await?;
     let [item] = items;
     Ok(Some(item))
-}
-
-/// `query`, as a locking read (`FOR SHARE` on MySQL and Postgres) when `lock` is set.
-pub(crate) fn shared_if<E: EntityTrait>(query: Select<E>, lock: bool) -> Select<E> {
-    if lock { query.lock_shared() } else { query }
 }
 
 /// The items among `ids` that belong to `heap_id`, in no particular order. IDs from other heaps, or unknown ones,
@@ -235,32 +209,25 @@ pub async fn list_blocked_items_with_blocker(
 }
 
 /// The item `id` of `heap_id`, without its tags, or `None` when the heap has no such item.
-///
-/// It's a locking read (`FOR SHARE` on MySQL and Postgres), which sees the latest committed row rather than the
-/// transaction's snapshot, so a check that walks the blocker chain after [`crate::heaps::lock_heap`] sees writes
-/// that committed while it waited for the lock. SQLite has no row locks and needs none (see `lock_heap`).
-pub async fn find_item_summary_locking(
+pub async fn find_item_summary(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
     id: ItemId,
 ) -> Result<Option<ItemSummary>, StoreError> {
     items::Entity::find_by_id(id_to_db(id.as_uuid()))
         .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
-        .lock_shared()
         .one(db)
         .await?
         .map(|row| to_item(row).map(|item| ItemSummary::from(&item)))
         .transpose()
 }
 
-/// The blocking edges of `heap_id`: each blocked item with the item it waits for, with a locking read (`FOR SHARE` on
-/// MySQL and Postgres) like [`find_item_summary_locking`], so a check that follows chains after
-/// [`crate::heaps::lock_heap`] sees writes that committed while it waited for the lock.
+/// The blocking edges of `heap_id`: each blocked item with the item it waits for.
 ///
 /// `blocked_by_item_id` is set only while an item is blocked, so the edges are exactly the ones a chain follows.
 /// There is one row per blocked non-closed item of the heap, which the heap's open-item limit bounds; if heaps grow
 /// far beyond that, walk the chain with a recursive query instead.
-pub async fn list_blocking_edges_locking(
+pub async fn list_blocking_edges(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
 ) -> Result<HashMap<ItemId, ItemId>, StoreError> {
@@ -269,7 +236,6 @@ pub async fn list_blocking_edges_locking(
         .columns([items::Column::Id, items::Column::BlockedByItemId])
         .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
         .filter(items::Column::BlockedByItemId.is_not_null())
-        .lock_shared()
         .into_tuple::<(String, String)>()
         .all(db)
         .await?;
@@ -284,9 +250,8 @@ pub async fn list_blocking_edges_locking(
         .collect()
 }
 
-/// The items of `heap_id` that wait for `blocker`, with locking reads (`FOR SHARE` on MySQL and Postgres) like
-/// [`find_item_locking`], oldest first. A write that closes `blocker` calls it after [`crate::heaps::lock_heap`].
-pub async fn list_items_blocked_by_locking(
+/// The items of `heap_id` that wait for `blocker`, oldest first.
+pub async fn list_items_blocked_by(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
     blocker: ItemId,
@@ -296,7 +261,6 @@ pub async fn list_items_blocked_by_locking(
         .filter(items::Column::BlockedByItemId.eq(id_to_db(blocker.as_uuid())))
         .order_by_asc(items::Column::CreatedAt)
         .order_by_asc(items::Column::Id)
-        .lock_shared()
         .all(db)
         .await?
         .into_iter()
@@ -307,17 +271,11 @@ pub async fn list_items_blocked_by_locking(
 }
 
 /// The items split from any of `origins` (their `origin_id` is one of them and `made_in_split` is set), in any state
-/// and any heap, oldest first,
-/// with their tags and values. With `lock` the rows are read with locking reads (`FOR SHARE` on MySQL and Postgres)
-/// like [`find_item_locking`], so a write that depends on what was made calls it after [`crate::heaps::lock_heap`].
+/// and any heap, oldest first, with their tags and values.
 ///
 /// Size assumption: a split makes a handful of items from a note, and the callers pass one note or one page of
 /// closed items (at most 200), so the result is small. A note split into thousands would want paging here.
-pub async fn list_items_made_from(
-    db: &impl ConnectionTrait,
-    origins: &[ItemId],
-    lock: bool,
-) -> Result<Vec<Item>, StoreError> {
+pub async fn list_items_made_from(db: &impl ConnectionTrait, origins: &[ItemId]) -> Result<Vec<Item>, StoreError> {
     let ids: Vec<String> = origins.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let mut items = Vec::new();
     for chunk in ids.chunks(IN_LIST_CHUNK) {
@@ -326,7 +284,7 @@ pub async fn list_items_made_from(
             .filter(items::Column::MadeInSplit.eq(true))
             .order_by_asc(items::Column::CreatedAt)
             .order_by_asc(items::Column::Id);
-        for row in shared_if(query, lock).all(db).await? {
+        for row in query.all(db).await? {
             items.push(to_item(row)?);
         }
     }
@@ -337,24 +295,25 @@ pub async fn list_items_made_from(
 
 /// Every item of `heap_id` in one of `states`, oldest first, without their descriptions (`description` is `None`):
 /// lists show none, so a heap's read stays small whatever the descriptions hold. A caller that writes an item reads
-/// it again with [`find_item_locking`], never writes back one of these.
+/// it again with [`find_item`], never writes back one of these.
 pub async fn list_items_in_states(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
     states: &[StateKind],
 ) -> Result<Vec<Item>, StoreError> {
-    read_items_in_states(db, heap_id, states, false).await
-}
-
-/// [`list_items_in_states`] with the item rows read with locking reads (`FOR SHARE` on MySQL and Postgres) like
-/// [`find_item_locking`], so a write that works from the whole heap calls it after [`crate::heaps::lock_heap`] and
-/// sees what committed while it waited, even on MySQL (REPEATABLE READ).
-pub async fn list_items_in_states_locking(
-    db: &impl ConnectionTrait,
-    heap_id: HeapId,
-    states: &[StateKind],
-) -> Result<Vec<Item>, StoreError> {
-    read_items_in_states(db, heap_id, states, true).await
+    let query = find_without_description()
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::State.is_in(states.iter().map(|s| s.code())))
+        .order_by_asc(items::Column::CreatedAt)
+        .order_by_asc(items::Column::Id);
+    let mut items = query
+        .all(db)
+        .await?
+        .into_iter()
+        .map(to_item)
+        .collect::<Result<Vec<_>, _>>()?;
+    attach_tags(db, &mut items).await?;
+    Ok(items)
 }
 
 /// Every column of `items` but `description`, which is selected as `NULL` under its own alias so a row still decodes
@@ -366,35 +325,11 @@ fn find_without_description() -> Select<items::Entity> {
         .column_as(Expr::cust("NULL"), "description")
 }
 
-async fn read_items_in_states(
-    db: &impl ConnectionTrait,
-    heap_id: HeapId,
-    states: &[StateKind],
-    lock: bool,
-) -> Result<Vec<Item>, StoreError> {
-    let query = find_without_description()
-        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
-        .filter(items::Column::State.is_in(states.iter().map(|s| s.code())))
-        .order_by_asc(items::Column::CreatedAt)
-        .order_by_asc(items::Column::Id);
-    let mut items = shared_if(query, lock)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_item)
-        .collect::<Result<Vec<_>, _>>()?;
-    attach_tags(db, &mut items).await?;
-    Ok(items)
-}
-
-/// How many items of `heap_id` aren't closed: reminders to come count, unlike in [`count_items_by_heap`]. A locking
-/// read (`FOR SHARE` on MySQL and Postgres), so a write that calls it after [`crate::heaps::lock_heap`] counts the
-/// latest committed rows, not the snapshot an earlier plain read fixed on MySQL, and the cap on a heap's items holds.
-pub async fn count_non_closed_items_locking(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<u64, StoreError> {
+/// How many items of `heap_id` aren't closed: reminders to come count, unlike in [`count_items_by_heap`].
+pub async fn count_non_closed_items(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<u64, StoreError> {
     Ok(items::Entity::find()
         .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
         .filter(items::Column::State.is_in(StateKind::OPEN.iter().map(|s| s.code())))
-        .lock_shared()
         .count(db)
         .await?)
 }

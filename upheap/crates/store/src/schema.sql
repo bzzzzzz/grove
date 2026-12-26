@@ -40,7 +40,6 @@ CREATE UNIQUE INDEX idx_teams_personal_user ON teams (personal_user_id);
 CREATE TABLE team_members (
     team_id char(36) NOT NULL,
     user_id char(36) NOT NULL,
-    role varchar(16) NOT NULL,
     joined_at integer NOT NULL,
     PRIMARY KEY (team_id, user_id),
     FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE RESTRICT ON UPDATE RESTRICT,

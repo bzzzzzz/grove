@@ -1,10 +1,6 @@
 //! Tag use cases: listing, creating and editing a heap's tags and a team's tags. Tags are never deleted.
 //!
-//! A heap's tags are its own and its team's. A heap tag write locks its heap row, after a shared lock on the team's
-//! lowest heap when that is another one, and a team tag write locks every heap of the team in heap ID order, so a
-//! heap tag and a team tag can't take one name at once, even in a heap made while the team tag write runs, and a
-//! merge, which writes in every heap, can't deadlock with an item write (architecture.md, Cycle detection and
-//! locking).
+//! A heap's tags are its own and its team's.
 //!
 //! Making a team tag, or renaming one, into a name that heap tags of the team have merges them into it, once the
 //! caller has confirmed the reach: the heap tags it takes in, and how many items carry each.
@@ -22,9 +18,7 @@ use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
 use store::audit::NewAuditEntry;
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{
-    authorize_heap, authorize_heap_write_under_team, authorize_team, begin_team_write, lower_team_heap,
-};
+use crate::access::{authorize_heap, authorize_heap_write, authorize_team, authorize_team_write};
 use crate::audit::{describe_new_tag, diff_tags};
 use crate::auth::sha256_hex;
 use crate::{Principal, ServiceError, Services};
@@ -102,9 +96,8 @@ impl Services {
         heap_id: HeapId,
         fields: NewTag,
     ) -> Result<TagView, ServiceError> {
-        let lower = lower_team_heap(&self.db, heap_id).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap_write_under_team(&txn, principal, heap_id, lower).await?;
+        let access = authorize_heap_write(&txn, principal, heap_id).await?;
         ensure_name_free(&txn, &access.heap, &fields.name, None).await?;
 
         let color = match fields.color {
@@ -153,9 +146,8 @@ impl Services {
         patch: TagPatch,
         expected: Version,
     ) -> Result<TagView, ServiceError> {
-        let lower = lower_team_heap(&self.db, heap_id).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap_write_under_team(&txn, principal, heap_id, lower).await?;
+        let access = authorize_heap_write(&txn, principal, heap_id).await?;
         let current = store::tags::find_tag(&txn, tag_id)
             .await?
             .filter(|tag| tag.owner == TagOwner::Heap(heap_id))
@@ -232,7 +224,8 @@ impl Services {
         fields: NewTag,
         confirm: Option<&str>,
     ) -> Result<TagView, ServiceError> {
-        let (txn, heaps) = begin_team_write(&self.db, principal, team_id).await?;
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let heaps = authorize_team_write(&txn, principal, team_id).await?;
         ensure_team_tag_name_free(&txn, team_id, &fields.name, None).await?;
         let reach = reach_of(&txn, &heaps, &fields.name).await?;
         ensure_confirmed(&fields.name, &reach, confirm)?;
@@ -293,7 +286,8 @@ impl Services {
         expected: Version,
         confirm: Option<&str>,
     ) -> Result<TagView, ServiceError> {
-        let (txn, heaps) = begin_team_write(&self.db, principal, team_id).await?;
+        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let heaps = authorize_team_write(&txn, principal, team_id).await?;
         let current = store::tags::find_tag(&txn, tag_id)
             .await?
             .filter(|tag| tag.owner == TagOwner::Team(team_id))
@@ -352,18 +346,15 @@ impl Services {
         })
     }
 
-    /// Merges the heap tags of `reach` into the team tag `team_tag`, at `now`, by the caller. The caller holds the lock
-    /// of every heap of the team (`heaps`, as it read them under those locks), so the rows written here, in all of
-    /// them, are read at the version they are written at.
+    /// Merges the heap tags of `reach` into the team tag `team_tag`, at `now`, by the caller.
     ///
     /// Each item that carries one of them, open or closed, gets the team tag in their place, and so do the heaps' tag
     /// orders (the team tag takes the highest position among them). The heap tags are marked merged. The team tag's
     /// entry lists them; each item's entry says its tag change, so the item's history shows who merged and when.
     /// Orders follow the merge and get no entries.
     ///
-    /// Size assumption: a merge does a handful of queries per item it reaches while holding every heap lock of the
-    /// team, so item writes in the team wait for it. That is fine for merges of up to a few hundred items; there is
-    /// no limit.
+    /// Size assumption: a merge does a handful of queries per item it reaches. That is fine for merges of up to a few
+    /// hundred items; there is no limit.
     #[allow(clippy::too_many_arguments)] // The merge's inputs, all read by the callers under the locks.
     async fn merge_heap_tags(
         &self,
@@ -408,7 +399,7 @@ impl Services {
             };
             store::items::update_item(txn, &edited, item.version, now)
                 .await?
-                .ok_or_else(|| locked_row_changed("items", &item_id.to_string()))?;
+                .ok_or_else(|| row_changed("items", &item_id.to_string()))?;
             let ids = |tags: &BTreeSet<TagId>| tags.iter().map(ToString::to_string).collect::<Vec<_>>();
             let diff = serde_json::json!({
                 AuditField::Tags.code(): { "before": ids(&item.tags), "after": ids(&tags) },
@@ -438,7 +429,7 @@ impl Services {
                 };
                 store::heaps::update_heap(txn, &edited, heap.version)
                     .await?
-                    .ok_or_else(|| locked_row_changed("heaps", &heap.id.to_string()))?;
+                    .ok_or_else(|| row_changed("heaps", &heap.id.to_string()))?;
             }
         }
 
@@ -496,9 +487,9 @@ impl Services {
     }
 }
 
-/// A row the merge holds the lock for changed under it, which the locks rule out.
-fn locked_row_changed(table: &'static str, id: &str) -> ServiceError {
-    StoreError::corrupt(table, id, "a row changed under the lock of its heap").into()
+/// A row changed under the merge, which its transaction rules out.
+fn row_changed(table: &'static str, id: &str) -> ServiceError {
+    StoreError::corrupt(table, id, "a row changed during a merge").into()
 }
 
 /// The heap tags in use of `heaps` that `name` would merge, with their item counts, and the token that names them.

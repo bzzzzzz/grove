@@ -294,14 +294,12 @@ async fn remove_agent(
 
 /// What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is
 /// stuck, and the blocked items whose blocker was closed (as won't do, or as done before it could free them) or moved
-/// to another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the item's
-/// ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),
-/// then by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's
-/// number.
-/// Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
-/// item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
-/// is the true total. At most 200 heaps are ranked, those with your highest heap priority; `heaps_left_out` says how
-/// many more had something waiting. Read-only.
+/// to another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the
+/// item's ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance
+/// included), then by heap name, the item's position, a stuck or blocker row before the item's questions, and the
+/// question's number. Questions on reminders to come have no score and come after the rest, by the reminder's date,
+/// soonest first. At most 500 rows come back; `count` is the true total. At most 200 heaps are ranked, those with your
+/// highest heap priority; `heaps_left_out` says how many more had something waiting. Read-only.
 #[utoipa::path(get, path = "/me/waiting", tag = "me", security(("session" = [])),
     params(TimeZoneHeader),
     responses((status = 200, body = WaitingDto), (status = 401, description = "`unauthenticated`", body = Problem)))]

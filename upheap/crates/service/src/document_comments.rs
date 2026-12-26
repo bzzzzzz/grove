@@ -18,7 +18,7 @@ use domain::validation::ValidationError;
 use domain::{DocumentCommentId, DocumentVersionId, ItemId, UserId};
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap_write, ensure_not_held, find_item_locking_in};
+use crate::access::authorize_heap_write;
 use crate::audit::describe_new_document_comment;
 use crate::documents::{load_users, read_block_texts};
 use crate::items::in_run;
@@ -147,8 +147,8 @@ impl Services {
     }
 
     /// The write both adds share: authorize as adding an item comment does, find the document, say where the comment
-    /// goes with `place` (given the document's versions and its comments, read under the heap lock), write it, and
-    /// answer with the list read after the commit.
+    /// goes with `place` (given the document's versions and its comments), write it, and answer with the list read
+    /// after the commit.
     async fn add_to_document(
         &self,
         principal: Principal,
@@ -158,22 +158,18 @@ impl Services {
         place: impl FnOnce(Vec<DocumentVersion>, &[DocumentComment]) -> Result<Placement, ServiceError>,
     ) -> Result<AddedDocumentComment, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
+        let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, found.heap_id)
+        let access = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
-        ensure_not_held(&txn, principal, &found).await?;
-        // Read again under the heap lock, with locking reads: on MySQL a plain read would see the snapshot fixed by
-        // the first read above, not what committed while this waited for the lock.
-        let item = find_item_locking_in(&txn, item_id, access.heap.id, found.version).await?;
         let document = store::documents::find_document(&txn, item.id, number)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let existing = store::documents::list_document_comments_locking(&txn, document.id).await?;
-        let versions = store::documents::list_versions_locking(&txn, document.id).await?;
+        let existing = store::documents::list_document_comments(&txn, document.id).await?;
+        let versions = store::documents::list_versions(&txn, document.id).await?;
         let placement = place(versions, &existing)?;
         let comment = self
             .write_document_comment(
@@ -206,8 +202,7 @@ impl Services {
         })
     }
 
-    /// Numbers and inserts a comment on `document` by the caller, with its audit entry. The caller holds the lock of
-    /// `heap`, the item's, and read `existing` after taking it.
+    /// Numbers and inserts a comment on `document` by the caller, with its audit entry.
     #[allow(clippy::too_many_arguments)] // Each is a different part of what one insert and its entry need.
     async fn write_document_comment(
         &self,

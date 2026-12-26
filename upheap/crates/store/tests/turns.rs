@@ -121,7 +121,7 @@ async fn an_open_turn_reads_back_as_written() -> Result<()> {
     // Act
     store::turns::insert_turn(&world.db, &opened).await?;
     let found = store::turns::find_open_turn(&world.db, item.id).await?;
-    let locked = store::turns::find_open_turn_locking(&world.db, item.id).await?;
+    let locked = store::turns::find_open_turn(&world.db, item.id).await?;
     let listed = store::turns::list_open_turns(&world.db, &[item.id]).await?;
 
     // Assert
@@ -247,8 +247,8 @@ async fn the_open_turns_of_a_heap_are_listed_and_ended_ones_are_not() -> Result<
     store::turns::end_turn(&world.db, &past.take_back(world.user, now()?)).await?;
 
     // Act
-    let in_heap = store::turns::list_open_turns_in_heap_locking(&world.db, world.heap.id).await?;
-    let elsewhere = store::turns::list_open_turns_in_heap_locking(&world.db, HeapId::from_uuid(Uuid::now_v7())).await?;
+    let in_heap = store::turns::list_open_turns_in_heap(&world.db, world.heap.id).await?;
+    let elsewhere = store::turns::list_open_turns_in_heap(&world.db, HeapId::from_uuid(Uuid::now_v7())).await?;
 
     // Assert
     expect_that!(in_heap.len(), eq(2));

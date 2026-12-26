@@ -102,17 +102,12 @@ impl Services {
             return Ok(current);
         }
 
-        // Team rows first, then the user row: the order membership changes take them in (team, then the user rows their
-        // inserts reference), so the two can't deadlock on MySQL, each part in ID order.
         let mut team_ids: Vec<TeamId> = store::teams::list_teams_for_user(&txn, principal.user_id)
             .await?
             .into_iter()
             .map(|team| team.id)
             .collect();
         team_ids.sort();
-        for team_id in &team_ids {
-            store::teams::lock_team(&txn, *team_id).await?;
-        }
 
         let now = self.now();
         let diff = json!({
@@ -157,8 +152,6 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        // The personal team first, for the lock order and so each entry's "before" is the value it replaced.
-        store::teams::lock_team(&txn, personal_team).await?;
         let before = store::users::find_item_opening(&txn, principal.user_id).await?;
         if before == item_opening {
             return Ok(());

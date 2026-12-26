@@ -996,8 +996,8 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub turns: Option<Vec<ItemTurnDto>>,
-    /// Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,
-    /// and its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists
+    /// Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone
+    /// blocker: it waits for the caller, and `GET /me/waiting` lists
     /// it. On every response, lists included; always `false` on a closed item and in an archived heap.
     // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
     // says required.
@@ -1048,38 +1048,13 @@ pub struct ItemDto {
     #[serde(default)]
     #[schema(required = true)]
     pub added_in_run: bool,
-    /// The note this item was split from holds it for the caller: its open turn is someone else's and the item has
-    /// none of its own, so only that person may change it, and taking it back is done on the note (`origin`). `null`
-    /// otherwise, and for the holder. `allowed_actions` already say what the caller may do.
-    #[serde(default)]
-    #[schema(required = true)]
-    pub held_with_note: Option<HeldWithNoteDto>,
     /// Only in the answer to adding an item: why the heap's agents didn't prepare it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_sent: Option<NotSentDto>,
-    /// The time of the newest entry of the item's history, its steps, comments, questions and documents included.
-    /// UTC milliseconds. Send it back as `changed_at` when sending the item to an agent or asking for
-    /// changes, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and
-    /// on an item with no history.
-    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
-    // says required.
-    #[serde(default)]
-    #[schema(required = true)]
-    pub changed_at: Option<i64>,
     /// Send back in `If-Match` when editing.
     pub version: u32,
     #[serde(deserialize_with = "crate::common::known_values")]
     pub allowed_actions: Vec<ItemActionDto>,
-}
-
-/// The open turn of the note an item was split from, which holds the item for the caller.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[schema(as = HeldWithNote)]
-pub struct HeldWithNoteDto {
-    /// The person whose agent has the note.
-    pub holder: UserRefDto,
-    /// How long ago the turn opened, as `turn.opened_label` says it.
-    pub opened_label: String,
 }
 
 /// Which way a placed item sits against where its fields would put it.

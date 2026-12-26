@@ -1,6 +1,6 @@
-//! An item's turns. Each is its own row, so sending an item or taking it back never touches the item's version. An
-//! item has at most one open turn (`ended_at` is `NULL`), which the service keeps under the heap lock. Turns are
-//! never deleted: a taken-back one keeps its row.
+//! An item's turns. Each is its own row, so sending an item or taking it back never touches the item's version. Turns
+//! are never deleted: a taken-back one keeps its row. An item has at most one open turn (`ended_at` is `NULL`), which
+//! the service keeps.
 
 use domain::run::PullRequestLink;
 use domain::turn::{Ended, Goal, Reach, Redone, Turn, TurnEnd, TurnLine, TurnSource, Watch};
@@ -33,37 +33,20 @@ pub async fn find_turn(db: &impl ConnectionTrait, id: TurnId) -> Result<Option<T
 
 /// The open turn of `item_id`, if it has one.
 pub async fn find_open_turn(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Option<Turn>, StoreError> {
-    read_open_turn(db, item_id, false).await
-}
-
-/// [`find_open_turn`] as a locking read (`FOR SHARE` on MySQL and Postgres), which sees the latest committed rows
-/// rather than the transaction's snapshot. A turn write calls it after [`crate::heaps::lock_heap`], so on MySQL
-/// (REPEATABLE READ) it doesn't work from the snapshot fixed by an earlier plain read: two racing sends then can't
-/// both find no open turn. SQLite has no row locks and needs none (see `lock_heap`).
-pub async fn find_open_turn_locking(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Option<Turn>, StoreError> {
-    read_open_turn(db, item_id, true).await
-}
-
-async fn read_open_turn(db: &impl ConnectionTrait, item_id: ItemId, lock: bool) -> Result<Option<Turn>, StoreError> {
     let query = item_turns::Entity::find()
         .filter(item_turns::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .filter(item_turns::Column::EndedAt.is_null());
-    let row = crate::items::shared_if(query, lock).one(db).await?;
+    let row = query.one(db).await?;
     row.map(to_turn).transpose()
 }
 
-/// The latest turn of `item_id`, open or ended: the one opened last, ties broken by ID. A locking read (see
-/// [`find_open_turn_locking`]) when `lock` is set.
-pub async fn find_latest_turn(
-    db: &impl ConnectionTrait,
-    item_id: ItemId,
-    lock: bool,
-) -> Result<Option<Turn>, StoreError> {
+/// The latest turn of `item_id`, open or ended: the one opened last, ties broken by ID.
+pub async fn find_latest_turn(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Option<Turn>, StoreError> {
     let query = item_turns::Entity::find()
         .filter(item_turns::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .order_by_desc(item_turns::Column::OpenedAt)
         .order_by_desc(item_turns::Column::Id);
-    let row = crate::items::shared_if(query, lock).one(db).await?;
+    let row = query.one(db).await?;
     row.map(to_turn).transpose()
 }
 
@@ -122,12 +105,8 @@ pub async fn list_open_turns(
     Ok(turns)
 }
 
-/// Every open turn of the items of `heap_id`, as locking reads (see [`find_open_turn_locking`]), ordered by when they
-/// opened. For archiving, which ends them all.
-pub async fn list_open_turns_in_heap_locking(
-    db: &impl ConnectionTrait,
-    heap_id: HeapId,
-) -> Result<Vec<Turn>, StoreError> {
+/// Every open turn of the items of `heap_id`, ordered by when they opened. For archiving, which ends them all.
+pub async fn list_open_turns_in_heap(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<Vec<Turn>, StoreError> {
     let query = item_turns::Entity::find()
         .join(
             JoinType::InnerJoin,
@@ -138,7 +117,7 @@ pub async fn list_open_turns_in_heap_locking(
         )
         .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
         .filter(item_turns::Column::EndedAt.is_null());
-    let mut turns = crate::items::shared_if(query, true)
+    let mut turns = query
         .all(db)
         .await?
         .into_iter()
@@ -149,11 +128,10 @@ pub async fn list_open_turns_in_heap_locking(
 }
 
 /// Every open turn of the items of `heap_ids`, each with the heap of its item, in one query per [`IN_LIST_CHUNK`]
-/// heaps, as locking reads when `lock` is set (see [`find_open_turn_locking`]). The order is the database's.
+/// heaps. The order is the database's.
 pub async fn list_open_turns_in_heaps(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
-    lock: bool,
 ) -> Result<Vec<(HeapId, Turn)>, StoreError> {
     let ids: Vec<String> = heap_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let mut found = Vec::new();
@@ -169,10 +147,7 @@ pub async fn list_open_turns_in_heaps(
             .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
             .filter(item_turns::Column::EndedAt.is_null())
             .column_as(items::Column::HeapId, "heap_id");
-        let rows = crate::items::shared_if(query, lock)
-            .into_model::<TurnInHeap>()
-            .all(db)
-            .await?;
+        let rows = query.into_model::<TurnInHeap>().all(db).await?;
         for TurnInHeap { turn, heap_id } in rows {
             let read = RowReader {
                 table: TABLE,
@@ -186,7 +161,7 @@ pub async fn list_open_turns_in_heaps(
 }
 
 /// Every open turn `user_id` opened, each with the heap of its item, in the heaps of `team_id` or in any heap with
-/// `None`. Plain reads: the caller locks each heap and reads its turn again. The order is the database's.
+/// `None`. The order is the database's.
 pub async fn list_open_turns_opened_by(
     db: &impl ConnectionTrait,
     user_id: UserId,
