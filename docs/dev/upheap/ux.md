@@ -2,6 +2,8 @@
 
 How the web app looks and behaves, at every width: the principles, the core flows, the toolkit, the layout per
 width, each screen, and the rules that settle questions. What the product promises is in [product.md](product.md).
+What Upheap shares with Grove's other pages, the colours and what each means, the parts and the words, is in
+[the interface](../ux.md).
 The mockups live outside the repository, as Upheap documents on the items they belong to; this doc records what they
 agreed and doesn't link them.
 

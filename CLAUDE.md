@@ -9,6 +9,8 @@ its first writes.
 - [docs/dev/building.md](docs/dev/building.md): how it is built, tested and cached, and what CI does. Read it before
   touching a dependency or a `BUILD.bazel`.
 - [docs/dev/work/README.md](docs/dev/work/README.md): the tracker, what's in flight.
+- [docs/dev/ux.md](docs/dev/ux.md): how Grove looks, behaves and speaks on the web, in the Mac app and on the command
+  line: the colours and what each means, the parts, the words. Read it before changing a screen, a window or a message.
 - [docs/dev/work/model-design.md](docs/dev/work/model-design.md): the data model brief. Read it first; the other
   designs build on its concepts and don't repeat them.
 - [docs/dev/work/model-spec.md](docs/dev/work/model-spec.md): the model stated exactly, as data and operations in
