@@ -375,18 +375,18 @@ mod tests {
         let nested = root.path().join("a/b");
         let log = nested.join("upheap.log");
 
-        create_private_dir(&nested)?;
-        open_private_log(&log)?;
+        // Makes both, or opens them when they are there, and checks that only their owner may use them.
+        let verify_private = || -> googletest::Result<()> {
+            create_private_dir(&nested)?;
+            open_private_log(&log)?;
+            verify_that!(mode(&nested)?, eq(0o700))?;
+            verify_that!(mode(&log)?, eq(0o600))
+        };
 
-        verify_that!(mode(&nested)?, eq(0o700))?;
-        verify_that!(mode(&log)?, eq(0o600))?;
+        verify_private()?;
 
         std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o755))?;
         std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644))?;
-        create_private_dir(&nested)?;
-        open_private_log(&log)?;
-
-        verify_that!(mode(&nested)?, eq(0o700))?;
-        verify_that!(mode(&log)?, eq(0o600))
+        verify_private()
     }
 }

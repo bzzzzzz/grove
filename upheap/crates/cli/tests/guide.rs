@@ -3,15 +3,14 @@
 mod common;
 
 use anyhow::Result;
-use common::{TestCli, TestServer};
+use common::signed_out;
 use googletest::prelude::*;
 
 #[gtest]
 #[tokio::test]
 async fn guide_show_prints_the_commands_and_the_instructions_with_nobody_signed_in() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let cli = TestCli::new(&server)?;
+    let (_server, cli) = signed_out().await?;
 
     // Act
     let shown = cli.run(&["guide", "show"]).await;
@@ -43,8 +42,7 @@ async fn guide_show_prints_the_commands_and_the_instructions_with_nobody_signed_
 #[tokio::test]
 async fn guide_show_works_where_the_config_file_is_broken() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let cli = TestCli::new(&server)?;
+    let (_server, cli) = signed_out().await?;
     std::fs::write(cli.config_dir.path().join("config.toml"), "not a config file")?;
 
     // Act
@@ -62,8 +60,7 @@ async fn guide_show_works_where_the_config_file_is_broken() -> Result<()> {
 #[tokio::test]
 async fn guide_show_lists_the_commands_of_work_with_their_arguments() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let cli = TestCli::new(&server)?;
+    let (_server, cli) = signed_out().await?;
 
     // Act
     let shown = cli.run(&["guide", "show"]).await;
@@ -86,8 +83,7 @@ async fn guide_show_lists_the_commands_of_work_with_their_arguments() -> Result<
 #[tokio::test]
 async fn guide_show_takes_no_server_flags() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let cli = TestCli::new(&server)?;
+    let (_server, cli) = signed_out().await?;
 
     // Act
     let json = cli.run(&["guide", "show", "--json"]).await;

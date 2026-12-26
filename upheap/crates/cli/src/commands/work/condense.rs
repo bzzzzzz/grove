@@ -419,13 +419,20 @@ mod tests {
         text.lines().filter_map(learned_line).collect()
     }
 
-    #[gtest]
-    fn no_more_than_30_learned_lines_are_gathered_each_cut_to_1000_characters() {
-        let long = "z".repeat(1200);
-        let log: String = (1..=32).map(|n| said(&format!("Learned: fact {n} {long}"))).collect();
-
+    /// What is gathered at the top of a log where the agent says `count` learned lines, each `Learned: fact <n>` and
+    /// then `after`.
+    fn gathered(count: usize, after: &str) -> String {
+        let log: String = (1..=count)
+            .map(|n| said(&format!("Learned: fact {n}{after}")))
+            .collect();
         let condensed = condense(&log, Tool::Claude);
         let (gathered, _) = condensed.split_once("\n\n").unwrap_or_default();
+        gathered.to_owned()
+    }
+
+    #[gtest]
+    fn no_more_than_30_learned_lines_are_gathered_each_cut_to_1000_characters() {
+        let gathered = gathered(32, &format!(" {}", "z".repeat(1200)));
         let lines: Vec<&str> = gathered.lines().collect();
 
         expect_that!(lines.len(), eq(32));
@@ -450,10 +457,7 @@ mod tests {
 
     #[gtest]
     fn exactly_30_learned_lines_are_all_gathered_without_a_line_about_more() {
-        let log: String = (1..=30).map(|n| said(&format!("Learned: fact {n}"))).collect();
-
-        let condensed = condense(&log, Tool::Claude);
-        let (gathered, _) = condensed.split_once("\n\n").unwrap_or_default();
+        let gathered = gathered(30, "");
 
         expect_that!(gathered.lines().count(), eq(31));
         expect_that!(gathered, ends_with("Learned: fact 30"));

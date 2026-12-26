@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, ada_in_heap, key};
+use common::{HEAP, ada_in_heap, key, with_item_after};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -72,17 +72,15 @@ async fn json_prints_the_item_and_quiet_prints_nothing() -> Result<()> {
 #[tokio::test]
 async fn a_closed_item_gets_the_servers_refusal() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    let key = key(&items[0])?;
-    cli.run(&["item", "done", key]).await;
+    let (server, ada, cli, key) = with_item_after("done").await?;
 
     // Act
-    let made = cli.run(&["item", "to-task", key]).await;
+    let made = cli.run(&["item", "to-task", &key]).await;
 
     // Assert
     expect_that!(made.exited(3), eq(true));
     expect_that!(made.stdout, eq(""));
     expect_that!(made.stderr, contains_substring("(item_closed)"));
-    expect_that!(server.read_item(&ada, HEAP, key).await?["kind"], eq("note"));
+    expect_that!(server.read_item(&ada, HEAP, &key).await?["kind"], eq("note"));
     Ok(())
 }

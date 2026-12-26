@@ -3,7 +3,10 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestCli, TestServer, ada_in_heap, ada_with_items, cli_in_heap, key, lines_with, send_to_agent};
+use common::{
+    HEAP, TestCli, TestServer, ada_in_heap, ada_signed_in, ada_with_items, ada_with_no_heap_set, block_on, cli_in_heap,
+    key, lines_with, send_to_agent, with_a_blocked_item, with_edited_item,
+};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -166,17 +169,8 @@ async fn item_list_says_what_its_view_hides_and_shows_it_on_request() -> Result<
 #[tokio::test]
 async fn item_list_gives_a_blocked_items_reason_in_its_state_cell() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    server
-        .edit_item(
-            &ada,
-            HEAP,
-            key(&items[2])?,
-            json!({ "state": "blocked", "blocked_reason": "Waits for the vendor's quote" }),
-        )
-        .await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let patch = json!({ "state": "blocked", "blocked_reason": "Waits for the vendor's quote" });
+    let (_server, _ada, _items, cli) = with_edited_item(2, patch).await?;
 
     // Act
     let shown = cli.run(&["item", "list", "--blocked", "shown"]).await;
@@ -292,9 +286,7 @@ async fn item_list_closed_lists_closed_items_by_when() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn item_list_takes_a_bare_heap_slug_and_says_when_none_is_set() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_with_no_heap_set().await?;
 
     let bare = cli.run(&["item", "list", "-q", "--heap", "personal"]).await;
     let none = cli.run(&["item", "list"]).await;
@@ -394,10 +386,10 @@ async fn json_on_a_terminal_escapes_c1_characters_and_piped_json_is_as_it_came()
     Ok(())
 }
 
-/// Ada with her three personal items, and a second heap `ada/ops` with one more. Returns the keys the server's
-/// list across heaps gives, in order, as `team/heap/key`.
-async fn ada_with_two_heaps(server: &TestServer) -> Result<(common::TestUser, Vec<String>)> {
-    let (ada, _) = ada_with_items(server).await?;
+/// [`ada_with_no_heap_set`], with a second heap `ada/ops` with one more item. Returns, in place of the items, the keys
+/// the server's list across heaps gives, in order, as `team/heap/key`.
+async fn with_two_heaps() -> Result<(TestServer, common::TestUser, Vec<String>, TestCli)> {
+    let (server, ada, _items, cli) = ada_with_no_heap_set().await?;
     server
         .send(&ada, "POST", "/teams/ada/heaps", Some(json!({ "name": "Ops" })))
         .await?;
@@ -422,7 +414,7 @@ async fn ada_with_two_heaps(server: &TestServer) -> Result<(common::TestUser, Ve
             )
         })
         .collect();
-    Ok((ada, names))
+    Ok((server, ada, names, cli))
 }
 
 /// Ada's heap with her items, and an `ada/ops` heap under it with one item.
@@ -480,9 +472,7 @@ async fn item_list_children_direct_merges_the_child_heaps_items_and_labels_them(
 #[tokio::test]
 async fn item_list_all_heaps_lists_every_heap_in_one_ranked_list_with_no_heap_set() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, names) = ada_with_two_heaps(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, names, cli) = with_two_heaps().await?;
 
     // Act
     let listed = cli.run(&["item", "list", "--all-heaps"]).await;
@@ -509,9 +499,7 @@ async fn item_list_all_heaps_lists_every_heap_in_one_ranked_list_with_no_heap_se
 #[tokio::test]
 async fn item_list_all_heaps_quiet_prints_team_heap_key_in_order_and_json_is_the_body() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, names) = ada_with_two_heaps(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, names, cli) = with_two_heaps().await?;
 
     // Act
     let quiet = cli.run(&["item", "list", "--all-heaps", "-q"]).await;
@@ -532,8 +520,7 @@ async fn item_list_all_heaps_quiet_prints_team_heap_key_in_order_and_json_is_the
 #[tokio::test]
 async fn item_list_all_heaps_team_prints_only_that_teams_items() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_two_heaps(&server).await?;
+    let (server, ada, _names, cli) = with_two_heaps().await?;
     server
         .send(&ada, "POST", "/teams", Some(json!({ "name": "Crew", "slug": "crew" })))
         .await?;
@@ -543,15 +530,13 @@ async fn item_list_all_heaps_team_prints_only_that_teams_items() -> Result<()> {
     let added = server
         .add_item(&ada, "crew/ops", json!({ "title": "Row the boat", "need": "expected" }))
         .await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
 
     // Act
     let listed = cli.run(&["item", "list", "-q", "--all-heaps", "--team", "crew"]).await;
     let without_all_heaps = cli.run(&["item", "list", "--team", "crew"]).await;
 
     // Assert
-    let key = added["key"].as_str().context("key")?;
-    expect_that!(listed.stdout, eq(&format!("crew/ops/{key}\n")));
+    expect_that!(listed.stdout, eq(&format!("crew/ops/{}\n", key(&added)?)));
     expect_that!(without_all_heaps.exited(0), eq(false));
     Ok(())
 }
@@ -560,9 +545,7 @@ async fn item_list_all_heaps_team_prints_only_that_teams_items() -> Result<()> {
 #[tokio::test]
 async fn item_list_all_heaps_narrows_by_text_and_by_the_view_flags() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_two_heaps(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, _names, cli) = with_two_heaps().await?;
 
     // Act
     let by_text = cli.run(&["item", "list", "--all-heaps", "patch"]).await;
@@ -583,9 +566,7 @@ async fn item_list_all_heaps_narrows_by_text_and_by_the_view_flags() -> Result<(
 #[tokio::test]
 async fn item_list_all_heaps_says_so_when_there_is_nothing() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_signed_in().await?;
 
     // Act
     let listed = cli.run(&["item", "list", "--all-heaps"]).await;
@@ -626,9 +607,7 @@ async fn item_list_all_heaps_doesnt_go_with_the_one_heap_flags_and_sends_nothing
 #[tokio::test]
 async fn item_list_all_heaps_tag_needs_a_team_and_sends_nothing_without_one() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_two_heaps(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, _names, cli) = with_two_heaps().await?;
 
     // Act
     let listed = cli.run(&["item", "list", "--all-heaps", "--tag", "Infra"]).await;
@@ -644,8 +623,7 @@ async fn item_list_all_heaps_tag_needs_a_team_and_sends_nothing_without_one() ->
 #[tokio::test]
 async fn item_list_all_heaps_team_tag_keeps_the_items_with_that_team_tag() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_two_heaps(&server).await?;
+    let (server, ada, _names, cli) = with_two_heaps().await?;
     let tag = server
         .send(&ada, "POST", "/teams/ada/tags", Some(json!({ "name": "Security" })))
         .await?;
@@ -656,7 +634,6 @@ async fn item_list_all_heaps_team_tag_keeps_the_items_with_that_team_tag() -> Re
             json!({ "title": "Rotate keys", "tag_ids": [tag["id"]] }),
         )
         .await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
 
     // Act
     let listed = cli
@@ -676,24 +653,15 @@ async fn item_list_all_heaps_team_tag_keeps_the_items_with_that_team_tag() -> Re
         .await;
 
     // Assert
-    let key = tagged["key"].as_str().context("key")?;
-    expect_that!(listed.stdout, eq(&format!("ada/ops/{key}\n")));
+    expect_that!(listed.stdout, eq(&format!("ada/ops/{}\n", key(&tagged)?)));
     expect_that!(unknown.exited(0), eq(false));
     expect_that!(unknown.stdout, eq(""));
     Ok(())
 }
 
-/// Blocks `items[1]` on `items[0]` and closes the blocker as won't do, leaving `items[2]` open.
+/// [`with_a_blocked_item`], with the blocker closed as won't do. The third item stays open.
 async fn with_a_gone_blocker() -> Result<(TestServer, common::TestUser, Vec<Value>, TestCli)> {
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    server
-        .edit_item(
-            &ada,
-            HEAP,
-            key(&items[1])?,
-            json!({ "state": "blocked", "blocked_by_item_id": items[0]["id"] }),
-        )
-        .await?;
+    let (server, ada, items, cli) = with_a_blocked_item().await?;
     cli.run(&["item", "wontdo", key(&items[0])?]).await;
     Ok((server, ada, items, cli))
 }
@@ -706,14 +674,7 @@ async fn blocker_gone_lists_the_items_whose_blocker_was_closed() -> Result<()> {
     let extra = server
         .add_item(&ada, HEAP, json!({ "title": "Update the runbook" }))
         .await?;
-    server
-        .edit_item(
-            &ada,
-            HEAP,
-            key(&extra)?,
-            json!({ "state": "blocked", "blocked_by_item_id": items[2]["id"] }),
-        )
-        .await?;
+    block_on(&server, &ada, key(&extra)?, &items[2]).await?;
 
     // Act
     let listed = cli.run(&["item", "list", "--blocker", "gone"]).await;
@@ -811,14 +772,7 @@ async fn blocker_gone_lists_a_reminder_to_come_whose_blocker_was_closed() -> Res
         .run(&["item", "add", "Renew the domain", "--reminder", "2099-03-12", "-q"])
         .await;
     let reminder = reminder.stdout.trim();
-    server
-        .edit_item(
-            &ada,
-            HEAP,
-            reminder,
-            json!({ "state": "blocked", "blocked_by_item_id": items[0]["id"] }),
-        )
-        .await?;
+    block_on(&server, &ada, reminder, &items[0]).await?;
     cli.run(&["item", "wontdo", key(&items[0])?]).await;
 
     // Act

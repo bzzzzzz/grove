@@ -281,6 +281,7 @@ mod tests {
     use googletest::prelude::*;
 
     use super::*;
+    use crate::agent::tests::{expect_review_arguments, expect_same_as_doing};
 
     #[gtest]
     fn the_arguments_for_preparing_are_exactly_these() {
@@ -388,12 +389,7 @@ mod tests {
 
     #[gtest]
     fn a_review_with_pull_requests_gets_the_arguments_of_doing() {
-        for own_directory in [false, true] {
-            expect_that!(
-                arguments(Access::ReviewWithPullRequests, own_directory, &[], None),
-                eq(&arguments(Access::Do, own_directory, &[], None))
-            );
-        }
+        expect_same_as_doing(|access, own_directory| arguments(access, own_directory, &[], None));
     }
 
     #[gtest]
@@ -409,9 +405,10 @@ mod tests {
         expected.extend(UPHEAP_COMMANDS);
         expected.push("--disallowedTools");
         expected.extend(DENY);
-        for own_directory in [false, true] {
-            expect_that!(arguments(Access::Review, own_directory, &[], None), eq(&expected));
-        }
+        expect_review_arguments(
+            |access, own_directory| arguments(access, own_directory, &[], None),
+            &expected,
+        );
     }
 
     #[gtest]

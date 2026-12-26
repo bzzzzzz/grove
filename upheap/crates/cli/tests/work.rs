@@ -27,6 +27,38 @@ async fn fail_a_run(cli: &mut TestCli) -> Outcome {
     finished
 }
 
+/// [`with_prepared_note`], where a run on the note has ended without reaching its goal. Its turn is in the queue again.
+async fn with_a_started_note() -> Result<(TestServer, TestCli)> {
+    let (server, _ada, mut cli, _note) = with_prepared_note().await?;
+    cli.claim().await;
+    cli.run(&["work", "finish"]).await;
+    cli.env.run = None;
+    Ok((server, cli))
+}
+
+/// Works in `dir` from then on, and writes the context of `note` from a file there. Returns what `item edit` said.
+async fn write_context(cli: &mut TestCli, dir: &tempfile::TempDir, note: &str) -> Result<Outcome> {
+    let context = file(dir, "context.md", "The certs expire on Friday.\n")?;
+    cli.env.working_dir = Some(dir.path().to_path_buf());
+    Ok(cli.run(&["item", "edit", note, "--context-file", &context, "-q"]).await)
+}
+
+/// Finishes the run with its cost. Returns what `work finish` said and `note` as it is then.
+async fn finish_the_run(server: &TestServer, ada: &TestUser, cli: &TestCli, note: &str) -> Result<(Outcome, Value)> {
+    let finished = cli.run(&["work", "finish", "--cost-usd", "0.12"]).await;
+    let item = server.read_item(ada, HEAP, note).await?;
+    Ok((finished, item))
+}
+
+/// Checks that `outcome`, of `command` outside a run, says it needs one.
+fn expect_needs_a_run(outcome: &Outcome, command: &str) {
+    expect_that!(outcome.exited(2), eq(true), "{command}");
+    expect_that!(
+        outcome.stderr,
+        contains_substring(format!("{command} runs inside a run: set UPHEAP_RUN"))
+    );
+}
+
 /// Makes `note` a defined task: a description, a step, and the kind. Fails the test when one of them is refused.
 async fn make_a_defined_task(cli: &TestCli, note: &str) {
     let edited = cli
@@ -52,7 +84,6 @@ async fn a_script_that_plays_the_agent_takes_a_note_to_with_context() -> Result<
     // Arrange: the heap prepares the note, so it is in the queue at once.
     let (server, ada, mut cli, note) = with_prepared_note().await?;
     let dir = tempfile::tempdir()?;
-    let context = file(&dir, "context.md", "The certs expire on Friday.\n")?;
 
     // Act
     let next = cli.run(&["work", "next"]).await;
@@ -60,10 +91,7 @@ async fn a_script_that_plays_the_agent_takes_a_note_to_with_context() -> Result<
     let claim = cli.run(&["work", "claim", "--quiet"]).await;
     let run = claim.stdout.trim().to_owned();
     cli.env.run = Some(run.clone());
-    cli.env.working_dir = Some(dir.path().to_path_buf());
-    let edited = cli
-        .run(&["item", "edit", &note, "--context-file", &context, "-q"])
-        .await;
+    let edited = write_context(&mut cli, &dir, &note).await?;
     let reached = cli
         .run(&[
             "work",
@@ -74,10 +102,9 @@ async fn a_script_that_plays_the_agent_takes_a_note_to_with_context() -> Result<
             "https://example.com/pr/1",
         ])
         .await;
-    let finished = cli.run(&["work", "finish", "--cost-usd", "0.12"]).await;
+    let (finished, item) = finish_the_run(&server, &ada, &cli, &note).await?;
     cli.env.run = None;
     let shown = cli.run(&["item", "show", &note]).await;
-    let item = server.read_item(&ada, HEAP, &note).await?;
     let empty = cli.run(&["work", "next"]).await;
 
     // Assert
@@ -125,15 +152,10 @@ async fn hand_back_gives_the_turn_back_with_a_reason() -> Result<()> {
         ])
         .await;
     let again = cli.run(&["work", "hand-back", "--reason", "Again", "--json"]).await;
-    let finished = cli.run(&["work", "finish", "--cost-usd", "0.12"]).await;
-    let item = server.read_item(&ada, HEAP, &note).await?;
+    let (finished, item) = finish_the_run(&server, &ada, &cli, &note).await?;
 
     // Assert
-    expect_that!(without_run.exited(2), eq(true));
-    expect_that!(
-        without_run.stderr,
-        contains_substring("work hand-back runs inside a run: set UPHEAP_RUN")
-    );
+    expect_needs_a_run(&without_run, "work hand-back");
     expect_that!(handed.exited(0), eq(true));
     expect_that!(handed.stdout, eq(&format!("Handed back: {note} is yours again.\n")));
     expect_that!(again.exited(3), eq(true));
@@ -157,15 +179,10 @@ async fn watch_ends_the_run_and_says_when_the_item_comes_back() -> Result<()> {
         .run(&["work", "watch", "https://github.com/acme/app/issues/12"])
         .await;
     let watching = cli.run(&["work", "watch", pr]).await;
-    let finished = cli.run(&["work", "finish", "--cost-usd", "0.12"]).await;
-    let item = server.read_item(&ada, HEAP, &note).await?;
+    let (finished, item) = finish_the_run(&server, &ada, &cli, &note).await?;
 
     // Assert
-    expect_that!(without_run.exited(2), eq(true));
-    expect_that!(
-        without_run.stderr,
-        contains_substring("work watch runs inside a run: set UPHEAP_RUN")
-    );
+    expect_needs_a_run(&without_run, "work watch");
     expect_that!(refused.exited(3), eq(true));
     expect_that!(watching.exited(0), eq(true));
     expect_that!(
@@ -343,16 +360,8 @@ async fn claim_inside_a_run_and_reached_or_finish_outside_one_are_usage_errors()
     let bad = cli.run(&["work", "next"]).await;
 
     // Assert
-    expect_that!(reached_out.exited(2), eq(true));
-    expect_that!(
-        reached_out.stderr,
-        contains_substring("work reached runs inside a run: set UPHEAP_RUN")
-    );
-    expect_that!(finish_out.exited(2), eq(true));
-    expect_that!(
-        finish_out.stderr,
-        contains_substring("work finish runs inside a run: set UPHEAP_RUN")
-    );
+    expect_needs_a_run(&reached_out, "work reached");
+    expect_needs_a_run(&finish_out, "work finish");
     expect_that!(claim_in.exited(2), eq(true));
     expect_that!(
         claim_in.stderr,
@@ -467,10 +476,7 @@ async fn question_list_counts_a_stuck_turn_it_does_not_list() -> Result<()> {
 #[tokio::test]
 async fn a_next_item_that_was_started_says_so() -> Result<()> {
     // Arrange: one failed run, so the turn has had a run.
-    let (_server, _ada, mut cli, _note) = with_prepared_note().await?;
-    cli.claim().await;
-    cli.run(&["work", "finish"]).await;
-    cli.env.run = None;
+    let (_server, cli) = with_a_started_note().await?;
 
     // Act
     let next = cli.run(&["work", "next"]).await;
@@ -557,10 +563,7 @@ async fn queue_with_nothing_to_do_says_so() -> Result<()> {
 #[tokio::test]
 async fn a_queued_item_that_was_started_says_so() -> Result<()> {
     // Arrange: one failed run, so the turn has had a run.
-    let (_server, _ada, mut cli, _note) = with_prepared_note().await?;
-    cli.claim().await;
-    cli.run(&["work", "finish"]).await;
-    cli.env.run = None;
+    let (_server, cli) = with_a_started_note().await?;
 
     // Act
     let queue = cli.run(&["work", "queue"]).await;
@@ -715,12 +718,8 @@ async fn an_end_command_is_refused_with_the_comment_and_goes_through_when_run_ag
     // Arrange
     let (server, ada, mut cli, note) = with_prepared_note().await?;
     let dir = tempfile::tempdir()?;
-    let context = file(&dir, "context.md", "The certs expire on Friday.\n")?;
     cli.claim().await;
-    cli.env.working_dir = Some(dir.path().to_path_buf());
-    let edited = cli
-        .run(&["item", "edit", &note, "--context-file", &context, "-q"])
-        .await;
+    let edited = write_context(&mut cli, &dir, &note).await?;
     person_comments(&server, &ada, &note, "Wait, use the staging certs.").await?;
 
     // Act

@@ -21,6 +21,8 @@ use cli::{
     Tool, ToolError, ToolReport, ToolStart, WorkDeps,
 };
 use domain::Duration;
+use googletest::expect_that;
+use googletest::prelude::{contains_substring, ends_with, eq, starts_with};
 use serde_json::{Value, json};
 use service::auth::NewAccount;
 use service::{RandomSource, Services, SystemRandom};
@@ -83,18 +85,82 @@ pub async fn ada_in_heap() -> Result<(TestServer, TestUser, Vec<Value>, TestCli)
     Ok((server, ada, items, cli))
 }
 
+/// [`ada_in_heap`], but `UPHEAP_HEAP` names no heap.
+pub async fn ada_with_no_heap_set() -> Result<(TestServer, TestUser, Vec<Value>, TestCli)> {
+    let (server, ada, items, mut cli) = ada_in_heap().await?;
+    cli.env.heap = None;
+    Ok((server, ada, items, cli))
+}
+
 /// [`ada_in_heap`], but the heap has no items or tags, and Ada's agent takes work from no heap.
 pub async fn ada_in_an_empty_heap() -> Result<(TestServer, TestUser, TestCli)> {
+    let (server, ada, mut cli) = ada_signed_in().await?;
+    cli.env.heap = Some(HEAP.to_owned());
+    Ok((server, ada, cli))
+}
+
+/// A new server with Ada, who has no items, and the CLI signed in as Ada with no heap set.
+pub async fn ada_signed_in() -> Result<(TestServer, TestUser, TestCli)> {
     let server = TestServer::start().await?;
     let ada = server.register("ada", "Ada").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
     Ok((server, ada, cli))
+}
+
+/// A new server and a CLI with nobody signed in.
+pub async fn signed_out() -> Result<(TestServer, TestCli)> {
+    let server = TestServer::start().await?;
+    let cli = TestCli::new(&server)?;
+    Ok((server, cli))
+}
+
+/// Runs `command`, which names nothing to change, without and with `-q`: it says `says`. Nobody is signed in and no
+/// server is set, so any request or setting lookup would fail. Returns the CLI.
+pub async fn expect_nothing_to_change(command: &[&str], says: &str) -> Result<TestCli> {
+    let (_server, mut cli) = signed_out().await?;
+    cli.env.server = None;
+
+    let human = cli.run(command).await;
+    let quiet = cli.run(&[command, &["-q"]].concat()).await;
+
+    expect_that!(human.stdout, eq(says));
+    expect_that!(human.exited(0), eq(true));
+    expect_that!((quiet.stdout.as_str(), quiet.exited(0)), eq(("", true)));
+    Ok(cli)
+}
+
+/// [`ada_in_heap`], with the item at `index` changed by `patch` through the API.
+pub async fn with_edited_item(index: usize, patch: Value) -> Result<(TestServer, TestUser, Vec<Value>, TestCli)> {
+    let (server, ada, items, cli) = ada_in_heap().await?;
+    server.edit_item(&ada, HEAP, key(&items[index])?, patch).await?;
+    Ok((server, ada, items, cli))
+}
+
+/// [`ada_in_heap`], with the second item blocked by the first.
+pub async fn with_a_blocked_item() -> Result<(TestServer, TestUser, Vec<Value>, TestCli)> {
+    let (server, ada, items, cli) = ada_in_heap().await?;
+    block_on(&server, &ada, key(&items[1])?, &items[0]).await?;
+    Ok((server, ada, items, cli))
+}
+
+/// Blocks `item`, in Ada's personal heap, on `blocker` (as the API returned it).
+pub async fn block_on(server: &TestServer, ada: &TestUser, item: &str, blocker: &Value) -> Result<()> {
+    let patch = json!({ "state": "blocked", "blocked_by_item_id": blocker["id"] });
+    server.edit_item(ada, HEAP, item, patch).await?;
+    Ok(())
 }
 
 /// [`ada_in_heap`], with the key of the first item.
 pub async fn with_item() -> Result<(TestServer, TestUser, TestCli, String)> {
     let (server, ada, items, cli) = ada_in_heap().await?;
     let item = key(&items[0])?.to_owned();
+    Ok((server, ada, cli, item))
+}
+
+/// [`with_item`], once `upheap item <verb>` ran on the item.
+pub async fn with_item_after(verb: &str) -> Result<(TestServer, TestUser, TestCli, String)> {
+    let (server, ada, cli, item) = with_item().await?;
+    cli.run(&["item", verb, &item]).await;
     Ok((server, ada, cli, item))
 }
 
@@ -105,6 +171,80 @@ pub async fn with_item_in_a_run(work: &std::path::Path) -> Result<(TestServer, T
     let item = key(&items[0])?.to_owned();
     let cli = cli_in_a_run(&server, &ada, &item, work).await?;
     Ok((server, ada, cli, item))
+}
+
+/// [`with_item_in_a_run`], with a file beside the run's working directory, which the run may not read.
+pub struct RunBesideAFile {
+    pub server: TestServer,
+    pub ada: TestUser,
+    pub cli: TestCli,
+    pub item: String,
+    /// The run's working directory, empty.
+    pub work: std::path::PathBuf,
+    /// The file's path. From the working directory it is `../<name>`.
+    pub outside: String,
+    /// Holds both, until the test ends.
+    _outer: tempfile::TempDir,
+}
+
+/// A [`RunBesideAFile`] whose file is called `name` and holds `content`.
+pub async fn in_a_run_beside(name: &str, content: &[u8]) -> Result<RunBesideAFile> {
+    let outer = tempfile::tempdir()?;
+    let work = outer.path().join("work");
+    std::fs::create_dir(&work)?;
+    let outside = outer.path().join(name);
+    std::fs::write(&outside, content)?;
+    let (server, ada, cli, item) = with_item_in_a_run(&work).await?;
+    Ok(RunBesideAFile {
+        server,
+        ada,
+        cli,
+        item,
+        work,
+        outside: outside.to_string_lossy().into_owned(),
+        _outer: outer,
+    })
+}
+
+/// Checks that a file outside the working directory was refused, by the name `named`.
+pub fn expect_outside_refused(refused: &Outcome, named: &str) {
+    expect_that!(refused.exited(2), eq(true), "{named}");
+    expect_that!(refused.stderr, contains_substring(named));
+    expect_that!(refused.stderr, contains_substring("working directory"), "{named}");
+}
+
+/// Checks that the file `path`, which isn't there, was refused as the value of `flag`.
+pub fn expect_unreadable(refused: &Outcome, path: &str, flag: &str) {
+    expect_that!(refused.exited(2), eq(true), "{path}");
+    expect_that!(
+        refused.stderr,
+        contains_substring(format!("can't read {path} for {flag}"))
+    );
+}
+
+/// Checks that a change to the closed item `key` was refused with how to reopen it, and with `--json` as the problem.
+pub fn expect_closed(refused: &Outcome, as_json: &Outcome, key: &str) -> Result<()> {
+    expect_that!(refused.exited(3), eq(true));
+    expect_that!(refused.stderr, contains_substring("(item_closed)"));
+    expect_that!(
+        refused.stderr,
+        ends_with(format!(
+            "hint: reopen it first with `upheap item reopen ada/personal/{key}`\n"
+        ))
+    );
+    let problem: Value = serde_json::from_str(&as_json.stderr)?;
+    expect_that!(problem["code"], eq("item_closed"));
+    Ok(())
+}
+
+/// Checks that `item add` said it added `what`, such as `task "Rotate certs"`, and returns the new item's key.
+pub fn expect_added<'a>(added: &'a Outcome, what: &str) -> Result<&'a str> {
+    expect_that!(added.exited(0), eq(true), "{what}");
+    expect_that!(added.stderr, eq(""), "{what}");
+    expect_that!(added.stdout, starts_with(format!("Added {what} (")));
+    let (_, rest) = added.stdout.split_once(" (").context("a key in the output")?;
+    let (key, _) = rest.split_once(')').context("the key's end")?;
+    Ok(key)
 }
 
 /// A server with Ada and her items, the first of which is a task. Returns the first item's key too.

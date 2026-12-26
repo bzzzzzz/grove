@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{TestCli, TestServer, TestUser, ada_in_an_empty_heap, file, key};
+use common::{TestCli, TestServer, TestUser, ada_in_an_empty_heap, expect_unreadable, file, key};
 use googletest::prelude::*;
 use serde_json::json;
 
@@ -466,8 +466,7 @@ async fn heap_edit_does_nothing_without_a_flag_and_refuses_both_or_an_unreadable
         eq("Nothing to change: give --context-file, --no-context, --link, --unlink, --no-links or --parent.\n")
     );
     expect_that!(both.exited(2), eq(true));
-    expect_that!(missing.exited(2), eq(true));
-    expect_that!(missing.stderr, contains_substring("/nonexistent/context.txt"));
+    expect_unreadable(&missing, "/nonexistent/context.txt", "--context-file");
     expect_that!(archived.exited(0), eq(false));
     expect_that!(archived.stderr, contains_substring("archived"));
     Ok(())

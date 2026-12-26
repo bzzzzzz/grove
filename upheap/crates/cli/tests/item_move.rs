@@ -5,7 +5,7 @@ mod common;
 use std::sync::Arc;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, TestUser, ada_in_heap, ada_with_items, cli_in_heap, key};
+use common::{HEAP, Outcome, TestCli, TestServer, TestUser, ada_in_heap, cli_in_heap, key};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use upheap_testing::ScriptedKeys;
@@ -23,6 +23,36 @@ async fn with_other_heap() -> Result<(TestServer, TestUser, Vec<Value>, TestCli)
     let (server, ada, items, cli) = ada_in_heap().await?;
     add_heap(&server, &ada, "Other").await?;
     Ok((server, ada, items, cli))
+}
+
+/// [`with_other_heap`], with the first item done, so it can't move.
+async fn with_a_done_item() -> Result<(TestServer, TestUser, Vec<Value>, TestCli)> {
+    let (server, ada, items, cli) = with_other_heap().await?;
+    server.set_state(&ada, HEAP, &items[0], "done").await?;
+    Ok((server, ada, items, cli))
+}
+
+/// Checks that `moved` said the first of Ada's items, `key`, is in `heap` now, and nothing else on stderr.
+fn expect_moved_to(moved: &Outcome, key: &str, heap: &str) {
+    expect_that!(moved.stderr, eq(""));
+    expect_that!(
+        moved.stdout,
+        starts_with(format!("Moved {key}: Rotate the staging certs to {heap}.\n"))
+    );
+    expect_that!(moved.exited(0), eq(true));
+}
+
+/// Checks that `moved` refused only `closed`.
+fn expect_not_moved(moved: &Outcome, closed: &str) {
+    expect_that!(moved.stderr, starts_with(format!("Not moved {closed}: ")));
+    expect_that!(moved.exited(3), eq(true));
+}
+
+/// What `--json` printed about several items of which one moved.
+fn body_with_one_moved(moved: &Outcome) -> Result<Value> {
+    let body: Value = serde_json::from_str(&moved.stdout)?;
+    expect_that!(body["moved"].as_array().map(Vec::len), some(eq(1)));
+    Ok(body)
 }
 
 /// Makes a team called Shared with a heap called `heap`, and returns the team's slug.
@@ -145,26 +175,16 @@ async fn tags_the_heap_has_no_match_for_are_named() -> Result<()> {
 #[tokio::test]
 async fn an_item_moves_to_a_heap_of_another_team() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let slug = add_team_with_heap(&server, &ada, "Work").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
+    let heap = format!("{}/work", add_team_with_heap(&server, &ada, "Work").await?);
     let key = key(&items[0])?;
 
     // Act
-    let moved = cli.run(&["item", "move", key, &format!("{slug}/work")]).await;
+    let moved = cli.run(&["item", "move", key, &heap]).await;
 
     // Assert
-    expect_that!(moved.stderr, eq(""));
-    expect_that!(
-        moved.stdout,
-        starts_with(format!("Moved {key}: Rotate the staging certs to {slug}/work.\n"))
-    );
-    expect_that!(moved.exited(0), eq(true));
-    expect_that!(
-        server.read_item(&ada, &format!("{slug}/work"), key).await?["id"],
-        eq(&items[0]["id"])
-    );
+    expect_moved_to(&moved, key, &heap);
+    expect_that!(server.read_item(&ada, &heap, key).await?["id"], eq(&items[0]["id"]));
     Ok(())
 }
 
@@ -172,23 +192,16 @@ async fn an_item_moves_to_a_heap_of_another_team() -> Result<()> {
 #[tokio::test]
 async fn a_bare_slug_is_looked_for_in_the_items_team_first() -> Result<()> {
     // Arrange: another team has a heap with the same slug as one in Ada's team.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     add_heap(&server, &ada, "Backlog").await?;
     add_team_with_heap(&server, &ada, "Backlog").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
     let key = key(&items[0])?;
 
     // Act
     let moved = cli.run(&["item", "move", key, "backlog"]).await;
 
     // Assert
-    expect_that!(moved.stderr, eq(""));
-    expect_that!(
-        moved.stdout,
-        starts_with(format!("Moved {key}: Rotate the staging certs to ada/backlog.\n"))
-    );
-    expect_that!(moved.exited(0), eq(true));
+    expect_moved_to(&moved, key, "ada/backlog");
     expect_that!(
         server.read_item(&ada, "ada/backlog", key).await?["version"],
         eq(&json!(2))
@@ -248,8 +261,7 @@ async fn several_items_move_with_one_command() -> Result<()> {
 #[tokio::test]
 async fn a_refused_item_is_told_and_the_rest_move() -> Result<()> {
     // Arrange: the first item is done.
-    let (server, ada, items, cli) = with_other_heap().await?;
-    server.set_state(&ada, HEAP, &items[0], "done").await?;
+    let (server, ada, items, cli) = with_a_done_item().await?;
     let (closed, open) = (key(&items[0])?, key(&items[1])?);
 
     // Act
@@ -262,7 +274,7 @@ async fn a_refused_item_is_told_and_the_rest_move() -> Result<()> {
             "Moved {open}: Write the migration guide to ada/other.\nMoved 1 of 2 items.\n"
         ))
     );
-    expect_that!(moved.stderr, starts_with(format!("Not moved {closed}: ")));
+    expect_not_moved(&moved, closed);
     expect_that!(moved.stderr, contains_substring("(item_closed)"));
     expect_that!(
         moved.stderr,
@@ -270,7 +282,6 @@ async fn a_refused_item_is_told_and_the_rest_move() -> Result<()> {
             "  hint: reopen it first with `upheap item reopen ada/personal/{closed}`"
         ))
     );
-    expect_that!(moved.exited(3), eq(true));
     expect_that!(
         server.read_item(&ada, "ada/other", open).await?["id"],
         eq(&items[1]["id"])
@@ -298,8 +309,7 @@ async fn quiet_prints_the_keys_of_the_items_that_moved() -> Result<()> {
 #[tokio::test]
 async fn quiet_still_tells_a_refusal_on_stderr() -> Result<()> {
     // Arrange: the first item is done.
-    let (server, ada, items, cli) = with_other_heap().await?;
-    server.set_state(&ada, HEAP, &items[0], "done").await?;
+    let (_server, _ada, items, cli) = with_a_done_item().await?;
     let (closed, open) = (key(&items[0])?, key(&items[1])?);
 
     // Act
@@ -307,8 +317,7 @@ async fn quiet_still_tells_a_refusal_on_stderr() -> Result<()> {
 
     // Assert
     expect_that!(moved.stdout, eq(&format!("{open}\n")));
-    expect_that!(moved.stderr, starts_with(format!("Not moved {closed}: ")));
-    expect_that!(moved.exited(3), eq(true));
+    expect_not_moved(&moved, closed);
     Ok(())
 }
 
@@ -354,8 +363,7 @@ async fn an_item_already_in_the_heap_is_sent_and_said_to_be_there() -> Result<()
         .await;
 
     // Assert
-    let body: Value = serde_json::from_str(&moved.stdout)?;
-    expect_that!(body["moved"].as_array().map(Vec::len), some(eq(1)));
+    let body = body_with_one_moved(&moved)?;
     expect_that!(body["moved"][0]["key"], eq(first));
     expect_that!(body["unchanged"].as_array().map(Vec::len), some(eq(1)));
     expect_that!(body["unchanged"][0]["key"], eq(second));
@@ -374,16 +382,14 @@ async fn an_item_already_in_the_heap_is_sent_and_said_to_be_there() -> Result<()
 #[tokio::test]
 async fn json_with_several_items_prints_the_servers_answer() -> Result<()> {
     // Arrange: the first item is done.
-    let (server, ada, items, cli) = with_other_heap().await?;
-    server.set_state(&ada, HEAP, &items[0], "done").await?;
+    let (server, ada, items, cli) = with_a_done_item().await?;
     let (closed, open) = (key(&items[0])?, key(&items[1])?);
 
     // Act
     let moved = cli.run(&["item", "move", closed, open, "ada/other", "--json"]).await;
 
     // Assert
-    let body: Value = serde_json::from_str(&moved.stdout)?;
-    expect_that!(body["moved"].as_array().map(Vec::len), some(eq(1)));
+    let body = body_with_one_moved(&moved)?;
     expect_that!(body["moved"][0], eq(&server.read_item(&ada, "ada/other", open).await?));
     expect_that!(body["not_moved"][0]["id"], eq(&items[0]["id"]));
     expect_that!(body["not_moved"][0]["problem"]["code"], eq("item_closed"));
