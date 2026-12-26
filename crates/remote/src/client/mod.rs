@@ -142,23 +142,6 @@ pub(crate) fn check_address(address: &str) -> Result<String, String> {
     server::check_address(address).map_err(|why| why.to_string())
 }
 
-/// Waits until this program is asked to stop.
-pub(crate) async fn stopped() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let interrupted = tokio::signal::ctrl_c();
-    match signal(SignalKind::terminate()) {
-        Ok(mut terminated) => {
-            tokio::select! {
-                _ = interrupted => {}
-                _ = terminated.recv() => {}
-            }
-        }
-        Err(_) => {
-            let _ = interrupted.await;
-        }
-    }
-}
-
 /// Runs the command line and returns its exit code.
 pub async fn run() -> u8 {
     if grove_person::command::is_described(describe) {

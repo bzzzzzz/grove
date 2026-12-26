@@ -21,12 +21,14 @@ use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::{StreamExt, stream};
+use grove_local::answer::Refused;
 use grove_local::graph_limit::GraphLimit;
 use grove_local::guard::Guard;
-use grove_local::own_link::{self, ASK_PATH, Ask, SPEND_PATH};
+use grove_local::own_link::{self, ASK_PATH, Ask, SPEND_PATH, Spent};
 use grove_local::record_file::{self, FileError, TextKind};
-use grove_local::session::{self, Sessions};
-use grove_local::sign_in::{Codes, land, refused};
+use grove_local::server::{listen, start_log, stopped};
+use grove_local::session::Sessions;
+use grove_local::sign_in::Codes;
 use grove_local::{asked_by_frame, blocks, html_block};
 use grove_pages::app_path::AppPath;
 use grove_pages::fences::MAX_HTML_BYTES;
@@ -35,7 +37,6 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 /// How long a session is good, if the server isn't started again.
@@ -63,10 +64,8 @@ pub async fn serve() -> Result<(), Failure> {
     let home = grove_person::home();
     let port = crate::port(&home)?;
     let grove = grove_person::command::grove("`grove browse`")?;
-    init_tracing();
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .await
-        .map_err(|source| Failure::Said(format!("can't listen on 127.0.0.1:{port}: {source}")))?;
+    start_log("grove_browse");
+    let listener = listen(port).await.map_err(Failure::Said)?;
     tracing::info!("serving the graphs on http://127.0.0.1:{port}/");
     let (end, is_ending) = watch::channel(false);
     // With the port taken, so that of two readers only one makes a secret.
@@ -82,7 +81,7 @@ pub async fn serve() -> Result<(), Failure> {
     };
     axum::serve(listener, router(Arc::new(app), port))
         .with_graceful_shutdown(async move {
-            shutdown_signal().await;
+            stopped().await;
             end.send_replace(true);
         })
         .await
@@ -131,7 +130,7 @@ async fn guard(State(own_pages): State<Guard>, request: Request, next: Next) -> 
     if own_pages.admits(request.method(), request.uri(), request.headers()) {
         next.run(request).await
     } else {
-        ApiError::new(
+        Refused::new(
             StatusCode::FORBIDDEN,
             "forbidden",
             "Only the reader's own pages may ask it.",
@@ -140,85 +139,41 @@ async fn guard(State(own_pages): State<Guard>, request: Request, next: Next) -> 
     }
 }
 
-/// An error of the API: `{code, message}`.
-#[derive(Debug)]
-struct ApiError {
-    status: StatusCode,
-    code: &'static str,
-    message: String,
-}
-
-impl ApiError {
-    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> ApiError {
-        ApiError {
-            status,
-            code,
-            message: message.into(),
-        }
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            [(header::CACHE_CONTROL, "no-store")],
-            Json(json!({"code": self.code, "message": self.message})),
-        )
-            .into_response()
-    }
-}
-
-impl From<GroveError> for ApiError {
-    fn from(error: GroveError) -> ApiError {
+impl From<GroveError> for Refused {
+    fn from(error: GroveError) -> Refused {
         match error {
-            GroveError::NotFound(message) => ApiError::new(StatusCode::NOT_FOUND, "not_found", message),
+            GroveError::NotFound(message) => Refused::missing(message),
             GroveError::Refused { ref code, .. } => {
                 let code = match code.as_str() {
                     "ambiguous" => "ambiguous",
                     "conflict" => "conflict",
                     _ => "refused",
                 };
-                ApiError::new(StatusCode::CONFLICT, code, error.to_string())
+                Refused::new(StatusCode::CONFLICT, code, error.to_string())
             }
             error => {
                 tracing::error!(error = %error.loggable(), "grove failed");
-                ApiError::new(StatusCode::BAD_GATEWAY, "grove_failed", error.to_string())
+                Refused::new(StatusCode::BAD_GATEWAY, "grove_failed", error.to_string())
             }
         }
     }
 }
 
-impl From<session::Refusal> for ApiError {
-    fn from(refusal: session::Refusal) -> ApiError {
-        let (status, code) = match refusal {
-            session::Refusal::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
-            session::Refusal::NoCsrfHeader => (StatusCode::FORBIDDEN, "forbidden"),
-        };
-        ApiError::new(status, code, refusal.to_string())
-    }
-}
-
-impl From<FileError> for ApiError {
-    fn from(error: FileError) -> ApiError {
-        match error {
-            FileError::Escapes => ApiError::new(StatusCode::NOT_FOUND, "not_found", error.to_string()),
-            FileError::Io(ref source) => {
-                tracing::error!(error = %source.kind(), "a record's file can't be read");
-                ApiError::new(StatusCode::BAD_GATEWAY, "unreadable", error.to_string())
-            }
+fn unreadable(error: impl Into<FileError>) -> Refused {
+    let error = error.into();
+    match &error {
+        FileError::Escapes => Refused::missing(error.to_string()),
+        FileError::Io(source) => {
+            tracing::error!(error = %source.kind(), "a record's file can't be read");
+            Refused::new(StatusCode::BAD_GATEWAY, "unreadable", error.to_string())
         }
     }
 }
 
-type Answer = Result<Response, ApiError>;
+type Answer = Result<Response, Refused>;
 
-async fn no_such_api() -> ApiError {
-    ApiError::new(
-        StatusCode::NOT_FOUND,
-        "not_found",
-        "There is no such address in the API.",
-    )
+async fn no_such_api() -> Refused {
+    Refused::missing("There is no such address in the API.")
 }
 
 /// Makes a code for `grove browse url`, which has the secret.
@@ -229,19 +184,8 @@ async fn make_code(State(app): State<Arc<App>>, headers: HeaderMap, Json(ask): J
     }
 }
 
-#[derive(Deserialize)]
-struct Spent {
-    #[serde(default)]
-    code: String,
-}
-
-/// Spends a code: starts a session and goes to the page the code was made for.
 async fn spend_code(State(app): State<Arc<App>>, Query(spent): Query<Spent>) -> Response {
-    let now = Instant::now();
-    match app.codes.spend(&spent.code, now) {
-        Some(path) => land(app.sessions.start(now), &path),
-        None => refused("Grove", "grove browse open"),
-    }
+    own_link::spend(&app.codes, &app.sessions, &spent, "Grove", "grove browse open")
 }
 
 /// Whether the page may save.
@@ -268,7 +212,7 @@ async fn graphs(State(app): State<Arc<App>>, limit: GraphLimit) -> Answer {
 }
 
 /// The graph named so in the URL. `grove graphs` gives no two graphs one name.
-async fn find_graph(app: &App, limit: &GraphLimit, name: &str) -> Result<Graph, ApiError> {
+async fn find_graph(app: &App, limit: &GraphLimit, name: &str) -> Result<Graph, Refused> {
     let graph = app
         .grove
         .graphs()
@@ -276,7 +220,7 @@ async fn find_graph(app: &App, limit: &GraphLimit, name: &str) -> Result<Graph, 
         .into_iter()
         .find(|graph| graph.name == name && limit.admits(name))
         .ok_or_else(|| {
-            ApiError::new(
+            Refused::new(
                 StatusCode::NOT_FOUND,
                 "unknown_graph",
                 format!("There is no graph {name}."),
@@ -284,7 +228,7 @@ async fn find_graph(app: &App, limit: &GraphLimit, name: &str) -> Result<Graph, 
         })?;
     if !graph.usable {
         let problem = graph.problem.clone().unwrap_or_else(|| "it can't be read".to_owned());
-        return Err(ApiError::new(StatusCode::CONFLICT, "unusable", problem));
+        return Err(Refused::new(StatusCode::CONFLICT, "unusable", problem));
     }
     Ok(graph)
 }
@@ -297,11 +241,11 @@ fn content_of(record: &Value) -> Option<(&str, Option<&str>)> {
 }
 
 /// The file that holds the record's content, found from the record as `grove` printed it.
-fn file_of(graph: &Graph, record: &Value) -> Result<std::path::PathBuf, ApiError> {
+fn file_of(graph: &Graph, record: &Value) -> Result<std::path::PathBuf, Refused> {
     let path = record.get("path").and_then(Value::as_str).unwrap_or_default();
     let name = record.get("name").and_then(Value::as_str).unwrap_or_default();
     let extension = content_of(record).and_then(|(_, extension)| extension);
-    Ok(record_file::own_file(&graph.root, path, name, extension)?)
+    record_file::own_file(&graph.root, path, name, extension).map_err(unreadable)
 }
 
 async fn root_record(
@@ -322,7 +266,7 @@ struct Or {
 }
 
 /// The record at `path`, or when there is none, at `or`.
-async fn get_either(app: &App, graph: &Graph, path: &str, or: Option<&str>) -> Result<Value, ApiError> {
+async fn get_either(app: &App, graph: &Graph, path: &str, or: Option<&str>) -> Result<Value, Refused> {
     match (app.grove.get(&graph.root, path).await, or) {
         (Err(GroveError::NotFound(_)), Some(or)) => Ok(app.grove.get(&graph.root, or).await?),
         (found, _) => Ok(found?),
@@ -339,7 +283,7 @@ struct Text {
 
 /// The record's text, when it is text. A Markdown file's block of fields is the record's fields, not its text, so it is
 /// left out.
-async fn text_of(graph: &Graph, record: &Value) -> Result<Option<Text>, ApiError> {
+async fn text_of(graph: &Graph, record: &Value) -> Result<Option<Text>, Refused> {
     let Some((media, extension)) = content_of(record) else {
         return Ok(None);
     };
@@ -349,10 +293,10 @@ async fn text_of(graph: &Graph, record: &Value) -> Result<Option<Text>, ApiError
     let file = file_of(graph, record)?;
     // One that is text by its name alone is shown only when it is one, and isn't long.
     let is_sure = TextKind::of(media).is_some();
-    if !is_sure && tokio::fs::metadata(&file).await.map_err(FileError::Io)?.len() > LONGEST_TEXT as u64 {
+    if !is_sure && tokio::fs::metadata(&file).await.map_err(unreadable)?.len() > LONGEST_TEXT as u64 {
         return Ok(None);
     }
-    let bytes = tokio::fs::read(&file).await.map_err(FileError::Io)?;
+    let bytes = tokio::fs::read(&file).await.map_err(unreadable)?;
     let is_text = record_file::is_text(&bytes);
     if !is_sure && !is_text {
         return Ok(None);
@@ -392,14 +336,14 @@ async fn write_text(
     let record = app.grove.get(&graph.root, &path).await?;
     let is_editable = text_of(&graph, &record).await?.is_some_and(|text| text.editable);
     let Some((media, extension)) = content_of(&record).filter(|_| is_editable) else {
-        return Err(ApiError::new(
+        return Err(Refused::new(
             StatusCode::CONFLICT,
             "refused",
             "This record's text can't be edited here.",
         ));
     };
     if written.text.len() > LONGEST_TEXT {
-        return Err(ApiError::new(
+        return Err(Refused::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "too_long",
             "A text of more than 1 MB can't be saved here.",
@@ -561,29 +505,27 @@ async fn pdf(
     let graph = find_graph(&app, &limit, &graph).await?;
     let record = app.grove.get(&graph.root, &path).await?;
     let Some((record_file::PDF, extension)) = content_of(&record) else {
-        return Err(ApiError::new(
+        return Err(Refused::new(
             StatusCode::NOT_FOUND,
             "no_pdf",
             "The record holds no PDF.",
         ));
     };
-    let bytes = tokio::fs::read(file_of(&graph, &record)?)
-        .await
-        .map_err(FileError::Io)?;
+    let bytes = tokio::fs::read(file_of(&graph, &record)?).await.map_err(unreadable)?;
     let name = record.get("name").and_then(Value::as_str).unwrap_or("file");
     Ok(record_file::pdf(name, extension, bytes))
 }
 
 async fn send_blob(graph: &Graph, record: &Value) -> Answer {
     let Some((media, extension)) = content_of(record) else {
-        return Err(ApiError::new(
+        return Err(Refused::new(
             StatusCode::NOT_FOUND,
             "no_content",
             "The record holds no file.",
         ));
     };
     let file = file_of(graph, record)?;
-    let bytes = tokio::fs::read(&file).await.map_err(FileError::Io)?;
+    let bytes = tokio::fs::read(&file).await.map_err(unreadable)?;
     let name = record.get("name").and_then(Value::as_str).unwrap_or("file");
     Ok(record_file::response(media, name, extension, bytes))
 }
@@ -608,7 +550,7 @@ async fn resolve(
 
 /// The path of the one record named `name`, as core's name index finds it (crates/core/src/links.rs, `name_index`): by
 /// its name, or when none has it, by its name and its file's extension, so `report.pdf` finds the blob `report`.
-async fn find_named(app: &App, graph: &Graph, name: &str) -> Result<String, ApiError> {
+async fn find_named(app: &App, graph: &Graph, name: &str) -> Result<String, Refused> {
     let mut found = app.grove.query(&graph.root, &grove::named(name)).await?;
     if found.as_array().is_some_and(Vec::is_empty)
         && let Some((stem, extension)) = name.rsplit_once('.')
@@ -622,12 +564,12 @@ async fn find_named(app: &App, graph: &Graph, name: &str) -> Result<String, ApiE
     }
     match found.as_array().map(Vec::as_slice) {
         Some([one]) => Ok(one.get("path").and_then(Value::as_str).unwrap_or_default().to_owned()),
-        Some([]) => Err(ApiError::new(
+        Some([]) => Err(Refused::new(
             StatusCode::NOT_FOUND,
             "not_found",
             format!("Nothing is named {name}."),
         )),
-        _ => Err(ApiError::new(
+        _ => Err(Refused::new(
             StatusCode::CONFLICT,
             "ambiguous",
             format!("More than one record is named {name}."),
@@ -732,7 +674,7 @@ async fn frame(
     Query(Framed { block }): Query<Framed>,
     request: HeaderMap,
 ) -> Answer {
-    let no_block = || ApiError::new(StatusCode::NOT_FOUND, "not_found", "There is no such HTML block.");
+    let no_block = || Refused::missing("There is no such HTML block.");
     if !asked_by_frame(&request) {
         return Err(no_block());
     }
@@ -749,45 +691,11 @@ async fn frame(
     };
     let html = blocks::nth_html(&text, n).ok_or_else(no_block)?;
     if html.len() > MAX_HTML_BYTES {
-        return Err(ApiError::new(
+        return Err(Refused::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "too_large",
             "The HTML block holds more than 256 KB, and is shown as code.",
         ));
     }
     Ok(html_block::response(html))
-}
-
-/// The log is one line at the start and the errors, by kind. It is set by `RUST_LOG` when that is set.
-fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,grove_browse=info"));
-    // The service puts the time on each line it prints.
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .without_time()
-        .with_ansi(false)
-        .with_target(false)
-        .init();
-}
-
-/// Resolves on SIGTERM or Ctrl-C. In-flight requests then drain before the server stops.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    };
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
-        }
-    };
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
-    }
 }

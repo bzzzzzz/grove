@@ -4,25 +4,26 @@ use crate::browsers::Browsers;
 use crate::web::{self, Address, Listed};
 use crate::{Failure, grove, port};
 use axum::extract::{Path as UrlPath, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
+use grove_local::answer::{Refused, guard_headers, plain_page};
 use grove_local::guard::Guard;
 use grove_local::own_link::{self, ASK_PATH, Ask, SPEND_PATH};
+use grove_local::server::listen;
 use grove_local::shell::TABLE;
 use grove_local::sign_in::{Codes, land, refused};
 use grove_local::web_app::WebApp;
 use grove_pages::app_path::AppPath;
 use grove_person::home;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -44,9 +45,7 @@ type App = State<Arc<Shared>>;
 
 pub async fn serve() -> Result<(), Failure> {
     let (grove, port) = (grove()?, port()?);
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .await
-        .map_err(|source| Failure::Said(format!("can't listen on 127.0.0.1:{port}: {source}")))?;
+    let listener = listen(port).await.map_err(Failure::Said)?;
     // With the port taken, so that of two servers only one makes a secret.
     let secret = own_link::read_or_make_secret(&grove).map_err(|error| Failure::Said(error.to_string()))?;
     let mut terminated =
@@ -83,8 +82,8 @@ fn router(shared: Arc<Shared>) -> Router {
         .with_state(shared)
 }
 
-fn refuse(status: StatusCode, code: &str, message: &str) -> Response {
-    (status, Json(json!({"code": code, "message": message}))).into_response()
+fn refuse(status: StatusCode, code: &'static str, message: &str) -> Response {
+    Refused::new(status, code, message).into_response()
 }
 
 /// Lets in only the server's own pages, and those only in a browser that was let in: from here every page opens signed
@@ -108,25 +107,15 @@ async fn admit(State(shared): App, request: Request, next: Next) -> Response {
     } else {
         signed_out()
     };
-    let headers = answer.headers_mut();
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers
-        .entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("no-store"));
+    guard_headers(answer.headers_mut());
     answer
 }
 
 fn signed_out() -> Response {
-    let headers = [
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; frame-ancestors 'none'",
-        ),
-        (header::REFERRER_POLICY, "no-referrer"),
-    ];
-    let page = "<!doctype html><title>Grove</title><p>This browser isn't let in, or was let in too long ago. Open the \
-                page from Grove's menu, or run <code>grove home open</code>.";
-    (StatusCode::UNAUTHORIZED, headers, Html(page)).into_response()
+    let said = "This browser isn't let in, or was let in too long ago. Open the page from Grove's menu, or run \
+                <code>grove home open</code>.";
+    let policy = "default-src 'none'; frame-ancestors 'none'";
+    plain_page(StatusCode::UNAUTHORIZED, "Grove", said, Some(policy))
 }
 
 async fn no_such_api() -> Response {
@@ -256,6 +245,7 @@ async fn address(State(shared): App, UrlPath(name): UrlPath<String>, Query(asked
 mod tests {
     use super::*;
     use googletest::prelude::*;
+    use serde_json::json;
 
     #[gtest]
     fn the_pages_are_those_that_are_on_but_its_own() {

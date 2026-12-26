@@ -1,7 +1,8 @@
 //! How an extension's `url` gets a one-time link from its own running server: both read one secret, which `grove secret`
 //! keeps in the Keychain. The server makes it, so the person has nothing to set up.
 
-use crate::sign_in::Codes;
+use crate::session::Sessions;
+use crate::sign_in::{self, Codes};
 use axum::Json;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -107,5 +108,22 @@ pub fn answer(codes: &Codes<AppPath>, secret: &str, headers: &HeaderMap, ask: &A
             Json(Made { code }).into_response()
         }
         Err(error) => (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()).into_response(),
+    }
+}
+
+/// What a link brings to `SPEND_PATH`.
+#[derive(Deserialize)]
+pub struct Spent {
+    #[serde(default)]
+    code: String,
+}
+
+/// Spends a code: starts a session and goes to the page the code was made for. One that isn't good gets a page that names
+/// the `app` and the `command` for a new link.
+pub fn spend(codes: &Codes<AppPath>, sessions: &Sessions, spent: &Spent, app: &str, command: &str) -> Response {
+    let now = Instant::now();
+    match codes.spend(&spent.code, now) {
+        Some(path) => sign_in::land(sessions.start(now), &path),
+        None => sign_in::refused(app, command),
     }
 }

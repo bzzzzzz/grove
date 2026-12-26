@@ -4,12 +4,12 @@
 //! A device is another computer, whose `grove remote` sends its token, or a browser, such as a phone's, which keeps it in a
 //! cookie. Neither's token does for the other.
 
+use grove_local::{hash, seconds};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 use subtle::ConstantTimeEq;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -48,10 +48,6 @@ struct Code {
     /// Its SHA-256, as for a token.
     hash: String,
     until: u64,
-}
-
-fn seconds(at: SystemTime) -> u64 {
-    at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 fn file(home: &Path) -> PathBuf {
@@ -114,11 +110,6 @@ pub fn make_browser(name: String, graphs: Vec<PathBuf>, pages: Vec<String>, addr
             until: 0,
         }),
     }
-}
-
-fn hash(secret: &str) -> String {
-    let digest = Sha256::digest(secret.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Device {

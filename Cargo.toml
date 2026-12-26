@@ -47,7 +47,7 @@ tokio = { version = "1.54.1", features = ["fs", "macros", "net", "process", "rt-
 toml = { version = "1.2.3", features = ["preserve_order"] }
 toml_edit = "0.25.22"
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ulid = "3.0.0"
 unicode-general-category = "1.1.0"
 unicode-normalization = "0.1.26"

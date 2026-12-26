@@ -1,8 +1,9 @@
 //! The one-time link that opens a web app signed in. The extension's command asks its server for a code, and the
 //! browser spends it: the web app has no password to sign in with.
 
+use crate::answer::plain_page;
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use grove_pages::app_path::AppPath;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -58,19 +59,9 @@ pub fn land(cookie: HeaderValue, path: &AppPath) -> Response {
 }
 
 /// The page for a code that isn't good, naming the `app` and the `command` that makes a new link.
-pub fn refused(app: &'static str, command: &'static str) -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::REFERRER_POLICY, "no-referrer"),
-        ],
-        Html(format!(
-            "<!doctype html><title>{app}</title><p>This link was used already, or is too old. \
-             Run <code>{command}</code> again."
-        )),
-    )
-        .into_response()
+pub fn refused(app: &str, command: &str) -> Response {
+    let said = format!("This link was used already, or is too old. Run <code>{command}</code> again.");
+    plain_page(StatusCode::FORBIDDEN, app, &said, None)
 }
 
 #[cfg(test)]

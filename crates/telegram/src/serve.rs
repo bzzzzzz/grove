@@ -267,18 +267,25 @@ fn follow_up(follow: &Sender<Followed>, bot: &Bot, update: &Update, path: Option
 /// Puts what `args` say in the graph's inbox, and gives its place: what `path` of the record `grove` printed says.
 /// Why not, in one sentence, when `grove` refuses.
 fn capture(grove: &Path, root: &Path, args: &[&OsStr]) -> Result<Option<String>, String> {
+    let printed = run(grove, root, "capture", args)?;
+    let record: serde_json::Value = serde_json::from_slice(&printed).unwrap_or_default();
+    Ok(record["path"].as_str().map(str::to_owned))
+}
+
+/// What `grove` printed for a command in the graph, or why not in a sentence.
+pub fn run<T: AsRef<OsStr>>(grove: &Path, root: &Path, command: &str, args: &[T]) -> Result<Vec<u8>, String> {
     let output = Command::new(grove)
         .arg("--graph")
         .arg(root)
-        .arg("capture")
+        .arg(command)
         .args(args)
         .output()
         .map_err(|error| format!("cannot run {}: {error}", grove.display()))?;
     if output.status.success() {
-        let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
-        return Ok(record["path"].as_str().map(str::to_owned));
+        return Ok(output.stdout);
     }
     let said = String::from_utf8_lossy(&output.stderr);
     let said = said.trim();
+    let said = said.strip_prefix(&format!("grove {command}: ")).unwrap_or(said);
     Err(said.strip_prefix("grove: ").unwrap_or(said).to_owned())
 }
