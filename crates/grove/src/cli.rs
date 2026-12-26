@@ -134,6 +134,24 @@ pub enum Command {
         #[arg(long)]
         tell: bool,
     },
+    /// Suggest a change and leave it to the person: keep the edits given as JSON on stdin, `{"why", "about", "title",
+    /// "edits"}`, in `Inbox/Suggestions`, and print the suggestion. Edits that `apply` would refuse are refused.
+    #[serde(skip)]
+    Suggest {
+        /// A file or folder to add: a copy is put in the graph's `Inbox` with the suggestion, which is about it. Its edits
+        /// name it `Inbox/<its name>`.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Who suggests it, by name. An extension's own name goes before this.
+        #[arg(long, value_name = "NAME")]
+        by: Option<String>,
+    },
+    /// Print the suggestions that wait, each with what it would change now; or settle one.
+    #[serde(skip)]
+    Suggestions {
+        #[command(subcommand)]
+        step: Option<Settle>,
+    },
     /// Ask the graph's agent, a command or a model on this computer, the question given as JSON on stdin, and print its
     /// answer as it gave it. The question is `{"question", "schema", "record"}`: the agent gets a copy of the record's
     /// files and nothing else of the graph. With `sample`, a text, in place of `record` it is only tried.
@@ -222,6 +240,40 @@ pub enum Turn {
     Mute { name: String },
     /// Show its notices again.
     Unmute { name: String },
+}
+
+/// What is done with a suggestion. BASIS is the `basis` it was read with: when it, or what it would change, is another by
+/// now, nothing is done.
+#[derive(Clone, Debug, Subcommand)]
+pub enum Settle {
+    /// Print one.
+    Get { id: String },
+    /// Make its edits, as the person's, and take the suggestion away. The person's call.
+    Accept {
+        id: String,
+        /// The `basis` it was read with.
+        #[arg(long)]
+        basis: String,
+        /// Who accepts it, as `Name <email>`. Used when the graph's settings turn `commit` on. Default: git's.
+        #[arg(long)]
+        author: Option<String>,
+    },
+    /// Delete it for good, and the capture it is about when that is still in the `Inbox`. The person's call.
+    Reject {
+        id: String,
+        /// The `basis` it was read with.
+        #[arg(long)]
+        basis: String,
+    },
+    /// Put what is on stdin, as `suggest` takes it, in its place. Its comments stay, and what it is about.
+    Revise {
+        id: String,
+        /// The `basis` it was read with.
+        #[arg(long)]
+        basis: String,
+    },
+    /// Say what is wrong with it, in the text on stdin, and have who made it look again.
+    Comment { id: String },
 }
 
 #[derive(Clone, Debug, Subcommand)]

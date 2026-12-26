@@ -18,6 +18,7 @@ mod input;
 mod key;
 mod links;
 mod order;
+mod patch;
 mod pattern;
 mod query;
 mod relink;
@@ -47,3 +48,7 @@ pub use view::{
 
 /// The name of the service tree, the one dot name a record may have, directly under the root.
 pub const SERVICE: &str = ".service";
+
+/// Where suggestions are kept, changes that wait for a person. A query or a search looks there only when asked to, so that
+/// what was only suggested isn't taken for a fact.
+pub const SUGGESTIONS: &str = "Inbox/Suggestions";

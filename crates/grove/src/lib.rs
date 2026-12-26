@@ -23,6 +23,7 @@ mod secret;
 mod serve;
 mod sign_in;
 mod state;
+mod suggest;
 mod watch;
 
 use access::Chain;
@@ -38,8 +39,8 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use typed_graph_core::{ApplyOptions, ApplyRefusal, Edit, Graph, Ref, Refusal};
 use typed_graph_files::{
-    ApplyError, Capture, ReadError, WriteError, apply_with, capture, find_root, init, read_folder_with, read_graph,
-    recover,
+    ApplyError, Capture, ReadError, WriteError, Written, apply_with, capture, find_root, init, read_folder_with,
+    read_graph, recover,
 };
 
 /// The version of what `grove` gives an extension: the variables it sets and the commands it takes with `--graph`.
@@ -90,6 +91,8 @@ enum Failure {
     Input(io::Error),
     #[error("the edits are not valid: {0}")]
     Edits(serde_json::Error),
+    #[error("the suggestion is not valid: {0}")]
+    Suggestion(serde_json::Error),
     #[error("cannot write the result: {0}")]
     Output(io::Error),
     #[error(
@@ -162,7 +165,12 @@ fn report(failure: Failure, err: &mut dyn Write) -> u8 {
         Failure::Rejected(refusal) => {
             // A refusal is plain data, so it always serialises.
             let body = serde_json::to_string(refusal).unwrap_or_default();
-            (if refusal.code == "not_found" { 4 } else { 3 }, body)
+            let exit = match refusal.code {
+                "not_found" => 4,
+                "invalid_edits" => 2,
+                _ => 3,
+            };
+            (exit, body)
         }
         Failure::Denied { code, message } => {
             let exit = match *code {
@@ -176,7 +184,7 @@ fn report(failure: Failure, err: &mut dyn Write) -> u8 {
             let (code, exit) = refused.codes();
             (exit, json!({"code": code, "message": refused.to_string()}).to_string())
         }
-        Failure::Edits(_) | Failure::NoExtension { .. } => (2, format!("grove: {failure}")),
+        Failure::Edits(_) | Failure::Suggestion(_) | Failure::NoExtension { .. } => (2, format!("grove: {failure}")),
         Failure::NoSignIn => (3, format!("grove: {failure}")),
         Failure::Config(_) | Failure::NothingServed => (6, format!("grove: {failure}")),
         Failure::Write(_)
@@ -317,11 +325,7 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
                 r#as: who.map(Into::into),
             };
             let written = apply_with(&root, &edits, &options, &mut kept::hashes(&home, &root))?;
-            if let Some(why) = written.uncommitted {
-                // The change is written, so a failure to say so isn't one.
-                let _ = writeln!(err, "grove: the change is written but not committed: {why}");
-            }
-            print_json(out, &written.applied)
+            print_written(&written, out, err)
         }
         Command::Capture { path, text, note, tell } => {
             // One of the two is there, as the command line has it.
@@ -338,6 +342,8 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
             let graph = Graph::load(read_folder_with(&root, &mut hashes)?.records);
             print_json(out, &graph.view(graph.resolve(&Ref::parse(&captured))?, false))
         }
+        Command::Suggest { file, by } => suggest::suggest(&home, &root, &chain, file.as_deref(), by, input, out),
+        Command::Suggestions { step } => suggest::settle(&home, &root, step, input, out, err),
         Command::Ask { who: true } => ask::who(&home, &root, out),
         Command::Ask { who: false } => ask::ask(&home, &root, input, out),
         Command::Extension(args) => run_extension(Some(&root), &args, &chain),
@@ -541,6 +547,15 @@ fn read_edits(input: &mut dyn Read) -> Result<Vec<Edit>, Failure> {
     let mut text = String::new();
     input.read_to_string(&mut text).map_err(Failure::Input)?;
     serde_json::from_str(&text).map_err(Failure::Edits)
+}
+
+/// Prints what an `apply` answers, and says when it isn't committed.
+fn print_written(written: &Written, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Failure> {
+    if let Some(why) = &written.uncommitted {
+        // The change is written, so a failure to say so isn't one.
+        let _ = writeln!(err, "grove: the change is written but not committed: {why}");
+    }
+    print_json(out, &written.applied)
 }
 
 /// Writes one JSON document, pretty-printed with a two-space indent, and a newline.

@@ -209,7 +209,7 @@ mod tests {
                 !matches!(first, Some(Ok(_)))
             })
             .collect();
-        expect_eq!(shown.len(), 9);
+        expect_eq!(shown.len(), 10);
         expect_that!(refused, is_empty());
     }
 }

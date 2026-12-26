@@ -6,9 +6,10 @@
 mod eval;
 mod parse;
 
-use crate::SERVICE;
-use crate::graph::{Graph, ROOT, Refusal};
+use crate::graph::{Graph, ROOT, Ref, Refusal};
+use crate::key::key_of;
 use crate::links::NameIndex;
+use crate::{SERVICE, SUGGESTIONS};
 use jiff::ZonedDateTime;
 use std::collections::HashSet;
 
@@ -107,12 +108,19 @@ impl Reach {
 
     /// The records a query or search covers, in the graph's order: those below any of `from`, if any is given, and
     /// below `scope`, if given. The service tree is left out unless asked for, or unless a `from` or the scope is
-    /// in it.
+    /// in it, and the suggestions unless one of them is there.
     pub(crate) fn covered(&self, graph: &Graph, from: &[usize], scope: Option<usize>, service: bool) -> Vec<usize> {
         let bounds = from.iter().chain(&scope);
         let service = service || bounds.clone().any(|&bound| in_service(graph, bound));
+        let suggestions = graph.resolve(&Ref::Path(SUGGESTIONS.to_owned())).ok();
+        // The path may lead elsewhere by an alias.
+        let suggestions = suggestions.filter(|&idx| key_of(&graph.nodes[idx].path) == key_of(SUGGESTIONS));
+        let is_suggested =
+            |idx: usize| suggestions.is_some_and(|suggestions| idx == suggestions || self.is_below(idx, suggestions));
+        let with_suggested = bounds.clone().any(|&bound| is_suggested(bound));
         (0..graph.nodes.len())
             .filter(|&idx| service || !in_service(graph, idx))
+            .filter(|&idx| with_suggested || !is_suggested(idx))
             .filter(|&idx| from.is_empty() || from.iter().any(|&bound| self.is_below(idx, bound)))
             .filter(|&idx| scope.is_none_or(|bound| self.is_below(idx, bound)))
             .collect()

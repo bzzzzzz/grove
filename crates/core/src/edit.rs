@@ -132,6 +132,12 @@ pub enum Edit {
         target: EditRef,
         blob: Option<BlobInput>,
     },
+    /// Changes part of a text, by a unified diff: the record's own, or that of the field.
+    Patch {
+        target: EditRef,
+        field: Option<String>,
+        diff: String,
+    },
     /// Gives the record the home `to` and the name `name`, its own when `None`.
     Move {
         target: EditRef,
@@ -157,6 +163,26 @@ pub enum Edit {
         target: EditRef,
         field: Option<String>,
     },
+}
+
+impl Edit {
+    /// The record it names, or none for one it creates.
+    pub fn target(&self) -> Option<&EditRef> {
+        match self {
+            Edit::Create(_) => None,
+            Edit::Set { target, .. }
+            | Edit::Unset { target, .. }
+            | Edit::Add { target, .. }
+            | Edit::Remove { target, .. }
+            | Edit::Content { target, .. }
+            | Edit::Patch { target, .. }
+            | Edit::Move { target, .. }
+            | Edit::Delete { target, .. }
+            | Edit::Identify { target }
+            | Edit::Copy { target, .. }
+            | Edit::Confirm { target, .. } => Some(target),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -203,6 +229,14 @@ struct ContentWire {
     /// Required, and `null` clears the blob.
     #[serde(deserialize_with = "Option::deserialize")]
     blob: Option<BlobInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PatchWire {
+    patch: EditRef,
+    field: Option<String>,
+    diff: String,
 }
 
 #[derive(Deserialize)]
@@ -292,6 +326,14 @@ impl<'de> Deserialize<'de> for Edit {
                 Edit::Content {
                     target: content.content,
                     blob: content.blob,
+                }
+            }
+            "patch" => {
+                let patch: PatchWire = wire(value)?;
+                Edit::Patch {
+                    target: patch.patch,
+                    field: patch.field,
+                    diff: patch.diff,
                 }
             }
             "move" => {

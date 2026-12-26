@@ -20,6 +20,7 @@ mod kept;
 mod metadata;
 mod read;
 mod render;
+mod suggest;
 mod tree_file;
 mod update;
 mod write;
@@ -31,6 +32,9 @@ pub use ignore::Ignored;
 pub use journal::recover;
 pub use kept::{KeptGraph, Loaded, SETTLES_WITHIN};
 pub use read::{Layout, MetadataPlace, ReadFolder, beside, find_root, read_folder, read_folder_with, read_graph};
+pub use suggest::{
+    About, Change, Comment, Draft, State, Suggestion, accept, comment, find, reject, revise, suggest, suggestions,
+};
 
 use std::fs::OpenOptions;
 use std::io::Write;

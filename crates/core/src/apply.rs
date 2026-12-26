@@ -13,6 +13,7 @@ use crate::front_matter::split_front_matter;
 use crate::graph::{Graph, Node, Ref, Refusal};
 use crate::input::{BlobInfo, FieldValue, Origin, RecordInput, Writer as Who, digest};
 use crate::key::key_of;
+use crate::patch::patch;
 use crate::relink::{Relink, Rewrite, file_name, relink};
 use crate::values::{LinkTarget, Reader, link, plain_link};
 use crate::view::{Level, LinkFrom, Problem, RecordView, ReportEntry};
@@ -121,6 +122,8 @@ pub struct Outcome {
     /// The stored links of a record in `changed` that were rewritten to follow what they lead to. So a storage can tell
     /// a link that changed from another link.
     pub relinked: HashMap<usize, Relinked>,
+    /// For each edit, the index in `records` of the record it names or creates, or `None` when that was deleted.
+    pub targets: Vec<Option<usize>>,
     pub applied: Applied,
 }
 
@@ -139,6 +142,11 @@ pub fn apply(
     let mut session = Session::new(records, options.r#as, new_id);
     for (number, edit) in edits.iter().enumerate() {
         session.edit = number;
+        let named = edit.target().map(|target| session.resolve(target)).transpose();
+        let named = named.map_err(|refusal| refusal.at(number))?;
+        // A new record has the next number.
+        let uid = named.map_or(session.next_uid, |idx| session.slots[idx].uid);
+        session.targets.push(uid);
         session.apply_edit(edit).map_err(|refusal| refusal.at(number))?;
     }
     session.finish(&before, &originals, edits.len())
@@ -229,6 +237,8 @@ struct Session<'a> {
     snapshots: Vec<Snapshot>,
     /// Who the edits are written as, for `origin`.
     who: Option<Who>,
+    /// The uid of the record each edit names or creates.
+    targets: Vec<usize>,
     new_id: &'a mut dyn FnMut() -> String,
 }
 
@@ -259,6 +269,7 @@ impl<'a> Session<'a> {
             rewritten: Vec::new(),
             snapshots: Vec::new(),
             who,
+            targets: Vec::new(),
             new_id,
         }
     }
@@ -312,6 +323,13 @@ impl<'a> Session<'a> {
             // A blob's media type may give the record another type, which later edits are checked against.
             Edit::Content { target, blob } => {
                 self.write(target, true, Some("content"), |writer| writer.content(blob.as_ref()))
+            }
+            Edit::Patch { target, field, diff } => {
+                let part = field.as_deref().unwrap_or("content");
+                let reload = field.as_deref().is_none_or(|field| changes_scope(field, true));
+                self.write(target, reload, Some(part), |writer| {
+                    writer.patch(field.as_deref(), diff)
+                })
             }
             // A reference by id finds the record by what this gives it. It is the tool's, and marks nothing.
             Edit::Identify { target } => self.write(target, true, None, |writer| writer.identify()),
@@ -893,6 +911,11 @@ impl<'a> Session<'a> {
             .filter(|&&idx| !self.slots[idx].relinked.is_empty())
             .map(|&idx| (idx, self.slots[idx].relinked.clone()))
             .collect();
+        let targets = self
+            .targets
+            .iter()
+            .map(|uid| self.slots.iter().position(|slot| slot.uid == *uid))
+            .collect();
         let kept: HashSet<usize> = self.slots.iter().filter_map(|slot| slot.origin).collect();
         let deleted = (0..originals.len()).filter(|origin| !kept.contains(origin)).collect();
         Ok(Outcome {
@@ -905,6 +928,7 @@ impl<'a> Session<'a> {
             copied,
             metadata_kept,
             relinked,
+            targets,
             applied,
         })
     }
@@ -1359,6 +1383,32 @@ impl Writer<'_> {
         input.text = text;
         self.slot.content = Some(Some(blob.bytes.clone()));
         Ok(true)
+    }
+
+    fn patch(&mut self, field: Option<&str>, diff: &str) -> Result<bool, ApplyRefusal> {
+        let input = &self.slot.input;
+        let held = match field {
+            None => input.text.as_deref(),
+            Some("title") => input.title.as_deref(),
+            Some(field) => match input.fields.get(field) {
+                Some(FieldValue::Text(text)) => Some(text.as_str()),
+                _ => None,
+            },
+        };
+        let failed = |why: String| ApplyRefusal::new("patch_failed", why);
+        let held = held.ok_or_else(|| failed("there is no text to change".to_owned()))?;
+        let text = patch(held, diff).map_err(failed)?;
+        match (field, &input.blob) {
+            (Some(field), _) => self.set(field, &Value::from(text)),
+            (None, blob) => {
+                let blob = BlobInput {
+                    media_type: blob.as_ref().map_or(MARKDOWN, |blob| &blob.media_type).to_owned(),
+                    extension: blob.as_ref().map(|blob| blob.extension.clone()),
+                    bytes: text.into_bytes(),
+                };
+                self.content(Some(&blob))
+            }
+        }
     }
 
     fn declares(&mut self, path: &str, change: Change) -> Result<bool, ApplyRefusal> {

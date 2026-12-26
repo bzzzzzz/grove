@@ -10,7 +10,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use typed_graph_core::{ApplyOptions, ApplyRefusal, Edit, EditRef, Ref, key_of, name_defect};
+use typed_graph_core::{ApplyOptions, ApplyRefusal, Edit, EditRef, Ref, SUGGESTIONS, key_of, name_defect};
 
 /// The folder at a graph's root for what isn't filed yet.
 const INBOX: &str = "Inbox";
@@ -46,6 +46,27 @@ pub fn capture(
     tell: bool,
     hashes: &mut Hashes,
 ) -> Result<String, ApplyError> {
+    let staged = stage(root, capture)?;
+    let _lock = journal::WriteLock::take(root)?;
+    journal::run_pending(root)?;
+    place_locked(root, staged, note, tell, hashes)
+}
+
+/// A copy of a capture in `.typed-graph`, and the name it is to have. Deleted when it isn't placed.
+pub(crate) struct Staged {
+    path: PathBuf,
+    pub name: String,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        // It isn't there once it is placed.
+        let _ = remove(&self.path);
+    }
+}
+
+/// Copies what is captured, without the lock.
+pub(crate) fn stage(root: &Path, capture: &Capture) -> Result<Staged, ApplyError> {
     // Or a folder that isn't a graph would be written to.
     read_graph_file(root)?;
     let name = match capture {
@@ -54,13 +75,12 @@ pub fn capture(
     };
     // Makes the folder to copy to.
     drop(journal::WriteLock::take(root)?);
-    let staged = journal::state_path(root, "tmp");
-    let placed = stage(capture, &staged).and_then(|()| place(root, &staged, &name, note, tell, hashes));
-    if placed.is_err() {
-        // What it failed for is what matters.
-        let _ = remove(&staged);
-    }
-    placed
+    let staged = Staged {
+        path: journal::state_path(root, "tmp"),
+        name,
+    };
+    copy_to(capture, &staged.path)?;
+    Ok(staged)
 }
 
 /// The name a file or folder has, which stays the capture's.
@@ -82,7 +102,7 @@ fn name_of(root: &Path, path: &Path) -> Result<String, ApplyError> {
 }
 
 /// A name for a text: its first words, without what a file name can't hold.
-fn title_of(text: &str) -> String {
+pub(crate) fn title_of(text: &str) -> String {
     let is_allowed = |c: char| name_defect(&format!("a{c}a")).is_none();
     let line: String = text
         .lines()
@@ -109,7 +129,7 @@ fn title_of(text: &str) -> String {
     title.to_owned()
 }
 
-fn stage(capture: &Capture, staged: &Path) -> Result<(), ApplyError> {
+fn copy_to(capture: &Capture, staged: &Path) -> Result<(), ApplyError> {
     match capture {
         Capture::Path(path) => copy(path, staged).map_err(|(path, source)| WriteError::Copy { path, source }.into()),
         Capture::Text(text) => write(staged, text).map_err(|source| io_error(staged)(source).into()),
@@ -145,19 +165,17 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Moves what was staged into the inbox and gives it the note, under one lock: nothing else that writes sees it without.
-fn place(
+/// Moves what was staged into the inbox and gives it the note, under the lock that the caller holds: nothing else that
+/// writes sees it without.
+pub(crate) fn place_locked(
     root: &Path,
-    staged: &Path,
-    name: &str,
+    staged: Staged,
     note: Option<&str>,
     tell: bool,
     hashes: &mut Hashes,
 ) -> Result<String, ApplyError> {
-    let _lock = journal::WriteLock::take(root)?;
-    journal::run_pending(root)?;
     let inbox = root.join(INBOX);
-    let name = find_free_name(&inbox, name, staged.is_dir()).map_err(io_error(&inbox))?;
+    let name = find_free_name(&inbox, &staged.name, staged.path.is_dir()).map_err(io_error(&inbox))?;
     let path = format!("{INBOX}/{name}");
     if Ignored::read(root)?.is_outside(Path::new(&path)) {
         let message = format!("{path} wouldn't be in the graph: its name starts with a dot, or the settings ignore it");
@@ -165,7 +183,7 @@ fn place(
     }
     fs::create_dir_all(&inbox).map_err(io_error(&inbox))?;
     let target = inbox.join(&name);
-    fs::rename(staged, &target).map_err(io_error(&target))?;
+    fs::rename(&staged.path, &target).map_err(io_error(&target))?;
     if let Some(note) = note {
         let describe = Edit::Set {
             target: EditRef::Ref(Ref::Path(path.clone())),
@@ -212,7 +230,7 @@ fn drop_old_notes(root: &Path) {
 
 /// The name, or the first with a number that is free: `scan.pdf`, then `scan 2.pdf`. It is free when the capture will be
 /// a record of its own, and its path and those of the others there each find one record.
-fn find_free_name(inbox: &Path, name: &str, is_folder: bool) -> io::Result<String> {
+pub(crate) fn find_free_name(inbox: &Path, name: &str, is_folder: bool) -> io::Result<String> {
     let mut others = Vec::new();
     match fs::read_dir(inbox) {
         Ok(entries) => {
@@ -227,14 +245,20 @@ fn find_free_name(inbox: &Path, name: &str, is_folder: bool) -> io::Result<Strin
     }
     let is_free = |name: &str| {
         let (stem, extension) = split(name, is_folder);
-        // It would be what the inbox itself holds.
-        let is_inboxs_own = !is_folder && key_of(stem) == key_of(INBOX);
+        // A file would be what the folder itself holds, and the suggestions have a place in the inbox.
+        let folder = inbox.file_name().unwrap_or_default().to_string_lossy();
+        let is_folders_own = !is_folder && key_of(stem) == key_of(&folder);
+        let is_reserved = SUGGESTIONS
+            .rsplit('/')
+            .next()
+            .is_some_and(|reserved| key_of(stem) == key_of(reserved));
         // What is left of a file that was moved away would become about this one, or this one about a file.
         let is_metadata = fs::symlink_metadata(beside(&inbox.join(name))).is_ok()
             || name
                 .strip_suffix(".toml")
                 .is_some_and(|file| fs::symlink_metadata(inbox.join(file)).is_ok());
-        !is_inboxs_own
+        !is_folders_own
+            && !is_reserved
             && !is_metadata
             && others.iter().all(|(other, is_folder)| {
                 let (other_stem, other_extension) = split(other, *is_folder);
@@ -262,7 +286,7 @@ fn split(name: &str, is_folder: bool) -> (&str, &str) {
     if is_folder { (name, "") } else { split_name(name) }
 }
 
-fn remove(path: &Path) -> io::Result<()> {
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
     if path.is_dir() {
         fs::remove_dir_all(path)
     } else {

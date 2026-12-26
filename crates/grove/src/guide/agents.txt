@@ -53,10 +53,12 @@ Writing
     {"unset": REF, "field": "topic"}
     {"add": REF, "field": "tags", "value": "old"}           one value of a list; "remove" takes one away
     {"content": REF, "blob": BLOB}                          replaces the text and keeps the fields
+    {"patch": REF, "diff": "@@ -3 +3 @@\n-old line\n+new line"}   changes part of the text; with "field", of a text field
     {"move": REF, "to": REF, "name": "New name"}            to a new place, a new name or both; links to it follow
     {"copy": REF, "to": REF, "name": "New name"}
     {"delete": REF, "subtree": true}                        subtree when there are records below it
     {"identify": REF}                                       gives it an id, to link to it by
+  A diff is placed by its lines, so give enough of them around the change. Its text is without the metadata at the top.
   In "create" only "under" and "name" are required. BLOB is {"mediaType": "text/markdown", "bytes": "<base64>"}.
 - A date is "2026-11-30", a link {"to": {"path": "Books/Meyer"}}, a list an array of values.
 - Declarations are edited the same way, as the field "declares.types.<type>" or "declares.fields.<field>" of the folder
@@ -67,6 +69,14 @@ Writing
   a missing field is reported there, and not refused.
 - Change records with `grove apply` and not by editing, moving or deleting their files: only then are the values
   checked, the links kept and your part marked. Deleting, and confirming what an agent wrote, are the person's call.
+- When a change is the person's to decide, or you aren't sure of it, suggest it: `grove suggest --by <name>` takes
+  {"why": "...", "about": "Books/Meyer 1570", "edits": [...]} on stdin and keeps it in Inbox/Suggestions until the person
+  accepts it, on the classifier's page or with `grove classify review`. `why` is one sentence for them. The edits are
+  those above, and may make a folder, move a record into it and link to it from others. To add a file with it, give
+  `--file <file>` and call the file Inbox/<its name> in the edits.
+- `grove suggestions` prints those that wait, with what each would change. The person may have commented on one of yours
+  ("state": "asked"): `grove suggestions revise <id> --basis <basis>` puts better edits in its place. Accepting and
+  rejecting are the person's: run them only when asked to. Queries and searches leave suggestions out.
 - `grove capture <file>` or `grove capture --text "<text>"` puts something in the graph's Inbox when you don't know where
   it belongs. Its --note is written to the field `description`, so it is refused where that isn't declared; the
   classifier declares it when it is turned on for a graph.
