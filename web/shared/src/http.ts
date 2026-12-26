@@ -12,10 +12,24 @@ export class ApiError extends Error {
   }
 }
 
+/** What to say of `error`: the server's own words, or `otherwise` when it isn't one of the API's. */
+export const messageOf = (error: unknown, otherwise = "Something went wrong.") =>
+  error instanceof ApiError ? error.message : otherwise;
+
+/** The address of a graph in the API. */
+export const graphBase = (graph: string) => `/api/graphs/${encodeURIComponent(graph)}`;
+
 /** A graph path in a URL: each segment encoded, the slashes kept. */
 export function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
+
+/** A request that writes `body`. */
+export const sending = (method: "POST" | "PUT", body: object): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json", "X-CSRF-Protection": "1" },
+  body: JSON.stringify(body),
+});
 
 /** What the API answers; an `ApiError` when it refuses, or with the status 0 and `unreachable` when nothing answers. */
 export async function askJson<T>(url: string, unreachable: string, init?: RequestInit): Promise<T> {

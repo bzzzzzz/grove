@@ -1,7 +1,9 @@
 // Search over the open graph, in a palette in the style of Upheap's Find (upheap/web/src/components/FindPalette.tsx):
 // ⌘K or Ctrl+K, or the Search button, opens it; typing searches as `grove search` does; ↑↓ move, Enter opens the
 // record in place, Esc closes.
-import { ApiError } from "@grove/web-shared/http";
+import { messageOf } from "@grove/web-shared/http";
+import { MAC, useWindowKeys } from "@grove/web-shared/keys";
+import { useSettled } from "@grove/web-shared/useSettled";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Search, X } from "lucide-react";
@@ -11,9 +13,6 @@ import { searchQuery, type Found } from "../api";
 
 /** How long after the last keystroke the search is sent. */
 const DEBOUNCE_MS = 150;
-
-/** Whether the keyboard is a Mac's, which has ⌘ where the others have Ctrl. */
-export const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 const rowClass =
   "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-base sm:min-h-9 sm:text-sm";
@@ -25,16 +24,12 @@ const rowClass =
 export function SearchPalette({ graph, onClose }: { graph: string; onClose: () => void }) {
   const navigate = useNavigate();
   const [text, setText] = useState("");
-  // The words the search is sent for, once typing has stopped.
-  const [settled, setSettled] = useState("");
   const [highlighted, setHighlighted] = useState(0);
   const listId = useId();
   const field = useRef<HTMLInputElement>(null);
   const words = text.trim();
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(words), DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [words]);
+  // The words the search is sent for, once typing has stopped.
+  const settled = useSettled(words, DEBOUNCE_MS);
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     field.current?.focus();
@@ -135,7 +130,7 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
           {pending && <p className="px-2.5 py-2 text-sm text-muted">Searching…</p>}
           {error && (
             <p role="alert" className="px-2.5 py-2 text-sm text-overdue-ink">
-              {error instanceof ApiError ? error.message : "The search failed."}
+              {messageOf(error, "The search failed.")}
             </p>
           )}
           {current && rows.length === 0 && <p className="px-2.5 py-2 text-sm text-muted">Nothing matches “{words}”.</p>}
@@ -183,14 +178,10 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
 
 /** Opens the palette on ⌘K, or Ctrl+K off a Mac, from anywhere on the page. */
 export function useSearchShortcut(open: () => void) {
-  useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key.toLowerCase() === "k" && (MAC ? event.metaKey : event.ctrlKey) && !event.altKey) {
-        event.preventDefault();
-        open();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
+  useWindowKeys((event) => {
+    if (event.key.toLowerCase() === "k" && (MAC ? event.metaKey : event.ctrlKey) && !event.altKey) {
+      event.preventDefault();
+      open();
+    }
+  });
 }

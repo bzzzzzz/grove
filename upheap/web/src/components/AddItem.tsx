@@ -1,3 +1,4 @@
+import { MAC, useWindowKeys } from "@grove/web-shared/keys";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Check, ChevronDown, Plus, X } from "lucide-react";
 import {
@@ -29,8 +30,9 @@ import { itemProblem } from "./itemProblems";
 import { fieldClass } from "./ItemTurn";
 import { GOAL_LABELS, SIZE_LABELS, SIZES } from "./labels";
 import { itemAddress, listQueryFor, matchesSearch, placeOf, splitList, type ListSearch } from "./listView";
+import { isPlainKey } from "./listKeys";
 import { PHONE, useMedia } from "./media";
-import { Kbd, MAC, WIDE_HINT } from "./Kbd";
+import { Kbd, WIDE_HINT } from "./Kbd";
 import { NeedPicker } from "./NeedPicker";
 import { PopoverSheet } from "./PopoverSheet";
 import { formatDate, isToCome } from "./reminders";
@@ -82,21 +84,12 @@ export function AddItem({
 }) {
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    if (disabled) return;
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing = target?.closest("input, textarea, select, [contenteditable]");
-      // Not over another dialog or sheet, where the new one would open underneath it.
-      const overlaid = document.querySelector(OVERLAY) !== null;
-      if (event.key === "n" && !typing && !overlaid && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        event.preventDefault();
-        setOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [disabled]);
+  useWindowKeys((event) => {
+    // Not over another dialog or sheet, where the new one would open underneath it.
+    if (disabled || event.key !== "n" || !isPlainKey(event) || document.querySelector(OVERLAY)) return;
+    event.preventDefault();
+    setOpen(true);
+  });
 
   return (
     <>

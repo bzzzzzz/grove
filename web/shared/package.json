@@ -14,11 +14,14 @@
     "./Fields": "./src/Fields.tsx",
     "./states": "./src/states.tsx",
     "./http": "./src/http.ts",
+    "./keys": "./src/keys.ts",
     "./links": "./src/links.ts",
     "./fence": "./src/fence.ts",
+    "./media": "./src/media.ts",
     "./shell": "./src/shell.ts",
     "./theme": "./src/theme.ts",
     "./theme.css": "./src/theme.css",
+    "./useSettled": "./src/useSettled.ts",
     "./eslint": "./eslint.js"
   },
   "dependencies": {

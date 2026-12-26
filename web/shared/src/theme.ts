@@ -10,6 +10,13 @@ import { hearTheme, tellTheme } from "./shell";
 
 export type Theme = "system" | "light" | "dark";
 
+/** The themes to pick from, in this order. */
+export const THEMES: readonly { id: Theme; label: string }[] = [
+  { id: "system", label: "System" },
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+];
+
 const listeners = new Set<() => void>();
 
 /** For useSyncExternalStore, which wants the same function on every render. */

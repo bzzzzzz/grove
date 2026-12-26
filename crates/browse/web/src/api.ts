@@ -1,6 +1,6 @@
 // The reader's API (crates/browse/src/serve.rs): every graph's name, and a graph's records, children, blobs and
 // names, all read through `grove`. A record is `grove get`'s JSON as it is (model-spec.md, RecordView).
-import { ApiError, askJson, encodePath } from "@grove/web-shared/http";
+import { ApiError, askJson, encodePath, graphBase, sending } from "@grove/web-shared/http";
 import { signInAgain } from "@grove/web-shared/shell";
 import type { TextPart } from "@grove/web-shared/RecordText";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -79,8 +79,6 @@ export const fullName = (child: Child) =>
 const UNREACHABLE = "The reader can't be reached. Is grove browse serve running?";
 
 const getJson = <T>(url: string) => askJson<T>(url, UNREACHABLE);
-
-const graphBase = (graph: string) => `/api/graphs/${encodeURIComponent(graph)}`;
 
 /** `?or=<path>`, the path the server tries when the first finds nothing, or nothing. */
 const orQuery = (or: string | undefined) => (or === undefined ? "" : `?or=${encodeURIComponent(or)}`);
@@ -191,11 +189,11 @@ export const sessionQuery = queryOptions({
 /** Replaces a record's text, unless the record has changed since `revision`: then an `ApiError` with the code
  * `conflict`. Its new revision. */
 export async function saveText(graph: string, path: string, text: string, revision: string): Promise<string> {
-  const saved = await askJson<{ revision: string }>(`${graphBase(graph)}/text/${encodePath(path)}`, UNREACHABLE, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", "X-CSRF-Protection": "1" },
-    body: JSON.stringify({ text, revision }),
-  });
+  const saved = await askJson<{ revision: string }>(
+    `${graphBase(graph)}/text/${encodePath(path)}`,
+    UNREACHABLE,
+    sending("PUT", { text, revision }),
+  );
   return saved.revision;
 }
 

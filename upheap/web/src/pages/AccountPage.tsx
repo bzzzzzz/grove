@@ -1,3 +1,4 @@
+import { THEMES } from "@grove/web-shared/theme";
 import { useNavigate } from "@tanstack/react-router";
 import { useId } from "react";
 import type { ItemOpening } from "../api/schema";
@@ -21,12 +22,6 @@ const nameFormClasses: NameFormClasses = {
   cancel: compactButtonClass.quiet,
   problem: "text-overdue-ink",
 };
-
-const themes: readonly { id: Theme; label: string }[] = [
-  { id: "system", label: "System" },
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
-];
 
 const itemOpenings: readonly { id: ItemOpening; label: string }[] = [
   { id: "pane", label: "Beside the list" },
@@ -128,7 +123,7 @@ function AppearanceSection({ itemOpening }: { itemOpening: ItemOpening }) {
           }}
           className="grid max-w-xs auto-cols-fr grid-flow-col gap-1"
         >
-          {themes.map((option) => (
+          {THEMES.map((option) => (
             <ToggleButton
               key={option.id}
               id={option.id}

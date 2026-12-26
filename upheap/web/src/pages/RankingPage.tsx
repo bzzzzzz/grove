@@ -1,3 +1,4 @@
+import { useSettled } from "@grove/web-shared/useSettled";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Ellipsis, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
@@ -696,15 +697,4 @@ function toPreviewDraft(
 
 function isBuiltIn(key: string): key is (typeof BUILT_IN)[number]["key"] {
   return BUILT_IN.some((factor) => factor.key === key);
-}
-
-/** `value` once it has stopped changing for `delay` ms, so a slider being dragged asks the server once, not per step. */
-function useSettled<T>(value: T, delay: number): T {
-  const key = JSON.stringify(value);
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(JSON.parse(key) as T), delay);
-    return () => clearTimeout(timer);
-  }, [key, delay]);
-  return settled;
 }

@@ -1,13 +1,14 @@
 import { type NavigateOptions } from "@tanstack/react-router";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { HeapRef } from "../api/client";
 import type { AcrossHeapsItem, AcrossHeapsList, RankedList } from "../api/schema";
 import { useAcrossHeapsList, useMe } from "../api/queries/me";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
-import { focusFirstRow, type HeapLabel, ItemRow, useRefocusStartedRow } from "../components/ItemRow";
+import { type HeapLabel, ItemRow, useRefocusStartedRow } from "../components/ItemRow";
+import { useListKeys } from "../components/listKeys";
 import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { FilterChips, ListControls, type Panel, type TeamScope } from "../components/ListControls";
 import { useListSearch } from "../components/listSearch";
@@ -68,22 +69,7 @@ export function AllItemsPage({
   );
   useRefocusStartedRow(entries);
 
-  // The list's keys (ux.md, The list §4): the arrows start on the first row when nothing has the focus, and
-  // Escape closes the open item. The rows handle the arrows, `x` and `s` themselves.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "ArrowDown" && document.activeElement === document.body) {
-        event.preventDefault();
-        focusFirstRow();
-      } else if (event.key === "Escape" && closeItem && !document.querySelector("[role=dialog]")) {
-        event.preventDefault();
-        closeItem();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [closeItem]);
+  useListKeys(closeItem);
 
   if (!me) return null;
   const filters = filterCount(view);
