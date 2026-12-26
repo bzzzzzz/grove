@@ -4,13 +4,13 @@ use api_types::tags::{TagDto, TagKindDto, TagListDto, TagPatchDto, TeamTagListDt
 use clap::Args;
 use domain::tag::TagColor;
 
-use super::color_parser;
 use super::refusal::{EditScope, TeamTagWrite};
+use super::{TagScope, color_parser};
 use crate::client::NO_QUERY;
-use crate::commands::heap_api::{HeapApi, TeamApi, named_heap, read_description, resolve_heap_handle};
-use crate::commands::{HeapArgs, SharedArgs};
+use crate::commands::HeapArgs;
+use crate::commands::heap_api::{TeamApi, open_heap, read_description};
 use crate::lookup::{find_tag, find_team_tag};
-use crate::output::{Mode, Output};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -39,8 +39,6 @@ pub struct EditArgs {
     pub confirm: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 impl EditArgs {
@@ -54,61 +52,38 @@ impl EditArgs {
 /// whether the tag was renamed, updated or left as it was; `--quiet` prints nothing and `--json` the edited tag.
 pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     if !args.has_changes() {
-        if out.mode() == Mode::Human {
-            out.line("Nothing to change: give --name, --description, --no-description or --color.")?;
-        }
+        out.human_line("Nothing to change: give --name, --description, --no-description or --color.")?;
         return Ok(());
     }
-    let heap_name = match &args.team {
-        Some(_) => None,
-        None => Some(named_heap(args.heap.name.as_deref(), app)?),
-    };
+    let scope = TagScope::find(args.team.as_deref(), &args.heap, app)?;
     let description = match (&args.description, args.no_description) {
         (Some(raw), _) => Some(Some(read_description(raw, app).await?)),
         (None, true) => Some(None),
         (None, false) => None,
     };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.heap.shared).await?;
     let patch = TagPatchDto {
         name: args.name.clone(),
         description,
         color: args.color.map(Into::into),
     };
-    if let Some(team) = &args.team {
-        let api = TeamApi {
-            client: &client,
-            token: &token,
-            team,
-        };
-        let tags = api.get::<TeamTagListDto>(&["tags"]).await?;
-        let tag = find_team_tag(&args.tag, &tags.value, team)?;
-        return edit_team_tag(&args, tag, EditScope::Team(team), &patch, &api, app, out).await;
-    }
-    let name = heap_name.ok_or(crate::config::SettingError::NoHeap)?;
-    let heap = resolve_heap_handle(name, &client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
+    let api = match scope {
+        TagScope::Team(team) => {
+            let api = TeamApi { client: &client, team };
+            let tags = api.get::<TeamTagListDto>(&["tags"]).await?;
+            let tag = find_team_tag(&args.tag, &tags.value, team)?;
+            return edit_team_tag(&args, tag, EditScope::Team(team), &patch, &api, app, out).await;
+        }
+        TagScope::Heap(name) => open_heap(name, client).await?,
     };
     let tags = api.get::<TagListDto>(&["tags"], NO_QUERY).await?;
-    let tag = find_tag(&args.tag, &tags.value, &heap)?;
+    let tag = find_tag(&args.tag, &tags.value, &api.heap)?;
     if tag.kind == TagKindDto::Team {
-        let team_api = TeamApi {
-            client: &client,
-            token: &token,
-            team: &heap.team,
-        };
-        return edit_team_tag(&args, tag, EditScope::Heap(&heap), &patch, &team_api, app, out).await;
+        return edit_team_tag(&args, tag, EditScope::Heap(&api.heap), &patch, &api.team(), app, out).await;
     }
     let id = tag.id.to_string();
     let edited = api.patch::<TagDto>(&["tags", &id], tag.version, &patch).await?;
-    match out.mode() {
-        Mode::Json => out.json(&edited.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&edit_line(tag, &edited.value))?,
-    }
+    out.result(&edited.body, None, &edit_line(tag, &edited.value, None))?;
     Ok(())
 }
 
@@ -140,35 +115,21 @@ async fn edit_team_tag(
         Ok(edited) => edited,
         Err(err) => return Err(write.refused(err, api, app).await),
     };
-    match out.mode() {
-        Mode::Json => out.json(&edited.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&team_edit_line(tag, &edited.value, api.team))?,
-    }
+    out.result(&edited.body, None, &edit_line(tag, &edited.value, Some(api.team)))?;
     Ok(())
 }
 
-/// What the edit did, from the tag as read and as the server returned it.
-fn edit_line(before: &TagDto, after: &TagDto) -> String {
+/// What the edit did, from the tag as read and as the server returned it. A team tag changes in every heap of `team`.
+fn edit_line(before: &TagDto, after: &TagDto, team: Option<&str>) -> String {
+    let (kind, reach) = match team {
+        Some(team) => ("team tag", format!(" in every heap of {team}")),
+        None => ("tag", String::new()),
+    };
     if after.version == before.version {
         format!("No change to tag \"{}\".", after.name)
     } else if after.name != before.name {
-        format!("Renamed tag \"{}\" to \"{}\".", before.name, after.name)
+        format!("Renamed {kind} \"{}\" to \"{}\"{reach}.", before.name, after.name)
     } else {
-        format!("Updated tag \"{}\".", after.name)
-    }
-}
-
-/// [`edit_line`] for a team tag, which changes in every heap of `team`.
-fn team_edit_line(before: &TagDto, after: &TagDto, team: &str) -> String {
-    if after.version == before.version {
-        format!("No change to tag \"{}\".", after.name)
-    } else if after.name != before.name {
-        format!(
-            "Renamed team tag \"{}\" to \"{}\" in every heap of {team}.",
-            before.name, after.name
-        )
-    } else {
-        format!("Updated team tag \"{}\" in every heap of {team}.", after.name)
+        format!("Updated {kind} \"{}\"{reach}.", after.name)
     }
 }

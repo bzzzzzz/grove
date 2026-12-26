@@ -5,22 +5,19 @@ use api_types::heaps::HeapDto;
 use api_types::items::{AgeDto, CreateItemDto, ItemPatchDto, OriginInputDto, RankedListDto, RankedQuery};
 use api_types::steps::{AddStepDto, NewStepDto};
 use api_types::tags::TagListDto;
-use api_types::turns::{NotSentDto, ReachDto, SendToAgentDto};
+use api_types::turns::NotSentDto;
 use clap::Args;
 use domain::item::Title;
 use domain::step::MAX_STEPS;
 use uuid::Uuid;
 
-use super::common::{add_missing_tags, check_tag_names, dedupe, describe_due_flag, resolve_due, tags_not_added_note};
+use super::common::{add_missing_tags, dedupe, describe_due_flag, resolve_due, tags_to_put_on};
 use super::show::{held_text, turn_text};
-use crate::client::ApiClient;
-use crate::client::Credential;
+use super::turn::turn_to_send;
 use crate::client::NO_QUERY;
-use crate::commands::heap_api::{
-    HeapApi, named_heap, read_context, read_description, read_text_flag, resolve_heap_handle,
-};
-use crate::commands::{HeapArgs, SharedArgs, UsageError, parse_api_value};
-use crate::lookup::{HeapHandle, ItemName, LookupError, resolve_tags, resolve_tags_or_missing};
+use crate::commands::heap_api::{HeapApi, named_heap, read_context, read_description, resolve_heap_handle};
+use crate::commands::{HeapArgs, UsageError, parse_api_value};
+use crate::lookup::ItemName;
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -83,8 +80,6 @@ pub struct AddArgs {
     pub line: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// A step title as the server takes it, so a bad one is refused before anything is added.
@@ -119,51 +114,28 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         (None, None) => None,
     };
     let send = match args.send {
-        true => Some(SendToAgentDto {
-            reach: if args.all_the_way {
-                ReachDto::AllTheWay
-            } else {
-                ReachDto::One
-            },
-            goal: None,
-            line: match &args.line {
-                Some(raw) => Some(read_text_flag(raw, "--line", app).await?),
-                None => None,
-            },
-            accept_heap: false,
-        }),
+        true => Some(turn_to_send(args.all_the_way, args.line.as_deref(), false, app).await?),
         false => None,
     };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.heap.shared).await?;
     let heap = match (named, &from_name) {
-        (Some(name), _) => resolve_heap_handle(name, &client, &token).await?,
+        (Some(name), _) => resolve_heap_handle(name, &client).await?,
         (None, Some(ItemName::Full { heap, .. })) => heap.clone(),
         // `named` is only `None` for a `--from` that names its own heap.
-        (None, _) => resolve_heap_handle(named_heap(args.heap.name.as_deref(), app)?, &client, &token).await?,
+        (None, _) => resolve_heap_handle(named_heap(args.heap.name.as_deref(), app)?, &client).await?,
     };
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
+    let api = HeapApi { client, heap };
     // With --create-tags, the tags the heap doesn't have are added after everything else is read, right before the item.
     let (mut tag_ids, missing_tags) = if args.tag.is_empty() {
         (None, Vec::new())
     } else {
         let tags = api.get::<TagListDto>(&["tags"], NO_QUERY).await?;
-        if args.create_tags {
-            let (found, missing) = resolve_tags_or_missing(&args.tag, &tags.value, &heap);
-            check_tag_names(&missing)?;
-            (Some(found), missing)
-        } else {
-            let found = resolve_tags(&args.tag, &tags.value, &heap).map_err(LookupError::offering_add)?;
-            (Some(found), Vec::new())
-        }
+        let (found, missing) = tags_to_put_on(&args.tag, args.create_tags, &tags.value, &api.heap)?;
+        (Some(found), missing)
     };
     // A reminder's date is sent as its due, which the server makes firm.
     let due = match args.reminder.as_ref().or(args.due.as_ref()) {
-        Some(raw) => Some(resolve_due(raw, &client, &token).await?),
+        Some(raw) => Some(resolve_due(raw, &api.client).await?),
         None => None,
     };
     let kind = if args.reminder.is_some() {
@@ -179,25 +151,11 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         _ => None,
     };
     let blocked_by = match (blocker_name, args.blocked_by.as_deref()) {
-        (Some(name), Some(typed)) => Some(item_id_of(name, typed, &heap, &client, &token).await?),
+        (Some(name), Some(typed)) => Some(item_id_of(name, typed, &api).await?),
         _ => None,
     };
     if let Some(ids) = tag_ids.as_mut() {
-        let (added, failure) = match add_missing_tags(&missing_tags, &api).await {
-            Ok(added) => (added, None),
-            Err(failed) => (failed.added, Some((failed.left, failed.error))),
-        };
-        if out.mode() != Mode::Json {
-            for tag in &added {
-                out.note(&format!("Added tag \"{}\".", tag.name))?;
-            }
-            if let Some((left, _)) = &failure {
-                out.note(&tags_not_added_note(left, "the item wasn't added"))?;
-            }
-        }
-        if let Some((_, error)) = failure {
-            return Err(error);
-        }
+        let added = add_missing_tags(&missing_tags, "the item wasn't added", &api, out).await?;
         ids.extend(added.iter().map(|tag| tag.id));
         *ids = dedupe(std::mem::take(ids));
     }
@@ -225,7 +183,7 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     let mut added = api
         .post::<ItemDto>(&["items"], &body)
         .await
-        .map_err(|err| api.not_agents(err, format!("upheap work accept {heap}")))?;
+        .map_err(|err| api.not_agents(err, format!("upheap work accept {}", api.heap)))?;
     if needs_task_patch(args.task, &added.value) {
         // A server from before `kind` on create ignored it and added a note.
         let patch = ItemPatchDto {
@@ -258,7 +216,10 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
             context: None,
             after: None,
         };
-        added = match api.post_step(&added.value.key, &added.value.key, &body).await {
+        added = match api
+            .post_to_open_item(&added.value.key, &added.value.key, "steps", &body)
+            .await
+        {
             Ok(item) => item,
             Err(err) => {
                 // With --json, stderr carries only the problem body, which scripts parse; stdout gets the item as it
@@ -303,43 +264,33 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     }
     if added.value.not_sent == Some(NotSentDto::HeapNotAgents) && out.mode() != Mode::Json {
         out.note(&format!(
-            "warning: not sent to an agent: your agent doesn't take work from {heap}"
+            "warning: not sent to an agent: your agent doesn't take work from {}",
+            api.heap
         ))?;
     }
     Ok(())
 }
 
-/// The ID of the item `typed` names (`name` is it, parsed): a key is in `heap`, the heap the new item goes to; a path
-/// or link names its own heap.
-pub(in crate::commands) async fn item_id_of(
-    name: ItemName,
-    typed: &str,
-    heap: &HeapHandle,
-    client: &ApiClient,
-    token: &Credential,
-) -> Result<Uuid, CliError> {
-    let (key, at) = match name {
-        ItemName::Key(key) => (key, heap.clone()),
-        ItemName::Full { heap, key } => (key, heap),
+/// The ID of the item `typed` names (`name` is it, parsed): a key is in `api`'s heap, the heap the new item goes to; a
+/// path or link names its own heap.
+pub(in crate::commands) async fn item_id_of(name: ItemName, typed: &str, api: &HeapApi) -> Result<Uuid, CliError> {
+    let item = match name {
+        ItemName::Key(key) => api.get_item(typed, &key).await?,
+        ItemName::Full { heap, key } => api.in_heap(heap).get_item(typed, &key).await?,
     };
-    let api = HeapApi {
-        client,
-        token,
-        heap: &at,
-    };
-    Ok(api.get_item(typed, &key).await?.value.id)
+    Ok(item.value.id)
 }
 
 /// The ID of the note `--from` names. A bare key is the note of the heap the item goes to, or, with `--heap` naming a
 /// heap made from a note (`heap_named`), that note, which is in another heap.
-async fn origin_id_of(name: ItemName, typed: &str, heap_named: bool, api: &HeapApi<'_>) -> Result<Uuid, CliError> {
+async fn origin_id_of(name: ItemName, typed: &str, heap_named: bool, api: &HeapApi) -> Result<Uuid, CliError> {
     if let (ItemName::Key(key), true) = (&name, heap_named) {
         let target = api.get::<HeapDto>(&[], NO_QUERY).await?;
         if let Some(origin) = target.value.origin.filter(|origin| origin.key == *key) {
             return Ok(origin.id);
         }
     }
-    item_id_of(name, typed, api.heap, api.client, api.token).await
+    item_id_of(name, typed, api).await
 }
 
 /// Whether the server added a note although `--task` asked for a task, which only a server older than `kind` on
@@ -454,22 +405,16 @@ fn ordinal(n: u32) -> String {
 mod tests {
     use googletest::prelude::*;
 
+    use super::super::common::tests::sample_item;
     use super::*;
 
-    fn sample_item(kind: &str) -> googletest::Result<ItemDto> {
-        Ok(serde_json::from_value(serde_json::json!({
-            "id": Uuid::new_v4(), "key": "k3x9a", "heap_id": Uuid::new_v4(), "title": "Rotate certs",
-            "description": null, "kind": kind, "stage": "as_written", "stage_choices": [], "state": "open", "blocked_by": null, "need": "expected",
-            "effort": null, "impact": null, "due": null, "tags": [], "created_at": 0,
-            "created_label": "today", "created_by": null, "closed_at": null, "closed_label": null,
-            "closed_by": null, "closed_group": null, "steps": [], "step_progress": null, "version": 1, "allowed_actions": [],
-            "arrives_at": null,
-        }))?)
+    fn item_of_kind(kind: &str) -> googletest::Result<ItemDto> {
+        sample_item(serde_json::json!({ "kind": kind, "title": "Rotate certs" }))
     }
 
     #[gtest]
     fn a_reminder_is_to_come_until_its_arrival() -> googletest::Result<()> {
-        let mut item = sample_item("reminder")?;
+        let mut item = item_of_kind("reminder")?;
         item.arrives_at = Some(2_000);
         item.due = serde_json::from_value(serde_json::json!({
             "at": 3_000, "date": "2027-03-12", "firm": true, "label": "12 Mar", "overdue": false,
@@ -490,7 +435,7 @@ mod tests {
 
     #[gtest]
     fn the_line_says_where_the_item_landed_and_in_which_group() -> googletest::Result<()> {
-        let item = sample_item("note")?;
+        let item = item_of_kind("note")?;
         let at = |position, of, group| Landing { position, of, group };
 
         expect_that!(
@@ -511,7 +456,7 @@ mod tests {
 
     #[gtest]
     fn the_line_says_task_for_a_task() -> googletest::Result<()> {
-        let item = sample_item("task")?;
+        let item = item_of_kind("task")?;
 
         expect_that!(
             added_line(
@@ -530,7 +475,7 @@ mod tests {
 
     #[gtest]
     fn the_line_counts_the_steps_after_the_key() -> googletest::Result<()> {
-        let item = sample_item("task")?;
+        let item = item_of_kind("task")?;
         let landing = Landing {
             position: 4,
             of: 31,
@@ -570,8 +515,8 @@ mod tests {
 
     #[gtest]
     fn a_note_is_patched_only_when_a_task_was_asked_for() -> googletest::Result<()> {
-        let note = sample_item("note")?;
-        let task = sample_item("task")?;
+        let note = item_of_kind("note")?;
+        let task = item_of_kind("task")?;
 
         expect_that!(needs_task_patch(true, &note), eq(true));
         expect_that!(needs_task_patch(true, &task), eq(false));
@@ -581,8 +526,8 @@ mod tests {
 
     #[gtest]
     fn steps_are_posted_only_when_the_item_came_back_without_them() -> googletest::Result<()> {
-        let bare = sample_item("task")?;
-        let mut with_step = sample_item("task")?;
+        let bare = item_of_kind("task")?;
+        let mut with_step = item_of_kind("task")?;
         with_step.steps = serde_json::from_value(serde_json::json!([{
             "id": Uuid::new_v4(), "number": 1, "title": "Renew", "context": null, "state": "open", "version": 1,
             "origin": null, "allowed_actions": [],

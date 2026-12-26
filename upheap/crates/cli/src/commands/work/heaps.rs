@@ -9,7 +9,7 @@ use api_types::work::{AgentDto, AgentHeapChangeDto, AgentHeapDto, AgentHeapsDto}
 use clap::Args;
 
 use super::{NamedHeap, agent_name, find_heaps, own_agent};
-use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
+use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
 use crate::commands::SharedArgs;
 use crate::lookup::{HeapHandle, LookupError};
 use crate::output::{Cell, Mode, Output, Tone};
@@ -56,7 +56,6 @@ pub struct LeaveArgs {
 /// answers with the whole set.
 pub(super) async fn change_agent_heap(
     client: &ApiClient,
-    token: &Credential,
     heap: &HeapHandle,
     agent: Option<&str>,
     add: bool,
@@ -69,33 +68,25 @@ pub(super) async fn change_agent_heap(
     }
     query.extend(agent.map(|name| ("agent", name)));
     if add {
-        client.put_with_query(&path, &query, &(), token).await
+        client.put_with_query(&path, &query, &()).await
     } else {
-        client.delete_with_query(&path, &query, token).await
+        client.delete_with_query(&path, &query).await
     }
 }
 
 /// The agent whose heaps a command acts on: this host's, when it has heaps of its own and `default` isn't asked for.
 /// `None` means your default heaps.
-async fn host_agent(
-    default: bool,
-    app: &App,
-    client: &ApiClient,
-    token: &Credential,
-) -> Result<Option<AgentDto>, CliError> {
+async fn host_agent(default: bool, app: &App, client: &ApiClient) -> Result<Option<AgentDto>, CliError> {
     match agent_name(app) {
-        Some(name) if !default => own_agent(client, token, &name).await,
+        Some(name) if !default => own_agent(client, &name).await,
         _ => Ok(None),
     }
 }
 
 /// Your default heaps, as the server gives them.
-pub(super) async fn read_agent_heaps(
-    client: &ApiClient,
-    token: &Credential,
-) -> Result<Fetched<AgentHeapsDto>, CliError> {
+pub(super) async fn read_agent_heaps(client: &ApiClient) -> Result<Fetched<AgentHeapsDto>, CliError> {
     client
-        .get::<AgentHeapsDto>(&["me", "agent-heaps"], NO_QUERY, token)
+        .get::<AgentHeapsDto>(&["me", "agent-heaps"], NO_QUERY)
         .await
         .map_err(missing_agent_heaps)
 }
@@ -104,9 +95,8 @@ pub(super) async fn read_agent_heaps(
 /// it has some, else your default heaps (`--default` for those). An empty set says how to add one. `--quiet` prints one
 /// `team/heap` per line; `--json` the server's answer. Exit 0 either way.
 pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let own = host_agent(args.default, app, &client, &token).await?;
+    let client = app.connect(&args.shared).await?;
+    let own = host_agent(args.default, app, &client).await?;
     // The host's own heaps when it has some, else the default heaps, in the shape `/me/agent-heaps` answers.
     let (heaps, body, own_host) = match own {
         Some(agent) => {
@@ -115,7 +105,7 @@ pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<()
             (set.heaps, body, Some(agent.name))
         }
         None => {
-            let set = read_agent_heaps(&client, &token).await?;
+            let set = read_agent_heaps(&client).await?;
             (set.value.heaps, set.body, None)
         }
     };
@@ -145,9 +135,7 @@ pub async fn list(args: HeapsListArgs, app: &App, out: &mut Output) -> Result<()
                 out.line(&empty)?;
             } else {
                 out.line(&title)?;
-                for line in out.render_table(&heap_rows(&heaps)) {
-                    out.table_line("", &line)?;
-                }
+                out.table(&heap_rows(&heaps))?;
             }
         }
     }
@@ -207,17 +195,16 @@ async fn change(
         Change::Add => (true, false),
         Change::Leave { take_back } => (false, take_back),
     };
-    let client = app.client(app.server(shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heaps = find_heaps(&[typed], &client, &token).await?;
+    let client = app.connect(shared).await?;
+    let heaps = find_heaps(&[typed], &client).await?;
     let NamedHeap { handle, path, name } = heaps
         .into_iter()
         .next()
         .ok_or_else(|| LookupError::UnknownHeap { name: typed.to_owned() })?;
     // The host's own heaps when it has some, else the default heaps.
-    let host = host_agent(default, app, &client, &token).await?.map(|agent| agent.name);
+    let host = host_agent(default, app, &client).await?.map(|agent| agent.name);
     // The heap was found among the caller's, so a `404` here is a server without agent heaps.
-    let done = change_agent_heap(&client, &token, &path, host.as_deref(), add, take_back)
+    let done = change_agent_heap(&client, &path, host.as_deref(), add, take_back)
         .await
         .map_err(missing_agent_heaps)?;
     // Held items and nothing changed: the preview. Nothing was written, so the command didn't do what was asked.

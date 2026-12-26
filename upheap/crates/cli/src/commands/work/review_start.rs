@@ -3,12 +3,11 @@
 //! What a loop calls after the run ended: the items the review adds are then written with `UPHEAP_REVIEW` set to the
 //! run.
 
-use api_types::work::RunDto;
 use clap::Args;
 
-use super::{in_run_refused, missing_agents};
+use super::{in_run_refused, post_to_run};
 use crate::commands::SharedArgs;
-use crate::output::{Mode, Output};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -24,19 +23,15 @@ pub struct ReviewStartArgs {
 /// Refused inside a run.
 pub async fn run(args: ReviewStartArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     in_run_refused(app, "review-start")?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let started = client
-        .post::<RunDto>(&["work", "runs", &args.run, "review"], &serde_json::json!({}), &token)
-        .await
-        .map_err(|err| missing_agents(err, Some(&args.run)))?;
-    match out.mode() {
-        Mode::Json => out.json(&started.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&format!(
+    let client = app.connect(&args.shared).await?;
+    let started = post_to_run(&client, &args.run, &["review"], &serde_json::json!({})).await?;
+    out.result(
+        &started.body,
+        None,
+        &format!(
             "Review started on run {} ({}).",
             started.value.id, started.value.item.key
-        ))?,
-    }
+        ),
+    )?;
     Ok(())
 }

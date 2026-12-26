@@ -6,41 +6,16 @@ pub mod move_step;
 pub mod state;
 
 use api_types::common::{ItemDto, StepDto};
-use serde::Serialize;
+use api_types::steps::StepPatchDto;
 
-use crate::CliError;
-use crate::client::{ClientError, Fetched};
-use crate::commands::heap_api::{HeapApi, is_not_found};
+use crate::client::Fetched;
+use crate::commands::SharedArgs;
+use crate::commands::heap_api::HeapApi;
+use crate::commands::item::common::{ItemLocation, STALE_OR_CLOSED};
+use crate::lookup::PartName;
+use crate::{App, CliError};
 
-impl HeapApi<'_> {
-    /// `POST` of `body` to the steps of the item with `key`, which the user typed as `typed`. A `404` is the item
-    /// not being there, or the heap not being the caller's, which the server doesn't tell apart. A closed item's
-    /// refusal names the item as `team/heap/key`, so the hint built from it can be pasted.
-    pub async fn post_step(
-        &self,
-        typed: &str,
-        key: &str,
-        body: &(impl Serialize + ?Sized),
-    ) -> Result<Fetched<ItemDto>, CliError> {
-        match self
-            .client
-            .post(&self.path(&["items", key, "steps"]), body, self.token)
-            .await
-        {
-            Ok(item) => Ok(item),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(CliError::NoSuchItem {
-                name: typed.to_owned(),
-                heap: self.heap.to_string(),
-                source,
-            }),
-            Err(source @ ClientError::Problem { .. }) if is_closed(&source) => Err(CliError::ItemRefused {
-                name: format!("{}/{key}", self.heap),
-                source,
-            }),
-            Err(err) => Err(err.into()),
-        }
-    }
-
+impl HeapApi {
     /// `PATCH` of `body` to step `number` of the item with `key`, which is at `version`. A `404` is the step not
     /// being there. A stale step's or closed item's refusal names the item as `team/heap/key`.
     pub async fn patch_step(
@@ -48,31 +23,19 @@ impl HeapApi<'_> {
         key: &str,
         number: u32,
         version: u32,
-        body: &(impl Serialize + ?Sized),
+        body: &StepPatchDto,
     ) -> Result<Fetched<ItemDto>, CliError> {
-        let number_text = number.to_string();
-        match self
-            .client
-            .patch(
-                &self.path(&["items", key, "steps", &number_text]),
-                body,
-                version,
-                self.token,
-            )
+        self.client
+            .patch(&self.path(&["items", key, "steps", &number.to_string()]), body, version)
             .await
-        {
-            Ok(item) => Ok(item),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(self.no_such_step(key, number)),
-            Err(source @ ClientError::Problem { .. }) if is_stale_or_closed(&source) => Err(CliError::ItemRefused {
-                name: format!("{}/{key}", self.heap),
-                source,
-            }),
-            Err(err) => Err(err.into()),
-        }
+            .map_err(|err| match err {
+                err if err.is_not_found() => self.no_such_step(key, number),
+                err => self.refused_item(key, err, STALE_OR_CLOSED),
+            })
     }
 
     /// The failure for a step number the item `key` doesn't have.
-    pub fn no_such_step(&self, key: &str, number: u32) -> CliError {
+    fn no_such_step(&self, key: &str, number: u32) -> CliError {
         CliError::NoSuchStep {
             name: format!("{key}.{number}"),
             heap: self.heap.to_string(),
@@ -80,16 +43,44 @@ impl HeapApi<'_> {
     }
 }
 
-fn is_closed(err: &ClientError) -> bool {
-    matches!(err, ClientError::Problem { problem, .. } if problem.code == "item_closed")
+/// A step a command changes, as it was read with its item.
+pub(super) struct ReadStep {
+    pub api: HeapApi,
+    /// The item's key.
+    pub key: String,
+    /// The item, but its steps: the one step is taken out of them.
+    pub item: Fetched<ItemDto>,
+    pub step: StepDto,
 }
 
-fn is_stale_or_closed(err: &ClientError) -> bool {
-    matches!(err, ClientError::Problem { problem, .. } if matches!(problem.code.as_str(), "version_conflict" | "item_closed"))
+impl ReadStep {
+    /// Reads the step `name`, whose item is at `at`: the read gives the version a write needs.
+    pub async fn read(name: &PartName, at: ItemLocation<'_>, shared: &SharedArgs, app: &App) -> Result<Self, CliError> {
+        let (api, key) = at.open(shared, app).await?;
+        let mut item = api.get_item(&name.item_typed, &key).await?;
+        let steps = item.value.steps.take().unwrap_or_default();
+        let step = steps
+            .into_iter()
+            .find(|step| step.number == name.number)
+            .ok_or_else(|| api.no_such_step(&key, name.number))?;
+        Ok(Self { api, key, item, step })
+    }
+
+    /// Changes the step with `patch`, and gives the item after it.
+    pub async fn patch(&self, patch: &StepPatchDto) -> Result<Fetched<ItemDto>, CliError> {
+        self.api
+            .patch_step(&self.key, self.step.number, self.step.version, patch)
+            .await
+    }
+
+    /// The step in `changed`, the item after a change.
+    pub fn now<'a>(&'a self, changed: &'a ItemDto) -> &'a StepDto {
+        find_step(changed, self.step.number).unwrap_or(&self.step)
+    }
 }
 
 /// Step `number` of `item`, if it has one. Only a single-item response carries steps; a list row has `null`.
-pub(super) fn find_step(item: &ItemDto, number: u32) -> Option<&StepDto> {
+fn find_step(item: &ItemDto, number: u32) -> Option<&StepDto> {
     item.steps.iter().flatten().find(|step| step.number == number)
 }
 

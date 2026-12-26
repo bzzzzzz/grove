@@ -3,45 +3,34 @@
 //! The server owns the rules: that the item is a note, that something was made from it, and, in a run, that every
 //! open task made from it is ready, which also reaches the run's turn. The CLI only says what happened.
 
-use api_types::common::StateDto;
+use api_types::common::{ItemDto, StateDto};
 
-use super::state::StateArgs;
-use crate::commands::heap_api::HeapApi;
-use crate::lookup::ItemName;
-use crate::output::{Mode, Output};
+use super::common::open_item;
+use crate::commands::ItemArgs;
+use crate::output::Output;
 use crate::{App, CliError};
 
-use super::common::locate_item;
-
 /// Closes the note as became. In a run, the turn is reached with it.
-pub async fn run(args: StateArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = ItemName::parse(&args.item)?;
-    let at = locate_item(&args.item, name, args.heap.name.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let note = api.became_item(&args.item, &at.key).await?;
-    match out.mode() {
-        Mode::Json => out.json(&note.body)?,
-        Mode::Quiet => out.line(&note.value.key)?,
-        Mode::Human => {
-            out.line(&became_line(&note.value))?;
-            if app.env.run.is_some() && note.value.state == StateDto::Became {
-                out.line("The turn is reached.")?;
-            }
-        }
-    }
-    Ok(())
+pub async fn run(args: ItemArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
+    let (api, key) = open_item(&args.item, &args.heap, app).await?;
+    let note = api
+        .post_to_item(&args.item, &key, "became", &serde_json::json!({}))
+        .await?;
+    out.result(&note.body, Some(&note.value.key), &became_line(&note.value))?;
+    say_turn_reached(&note.value, app, out)
 }
 
 /// `k3x9a "Certs are a mess" became 2 items.`
-fn became_line(note: &api_types::common::ItemDto) -> String {
+fn became_line(note: &ItemDto) -> String {
     let made = note.became.as_deref().map_or(0, <[_]>::len);
     let noun = if made == 1 { "item" } else { "items" };
     format!("{} \"{}\" became {made} {noun}.", note.key, note.title)
+}
+
+/// In a run, says that the turn is reached now that `note` became something else.
+pub(super) fn say_turn_reached(note: &ItemDto, app: &App, out: &mut Output) -> Result<(), CliError> {
+    if app.env.run.is_some() && note.state == StateDto::Became {
+        out.human_line("The turn is reached.")?;
+    }
+    Ok(())
 }

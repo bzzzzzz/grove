@@ -6,11 +6,12 @@ use api_types::me::MeDto;
 use clap::Args;
 use uuid::Uuid;
 
+use super::HeapNameArgs;
 use crate::client::{ClientError, NO_QUERY};
 use crate::commands::SharedArgs;
-use crate::commands::heap_api::{HeapApi, named_heap};
+use crate::commands::heap_api::{FoundHeap, named_heap};
 use crate::error::shell_quoted;
-use crate::lookup::{HeapHandle, LookupError, find_heap, root_heap, team_heaps};
+use crate::lookup::{HeapHandle, LookupError};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -27,90 +28,65 @@ pub struct ArchiveArgs {
     pub shared: SharedArgs,
 }
 
-#[derive(Args, Debug)]
-pub struct UnarchiveArgs {
-    /// team/heap, or a heap slug only one of your teams has. Without it, the default heap
-    #[arg(value_name = "HEAP")]
-    pub heap: Option<String>,
-    #[command(flatten)]
-    pub shared: SharedArgs,
-}
-
 /// Archives the heap, and the heaps under it when `--with-descendants` says so. One with active heaps under it is
 /// refused without the flag, naming them and the command that goes ahead. The team's root heap is refused before the
 /// request. Archiving one that is archived already succeeds and says so. Which heaps went with it is found by comparing `GET /me` before and after, since the response
 /// carries only the heap. Human output says what was done; `--quiet` prints nothing and `--json` the heap.
 pub async fn run(args: ArchiveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = named_heap(args.heap.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let before = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-    let (handle, overview) = find_heap(name, &before.value)?;
-    if root_heap(team_heaps(&before.value, &handle.team)).is_some_and(|root| root.heap.id == overview.heap.id) {
+    let before = FoundHeap::read(name, &args.shared, app).await?;
+    let api = &before.api;
+    if before.is_root() {
         return Err(LookupError::RootNotArchived {
-            heap: handle.to_string(),
+            heap: api.heap.to_string(),
         }
         .into());
     }
-    let was_archived = overview.heap.archived;
-    let overview_id = overview.heap.id;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &handle,
-    };
     let query: Vec<(&str, &str)> = args
         .with_descendants
         .then_some(("with_descendants", "true"))
         .into_iter()
         .collect();
-    let archived = client
-        .post_with_query::<HeapDto>(&api.path(&["archive"]), &query, &serde_json::json!({}), &token)
+    let archived = api
+        .client
+        .post_with_query::<HeapDto>(&api.path(&["archive"]), &query, &serde_json::json!({}))
         .await
-        .map_err(|err| refused(err, &handle))?;
-    match out.mode() {
-        Mode::Json => out.json(&archived.body)?,
-        Mode::Quiet => {}
-        Mode::Human if was_archived => out.line(&format!("{handle} was archived already."))?,
-        Mode::Human => {
-            // The heap is archived by now, so a failed read only loses the list of heaps that went with it.
-            let others = match client.get::<MeDto>(&["me"], NO_QUERY, &token).await {
-                Ok(after) => changed_heaps(&before.value, &after.value, overview_id, &handle, true),
-                Err(_) => Vec::new(),
-            };
-            out.line(&done_line("Archived", &handle, &others))?;
-        }
-    }
-    Ok(())
+        .map_err(|err| refused(err, &api.heap))?;
+    report(&before, &archived.body, true, out).await
 }
 
 /// Makes the heap writable again, with the heaps under it that archiving it took along. Unarchiving one that is
 /// active succeeds and says so. Human output says what was done; `--quiet` prints nothing and `--json` the heap.
-pub async fn run_unarchive(args: UnarchiveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
+pub async fn run_unarchive(args: HeapNameArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = named_heap(args.heap.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let before = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-    let (handle, overview) = find_heap(name, &before.value)?;
-    let was_archived = overview.heap.archived;
-    let overview_id = overview.heap.id;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &handle,
-    };
-    let unarchived = api.post::<HeapDto>(&["unarchive"], &serde_json::json!({})).await?;
+    let before = FoundHeap::read(name, &args.shared, app).await?;
+    let unarchived = before
+        .api
+        .post::<HeapDto>(&["unarchive"], &serde_json::json!({}))
+        .await?;
+    report(&before, &unarchived.body, false, out).await
+}
+
+/// Says that the heap, as it was `before`, is now `archived` or not, with the heaps that went with it. `body` is the
+/// server's answer.
+async fn report(before: &FoundHeap, body: &str, archived: bool, out: &mut Output) -> Result<(), CliError> {
+    let handle = &before.api.heap;
     match out.mode() {
-        Mode::Json => out.json(&unarchived.body)?,
+        Mode::Json => out.json(body)?,
         Mode::Quiet => {}
-        Mode::Human if !was_archived => out.line(&format!("{handle} wasn't archived."))?,
+        Mode::Human if before.archived == archived => out.line(&if archived {
+            format!("{handle} was archived already.")
+        } else {
+            format!("{handle} wasn't archived.")
+        })?,
         Mode::Human => {
-            // The heap is unarchived by now, so a failed read only loses the list of heaps that went with it.
-            let others = match client.get::<MeDto>(&["me"], NO_QUERY, &token).await {
-                Ok(after) => changed_heaps(&before.value, &after.value, overview_id, &handle, false),
+            // The heap is changed by now, so a failed read only loses the list of heaps that went with it.
+            let others = match before.api.client.get::<MeDto>(&["me"], NO_QUERY).await {
+                Ok(after) => changed_heaps(&before.me, &after.value, before.id, handle, archived),
                 Err(_) => Vec::new(),
             };
-            out.line(&done_line("Unarchived", &handle, &others))?;
+            let verb = if archived { "Archived" } else { "Unarchived" };
+            out.line(&done_line(verb, handle, &others))?;
         }
     }
     Ok(())

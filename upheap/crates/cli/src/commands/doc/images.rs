@@ -16,7 +16,7 @@ use crate::{CliError, Environment};
 /// `base_dir`; in a run, each must be under the working directory. Reference-style images and `image:` addresses are
 /// left alone.
 pub(super) async fn upload_local_images(
-    api: &HeapApi<'_>,
+    api: &HeapApi,
     typed: &str,
     key: &str,
     base_dir: &Path,

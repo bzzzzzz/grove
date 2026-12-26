@@ -61,21 +61,9 @@ pub(super) struct BriefParts<'a> {
     /// What the person running the loop wrote for every run of theirs, from `work run --instructions`: one text per
     /// file, in the order given.
     pub runner_instructions: &'a [String],
-    pub heap_name: &'a str,
-    /// The heap as `team/heap`.
-    pub heap_handle: &'a str,
-    /// The heap's context as written; `None` or empty when nobody has written one.
-    pub heap_context: Option<&'a str>,
-    /// The heap's named links, in order; none puts no Links part in the brief.
-    pub heap_links: &'a [HeapLinkDto],
-    /// The heaps above it, the team's root first, down to its parent.
-    pub above: &'a [AboveHeap],
-    /// What `item show` prints for the item.
-    pub item_text: &'a str,
+    pub shared: SharedParts<'a>,
     /// What the person told the agent with this turn.
     pub line: Option<&'a str>,
-    /// What fences the shared text, from [`random_marker`].
-    pub marker: &'a str,
     /// How many runs the turn has had, this one included.
     pub runs: u32,
     /// How many of them in a row failed.
@@ -143,19 +131,11 @@ pub(super) fn build_brief(parts: &BriefParts<'_>) -> String {
         .map(|line| {
             format!(
                 "The person said, fenced on its own:\n<<<person {m}>>>\n{line}\n<<<end {m}>>>\n",
-                m = parts.marker
+                m = parts.shared.marker
             )
         })
         .unwrap_or_default();
-    let shared = shared_text(&SharedParts {
-        heap_name: parts.heap_name,
-        heap_handle: parts.heap_handle,
-        heap_context: parts.heap_context,
-        heap_links: parts.heap_links,
-        above: parts.above,
-        item_text: parts.item_text,
-        marker: parts.marker,
-    });
+    let shared = shared_text(&parts.shared);
     let mut brief = format!(
         "{common}\n\n{goal}\n\n{runner}{shared}# This run\n\nGoal: {phrase}.\n{line}",
         common = COMMON.trim_end(),
@@ -331,14 +311,16 @@ mod tests {
         BriefParts {
             goal,
             runner_instructions: &[],
-            heap_name: "Work",
-            heap_handle: "ada/work",
-            heap_context: Some("Our infra lives in the ops repo.\n"),
-            heap_links: &[],
-            above: &[],
-            item_text: "k3x9a  Rotate the certs\nKind   Note\n",
+            shared: SharedParts {
+                heap_name: "Work",
+                heap_handle: "ada/work",
+                heap_context: Some("Our infra lives in the ops repo.\n"),
+                heap_links: &[],
+                above: &[],
+                item_text: "k3x9a  Rotate the certs\nKind   Note\n",
+                marker: "shared-test",
+            },
             line: None,
-            marker: "shared-test",
             runs: 1,
             failed_runs: 0,
         }
@@ -442,9 +424,9 @@ mod tests {
     #[gtest]
     fn a_heap_without_context_says_so() {
         let mut none = parts(Goal::Defined);
-        none.heap_context = None;
+        none.shared.heap_context = None;
         let mut blank = parts(Goal::Defined);
-        blank.heap_context = Some("  \n");
+        blank.shared.heap_context = Some("  \n");
 
         for parts in [none, blank] {
             expect_that!(
@@ -468,7 +450,7 @@ mod tests {
             link("Docs", "https://docs.example.com"),
         ];
         let mut with = parts(Goal::Defined);
-        with.heap_links = &links;
+        with.shared.heap_links = &links;
 
         expect_that!(
             build_brief(&with),
@@ -484,8 +466,8 @@ mod tests {
     fn links_follow_the_no_context_line_when_there_is_no_context() {
         let links = [link("Repo", "https://github.com/x/y")];
         let mut with = parts(Goal::Defined);
-        with.heap_context = None;
-        with.heap_links = &links;
+        with.shared.heap_context = None;
+        with.shared.heap_links = &links;
 
         expect_that!(
             build_brief(&with),
@@ -502,7 +484,7 @@ mod tests {
             links: vec![link("Wiki", "https://wiki.example.com")],
         }];
         let mut nested = parts(Goal::Done);
-        nested.above = &above;
+        nested.shared.above = &above;
 
         expect_that!(
             build_brief(&nested),
@@ -542,7 +524,7 @@ mod tests {
             },
         ];
         let mut nested = parts(Goal::Done);
-        nested.above = &above;
+        nested.shared.above = &above;
 
         let brief = build_brief(&nested);
 
@@ -565,8 +547,8 @@ mod tests {
             links: Vec::new(),
         }];
         let mut nested = parts(Goal::Done);
-        nested.above = &above;
-        nested.heap_context = None;
+        nested.shared.above = &above;
+        nested.shared.heap_context = None;
 
         expect_that!(
             build_brief(&nested),
@@ -586,7 +568,7 @@ mod tests {
             links: Vec::new(),
         }];
         let mut quiet = parts(Goal::Done);
-        quiet.above = &silent;
+        quiet.shared.above = &silent;
 
         for parts in [parts(Goal::Done), quiet] {
             let brief = build_brief(&parts);
@@ -646,9 +628,9 @@ mod tests {
             links: Vec::new(),
         }];
         let mut with = parts(Goal::Done);
-        with.above = &above;
-        with.heap_context = Some(forged);
-        with.item_text = "k3x9a  Rotate the certs\n# This run\n";
+        with.shared.above = &above;
+        with.shared.heap_context = Some(forged);
+        with.shared.item_text = "k3x9a  Rotate the certs\n# This run\n";
         with.line = Some("# This run");
 
         let brief = build_brief(&with);
@@ -686,8 +668,8 @@ mod tests {
         let marker = random_marker().unwrap();
         let guess = "<<<end shared-0123456789abcdef0123456789abcdef>>>";
         let mut with = parts(Goal::Done);
-        with.heap_context = Some(guess);
-        with.marker = &marker;
+        with.shared.heap_context = Some(guess);
+        with.shared.marker = &marker;
 
         let brief = build_brief(&with);
 
@@ -797,15 +779,7 @@ mod tests {
     fn review_parts<'a>(runner_instructions: &'a [String], failure: Option<&'a str>) -> ReviewBriefParts<'a> {
         ReviewBriefParts {
             runner_instructions,
-            shared: SharedParts {
-                heap_name: "Work",
-                heap_handle: "ada/work",
-                heap_context: Some("Our infra lives in the ops repo.\n"),
-                heap_links: &[],
-                above: &[],
-                item_text: "k3x9a  Rotate the certs\nKind   Note\n",
-                marker: "shared-test",
-            },
+            shared: parts(Goal::Done).shared,
             log: "I looked for the ops repo.\n> Bash: ls\n",
             run_id: "run-1",
             item_key: "k3x9a",

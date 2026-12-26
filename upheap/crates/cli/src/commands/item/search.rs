@@ -20,12 +20,9 @@ pub struct SearchArgs {
 }
 
 pub async fn run(args: SearchArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.shared).await?;
     let query = SearchQuery { q: args.text.clone() };
-    let results = client
-        .get::<SearchResultsDto>(&["me", "search"], &query, &token)
-        .await?;
+    let results = client.get::<SearchResultsDto>(&["me", "search"], &query).await?;
     let rows = &results.value.rows;
     let names: Vec<String> = rows
         .iter()
@@ -62,9 +59,7 @@ pub async fn run(args: SearchArgs, app: &App, out: &mut Output) -> Result<(), Cl
                     ]
                 })
                 .collect();
-            for line in out.render_table(&cells) {
-                out.table_line("", &line)?;
-            }
+            out.table(&cells)?;
             if results.value.truncated {
                 out.line("")?;
                 out.line_toned(

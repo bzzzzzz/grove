@@ -6,12 +6,12 @@
 
 use api_types::common::StageDto;
 use api_types::turns::{GoalDto, ReachDto};
-use api_types::work::{ReachedRequestDto, RunDto};
+use api_types::work::ReachedRequestDto;
 use clap::Args;
 
-use super::{current_run, goal_phrase, missing_agents, skipped_phrase};
+use super::{current_run, goal_phrase, post_to_run, skipped_phrase};
 use crate::commands::SharedArgs;
-use crate::output::{Mode, Output};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -41,32 +41,26 @@ pub enum ReportedStage {
 /// the way and didn't reach done; `--quiet` prints nothing and `--json` the run. Needs `UPHEAP_RUN`.
 pub async fn run(args: ReachedArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let run = current_run(app, "reached")?.to_owned();
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.shared).await?;
     let body = ReachedRequestDto {
         result: args.result,
         links: args.links,
         stage: args.stage.map(|ReportedStage::Defined| StageDto::Defined),
     };
-    let reached = client
-        .post::<RunDto>(&["work", "runs", &run, "reached"], &body, &token)
-        .await
-        .map_err(|err| missing_agents(err, Some(&run)))?;
-    match out.mode() {
-        Mode::Json => out.json(&reached.body)?,
-        Mode::Quiet => {}
-        Mode::Human => {
-            let item = &reached.value.item;
-            // The server's rule for opening the next turn (`Turn::follow_on` in the domain crate), which the
-            // response doesn't carry: change the two together.
-            let ending = if item.reach == ReachDto::AllTheWay && item.goal != GoalDto::Done {
-                "goes on, all the way"
-            } else {
-                "is yours again"
-            };
-            let reached = skipped_phrase(item).unwrap_or_else(|| goal_phrase(item.goal).to_owned());
-            out.line(&format!("Reached: {reached}. {} {ending}.", item.key))?;
-        }
-    }
+    let reached = post_to_run(&client, &run, &["reached"], &body).await?;
+    let item = &reached.value.item;
+    // The server's rule for opening the next turn (`Turn::follow_on` in the domain crate), which the response doesn't
+    // carry: change the two together.
+    let ending = if item.reach == ReachDto::AllTheWay && item.goal != GoalDto::Done {
+        "goes on, all the way"
+    } else {
+        "is yours again"
+    };
+    let state = skipped_phrase(item).unwrap_or_else(|| goal_phrase(item.goal).to_owned());
+    out.result(
+        &reached.body,
+        None,
+        &format!("Reached: {state}. {} {ending}.", item.key),
+    )?;
     Ok(())
 }

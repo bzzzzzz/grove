@@ -4,36 +4,36 @@ pub mod add;
 pub mod list;
 
 use api_types::common::{ItemDto, UserRefDto};
-use serde::Serialize;
+use clap::Args;
 use uuid::Uuid;
 
-use crate::CliError;
-use crate::client::{ClientError, Fetched};
 use crate::commands::doc::{AuthorMarks, publisher};
-use crate::commands::heap_api::{HeapApi, is_not_found};
+use crate::commands::heap_api::read_text_file;
+use crate::{App, CliError};
 
-impl HeapApi<'_> {
-    /// `POST` of `body` to the comments of the item with `key`, which the user typed as `typed`. A `404` is the item
-    /// not being there, or the heap not being the caller's, which the server doesn't tell apart.
-    pub async fn post_comment(
-        &self,
-        typed: &str,
-        key: &str,
-        body: &(impl Serialize + ?Sized),
-    ) -> Result<Fetched<ItemDto>, CliError> {
-        match self
-            .client
-            .post(&self.path(&["items", key, "comments"]), body, self.token)
-            .await
-        {
-            Ok(item) => Ok(item),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(CliError::NoSuchItem {
-                name: typed.to_owned(),
-                heap: self.heap.to_string(),
-                source,
-            }),
-            Err(err) => Err(err.into()),
-        }
+/// The text of a comment: an argument, or the file `--file` names.
+#[derive(Args, Debug)]
+pub struct CommentTextArgs {
+    /// The comment: Markdown, up to 20,000 characters. Or use --file
+    #[arg(value_name = "TEXT", conflicts_with = "file", required_unless_present = "file")]
+    pub text: Option<String>,
+    /// Read the comment from this file, or from stdin for `-`. Up to 20,000 characters
+    #[arg(long, value_name = "FILE")]
+    pub file: Option<String>,
+}
+
+impl CommentTextArgs {
+    pub(super) async fn read(self, app: &App) -> Result<String, CliError> {
+        read_comment(self.text, self.file.as_deref(), app).await
+    }
+}
+
+/// The text from the argument, else from `--file`; clap requires one of the two.
+pub(super) async fn read_comment(text: Option<String>, file: Option<&str>, app: &App) -> Result<String, CliError> {
+    match (text, file) {
+        (Some(text), _) => Ok(text),
+        (None, Some(path)) => read_text_file(path, "--file", app).await,
+        (None, None) => Ok(String::new()),
     }
 }
 

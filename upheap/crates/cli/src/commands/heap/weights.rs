@@ -8,7 +8,7 @@ use domain::weight::Weight;
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
 use crate::commands::heap::show::{render_weights, tag_order_names};
-use crate::commands::heap_api::{HeapApi, named_heap, resolve_heap_handle};
+use crate::commands::heap_api::open_named_heap;
 use crate::lookup::resolve_tags;
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
@@ -58,26 +58,17 @@ pub async fn run(args: WeightsArgs, app: &App, out: &mut Output) -> Result<(), C
         && args.tags.is_none()
         && args.tag_order.is_empty();
     if nothing_given {
-        if out.mode() == Mode::Human {
-            out.line("Nothing to change: give --need, --age, --deadline, --value, --tags or --tag-order.")?;
-        }
+        out.human_line("Nothing to change: give --need, --age, --deadline, --value, --tags or --tag-order.")?;
         return Ok(());
     }
-    let name = named_heap(args.heap.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let handle = resolve_heap_handle(name, &client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &handle,
-    };
+    let api = open_named_heap(args.heap.as_deref(), &args.shared, app).await?;
+    let handle = &api.heap;
     let current = api.get::<HeapDto>(&[], NO_QUERY).await?;
     let tag_order = if args.tag_order.is_empty() {
         None
     } else {
         let tags = api.get::<TagListDto>(&["tags"], NO_QUERY).await?;
-        Some(resolve_tags(&args.tag_order, &tags.value, &handle)?)
+        Some(resolve_tags(&args.tag_order, &tags.value, handle)?)
     };
     let patch = HeapWeightsPatchDto {
         need: args.need.map(i64::from),

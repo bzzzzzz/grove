@@ -17,19 +17,21 @@ use api_types::documents::{
 };
 use std::path::{Path, PathBuf};
 
-use reqwest::Url;
+use clap::Args;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
+use self::images::upload_local_images;
 use crate::client::{ClientError, Fetched};
-use crate::commands::UsageError;
-use crate::commands::heap_api::{HeapApi, is_not_found, read_text_file};
-use crate::lookup::HeapHandle;
-use crate::output::Cell;
+use crate::commands::heap_api::{HeapApi, read_text_file};
+use crate::commands::item::common::locate_part;
+use crate::commands::{HeapArgs, UsageError};
+use crate::lookup::{PartKind, PartName};
+use crate::output::{Cell, Output};
 use crate::{App, CliError};
 
-impl HeapApi<'_> {
+impl HeapApi {
     /// `POST` of `body` to `resource` under the item with `key`, which the user typed as `typed`: its documents, or
     /// the versions of one. A `404` is the item (or, for a version, the document `document`) not being there.
     pub async fn post_document(
@@ -44,18 +46,13 @@ impl HeapApi<'_> {
         if let Some(number) = &number {
             resource.extend([number.as_str(), "versions"]);
         }
-        match self.client.post(&self.path(&resource), body, self.token).await {
-            Ok(version) => Ok(version),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(match document {
-                Some(number) => self.no_such_document(key, number, None),
-                None => CliError::NoSuchItem {
-                    name: typed.to_owned(),
-                    heap: self.heap.to_string(),
-                    source,
-                },
-            }),
-            Err(err) => Err(err.into()),
-        }
+        self.client
+            .post(&self.path(&resource), body)
+            .await
+            .map_err(|err| match document {
+                Some(number) => self.missing_document(err, || document_name(key, number, None)),
+                None => self.missing_item(typed, err),
+            })
     }
 
     /// `POST` of an image's `bytes` to the images of the item with `key`, which the user typed as `typed`. A `404` is
@@ -66,19 +63,11 @@ impl HeapApi<'_> {
         key: &str,
         bytes: Vec<u8>,
     ) -> Result<DocumentImageDto, CliError> {
-        match self
-            .client
-            .post_bytes(&self.path(&["items", key, "images"]), bytes, self.token)
+        self.client
+            .post_bytes(&self.path(&["items", key, "images"]), bytes)
             .await
-        {
-            Ok(Fetched { value, .. }) => Ok(value),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(CliError::NoSuchItem {
-                name: typed.to_owned(),
-                heap: self.heap.to_string(),
-                source,
-            }),
-            Err(err) => Err(err.into()),
-        }
+            .map(|uploaded| uploaded.value)
+            .map_err(|err| self.missing_item(typed, err))
     }
 
     /// `GET` of `resource` under the documents of the item with `key`, which the user typed as `typed`. A `404` is
@@ -95,19 +84,13 @@ impl HeapApi<'_> {
         if let Some(number) = &number {
             resource.push(number.as_str());
         }
-        let query = VersionQuery { version };
-        match self.client.get(&self.path(&resource), &query, self.token).await {
-            Ok(fetched) => Ok(fetched),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(match document {
-                Some((number, version)) => self.no_such_document(key, number, version),
-                None => CliError::NoSuchItem {
-                    name: typed.to_owned(),
-                    heap: self.heap.to_string(),
-                    source,
-                },
-            }),
-            Err(err) => Err(err.into()),
-        }
+        self.client
+            .get(&self.path(&resource), &[("version", version)])
+            .await
+            .map_err(|err| match document {
+                Some((number, version)) => self.missing_document(err, || document_name(key, number, version)),
+                None => self.missing_item(typed, err),
+            })
     }
 
     /// `GET` of the comments of document `document` of the item with `key`, or with `since_version` only the threads
@@ -118,15 +101,11 @@ impl HeapApi<'_> {
         document: u32,
         since_version: Option<u32>,
     ) -> Result<Fetched<DocumentCommentListDto>, CliError> {
-        let number = document.to_string();
-        let path = self.path(&["items", key, "documents", &number, "comments"]);
-        match self.client.get(&path, &SinceQuery { since_version }, self.token).await {
-            Ok(fetched) => Ok(fetched),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => {
-                Err(self.no_such_document(key, document, since_version))
-            }
-            Err(err) => Err(err.into()),
-        }
+        let path = ["items", key, "documents", &document.to_string(), "comments"];
+        self.client
+            .get(&self.path(&path), &[("since_version", since_version)])
+            .await
+            .map_err(|err| self.missing_document(err, || document_name(key, document, since_version)))
     }
 
     /// `GET` of what changed in document `document` of the item with `key` from version `from` to version `to`, the
@@ -139,23 +118,16 @@ impl HeapApi<'_> {
         from: Option<u32>,
         to: Option<u32>,
     ) -> Result<Fetched<DocumentDiffDto>, CliError> {
-        let number = document.to_string();
-        let path = self.path(&["items", key, "documents", &number, "diff"]);
-        match self.client.get(&path, &DiffQuery { from, to }, self.token).await {
-            Ok(fetched) => Ok(fetched),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => {
-                let versions = match (from, to) {
-                    (Some(from), Some(to)) => format!(" v{from} or v{to}"),
-                    (Some(version), None) | (None, Some(version)) => format!(" v{version}"),
-                    (None, None) => String::new(),
-                };
-                Err(CliError::NoSuchDocument {
-                    name: format!("{key}.d{document}{versions}"),
-                    heap: self.heap.to_string(),
+        let path = ["items", key, "documents", &document.to_string(), "diff"];
+        self.client
+            .get(&self.path(&path), &[("from", from), ("to", to)])
+            .await
+            .map_err(|err| {
+                self.missing_document(err, || match (from, to) {
+                    (Some(from), Some(to)) => format!("{key}.d{document} v{from} or v{to}"),
+                    (version, None) | (None, version) => document_name(key, document, version),
                 })
-            }
-            Err(err) => Err(err.into()),
-        }
+            })
     }
 
     /// `POST` of `body` to the comments of document `document` of the item with `key`, or when `reply_to` is a
@@ -174,66 +146,99 @@ impl HeapApi<'_> {
         if let Some(comment) = &comment {
             resource.extend([comment.as_str(), "replies"]);
         }
-        match self.client.post(&self.path(&resource), body, self.token).await {
-            Ok(fetched) => Ok(fetched),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(match reply_to {
-                Some(comment) => CliError::NoSuchDocument {
-                    name: format!("{key}.d{document} c{comment}"),
-                    heap: self.heap.to_string(),
-                },
-                None => self.no_such_document(key, document, None),
-            }),
-            Err(err) => Err(err.into()),
+        self.client.post(&self.path(&resource), body).await.map_err(|err| {
+            self.missing_document(err, || match reply_to {
+                Some(comment) => format!("{key}.d{document} c{comment}"),
+                None => document_name(key, document, None),
+            })
+        })
+    }
+
+    /// `err`, with a `404` reported as the document, the version or the comment called `name` not being there.
+    fn missing_document(&self, err: ClientError, name: impl FnOnce() -> String) -> CliError {
+        if err.is_not_found() {
+            CliError::NoSuchDocument {
+                name: name(),
+                heap: self.heap.to_string(),
+            }
+        } else {
+            err.into()
         }
     }
 
-    /// The failure for a document, or a version of it, that the item `key` doesn't have.
-    fn no_such_document(&self, key: &str, number: u32, version: Option<u32>) -> CliError {
-        let version = version.map(|version| format!(" v{version}")).unwrap_or_default();
-        CliError::NoSuchDocument {
-            name: format!("{key}.d{number}{version}"),
-            heap: self.heap.to_string(),
-        }
+    /// The link to document `document` of the item `key`, which the web app opens at its latest version.
+    pub fn document_link(&self, key: &str, document: u32) -> String {
+        format!(
+            "{}/h/{}/{key}/d{document}",
+            self.client.server().as_str().trim_end_matches('/'),
+            self.heap
+        )
     }
 }
 
-/// The query of reading a document: the version, when one is asked for.
-#[derive(Serialize)]
-struct VersionQuery {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<u32>,
+/// The document `typed` names, the calls in its heap and its item's key: what the commands that read one start with.
+async fn open_document(typed: &str, heap: &HeapArgs, app: &App) -> Result<(PartName, HeapApi, String), CliError> {
+    let name = PartName::parse(PartKind::Document, typed)?;
+    let (api, key) = locate_part(&name, heap, app)?.open(&heap.shared, app).await?;
+    Ok((name, api, key))
 }
 
-/// The query of reading a diff: the versions, when they are asked for.
-#[derive(Serialize)]
-struct DiffQuery {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    from: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    to: Option<u32>,
+/// `k3x9a.d1`, or `k3x9a.d1 v2` for a version of it.
+fn document_name(key: &str, number: u32, version: Option<u32>) -> String {
+    let version = version.map(|version| format!(" v{version}")).unwrap_or_default();
+    format!("{key}.d{number}{version}")
 }
 
-/// The query of reading comments: the version to count from, when one is asked for.
-#[derive(Serialize)]
-struct SinceQuery {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    since_version: Option<u32>,
+/// What `doc add` and `doc revise` publish.
+#[derive(Args, Debug)]
+pub struct PublicationArgs {
+    /// Read the Markdown from this file, or from stdin for `-`
+    #[arg(long, value_name = "FILE")]
+    pub file: String,
+    /// The title. Without it, the first `# ` heading of the file
+    #[arg(long, value_name = "TITLE")]
+    pub title: Option<String>,
+}
+
+/// Publishes `publication`, read with the directory its relative image paths start from, on the item with `key` (typed
+/// as `typed`): as the next version of `document`, or as a new document. The images it names are uploaded first. Human
+/// output names the version and gives the document's link; `--quiet` prints the document's name and `--json` the
+/// server's body.
+async fn publish(
+    api: &HeapApi,
+    (typed, key): (&str, &str),
+    document: Option<u32>,
+    (mut publication, base_dir): (PublishDocumentDto, PathBuf),
+    app: &App,
+    out: &mut Output,
+) -> Result<(), CliError> {
+    publication.source = upload_local_images(api, typed, key, &base_dir, &app.env, &publication.source).await?;
+    let published = api.post_document(typed, key, document, &publication).await?;
+    let number = document.unwrap_or(published.value.document.number);
+    let name = document_name(key, number, None);
+    let line = format!(
+        "Published {name} v{}: {}",
+        published.value.number,
+        api.document_link(key, number)
+    );
+    out.result(&published.body, Some(&name), &line)?;
+    Ok(())
 }
 
 /// The title and Markdown to publish from `--file` and `--title`: the title is `--title`, else the rest of the first
 /// line of the source that starts with `# `. The server trims it and limits it. With them, the directory the
 /// source's relative image paths start from: the file's, or the current one for stdin.
 pub(super) async fn read_publication(
-    file: &str,
-    title: Option<String>,
+    args: PublicationArgs,
     app: &App,
 ) -> Result<(PublishDocumentDto, PathBuf), CliError> {
-    let source = read_text_file(file, "--file", app).await?;
+    let PublicationArgs { file, title } = args;
+    let source = read_text_file(&file, "--file", app).await?;
     let title = match title.or_else(|| heading_title(&source)) {
         Some(title) => title,
         None => return Err(UsageError::NoDocumentTitle.into()),
     };
-    let base_dir = match Path::new(file).parent() {
+    let base_dir = match Path::new(&file).parent() {
         Some(dir) if file != "-" && !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
     };
@@ -246,16 +251,6 @@ fn heading_title(source: &str) -> Option<String> {
         .lines()
         .find_map(|line| line.strip_prefix("# "))
         .map(str::to_owned)
-}
-
-/// The link to document `document` of the item `key`, which the web app opens at its latest version.
-pub(crate) fn document_link(server: &Url, heap: &HeapHandle, key: &str, document: u32) -> String {
-    format!(
-        "{}/h/{}/{}/{key}/d{document}",
-        server.as_str().trim_end_matches('/'),
-        heap.team,
-        heap.heap
-    )
 }
 
 /// Whether names of authors carry a mark of who they are.

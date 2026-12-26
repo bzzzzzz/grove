@@ -27,8 +27,22 @@ pub(super) enum Exit {
     Signal,
 }
 
+impl Exit {
+    /// What ended `tool` when it didn't exit 0: its exit code with the last line of its stderr, or a signal.
+    pub(super) fn failure(self, tool: &str, stderr: &str) -> Option<String> {
+        match self {
+            Self::Code(0) => None,
+            Self::Code(code) => Some(match last_line(stderr) {
+                Some(line) => format!("{tool} exited with code {code}: {line}"),
+                None => format!("{tool} exited with code {code}."),
+            }),
+            Self::Signal => Some(format!("{tool} was stopped by a signal.")),
+        }
+    }
+}
+
 /// The last line of `text` that is not blank, trimmed.
-pub(super) fn last_line(text: &str) -> Option<&str> {
+fn last_line(text: &str) -> Option<&str> {
     text.lines().rev().map(str::trim).find(|line| !line.is_empty())
 }
 

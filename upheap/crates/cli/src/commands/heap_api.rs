@@ -8,27 +8,42 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
-use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
-use crate::commands::UsageError;
+use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::commands::{SharedArgs, UsageError};
 use crate::config::SettingError;
-use crate::lookup::{HeapHandle, HeapName, LookupError, find_heap, resolve_heap};
+use crate::lookup::{HeapHandle, HeapName, LookupError, find_heap, resolve_heap, root_heap, team_heaps};
 use crate::{App, CliError, Environment};
 
 /// The calls under one heap's path, as one caller.
-pub(crate) struct HeapApi<'a> {
-    pub client: &'a ApiClient,
-    pub token: &'a Credential,
-    pub heap: &'a HeapHandle,
+pub(crate) struct HeapApi {
+    pub client: ApiClient,
+    pub heap: HeapHandle,
 }
 
-impl HeapApi<'_> {
+impl HeapApi {
+    /// The same caller's calls under another heap's path.
+    pub fn in_heap(&self, heap: HeapHandle) -> Self {
+        Self {
+            client: self.client.clone(),
+            heap,
+        }
+    }
+
+    /// The calls under the path of the heap's team.
+    pub fn team(&self) -> TeamApi<'_> {
+        TeamApi {
+            client: &self.client,
+            team: &self.heap.team,
+        }
+    }
+
     /// `GET` of `resource` under the heap, such as `["items"]`.
     pub async fn get<T: DeserializeOwned>(
         &self,
         resource: &[&str],
         query: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<T>, CliError> {
-        Ok(self.client.get(&self.path(resource), query, self.token).await?)
+        Ok(self.client.get(&self.path(resource), query).await?)
     }
 
     /// `POST` of `body` to `resource` under the heap.
@@ -37,7 +52,7 @@ impl HeapApi<'_> {
         resource: &[&str],
         body: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<T>, CliError> {
-        Ok(self.client.post(&self.path(resource), body, self.token).await?)
+        Ok(self.client.post(&self.path(resource), body).await?)
     }
 
     /// `PATCH` of `body` to `resource` under the heap, which is at `version`.
@@ -47,10 +62,7 @@ impl HeapApi<'_> {
         version: u32,
         body: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<T>, CliError> {
-        Ok(self
-            .client
-            .patch(&self.path(resource), body, version, self.token)
-            .await?)
+        Ok(self.client.patch(&self.path(resource), body, version).await?)
     }
 
     /// `PUT` of `body` to `resource` under the heap, with no version: the request says what the resource should end up
@@ -60,7 +72,7 @@ impl HeapApi<'_> {
         resource: &[&str],
         body: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<T>, CliError> {
-        Ok(self.client.put(&self.path(resource), body, self.token).await?)
+        Ok(self.client.put(&self.path(resource), body).await?)
     }
 
     /// The path of `resource` under the heap.
@@ -74,14 +86,13 @@ impl HeapApi<'_> {
 /// The calls under one team's path, as one caller.
 pub(crate) struct TeamApi<'a> {
     pub client: &'a ApiClient,
-    pub token: &'a Credential,
     pub team: &'a str,
 }
 
 impl TeamApi<'_> {
     /// `GET` of `resource` under the team, such as `["tags"]`, or the team itself for none.
     pub async fn get<T: DeserializeOwned>(&self, resource: &[&str]) -> Result<Fetched<T>, ClientError> {
-        self.client.get(&self.path(resource), NO_QUERY, self.token).await
+        self.client.get(&self.path(resource), NO_QUERY).await
     }
 
     /// `POST` of `body` to `resource` under the team, with the merge `confirm` token when there is one.
@@ -92,7 +103,7 @@ impl TeamApi<'_> {
         confirm: Option<&str>,
     ) -> Result<Fetched<T>, ClientError> {
         self.client
-            .post_with_query(&self.path(resource), &confirm_query(confirm), body, self.token)
+            .post_with_query(&self.path(resource), &confirm_query(confirm), body)
             .await
     }
 
@@ -106,7 +117,7 @@ impl TeamApi<'_> {
         confirm: Option<&str>,
     ) -> Result<Fetched<T>, ClientError> {
         self.client
-            .patch_with_query(&self.path(resource), &confirm_query(confirm), body, version, self.token)
+            .patch_with_query(&self.path(resource), &confirm_query(confirm), body, version)
             .await
     }
 
@@ -122,22 +133,12 @@ fn confirm_query(confirm: Option<&str>) -> Vec<(&'static str, &str)> {
     confirm.map(|token| ("confirm_reach", token)).into_iter().collect()
 }
 
-/// Whether the server answered `404`: the thing isn't there, or the heap isn't the caller's, which it doesn't tell
-/// apart.
-pub(crate) fn is_not_found(err: &ClientError) -> bool {
-    matches!(err, ClientError::Problem { problem, .. } if problem.status == 404)
-}
-
 /// The handle of the heap `name` names: complete as typed, or looked up among the caller's heaps in `GET /me`.
-pub(crate) async fn resolve_heap_handle(
-    name: HeapName<'_>,
-    client: &ApiClient,
-    token: &Credential,
-) -> Result<HeapHandle, CliError> {
+pub(crate) async fn resolve_heap_handle(name: HeapName<'_>, client: &ApiClient) -> Result<HeapHandle, CliError> {
     if let Some(handle) = name.to_handle() {
         return Ok(handle);
     }
-    let me = client.get::<MeDto>(&["me"], NO_QUERY, token).await?;
+    let me = client.get::<MeDto>(&["me"], NO_QUERY).await?;
     Ok(resolve_heap(name, &me.value)?)
 }
 
@@ -145,6 +146,42 @@ pub(crate) async fn resolve_heap_handle(
 pub(crate) fn named_heap<'a>(flag: Option<&'a str>, app: &'a App) -> Result<HeapName<'a>, CliError> {
     let typed = app.heap_name(flag).ok_or(SettingError::NoHeap)?;
     Ok(HeapName::parse(typed)?)
+}
+
+/// The calls in the heap a command works in, which [`named_heap`] finds from `flag`.
+pub(crate) async fn open_named_heap(flag: Option<&str>, shared: &SharedArgs, app: &App) -> Result<HeapApi, CliError> {
+    let name = named_heap(flag, app)?;
+    open_heap(name, app.connect(shared).await?).await
+}
+
+/// The calls in the heap `name` names, over `client`.
+pub(crate) async fn open_heap(name: HeapName<'_>, client: ApiClient) -> Result<HeapApi, CliError> {
+    let heap = resolve_heap_handle(name, &client).await?;
+    Ok(HeapApi { client, heap })
+}
+
+/// A heap found among the caller's, with what `GET /me` said of them all.
+pub(crate) struct FoundHeap {
+    pub api: HeapApi,
+    pub me: MeDto,
+    pub id: Uuid,
+    pub archived: bool,
+}
+
+impl FoundHeap {
+    pub async fn read(name: HeapName<'_>, shared: &SharedArgs, app: &App) -> Result<Self, CliError> {
+        let client = app.connect(shared).await?;
+        let me = client.get::<MeDto>(&["me"], NO_QUERY).await?.value;
+        let (heap, overview) = find_heap(name, &me)?;
+        let (id, archived) = (overview.heap.id, overview.heap.archived);
+        let api = HeapApi { client, heap };
+        Ok(Self { api, me, id, archived })
+    }
+
+    /// Whether it is its team's root heap.
+    pub fn is_root(&self) -> bool {
+        root_heap(team_heaps(&self.me, &self.api.heap.team)).is_some_and(|root| root.heap.id == self.id)
+    }
 }
 
 /// The heap `--parent` names, among the caller's, with its ID for the request. The caller checks its team against the

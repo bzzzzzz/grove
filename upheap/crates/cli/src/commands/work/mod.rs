@@ -28,11 +28,13 @@ mod worktrees;
 use api_types::common::{KindDto, StageDto};
 use api_types::me::MeDto;
 use api_types::turns::GoalDto;
-use api_types::work::{AgentDto, AgentHeapDto, AgentsDto, RunEndDto, WorkItemDto};
+use api_types::work::{AgentDto, AgentHeapDto, AgentsDto, ClaimDto, ClaimRequestDto, RunDto, RunEndDto, WorkItemDto};
 use clap::Args;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
-use crate::client::{ApiClient, ClientError, Credential, NO_QUERY};
-use crate::commands::UsageError;
+use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::commands::{SharedArgs, UsageError};
 use crate::lookup::{HeapHandle, HeapName, resolve_heap};
 
 use self::heaps::{change_agent_heap, missing_agent_heaps};
@@ -47,6 +49,15 @@ pub struct HeapsArgs {
     /// from (`upheap work heaps`)
     #[arg(long = "heap", value_name = "HEAP")]
     pub names: Vec<String>,
+}
+
+/// What the commands that look for work, and do no more, are given.
+#[derive(Args, Debug)]
+pub struct QueueArgs {
+    #[command(flatten)]
+    pub heaps: HeapsArgs,
+    #[command(flatten)]
+    pub shared: SharedArgs,
 }
 
 /// A heap a command looks for work in: its handle as `team/heap`, and its name as the server gives it.
@@ -67,17 +78,12 @@ fn given_heaps<'a>(args: &'a HeapsArgs, app: &'a App) -> Vec<&'a str> {
 
 /// The heaps a request to the work routes names, each once as `team/heap`, found among the caller's. Empty when none
 /// is given: the server then takes the host's working set.
-pub(super) async fn resolve_heaps(
-    args: &HeapsArgs,
-    app: &App,
-    client: &ApiClient,
-    token: &Credential,
-) -> Result<Vec<String>, CliError> {
+pub(super) async fn resolve_heaps(args: &HeapsArgs, app: &App, client: &ApiClient) -> Result<Vec<String>, CliError> {
     let given = given_heaps(args, app);
     if given.is_empty() {
         return Ok(Vec::new());
     }
-    let heaps = find_heaps(&given, client, token).await?;
+    let heaps = find_heaps(&given, client).await?;
     Ok(heaps.into_iter().map(|heap| heap.handle).collect())
 }
 
@@ -87,14 +93,55 @@ pub(super) async fn resolve_named_heaps(
     args: &HeapsArgs,
     app: &App,
     client: &ApiClient,
-    token: &Credential,
 ) -> Result<(Vec<NamedHeap>, bool), CliError> {
     let given = given_heaps(args, app);
     if !given.is_empty() {
-        return Ok((find_heaps(&given, client, token).await?, true));
+        return Ok((find_heaps(&given, client).await?, true));
     }
     let default: Vec<&str> = app.config.heap.as_deref().into_iter().collect();
-    Ok((find_heaps(&default, client, token).await?, false))
+    Ok((find_heaps(&default, client).await?, false))
+}
+
+/// The query that names the heaps to look in and, when it has a name, the agent.
+pub(super) fn queue_query(heaps: &[String], agent: Option<String>) -> Vec<(&'static str, String)> {
+    let mut query = vec![("heaps", heaps.join(","))];
+    query.extend(agent.map(|name| ("agent", name)));
+    query
+}
+
+/// `GET` of `resource` of the queue, `next` or `queue`, for the heaps `args` names.
+async fn read_queue<T: DeserializeOwned>(resource: &str, args: &QueueArgs, app: &App) -> Result<Fetched<T>, CliError> {
+    let client = app.connect(&args.shared).await?;
+    let heaps = resolve_heaps(&args.heaps, app, &client).await?;
+    client
+        .get(&["work", resource], &queue_query(&heaps, agent_name(app)))
+        .await
+        .map_err(|err| missing_agents(err, None))
+}
+
+/// Claims the next item of `heaps` for `agent`, and starts a run on it.
+pub(super) async fn claim_next(
+    client: &ApiClient,
+    heaps: Vec<String>,
+    agent: Option<String>,
+) -> Result<Fetched<ClaimDto>, CliError> {
+    client
+        .post(&["work", "runs"], &ClaimRequestDto { heaps, agent })
+        .await
+        .map_err(|err| missing_agents(err, None))
+}
+
+/// `POST` of `body` to `action` of the run `run`, such as `["finish"]`, which answers with the run.
+pub(super) async fn post_to_run(
+    client: &ApiClient,
+    run: &str,
+    action: &[&str],
+    body: &(impl Serialize + ?Sized),
+) -> Result<Fetched<RunDto>, CliError> {
+    client
+        .post(&[&["work", "runs", run], action].concat(), body)
+        .await
+        .map_err(|err| missing_agents(err, Some(run)))
 }
 
 /// This host's name as the agent's: the host name up to its first `.`, cleaned as the sign-in's device name is. `None`
@@ -107,13 +154,9 @@ pub(super) fn agent_name(app: &App) -> Option<String> {
 
 /// The agent named `name`, when it has at least one heap of its own: the heaps this host takes work from. Without
 /// one, the host takes work from the default heaps.
-pub(super) async fn own_agent(
-    client: &ApiClient,
-    token: &Credential,
-    name: &str,
-) -> Result<Option<AgentDto>, CliError> {
+pub(super) async fn own_agent(client: &ApiClient, name: &str) -> Result<Option<AgentDto>, CliError> {
     let agents = client
-        .get::<AgentsDto>(&["me", "agents"], NO_QUERY, token)
+        .get::<AgentsDto>(&["me", "agents"], NO_QUERY)
         .await
         .map_err(missing_agent_heaps)?;
     Ok(agents
@@ -145,17 +188,13 @@ pub(super) fn named_heaps(heaps: Vec<AgentHeapDto>) -> Result<Vec<NamedHeap>, Cl
 }
 
 /// The heaps `typed` names, each once, found among the caller's.
-pub(super) async fn find_heaps(
-    typed: &[&str],
-    client: &ApiClient,
-    token: &Credential,
-) -> Result<Vec<NamedHeap>, CliError> {
+pub(super) async fn find_heaps(typed: &[&str], client: &ApiClient) -> Result<Vec<NamedHeap>, CliError> {
     if typed.is_empty() {
         return Ok(Vec::new());
     }
     // Looked up among the caller's heaps, even when written in full, so a heap that isn't theirs is told apart from
     // an older server without the `/work` routes (which answers `404` for every one).
-    let me = client.get::<MeDto>(&["me"], NO_QUERY, token).await?;
+    let me = client.get::<MeDto>(&["me"], NO_QUERY).await?;
     let mut heaps: Vec<NamedHeap> = Vec::new();
     for &name in typed {
         let found = resolve_heap(HeapName::parse(name)?, &me.value)?;
@@ -188,12 +227,11 @@ pub(super) async fn add_to_agent_heaps<'a>(
     heaps: &'a [NamedHeap],
     agent: Option<&str>,
     client: &ApiClient,
-    token: &Credential,
 ) -> Result<(Vec<&'a str>, Option<Vec<AgentHeapDto>>), CliError> {
     let mut added = Vec::new();
     let mut set = None;
     for heap in heaps {
-        match change_agent_heap(client, token, &heap.path, agent, true, false).await {
+        match change_agent_heap(client, &heap.path, agent, true, false).await {
             Ok(done) => {
                 if done.value.changed {
                     added.push(heap.name.as_str());
@@ -301,6 +339,14 @@ fn waiting_phrase(count: u32) -> Option<String> {
 /// `1 item waits for you.` or `N items wait for you.`, or nothing at 0.
 pub(super) fn waiting_text(count: u32) -> Option<String> {
     waiting_phrase(count).map(|phrase| format!("{phrase}."))
+}
+
+/// `Nothing to do. 1 item waits for you.`, or the first sentence alone when none does.
+fn nothing_to_do_text(waiting: u32) -> String {
+    match waiting_text(waiting) {
+        Some(waiting) => format!("Nothing to do. {waiting}"),
+        None => "Nothing to do.".to_owned(),
+    }
 }
 
 /// `waiting_text(total)` with where they wait: `3 items wait for you: 2 in Work, 1 in House.`, each heap with its

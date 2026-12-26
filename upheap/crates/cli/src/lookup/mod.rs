@@ -35,33 +35,24 @@ pub enum ItemName {
     Full { heap: HeapHandle, key: String },
 }
 
-/// A step as the user named it: an item and the step's number, as `k3x9a.3`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StepName {
-    /// The item part as typed, which messages name the item by.
-    pub item_typed: String,
-    pub item: ItemName,
-    /// The step's number: a positive integer.
-    pub number: u32,
+/// What of an item is numbered and named with the item's key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    /// `k3x9a.3`.
+    Step,
+    /// `k3x9a.q2`.
+    Question,
+    /// `k3x9a.d1`.
+    Document,
 }
 
-/// A question as the user named it: an item and the question's number, as `k3x9a.q2`.
+/// A step, question or document as the user named it: an item and the part's number, as `k3x9a.3`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QuestionName {
+pub struct PartName {
     /// The item part as typed, which messages name the item by.
     pub item_typed: String,
     pub item: ItemName,
-    /// The question's number: a positive integer.
-    pub number: u32,
-}
-
-/// A document as the user named it: an item and the document's number, as `k3x9a.d1`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DocumentName {
-    /// The item part as typed, which messages name the item by.
-    pub item_typed: String,
-    pub item: ItemName,
-    /// The document's number: a positive integer.
+    /// The part's number: a positive integer.
     pub number: u32,
 }
 
@@ -224,52 +215,45 @@ impl ItemName {
     }
 }
 
-/// Reads `<item><separator><number>`: `<item>` is anything [`ItemName::parse`] takes and `<number>` a positive
-/// integer. It splits at the last separator after the last `/`, since a link's host and path may hold dots before
-/// the key, and a key never does. Returns the item as typed, the item and the number; `None` when malformed.
-fn split_numbered(raw: &str, separator: &str) -> Option<(String, ItemName, u32)> {
-    let tail_start = raw.rfind('/').map_or(0, |slash| slash + 1);
-    let (key, number) = raw[tail_start..].rsplit_once(separator)?;
-    let number = StepNumber::parse(number)
-        .map(StepNumber::get)
-        .filter(|_| !key.contains('.'))?;
-    let item_typed = format!("{}{key}", &raw[..tail_start]);
-    let item = ItemName::parse(&item_typed).ok()?;
-    Some((item_typed, item, number))
-}
+impl PartKind {
+    /// What stands between the item and the number.
+    fn separator(self) -> &'static str {
+        match self {
+            Self::Step => ".",
+            Self::Question => ".q",
+            Self::Document => ".d",
+        }
+    }
 
-impl StepName {
-    /// Reads `<item>.<number>`; see [`split_numbered`].
-    pub fn parse(raw: &str) -> Result<Self, LookupError> {
-        let (item_typed, item, number) =
-            split_numbered(raw, ".").ok_or_else(|| LookupError::MalformedStep { name: raw.to_owned() })?;
-        Ok(Self {
-            item_typed,
-            item,
-            number,
-        })
+    /// The failure for `raw`, which names no part of this kind.
+    pub fn malformed(self, raw: &str) -> LookupError {
+        let name = raw.to_owned();
+        match self {
+            Self::Step => LookupError::MalformedStep { name },
+            Self::Question => LookupError::MalformedQuestion { name },
+            Self::Document => LookupError::MalformedDocument { name },
+        }
     }
 }
 
-impl QuestionName {
-    /// Reads `<item>.q<number>`; see [`split_numbered`].
-    pub fn parse(raw: &str) -> Result<Self, LookupError> {
-        let (item_typed, item, number) =
-            split_numbered(raw, ".q").ok_or_else(|| LookupError::MalformedQuestion { name: raw.to_owned() })?;
-        Ok(Self {
-            item_typed,
-            item,
-            number,
-        })
+impl PartName {
+    /// Reads `<item><separator><number>`, the separator being that of `kind`: `<item>` is anything
+    /// [`ItemName::parse`] takes and `<number>` a positive integer.
+    pub fn parse(kind: PartKind, raw: &str) -> Result<Self, LookupError> {
+        Self::split(raw, kind.separator()).ok_or_else(|| kind.malformed(raw))
     }
-}
 
-impl DocumentName {
-    /// Reads `<item>.d<number>`; see [`split_numbered`].
-    pub fn parse(raw: &str) -> Result<Self, LookupError> {
-        let (item_typed, item, number) =
-            split_numbered(raw, ".d").ok_or_else(|| LookupError::MalformedDocument { name: raw.to_owned() })?;
-        Ok(Self {
+    /// Splits `raw` at the last separator after the last `/`, since a link's host and path may hold dots before the
+    /// key, and a key never does. `None` when malformed.
+    fn split(raw: &str, separator: &str) -> Option<Self> {
+        let tail_start = raw.rfind('/').map_or(0, |slash| slash + 1);
+        let (key, number) = raw[tail_start..].rsplit_once(separator)?;
+        let number = StepNumber::parse(number)
+            .map(StepNumber::get)
+            .filter(|_| !key.contains('.'))?;
+        let item_typed = format!("{}{key}", &raw[..tail_start]);
+        let item = ItemName::parse(&item_typed).ok()?;
+        Some(Self {
             item_typed,
             item,
             number,

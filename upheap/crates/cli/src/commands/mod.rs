@@ -15,13 +15,15 @@ pub mod work;
 use clap::Args;
 use serde::de::DeserializeOwned;
 
-/// The flag of the commands that work in a heap.
+/// The flags of the commands that work in a heap: which one, and those every command takes.
 #[derive(Args, Clone, Debug)]
 pub struct HeapArgs {
     /// The heap to work in: team/heap, or a heap slug only one of your teams has. Beats UPHEAP_HEAP and the
     /// default from `upheap heap use`
     #[arg(long = "heap", value_name = "HEAP")]
     pub name: Option<String>,
+    #[command(flatten)]
+    pub shared: SharedArgs,
 }
 
 /// The flags every command takes.
@@ -37,6 +39,16 @@ pub struct SharedArgs {
     /// with UPHEAP_TOKEN or UPHEAP_RUN set it must name the server they are for
     #[arg(long, value_name = "URL")]
     pub server: Option<String>,
+}
+
+/// What the commands that take one item, and no more, are given.
+#[derive(Args, Debug)]
+pub struct ItemArgs {
+    /// The item: its key, team/heap/key, or a link to it
+    #[arg(value_name = "ITEM")]
+    pub item: String,
+    #[command(flatten)]
+    pub heap: HeapArgs,
 }
 
 /// A command line that clap accepts but that asks for two things that don't go together. Checked before any request.

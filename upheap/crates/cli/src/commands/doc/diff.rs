@@ -8,11 +8,8 @@ use api_types::audit::AuditDiffPieceKindDto;
 use api_types::documents::{DocumentBlockChangeDto, DocumentDiffBlockDto, DocumentDiffDto};
 use clap::Args;
 
-use super::document_link;
-use crate::commands::heap_api::HeapApi;
-use crate::commands::item::common::locate_item;
-use crate::commands::{HeapArgs, SharedArgs};
-use crate::lookup::DocumentName;
+use super::{document_name, open_document};
+use crate::commands::HeapArgs;
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -29,34 +26,22 @@ pub struct DiffArgs {
     pub to: Option<u32>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// Prints the diff. `--quiet` prints the blocks only, without the header, and `--json` the server's body.
 pub async fn run(args: DiffArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = DocumentName::parse(&args.document)?;
-    let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
-    let server = app.server(&args.shared)?;
-    let client = app.client(server.clone())?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let read = api.get_document_diff(&at.key, name.number, args.from, args.to).await?;
+    let (name, api, key) = open_document(&args.document, &args.heap, app).await?;
+    let read = api.get_document_diff(&key, name.number, args.from, args.to).await?;
     let diff = &read.value;
     match out.mode() {
         Mode::Json => out.json(&read.body)?,
         Mode::Quiet => print_lines(&render_blocks(&diff.blocks), out)?,
         Mode::Human => {
-            out.line(&summary(&format!("{}.d{}", at.key, name.number), diff))?;
+            out.line(&summary(&document_name(&key, name.number, None), diff))?;
             if diff.from.title != diff.to.title {
                 out.line(&format!("Title: {} → {}", diff.from.title, diff.to.title))?;
             }
-            out.line(&document_link(&server, &heap, &at.key, name.number))?;
+            out.line(&api.document_link(&key, name.number))?;
             out.line("")?;
             print_lines(&render_blocks(&diff.blocks), out)?;
         }

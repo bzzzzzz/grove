@@ -18,8 +18,7 @@ use api_types::common::ItemDto;
 use api_types::heaps::HeapDto;
 use api_types::me::MeDto;
 use api_types::work::{
-    ClaimDto, ClaimRequestDto, FinishRequestDto, FireWatchRequestDto, ReviewFinishRequestDto, RunDto, RunEndDto,
-    WatchDto, WatchesDto,
+    ClaimDto, FinishRequestDto, FireWatchRequestDto, ReviewFinishRequestDto, RunDto, RunEndDto, WatchDto, WatchesDto,
 };
 use clap::Args;
 use domain::comment::CommentBody;
@@ -43,15 +42,15 @@ use super::logs;
 use super::watches::what_came;
 use super::worktrees;
 use super::{
-    HeapsArgs, NamedHeap, add_to_agent_heaps, agent_name, end_word, ended_journey, journey, missing_agents,
-    named_heaps, own_agent, resolve_named_heaps, waiting_by_heap_text, waiting_text,
+    HeapsArgs, NamedHeap, add_to_agent_heaps, agent_name, claim_next, end_word, ended_journey, journey, named_heaps,
+    own_agent, post_to_run, queue_query, resolve_named_heaps, waiting_by_heap_text, waiting_text,
 };
 use crate::agent::leftovers;
 use crate::agent::{
     Access, AgentTools, Interrupt, PullRequests, Tool, ToolError, ToolReport, ToolStart, UsageLimit, WorkDeps,
     make_root,
 };
-use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
+use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
 use crate::commands::doc::AuthorMarks;
 use crate::commands::heap_api::HeapApi;
 use crate::commands::item::show::item_text;
@@ -229,9 +228,8 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
         }
     }
     let server = app.server(&args.shared)?;
-    let client = app.client(server.clone())?;
-    let token = app.access_token(&client).await?;
-    let (heaps, given) = resolve_named_heaps(&args.heaps, app, &client, &token).await?;
+    let client = app.connect_to(server.clone()).await?;
+    let (heaps, given) = resolve_named_heaps(&args.heaps, app, &client).await?;
     work.tools.check(args.tool).await?;
     let root = args.root.as_deref().map(make_root).transpose()?;
     let instructions = read_instructions(args.instructions).await?;
@@ -240,11 +238,11 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
     // loop works in all of them.
     let agent = agent_name(app);
     let own = match (&agent, given) {
-        (Some(name), false) => own_agent(&client, &token, name).await?,
+        (Some(name), false) => own_agent(&client, name).await?,
         _ => None,
     };
     let target = agent.as_deref().filter(|_| given || own.is_some());
-    let (added, written) = add_to_agent_heaps(&heaps, target, &client, &token).await?;
+    let (added, written) = add_to_agent_heaps(&heaps, target, &client).await?;
     let added: Vec<String> = added.into_iter().map(str::to_owned).collect();
     let requested: Vec<String> = if given {
         heaps.iter().map(|heap| heap.handle.clone()).collect()
@@ -258,7 +256,7 @@ pub async fn run(args: RunArgs, app: &App, work: WorkDeps, out: &mut Output) -> 
         let set = match (written, own) {
             (Some(set), _) => set,
             (None, Some(own)) => own.heaps,
-            (None, None) => read_agent_heaps(&client, &token).await?.value.heaps,
+            (None, None) => read_agent_heaps(&client).await?.value.heaps,
         };
         named_heaps(set)?
     };
@@ -765,17 +763,20 @@ impl Shared<'_> {
         self.work_one(run, goal, run_token.as_deref()).await
     }
 
+    /// A client with a credential of its own, so a loop that lives long never keeps one past its expiry.
+    async fn connect(&self) -> Result<ApiClient, CliError> {
+        self.app.connect_to(self.server.clone()).await
+    }
+
+    /// The calls in `heap`.
+    async fn open_heap(&self, heap: HeapHandle) -> Result<HeapApi, CliError> {
+        let client = self.connect().await?;
+        Ok(HeapApi { client, heap })
+    }
+
     async fn claim(&self) -> Result<Fetched<ClaimDto>, CliError> {
-        let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        let body = ClaimRequestDto {
-            heaps: self.requested.clone(),
-            agent: self.agent.clone(),
-        };
-        client
-            .post::<ClaimDto>(&["work", "runs"], &body, &token)
-            .await
-            .map_err(|err| missing_agents(err, None))
+        let client = self.connect().await?;
+        claim_next(&client, self.requested.clone(), self.agent.clone()).await
     }
 
     /// Runs the tool on the claimed `run`, keeps the claim alive meanwhile, and records how it ended.
@@ -820,13 +821,15 @@ impl Shared<'_> {
         let brief = build_brief(&BriefParts {
             goal,
             runner_instructions: &self.instructions,
-            heap_name: &run.item.heap.name,
-            heap_handle: &handle.to_string(),
-            heap_context: heap.context.as_deref(),
-            heap_links: &heap.links,
-            above: &above,
-            item_text: &item_text(&item, self.app.now(), AuthorMarks::On),
-            marker: &marker,
+            shared: SharedParts {
+                heap_name: &run.item.heap.name,
+                heap_handle: &handle.to_string(),
+                heap_context: heap.context.as_deref(),
+                heap_links: &heap.links,
+                above: &above,
+                item_text: &item_text(&item, self.app.now(), AuthorMarks::On),
+                marker: &marker,
+            },
             line: run.item.line.as_deref(),
             runs: run.item.runs,
             failed_runs: run.item.failed_runs,
@@ -1070,23 +1073,15 @@ impl Shared<'_> {
 
     /// Starts the review on the server, as `work review-start` does: a plain client, not in the run.
     async fn start_review(&self, id: &str) -> Result<(), CliError> {
-        let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        client
-            .post::<RunDto>(&["work", "runs", id, "review"], &serde_json::json!({}), &token)
-            .await
-            .map_err(|err| missing_agents(err, Some(id)))?;
+        let client = self.connect().await?;
+        post_to_run(&client, id, &["review"], &serde_json::json!({})).await?;
         Ok(())
     }
 
     /// Records the review's end on the server, as `work review-finish` does. One try.
     async fn finish_review(&self, id: &str, request: &ReviewFinishRequestDto) -> Result<(), CliError> {
-        let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        client
-            .post::<RunDto>(&["work", "runs", id, "review", "finish"], request, &token)
-            .await
-            .map_err(|err| missing_agents(err, Some(id)))?;
+        let client = self.connect().await?;
+        post_to_run(&client, id, &["review", "finish"], request).await?;
         Ok(())
     }
 
@@ -1330,11 +1325,9 @@ impl Shared<'_> {
     }
 
     async fn list_watches(&self) -> Result<Fetched<WatchesDto>, CliError> {
-        let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        let mut query = vec![("heaps", self.requested.join(","))];
-        query.extend(self.agent.clone().map(|name| ("agent", name)));
-        Ok(client.get::<WatchesDto>(&["work", "watches"], &query, &token).await?)
+        let client = self.connect().await?;
+        let query = queue_query(&self.requested, self.agent.clone());
+        Ok(client.get::<WatchesDto>(&["work", "watches"], &query).await?)
     }
 
     /// Reads one watched pull request with `gh`, and when something came since the watch began, fires the watch. A
@@ -1371,12 +1364,11 @@ impl Shared<'_> {
     }
 
     async fn fire_watch(&self, watch: &WatchDto, what: String) -> Result<(), CliError> {
-        let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
+        let client = self.connect().await?;
         let turn = watch.turn_id.to_string();
         let request = FireWatchRequestDto { what };
         Ok(client
-            .post_for_no_content(&["work", "watches", &turn, "fire"], &request, &token)
+            .post_for_no_content(&["work", "watches", &turn, "fire"], &request)
             .await?)
     }
 
@@ -1458,37 +1450,25 @@ impl Shared<'_> {
         }
     }
 
-    /// When the item of `directory` was closed, or `None` while it is open.
-    async fn read_closed_at(&self, directory: &Kept) -> Result<Option<i64>, CliError> {
-        let client = self.app.client(self.server.clone())?;
-        // A token for each request, so a long sweep never keeps one past its expiry.
-        let token = self.app.access_token(&client).await?;
-        let handle = HeapHandle {
+    /// The calls in the heap of `directory`.
+    async fn heap_of(&self, directory: &Kept) -> Result<HeapApi, CliError> {
+        self.open_heap(HeapHandle {
             team: directory.team.clone(),
             heap: directory.heap.clone(),
-        };
-        let api = HeapApi {
-            client: &client,
-            token: &token,
-            heap: &handle,
-        };
+        })
+        .await
+    }
+
+    /// When the item of `directory` was closed, or `None` while it is open.
+    async fn read_closed_at(&self, directory: &Kept) -> Result<Option<i64>, CliError> {
+        let api = self.heap_of(directory).await?;
         let item = api.get_item(&directory.key, &directory.key).await?;
         Ok(item.value.closed_at)
     }
 
     /// Reads the heap of `directory`, to tell an item that is gone from a heap the caller can't see.
     async fn read_heap_of(&self, directory: &Kept) -> Result<(), CliError> {
-        let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        let handle = HeapHandle {
-            team: directory.team.clone(),
-            heap: directory.heap.clone(),
-        };
-        let api = HeapApi {
-            client: &client,
-            token: &token,
-            heap: &handle,
-        };
+        let api = self.heap_of(directory).await?;
         api.get::<HeapDto>(&[], NO_QUERY).await.map(|_| ())
     }
 
@@ -1536,14 +1516,7 @@ impl Shared<'_> {
     /// The heap, for its context, and the item, as they are now.
     async fn read_heap_and_item(&self, run: &RunDto, handle: &HeapHandle) -> Result<(HeapDto, ItemDto), CliError> {
         let heap = self.read_heap(handle).await?;
-        let client = self.app.client(self.server.clone())?;
-        // A token for each request, so a long loop never keeps one past its expiry.
-        let token = self.app.access_token(&client).await?;
-        let api = HeapApi {
-            client: &client,
-            token: &token,
-            heap: handle,
-        };
+        let api = self.open_heap(handle.clone()).await?;
         let item = api.get_item(&run.item.key, &run.item.key).await?;
         Ok((heap, item.value))
     }
@@ -1603,19 +1576,12 @@ impl Shared<'_> {
 
     /// The caller's teams and the heaps they see in each, with their parents.
     async fn read_me(&self) -> Result<MeDto, CliError> {
-        let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        Ok(client.get::<MeDto>(&["me"], NO_QUERY, &token).await?.value)
+        let client = self.connect().await?;
+        Ok(client.get::<MeDto>(&["me"], NO_QUERY).await?.value)
     }
 
     async fn read_heap(&self, handle: &HeapHandle) -> Result<HeapDto, CliError> {
-        let client = self.app.client(self.server.clone())?;
-        let token = self.app.access_token(&client).await?;
-        let api = HeapApi {
-            client: &client,
-            token: &token,
-            heap: handle,
-        };
+        let api = self.open_heap(handle.clone()).await?;
         Ok(api.get::<HeapDto>(&[], NO_QUERY).await?.value)
     }
 
@@ -1648,8 +1614,8 @@ impl Shared<'_> {
                     // The token is got first, whole (see `heartbeat_client`). The heartbeat can take as long as the
                     // client's timeout, so the tool ending and the stop signal are watched meanwhile.
                     let outcome = match self.heartbeat_client(run).await {
-                        Ok((client, token)) => tokio::select! {
-                            outcome = Self::send_heartbeat(&client, &token, run) => outcome,
+                        Ok(client) => tokio::select! {
+                            outcome = Self::send_heartbeat(&client, run) => outcome,
                             result = &mut tool => return Driven::Ended(result),
                             () = self.stop_reaches(Stop::Now) => return Driven::Stopped,
                         },
@@ -1706,17 +1672,15 @@ impl Shared<'_> {
 
     /// A client in `run` and a token for its heartbeat. Kept apart from sending it, so the heartbeat itself can be
     /// dropped at any point and simply sent again.
-    async fn heartbeat_client(&self, run: &RunDto) -> Result<(ApiClient, Credential), CliError> {
-        let client = self.app.client(self.server.clone())?.in_run(Some(run.id.to_string()));
-        let token = self.app.access_token(&client).await?;
-        Ok((client, token))
+    async fn heartbeat_client(&self, run: &RunDto) -> Result<ApiClient, CliError> {
+        Ok(self.connect().await?.in_run(Some(run.id.to_string())))
     }
 
     /// Sends a heartbeat for `run` and says how it went. Any failure but the run being over is returned for the
     /// caller to report, since the agent's own writes keep the claim alive too.
-    async fn send_heartbeat(client: &ApiClient, token: &Credential, run: &RunDto) -> Heartbeat {
+    async fn send_heartbeat(client: &ApiClient, run: &RunDto) -> Heartbeat {
         let id = run.id.to_string();
-        match client.post_empty(&["work", "runs", &id, "heartbeat"], token).await {
+        match client.post_empty(&["work", "runs", &id, "heartbeat"]).await {
             Ok(()) => Heartbeat::Heard,
             Err(ClientError::Problem { problem, .. }) if problem.code == "run_over" => Heartbeat::Over,
             Err(err) => Heartbeat::Failed(err.into()),
@@ -1775,12 +1739,8 @@ impl Shared<'_> {
 
     async fn finish(&self, run: &RunDto, request: &FinishRequestDto) -> Result<Fetched<RunDto>, CliError> {
         let id = run.id.to_string();
-        let client = self.app.client(self.server.clone())?.in_run(Some(id.clone()));
-        let token = self.app.access_token(&client).await?;
-        client
-            .post::<RunDto>(&["work", "runs", &id, "finish"], request, &token)
-            .await
-            .map_err(|err| missing_agents(err, Some(&id)))
+        let client = self.connect().await?.in_run(Some(id.clone()));
+        post_to_run(&client, &id, &["finish"], request).await
     }
 
     /// What a run that ended prints on stdout: its line, the key with `--quiet` (`team/heap/key` with several heaps),
@@ -1815,9 +1775,7 @@ impl Shared<'_> {
                 if let Some(cost) = run.cost_usd {
                     row.push(Cell::new(format!("${cost:.2}")));
                 }
-                for line in out.render_table(&[row]) {
-                    out.table_line("", &line)?;
-                }
+                out.table(&[row])?;
                 if run.end == Some(RunEndDto::Failed)
                     && let Some(failure) = run.failure.as_deref()
                 {
@@ -2118,24 +2076,7 @@ mod tests {
     use googletest::prelude::*;
 
     use super::*;
-
-    fn refused(status: u16) -> CliError {
-        CliError::Client(ClientError::Problem {
-            problem: Box::new(api_types::problem::Problem {
-                code: "some_code".to_owned(),
-                title: "Refused".to_owned(),
-                status,
-                field: None,
-                hint: None,
-                item_key: None,
-                highest: None,
-                merge_reach: None,
-                descendants: None,
-                request_id: None,
-            }),
-            body: String::new(),
-        })
-    }
+    use crate::client::tests::{refused, unreachable_error};
 
     #[gtest]
     fn what_a_review_added_is_read_from_the_first_line_of_its_last_message() {
@@ -2211,15 +2152,6 @@ mod tests {
         expect_that!(is_about_the_item(&refused(500)), eq(false));
         expect_that!(is_about_the_item(&unreachable_error()), eq(false));
         expect_that!(is_about_the_item(&CliError::NoAgents), eq(false));
-    }
-
-    fn unreachable_error() -> CliError {
-        // The cheapest `reqwest::Error` to make: a request to an address that isn't one.
-        let source = reqwest::Client::new().get("not a url").build().map(|_| ()).unwrap_err();
-        CliError::Client(ClientError::Unreachable {
-            server: "http://127.0.0.1:1".to_owned(),
-            source,
-        })
     }
 
     #[gtest]

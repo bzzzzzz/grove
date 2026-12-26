@@ -3,12 +3,12 @@
 use api_types::steps::StepPatchDto;
 use clap::Args;
 
-use super::{find_step, step_name};
-use crate::commands::heap_api::{HeapApi, read_context};
-use crate::commands::item::common::locate_item;
-use crate::commands::{HeapArgs, SharedArgs};
-use crate::lookup::StepName;
-use crate::output::{Mode, Output};
+use super::{ReadStep, step_name};
+use crate::commands::HeapArgs;
+use crate::commands::heap_api::read_context;
+use crate::commands::item::common::locate_part;
+use crate::lookup::{PartKind, PartName};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -27,53 +27,35 @@ pub struct EditArgs {
     pub no_context: bool,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// Changes the fields given and leaves the rest. `--quiet` prints nothing and `--json` the item.
 pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = StepName::parse(&args.step)?;
+    let name = PartName::parse(PartKind::Step, &args.step)?;
     if args.title.is_none() && args.context_file.is_none() && !args.no_context {
-        if out.mode() == Mode::Human {
-            out.line("Nothing to change: give --title, --context-file or --no-context.")?;
-        }
+        out.human_line("Nothing to change: give --title, --context-file or --no-context.")?;
         return Ok(());
     }
-    let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
+    let at = locate_part(&name, &args.heap, app)?;
     let context = match (&args.context_file, args.no_context) {
         (Some(path), _) => Some(Some(read_context(path, app).await?)),
         (None, true) => Some(None),
         (None, false) => None,
     };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let item = api.get_item(&name.item_typed, &at.key).await?;
-    let step = find_step(&item.value, name.number).ok_or_else(|| api.no_such_step(&at.key, name.number))?;
+    let read = ReadStep::read(&name, at, &args.heap.shared, app).await?;
     let patch = StepPatchDto {
         title: args.title,
         context,
         ..StepPatchDto::default()
     };
-    let edited = api.patch_step(&at.key, step.number, step.version, &patch).await?;
-    match out.mode() {
-        Mode::Json => out.json(&edited.body)?,
-        Mode::Quiet => {}
-        Mode::Human => {
-            let now = find_step(&edited.value, name.number).unwrap_or(step);
-            let label = step_name(&edited.value, now);
-            if now.version == step.version {
-                out.line(&format!("No change to {label}."))?;
-            } else {
-                out.line(&format!("Edited {label}: {}.", now.title))?;
-            }
-        }
-    }
+    let edited = read.patch(&patch).await?;
+    let now = read.now(&edited.value);
+    let label = step_name(&edited.value, now);
+    let line = if now.version == read.step.version {
+        format!("No change to {label}.")
+    } else {
+        format!("Edited {label}: {}.", now.title)
+    };
+    out.result(&edited.body, None, &line)?;
     Ok(())
 }

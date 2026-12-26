@@ -5,11 +5,8 @@
 use api_types::documents::{DocumentBlockKindDto, DocumentVersionDto};
 use clap::Args;
 
-use super::{AuthorMarks, document_link, publisher};
-use crate::commands::heap_api::HeapApi;
-use crate::commands::item::common::locate_item;
-use crate::commands::{HeapArgs, SharedArgs};
-use crate::lookup::DocumentName;
+use super::{AuthorMarks, document_name, open_document, publisher};
+use crate::commands::HeapArgs;
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -26,25 +23,13 @@ pub struct ShowArgs {
     pub blocks: bool,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// Prints the version. `--quiet` prints the source only, byte for byte when piped, and `--json` the server's body.
 pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = DocumentName::parse(&args.document)?;
-    let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
-    let server = app.server(&args.shared)?;
-    let client = app.client(server.clone())?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
+    let (name, api, key) = open_document(&args.document, &args.heap, app).await?;
     let read = api
-        .get_documents::<DocumentVersionDto>(&name.item_typed, &at.key, Some((name.number, args.version)))
+        .get_documents::<DocumentVersionDto>(&name.item_typed, &key, Some((name.number, args.version)))
         .await?;
     let marks = AuthorMarks::for_run(app);
     let version = &read.value;
@@ -52,7 +37,8 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
         Mode::Json => out.json(&read.body)?,
         Mode::Quiet => out.verbatim(&version.source)?,
         Mode::Human => {
-            out.line(&format!("{}.d{}  {}", at.key, name.number, version.title))?;
+            let document = document_name(&key, name.number, None);
+            out.line(&format!("{document}  {}", version.title))?;
             out.line(&format!(
                 "v{} of {} · {}, {}",
                 version.number,
@@ -60,7 +46,7 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
                 publisher(version.created_by.as_ref(), version.run_id, marks),
                 version.created_label
             ))?;
-            out.line(&document_link(&server, &heap, &at.key, name.number))?;
+            out.line(&api.document_link(&key, name.number))?;
             out.line("")?;
             if args.blocks {
                 print_blocks(version, out)?;

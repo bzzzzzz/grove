@@ -12,8 +12,8 @@ use api_types::turns::{AgentStateDto, GoalDto};
 use clap::{Args, ValueEnum};
 
 use crate::client::NO_QUERY;
-use crate::commands::heap_api::{HeapApi, TeamApi, named_heap, resolve_heap_handle};
-use crate::commands::{HeapArgs, SharedArgs, UsageError, parse_api_value};
+use crate::commands::heap_api::{HeapApi, TeamApi, open_named_heap};
+use crate::commands::{HeapArgs, UsageError, parse_api_value};
 use crate::lookup::{find_team_tag, matches_text, resolve_tags};
 use crate::output::{Cell, Mode, Output, Tone, shorten};
 use crate::{App, CliError};
@@ -95,23 +95,13 @@ pub struct ListArgs {
     pub blocker: Option<BlockerFilter>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     if args.all_heaps {
         return list_across_heaps(&args, app, out).await;
     }
-    let name = named_heap(args.heap.name.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = resolve_heap_handle(name, &client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
+    let api = open_named_heap(args.heap.name.as_deref(), &args.heap.shared, app).await?;
     if args.closed {
         return list_closed(&api, args.text.as_deref(), out).await;
     }
@@ -131,7 +121,7 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
             .map(|entry| &entry.item)
             .chain(&list.value.reminders)
             .filter(|item| item.blocker_gone.is_some() && keeps(item, args.text.as_deref()))
-            .map(|item| (keyed(&list.value, &heap.team, item), item))
+            .map(|item| (keyed(&list.value, &api.heap.team, item), item))
             .collect();
         return report_gone(rows, None, &list.body, out);
     }
@@ -140,7 +130,7 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
         Mode::Quiet => {
             for entry in groups(&list.value).into_iter().flat_map(|(_, entries)| entries) {
                 if keeps(&entry.item, args.text.as_deref()) {
-                    out.line(&keyed(&list.value, &heap.team, &entry.item))?;
+                    out.line(&keyed(&list.value, &api.heap.team, &entry.item))?;
                 }
             }
             for item in list
@@ -149,10 +139,10 @@ pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliE
                 .iter()
                 .filter(|item| keeps(item, args.text.as_deref()))
             {
-                out.line(&keyed(&list.value, &heap.team, item))?;
+                out.line(&keyed(&list.value, &api.heap.team, item))?;
             }
         }
-        Mode::Human => render_ranked(&list.value, &heap.team, &query, args.text.as_deref(), out)?,
+        Mode::Human => render_ranked(&list.value, &api.heap.team, &query, args.text.as_deref(), out)?,
     }
     Ok(())
 }
@@ -163,16 +153,11 @@ async fn list_across_heaps(args: &ListArgs, app: &App, out: &mut Output) -> Resu
     if !args.tag.is_empty() && args.team.is_none() {
         return Err(UsageError::AllHeapsTagWithoutTeam.into());
     }
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.heap.shared).await?;
     let gone = args.blocker.is_some();
     let tag = match &args.team {
         Some(team) if !args.tag.is_empty() => {
-            let api = TeamApi {
-                client: &client,
-                token: &token,
-                team,
-            };
+            let api = TeamApi { client: &client, team };
             let tags = api.get::<TeamTagListDto>(&["tags"]).await?;
             args.tag
                 .iter()
@@ -199,9 +184,7 @@ async fn list_across_heaps(args: &ListArgs, app: &App, out: &mut Output) -> Resu
         agent: args.agent.clone(),
         going_to: args.going_to.clone(),
     };
-    let list = client
-        .get::<AcrossHeapsListDto>(&["me", "items"], &query, &token)
-        .await?;
+    let list = client.get::<AcrossHeapsListDto>(&["me", "items"], &query).await?;
     let text = args.text.as_deref();
     if gone {
         let all: Vec<&AcrossHeapsItemDto> = across_groups(&list.value)
@@ -236,7 +219,7 @@ async fn list_across_heaps(args: &ListArgs, app: &App, out: &mut Output) -> Resu
 }
 
 /// The list query: the flags given. Tag names are looked up in the heap.
-async fn build_query(args: &ListArgs, api: &HeapApi<'_>) -> Result<RankedQuery, CliError> {
+async fn build_query(args: &ListArgs, api: &HeapApi) -> Result<RankedQuery, CliError> {
     let mut query = RankedQuery::default();
     query.open = args.open.or(query.open);
     query.in_progress = args.in_progress.or(query.in_progress);
@@ -253,7 +236,7 @@ async fn build_query(args: &ListArgs, api: &HeapApi<'_>) -> Result<RankedQuery, 
     }
     if !args.tag.is_empty() {
         let tags = api.get::<TagListDto>(&["tags"], NO_QUERY).await?;
-        query.tag = resolve_tags(&args.tag, &tags.value, api.heap)?;
+        query.tag = resolve_tags(&args.tag, &tags.value, &api.heap)?;
     }
     if !args.need.is_empty() {
         query.need.clone_from(&args.need);
@@ -430,9 +413,7 @@ fn report_gone(
                     ]
                 })
                 .collect();
-            for line in out.render_table(&cells) {
-                out.table_line("", &line)?;
-            }
+            out.table(&cells)?;
             out.line("")?;
             out.line_toned("Unblock one with upheap item reopen <key>.", Tone::Dim)?;
             if let Some(footer) = truncated {
@@ -503,9 +484,7 @@ fn render_groups(
     if !reminders.is_empty() {
         out.line_toned("Reminders to come", Tone::Strong)?;
         let rows: Vec<Vec<Cell>> = reminders.iter().map(|(item, heap)| reminder_row(item, heap)).collect();
-        for line in out.render_table(&rows) {
-            out.table_line("", &line)?;
-        }
+        out.table(&rows)?;
     }
     if !footers.is_empty() {
         out.line("")?;
@@ -597,7 +576,7 @@ fn hidden_footer(hidden: u32, view: Option<ListViewDto>) -> Option<String> {
     ))
 }
 
-async fn list_closed(api: &HeapApi<'_>, text: Option<&str>, out: &mut Output) -> Result<(), CliError> {
+async fn list_closed(api: &HeapApi, text: Option<&str>, out: &mut Output) -> Result<(), CliError> {
     let page = api
         .get::<ClosedItemsDto>(&["items", "closed"], &ClosedQuery::default())
         .await?;
@@ -678,19 +657,13 @@ mod tests {
     use serde_json::{Value, json};
     use uuid::Uuid;
 
+    use super::super::common::tests::sample_item;
     use super::*;
 
     /// An item blocked on `blocker` (`null` for none), whose blocker is gone as `gone` says.
     fn blocked_item(blocker: Value, gone: Value) -> ItemDto {
-        serde_json::from_value(json!({
-            "id": Uuid::new_v4(), "key": "k3x9a", "heap_id": Uuid::new_v4(), "title": "Ship it",
-            "description": null, "kind": "note", "stage": "as_written", "stage_choices": [], "state": "blocked",
-            "blocked_by": blocker, "blocker_gone": gone, "need": "expected", "effort": null, "impact": null,
-            "due": null, "tags": [], "created_at": 0, "created_label": "today",
-            "created_by": null, "closed_at": null, "closed_label": null, "closed_by": null, "closed_group": null,
-            "steps": [], "step_progress": null, "version": 1, "allowed_actions": [],
-        }))
-        .expect("an item")
+        sample_item(json!({ "kind": "note", "state": "blocked", "blocked_by": blocker, "blocker_gone": gone }))
+            .expect("an item")
     }
 
     fn blocker() -> Value {

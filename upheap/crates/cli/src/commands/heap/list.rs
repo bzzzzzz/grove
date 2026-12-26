@@ -18,9 +18,8 @@ pub struct ListArgs {
 /// Lists each team with its heaps as a tree, marking the team's root heap and archived heaps, and the default one with
 /// `*`. `--quiet` prints the heaps' `team/heap` handles one per line.
 pub async fn run(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
+    let client = app.connect(&args.shared).await?;
+    let me = client.get::<MeDto>(&["me"], NO_QUERY).await?;
     let teams = &me.value.teams;
     match out.mode() {
         Mode::Json => out.json(&me.body)?,

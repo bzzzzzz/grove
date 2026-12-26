@@ -4,49 +4,31 @@
 use api_types::heaps::{HeapActionDto, HeapDto, HeapWeightsDto};
 use api_types::me::MeDto;
 use api_types::tags::TagListDto;
-use clap::Args;
 
+use super::HeapNameArgs;
 use crate::client::NO_QUERY;
-use crate::commands::SharedArgs;
-use crate::commands::heap_api::{HeapApi, indented_context, named_heap};
-use crate::lookup::{resolve_heap, root_heap, team_heaps};
+use crate::commands::heap_api::{FoundHeap, HeapApi, indented_context, named_heap};
+use crate::lookup::{root_heap, team_heaps};
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
 
-#[derive(Args, Debug)]
-pub struct ShowArgs {
-    /// team/heap, or a heap slug only one of your teams has. Without it, the default heap
-    #[arg(value_name = "HEAP")]
-    pub heap: Option<String>,
-    #[command(flatten)]
-    pub shared: SharedArgs,
-}
-
 /// Prints the heap's name, its team, its ranking weights, its links and its context. `--json` prints the heap as the API returns it, and `--quiet` nothing.
-pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
+pub async fn run(args: HeapNameArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = named_heap(args.heap.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-    let handle = resolve_heap(name, &me.value)?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &handle,
-    };
+    let FoundHeap { api, me, .. } = FoundHeap::read(name, &args.shared, app).await?;
+    let handle = &api.heap;
     let heap = api.get::<HeapDto>(&[], NO_QUERY).await?;
     match out.mode() {
         Mode::Json => out.json(&heap.body)?,
         Mode::Quiet => {}
         Mode::Human => {
             let team = me
-                .value
                 .teams
                 .iter()
                 .find(|team| team.slug == handle.team)
                 .map_or(handle.team.as_str(), |team| team.name.as_str());
             let tag_order = tag_order_names(&heap.value, &api).await?;
-            let tree = tree_lines(&heap.value, &handle.team, &me.value);
+            let tree = tree_lines(&heap.value, &handle.team, &me);
             render(&heap.value, &tree, &tag_order, team, &handle.to_string(), out)?;
         }
     }
@@ -55,7 +37,7 @@ pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliE
 
 /// The names of the heap's ranked tags, the highest first. The tags cost a request, made only when the heap has an
 /// order.
-pub(super) async fn tag_order_names(heap: &HeapDto, api: &HeapApi<'_>) -> Result<Vec<String>, CliError> {
+pub(super) async fn tag_order_names(heap: &HeapDto, api: &HeapApi) -> Result<Vec<String>, CliError> {
     if heap.tag_order.is_empty() {
         return Ok(Vec::new());
     }

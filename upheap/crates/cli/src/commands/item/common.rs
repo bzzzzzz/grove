@@ -1,37 +1,64 @@
 //! What the item commands share: the calls on one item, finding the item a command names, due times from flags,
 //! and the words and cells that show an item.
 
-use api_types::common::DueInputDto;
-use api_types::common::{ItemDto, SizeDto};
+use api_types::common::{DueInputDto, ItemDto, SizeDto};
 use api_types::due_choices::DueChoicesDto;
-use api_types::items::ItemToStepDto;
-use api_types::tags::{CreateTagDto, TagDto};
+use api_types::tags::{CreateTagDto, TagDto, TagListDto};
 use api_types::turns::{AgentStateDto, SendToAgentDto};
 use api_types::waiting::ItemHeapDto;
+use domain::step::StepNumber;
 use domain::tag::TagName;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::client::{ApiClient, ClientError, Credential, Fetched, NO_QUERY};
-use crate::commands::UsageError;
-use crate::commands::heap_api::{HeapApi, is_not_found, named_heap, resolve_heap_handle};
-use crate::lookup::{DueWhen, HeapHandle, HeapName, ItemName, due_on, match_due_choice};
-use crate::output::{Cell, Tone};
+use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::commands::heap_api::{HeapApi, named_heap, resolve_heap_handle};
+use crate::commands::{HeapArgs, SharedArgs, UsageError};
+use crate::lookup::{
+    DueWhen, HeapHandle, HeapName, ItemName, LookupError, PartKind, PartName, due_on, match_due_choice, resolve_tags,
+    resolve_tags_or_missing,
+};
+use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
 
-impl HeapApi<'_> {
-    /// The item with `key`, which the user typed as `typed`. A `404` is the item not being there, or the heap not
-    /// being the caller's, which the server doesn't tell apart.
+impl HeapApi {
+    /// The item with `key`, which the user typed as `typed`.
     pub async fn get_item(&self, typed: &str, key: &str) -> Result<Fetched<ItemDto>, CliError> {
-        match self.client.get(&self.path(&["items", key]), NO_QUERY, self.token).await {
-            Ok(item) => Ok(item),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(CliError::NoSuchItem {
-                name: typed.to_owned(),
-                heap: self.heap.to_string(),
-                source,
-            }),
-            Err(err) => Err(err.into()),
-        }
+        self.client
+            .get(&self.path(&["items", key]), NO_QUERY)
+            .await
+            .map_err(|err| self.missing_item(typed, err))
+    }
+
+    /// `POST` of `body` to `resource` of the item with `key`, which the user typed as `typed`. It takes no version.
+    pub async fn post_to_item(
+        &self,
+        typed: &str,
+        key: &str,
+        resource: &str,
+        body: &(impl Serialize + ?Sized),
+    ) -> Result<Fetched<ItemDto>, CliError> {
+        self.client
+            .post(&self.path(&["items", key, resource]), body)
+            .await
+            .map_err(|err| self.missing_item(typed, err))
+    }
+
+    /// [`post_to_item`](Self::post_to_item) for a `resource` that only an open item takes. A closed item's refusal
+    /// names the item as `team/heap/key`, so the hint built from it can be pasted.
+    pub async fn post_to_open_item(
+        &self,
+        typed: &str,
+        key: &str,
+        resource: &str,
+        body: &(impl Serialize + ?Sized),
+    ) -> Result<Fetched<ItemDto>, CliError> {
+        self.post_to_item(typed, key, resource, body)
+            .await
+            .map_err(|err| match err {
+                CliError::Client(err) => self.refused_item(key, err, &["item_closed"]),
+                other => other,
+            })
     }
 
     /// `POST` of `body` to `action` of the item with `key`, which is at `version`. A refusal is reported like
@@ -43,120 +70,50 @@ impl HeapApi<'_> {
         version: u32,
         body: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<ItemDto>, CliError> {
-        match self
-            .client
-            .post_at_version(&self.path(&["items", key, action]), body, version, self.token)
+        self.client
+            .post_at_version(&self.path(&["items", key, action]), body, version)
             .await
-        {
-            Ok(item) => Ok(item),
-            Err(source @ ClientError::Problem { .. }) if is_stale_or_closed(&source) => Err(CliError::ItemRefused {
-                name: format!("{}/{key}", self.heap),
-                source,
-            }),
-            Err(err) => Err(err.into()),
-        }
+            .map_err(|err| self.refused_item(key, err, STALE_OR_CLOSED))
     }
 
     /// `DELETE` of the item with `key`'s `place`, which is at `version`: take its place by hand away. A refusal is
     /// reported like [`post_item_action`](Self::post_item_action)'s.
     pub async fn reset_item_placement(&self, key: &str, version: u32) -> Result<Fetched<ItemDto>, CliError> {
-        match self
-            .client
-            .delete_at_version(&self.path(&["items", key, "place"]), version, self.token)
+        self.client
+            .delete_at_version(&self.path(&["items", key, "place"]), version)
             .await
-        {
-            Ok(item) => Ok(item),
-            Err(source @ ClientError::Problem { .. }) if is_stale_or_closed(&source) => Err(CliError::ItemRefused {
-                name: format!("{}/{key}", self.heap),
-                source,
-            }),
-            Err(err) => Err(err.into()),
-        }
+            .map_err(|err| self.refused_item(key, err, STALE_OR_CLOSED))
     }
 
-    /// `POST` to the item with `key`'s `became`: close the note as became. It says what the note should end up as, so
-    /// it takes no version. A `404` is reported like [`get_item`](Self::get_item)'s.
-    pub async fn became_item(&self, typed: &str, key: &str) -> Result<Fetched<ItemDto>, CliError> {
-        let became = self
-            .client
-            .post(
-                &self.path(&["items", key, "became"]),
-                &serde_json::json!({}),
-                self.token,
-            )
-            .await;
-        self.named_if_missing(typed, became)
-    }
-
-    /// `POST` of `body` to the item with `key`'s `turn`: send it to an agent. It takes no version. A `404` is reported
-    /// like [`get_item`](Self::get_item)'s.
+    /// `POST` of `body` to the item with `key`'s `turn`: send it to an agent.
     pub async fn send_item(&self, typed: &str, key: &str, body: &SendToAgentDto) -> Result<Fetched<ItemDto>, CliError> {
-        let sent = self
-            .client
-            .post(&self.path(&["items", key, "turn"]), body, self.token)
-            .await;
         let hint = format!(
             "run the same command again with --accept-heap to add {} to your default heaps and send",
             self.heap
         );
-        self.named_if_missing(typed, sent)
+        self.post_to_item(typed, key, "turn", body)
+            .await
             .map_err(|err| self.not_agents(err, hint))
     }
 
     /// `err` as [`CliError::HeapNotAgents`] for this heap, with `hint`, when it is the server's `heap_not_agents`.
     pub(in crate::commands) fn not_agents(&self, err: CliError, hint: String) -> CliError {
         match err {
-            CliError::Client(refused) if matches!(&refused, ClientError::Problem { problem, .. } if problem.code == "heap_not_agents") => {
-                CliError::HeapNotAgents {
-                    heap: self.heap.to_string(),
-                    hint,
-                    refused,
-                }
-            }
+            CliError::Client(refused) if refused.has_code(&["heap_not_agents"]) => CliError::HeapNotAgents {
+                heap: self.heap.to_string(),
+                hint,
+                refused,
+            },
             other => other,
         }
     }
 
-    /// `DELETE` of the item with `key`'s `turn`: take it back from the agent that has it. It takes no version. A `404`
-    /// is reported like [`get_item`](Self::get_item)'s.
+    /// `DELETE` of the item with `key`'s `turn`: take it back from the agent that has it. It takes no version.
     pub async fn take_back_item(&self, typed: &str, key: &str) -> Result<Fetched<ItemDto>, CliError> {
-        let taken = self
-            .client
-            .delete(&self.path(&["items", key, "turn"]), self.token)
-            .await;
-        self.named_if_missing(typed, taken)
-    }
-
-    /// `answer`, with a `404` reported as the item `typed` not being in the heap.
-    fn named_if_missing(
-        &self,
-        typed: &str,
-        answer: Result<Fetched<ItemDto>, ClientError>,
-    ) -> Result<Fetched<ItemDto>, CliError> {
-        match answer {
-            Ok(item) => Ok(item),
-            Err(source @ ClientError::Problem { .. }) if is_not_found(&source) => Err(CliError::NoSuchItem {
-                name: typed.to_owned(),
-                heap: self.heap.to_string(),
-                source,
-            }),
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    /// `POST` of `body` to the item with `key`'s `to-step`: make the note a step of the task `body` names, and close it
-    /// as became. It takes no version. A `404` is reported like [`get_item`](Self::get_item)'s.
-    pub async fn to_step_item(
-        &self,
-        typed: &str,
-        key: &str,
-        body: &ItemToStepDto,
-    ) -> Result<Fetched<ItemDto>, CliError> {
-        let made = self
-            .client
-            .post(&self.path(&["items", key, "to-step"]), body, self.token)
-            .await;
-        self.named_if_missing(typed, made)
+        self.client
+            .delete(&self.path(&["items", key, "turn"]))
+            .await
+            .map_err(|err| self.missing_item(typed, err))
     }
 
     /// `PATCH` of `body` to the item with `key`, which is at `version`. A stale or closed item's refusal names the
@@ -167,24 +124,41 @@ impl HeapApi<'_> {
         version: u32,
         body: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<ItemDto>, CliError> {
-        match self
-            .client
-            .patch(&self.path(&["items", key]), body, version, self.token)
+        self.client
+            .patch(&self.path(&["items", key]), body, version)
             .await
-        {
-            Ok(item) => Ok(item),
-            Err(source @ ClientError::Problem { .. }) if is_stale_or_closed(&source) => Err(CliError::ItemRefused {
+            .map_err(|err| self.refused_item(key, err, STALE_OR_CLOSED))
+    }
+
+    /// `err`, with a `404` reported as the item `typed` not being in the heap. The heap may also not be the caller's,
+    /// which the server doesn't tell apart.
+    pub(in crate::commands) fn missing_item(&self, typed: &str, err: ClientError) -> CliError {
+        if err.is_not_found() {
+            CliError::NoSuchItem {
+                name: typed.to_owned(),
+                heap: self.heap.to_string(),
+                source: err,
+            }
+        } else {
+            err.into()
+        }
+    }
+
+    /// `err`, with a refusal of one of `codes` reported with the item's name as `team/heap/key`.
+    pub(in crate::commands) fn refused_item(&self, key: &str, err: ClientError, codes: &[&str]) -> CliError {
+        if err.has_code(codes) {
+            CliError::ItemRefused {
                 name: format!("{}/{key}", self.heap),
-                source,
-            }),
-            Err(err) => Err(err.into()),
+                source: err,
+            }
+        } else {
+            err.into()
         }
     }
 }
 
-pub(in crate::commands) fn is_stale_or_closed(err: &ClientError) -> bool {
-    matches!(err, ClientError::Problem { problem, .. } if matches!(problem.code.as_str(), "version_conflict" | "item_closed"))
-}
+/// The refusals of a write to an item that changed since it was read, or that is closed.
+pub(in crate::commands) const STALE_OR_CLOSED: &[&str] = &["version_conflict", "item_closed"];
 
 /// Where an item is: the heap it named itself, or the heap to look up for its key.
 pub(in crate::commands) enum HeapSpot<'a> {
@@ -193,10 +167,10 @@ pub(in crate::commands) enum HeapSpot<'a> {
 }
 
 impl HeapSpot<'_> {
-    pub async fn resolve(self, client: &ApiClient, token: &Credential) -> Result<HeapHandle, CliError> {
+    pub async fn resolve(self, client: &ApiClient) -> Result<HeapHandle, CliError> {
         match self {
             Self::Known(handle) => Ok(handle),
-            Self::Named(name) => resolve_heap_handle(name, client, token).await,
+            Self::Named(name) => resolve_heap_handle(name, client).await,
         }
     }
 }
@@ -205,6 +179,34 @@ impl HeapSpot<'_> {
 pub(in crate::commands) struct ItemLocation<'a> {
     pub key: String,
     pub heap: HeapSpot<'a>,
+}
+
+impl ItemLocation<'_> {
+    /// The calls in the item's heap, and the item's key.
+    pub async fn open(self, shared: &SharedArgs, app: &App) -> Result<(HeapApi, String), CliError> {
+        let client = app.connect(shared).await?;
+        let heap = self.heap.resolve(&client).await?;
+        Ok((HeapApi { client, heap }, self.key))
+    }
+}
+
+/// The calls in the heap of the item `typed`, and the item's key: what most commands on an item start with.
+pub(in crate::commands) async fn open_item(
+    typed: &str,
+    heap: &HeapArgs,
+    app: &App,
+) -> Result<(HeapApi, String), CliError> {
+    let at = locate_item(typed, ItemName::parse(typed)?, heap.name.as_deref(), app)?;
+    at.open(&heap.shared, app).await
+}
+
+/// Where the item is that the step, question or document `part` is of, found as [`locate_item`] does.
+pub(in crate::commands) fn locate_part<'a>(
+    part: &PartName,
+    heap: &'a HeapArgs,
+    app: &'a App,
+) -> Result<ItemLocation<'a>, CliError> {
+    locate_item(&part.item_typed, part.item.clone(), heap.name.as_deref(), app)
 }
 
 /// Where the item `typed` is. A key is in the current heap; a path or link names its own heap, which beats the
@@ -247,13 +249,75 @@ pub(in crate::commands) fn is_other_heap(heap: &HeapHandle, named: HeapName<'_>)
     }
 }
 
+/// A step or document as a flag takes it beside the item it is of: a bare number, or a name.
+pub(crate) enum PartRef {
+    Number(u32),
+    Named {
+        kind: PartKind,
+        typed: String,
+        name: PartName,
+    },
+}
+
+impl PartRef {
+    pub(crate) fn parse(kind: PartKind, raw: &str) -> Result<Self, LookupError> {
+        if raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            let number = match kind {
+                // A document's bare number may start with zeros.
+                PartKind::Document => raw.parse::<u32>().ok().filter(|number| *number > 0),
+                PartKind::Step | PartKind::Question => StepNumber::parse(raw).map(StepNumber::get),
+            };
+            return number.map(Self::Number).ok_or_else(|| kind.malformed(raw));
+        }
+        Ok(Self::Named {
+            kind,
+            typed: raw.to_owned(),
+            name: PartName::parse(kind, raw)?,
+        })
+    }
+
+    /// The part's number, once it's known to be a part of the item `item` (as typed), found at `at`. Checked from the
+    /// command line alone, before any request, as `locate_item` checks `--heap`.
+    pub(in crate::commands) fn number_in(&self, item: &str, at: &ItemLocation<'_>) -> Result<u32, UsageError> {
+        match self {
+            Self::Number(number) => Ok(*number),
+            Self::Named { name, .. } if names_item(&name.item, at) => Ok(name.number),
+            Self::Named { kind, typed, .. } => {
+                let (part, item) = (typed.clone(), item.to_owned());
+                Err(match kind {
+                    PartKind::Document => UsageError::DocumentInOtherItem { document: part, item },
+                    PartKind::Step | PartKind::Question => UsageError::StepInOtherItem { step: part, item },
+                })
+            }
+        }
+    }
+}
+
+/// Whether `name`, an item as typed, is the item found at `at`. Checked from the command line alone, before any
+/// request: a bare heap slug is the same heap if the slugs match.
+fn names_item(name: &ItemName, at: &ItemLocation<'_>) -> bool {
+    match name {
+        ItemName::Key(other) => *other == at.key,
+        ItemName::Full {
+            heap: other_heap,
+            key: other,
+        } => {
+            *other == at.key
+                && match &at.heap {
+                    HeapSpot::Known(heap) => other_heap == heap,
+                    HeapSpot::Named(named) => !is_other_heap(other_heap, *named),
+                }
+        }
+    }
+}
+
 /// The due time `raw` stands for: a date is a firm deadline; anything else is a rough choice, looked up in the
 /// server's `GET /due-choices`.
-pub(super) async fn resolve_due(raw: &str, client: &ApiClient, token: &Credential) -> Result<DueInputDto, CliError> {
+pub(super) async fn resolve_due(raw: &str, client: &ApiClient) -> Result<DueInputDto, CliError> {
     match DueWhen::parse(raw) {
         DueWhen::Date(date) => Ok(due_on(&date)),
         DueWhen::Rough(typed) => {
-            let choices = client.get::<DueChoicesDto>(&["due-choices"], NO_QUERY, token).await?;
+            let choices = client.get::<DueChoicesDto>(&["due-choices"], NO_QUERY).await?;
             Ok(match_due_choice(&typed, &choices.value)?)
         }
     }
@@ -270,21 +334,34 @@ pub(super) fn describe_due_flag() -> String {
     format!("When: a date, YYYY-MM-DD, or a rough choice: {}", choices.join(", "))
 }
 
-/// What `add_missing_tags` got done before one failed: the tags added, the names it didn't add (the failed one and the
-/// ones after it), and why.
-pub(in crate::commands) struct TagsNotAdded {
-    pub added: Vec<TagDto>,
-    pub left: Vec<String>,
-    pub error: CliError,
+/// The IDs of the tags `--tag` names, to put on an item. With `create`, the names no tag has too, each checked to be
+/// one a tag can have; without it, such a name is refused.
+pub(super) fn tags_to_put_on(
+    names: &[String],
+    create: bool,
+    tags: &TagListDto,
+    heap: &HeapHandle,
+) -> Result<(Vec<Uuid>, Vec<String>), CliError> {
+    if !create {
+        let found = resolve_tags(names, tags, heap).map_err(LookupError::offering_add)?;
+        return Ok((found, Vec::new()));
+    }
+    let (found, missing) = resolve_tags_or_missing(names, tags, heap);
+    check_tag_names(&missing)?;
+    Ok((found, missing))
 }
 
-/// Adds each of `names` as a tag of the heap, one at a time in order, and gives the new tags. It says nothing: the
-/// command's flow does. When one can't be added the tags added before stay.
-pub(in crate::commands) async fn add_missing_tags(
+/// Adds each of `names` as a tag of the heap, one at a time in order, and gives the new tags. Each is told on stderr,
+/// but not with `--json`. When one can't be added the tags added before stay, and a note names those left, with
+/// `failed_what`, what then didn't happen to the item.
+pub(super) async fn add_missing_tags(
     names: &[String],
-    api: &HeapApi<'_>,
-) -> Result<Vec<TagDto>, TagsNotAdded> {
+    failed_what: &str,
+    api: &HeapApi,
+    out: &mut Output,
+) -> Result<Vec<TagDto>, CliError> {
     let mut added = Vec::with_capacity(names.len());
+    let mut failure = None;
     for (done, name) in names.iter().enumerate() {
         let body = CreateTagDto {
             name: name.clone(),
@@ -294,26 +371,34 @@ pub(in crate::commands) async fn add_missing_tags(
         match api.post::<TagDto>(&["tags"], &body).await {
             Ok(tag) => added.push(tag.value),
             Err(error) => {
-                return Err(TagsNotAdded {
-                    added,
-                    left: names[done..].to_vec(),
-                    error,
-                });
+                failure = Some((&names[done..], error));
+                break;
             }
         }
     }
-    Ok(added)
+    if out.mode() != Mode::Json {
+        for tag in &added {
+            out.note(&format!("Added tag \"{}\".", tag.name))?;
+        }
+        if let Some((left, _)) = &failure {
+            out.note(&tags_not_added_note(left, failed_what))?;
+        }
+    }
+    match failure {
+        Some((_, error)) => Err(error),
+        None => Ok(added),
+    }
 }
 
 /// The note for tags `left` unadded: `failed_what` is what didn't happen to the item.
-pub(in crate::commands) fn tags_not_added_note(left: &[String], failed_what: &str) -> String {
+fn tags_not_added_note(left: &[String], failed_what: &str) -> String {
     let quoted: Vec<String> = left.iter().map(|name| format!("\"{name}\"")).collect();
     let noun = if quoted.len() == 1 { "tag" } else { "tags" };
     format!("Couldn't add the {noun} {}, so {failed_what}.", quoted.join(", "))
 }
 
 /// Refuses a name no tag can have, before anything is written.
-pub(in crate::commands) fn check_tag_names(names: &[String]) -> Result<(), UsageError> {
+fn check_tag_names(names: &[String]) -> Result<(), UsageError> {
     for name in names {
         TagName::parse(name).map_err(|err| UsageError::BadNewTag {
             name: name.clone(),
@@ -391,24 +476,32 @@ pub(super) fn tags_text(item: &ItemDto) -> String {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use googletest::prelude::*;
+    use serde_json::{Value, json};
 
     use super::*;
 
-    /// An item whose own turn is `agent_state` with `holder`.
-    pub(in crate::commands::item) fn held_item(agent_state: &str, holder: Option<&str>) -> googletest::Result<ItemDto> {
-        let user = |name: &str| serde_json::json!({ "id": Uuid::new_v4(), "display_name": name });
-        Ok(serde_json::from_value(serde_json::json!({
-            "id": Uuid::new_v4(), "key": "k3x9a", "heap_id": Uuid::new_v4(), "title": "Rotate certs",
-            "description": null, "kind": "task", "stage": "defined", "stage_choices": [], "state": "open",
+    /// An open task as the server sends one, with `fields` in place of its own.
+    pub(crate) fn sample_item(fields: Value) -> googletest::Result<ItemDto> {
+        let mut item = json!({
+            "id": Uuid::new_v4(), "key": "k3x9a", "heap_id": Uuid::new_v4(), "title": "Rotate the certs",
+            "description": null, "kind": "task", "stage": "as_written", "stage_choices": [], "state": "open",
             "blocked_by": null, "need": "expected", "effort": null, "impact": null, "due": null, "tags": [],
             "created_at": 0, "created_label": "today", "created_by": null, "closed_at": null,
             "closed_label": null, "closed_by": null, "closed_group": null, "steps": [], "step_progress": null,
             "version": 1, "allowed_actions": [], "arrives_at": null,
-            "agent_state": agent_state,
-            "holder": holder.map(user),
-        }))?)
+        });
+        if let (Some(item), Value::Object(fields)) = (item.as_object_mut(), fields) {
+            item.extend(fields);
+        }
+        Ok(serde_json::from_value(item)?)
+    }
+
+    /// An item whose own turn is `agent_state` with `holder`.
+    pub(in crate::commands::item) fn held_item(agent_state: &str, holder: Option<&str>) -> googletest::Result<ItemDto> {
+        let user = |name: &str| json!({ "id": Uuid::new_v4(), "display_name": name });
+        sample_item(json!({ "stage": "defined", "agent_state": agent_state, "holder": holder.map(user) }))
     }
 
     #[gtest]
