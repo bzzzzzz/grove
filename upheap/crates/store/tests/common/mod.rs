@@ -8,11 +8,13 @@ use anyhow::{Context, Result};
 use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Item, Kind, Need, NewItem, Title};
+use domain::question::{NewQuestion, Question, QuestionKind, QuestionNumber, QuestionText, ReviewInput};
 use domain::team::Team;
 use domain::text::Name;
+use domain::turn::{Reach, Turn, TurnLine, TurnSource, goal_for};
 use domain::user::{DisplayName, Email, User};
 use domain::validation::Field;
-use domain::{HeapId, ItemId, TeamId, Timestamp, UserId, Version};
+use domain::{HeapId, ItemId, QuestionId, TeamId, Timestamp, TurnId, UserId, Version};
 use store::DatabaseConnection;
 use uuid::Uuid;
 
@@ -129,4 +131,36 @@ impl World {
         store::items::insert_item(&self.db, &item).await?;
         Ok(item)
     }
+}
+
+/// A turn on `item` that isn't in the database yet.
+pub fn open_turn(item: &Item, user: UserId, reach: Reach, line: Option<&str>) -> Result<Turn> {
+    Ok(Turn::open(
+        TurnId::from_uuid(Uuid::now_v7()),
+        item,
+        reach,
+        goal_for(item),
+        line.map(TurnLine::parse).transpose()?.flatten(),
+        TurnSource::GoAhead,
+        user,
+        at(1_000)?,
+    ))
+}
+
+/// The fields of a question with a text alone, and `review` when it asks for one.
+pub fn question_fields(kind: QuestionKind, text: &str, review: ReviewInput<'_>) -> Result<NewQuestion> {
+    let text = QuestionText::parse(text)?;
+    Ok(NewQuestion::new(kind, text, None, &[], false, None, review)?)
+}
+
+/// Question `number` on the item, which isn't in the database yet.
+pub fn new_question(item_id: ItemId, asker: UserId, number: u32, fields: NewQuestion) -> Result<Question> {
+    Ok(Question::new(
+        QuestionId::from_uuid(Uuid::now_v7()),
+        item_id,
+        QuestionNumber::new(number).context("positive")?,
+        fields,
+        asker,
+        at(0)?,
+    ))
 }

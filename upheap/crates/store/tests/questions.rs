@@ -3,15 +3,15 @@
 mod common;
 
 use anyhow::{Context as _, Result};
-use common::{at, item_in_new_database};
+use common::{at, item_in_new_database, new_question, question_fields};
 use domain::document::{DocumentNumber, VersionNumber};
 use domain::item::Item;
-use domain::question::{NewQuestion, Question, QuestionKind, QuestionNumber, QuestionState, QuestionText, ReviewInput};
+use domain::question::{NewQuestion, Question, QuestionKind, QuestionState, QuestionText, ReviewInput};
 use domain::run::RunLink;
 use domain::step::StepNumber;
 use domain::text::Context;
 use domain::validation::Field;
-use domain::{HeapId, ItemId, QuestionId, UserId};
+use domain::{HeapId, ItemId, UserId};
 use googletest::prelude::*;
 use store::DatabaseConnection;
 use uuid::Uuid;
@@ -34,14 +34,25 @@ fn question(
         None,
         ReviewInput::default(),
     )?;
-    Ok(Question::new(
-        QuestionId::from_uuid(Uuid::now_v7()),
-        item_id,
-        QuestionNumber::new(number).context("positive")?,
-        fields,
-        asker,
-        at(0)?,
-    ))
+    new_question(item_id, asker, number, fields)
+}
+
+/// Answers question 1 on the item, and leaves request 2 and question 3 open.
+async fn answer_one_of_three(db: &DatabaseConnection, item_id: ItemId, asker: UserId) -> Result<()> {
+    let answered = question(item_id, asker, 1, QuestionKind::Question, &[], false)?;
+    store::questions::insert_question(db, &answered).await?;
+    let reply = answered.reply(&[], Context::parse_as("Yes", Field::Comment)?, asker, at(0)?)?;
+    store::questions::update_question(db, &reply, answered.version)
+        .await?
+        .context("saved")?;
+    for (number, kind) in [(2, QuestionKind::Request), (3, QuestionKind::Question)] {
+        store::questions::insert_question(db, &question(item_id, asker, number, kind, &[], false)?).await?;
+    }
+    Ok(())
+}
+
+async fn heap_of(db: &DatabaseConnection, item_id: ItemId) -> Result<HeapId> {
+    Ok(store::items::find_item(db, item_id).await?.context("item")?.heap_id)
 }
 
 #[gtest]
@@ -202,15 +213,8 @@ async fn close(db: &DatabaseConnection, item_id: ItemId, by: UserId) -> Result<(
 async fn the_open_questions_query_skips_answered_questions_and_closed_items() -> Result<()> {
     // Arrange
     let (db, item_id, asker) = item_in_new_database().await?;
-    let heap_id = store::items::find_item(&db, item_id).await?.context("item")?.heap_id;
-    let answered = question(item_id, asker, 1, QuestionKind::Question, &[], false)?;
-    store::questions::insert_question(&db, &answered).await?;
-    let reply = answered.reply(&[], Context::parse_as("Yes", Field::Comment)?, asker, at(0)?)?;
-    store::questions::update_question(&db, &reply, answered.version)
-        .await?
-        .context("saved")?;
-    store::questions::insert_question(&db, &question(item_id, asker, 2, QuestionKind::Request, &[], false)?).await?;
-    store::questions::insert_question(&db, &question(item_id, asker, 3, QuestionKind::Question, &[], false)?).await?;
+    let heap_id = heap_of(&db, item_id).await?;
+    answer_one_of_three(&db, item_id, asker).await?;
 
     // Act
     let open = store::questions::list_open_questions_on_open_items(&db, &[heap_id]).await?;
@@ -234,14 +238,7 @@ async fn the_open_questions_query_skips_answered_questions_and_closed_items() ->
 async fn open_questions_are_counted_per_item() -> Result<()> {
     // Arrange
     let (db, item_id, asker) = item_in_new_database().await?;
-    let answered = question(item_id, asker, 1, QuestionKind::Question, &[], false)?;
-    store::questions::insert_question(&db, &answered).await?;
-    let reply = answered.reply(&[], Context::parse_as("Yes", Field::Comment)?, asker, at(0)?)?;
-    store::questions::update_question(&db, &reply, answered.version)
-        .await?
-        .context("saved")?;
-    store::questions::insert_question(&db, &question(item_id, asker, 2, QuestionKind::Request, &[], false)?).await?;
-    store::questions::insert_question(&db, &question(item_id, asker, 3, QuestionKind::Question, &[], false)?).await?;
+    answer_one_of_three(&db, item_id, asker).await?;
     let other = ItemId::from_uuid(Uuid::now_v7());
 
     // Act
@@ -260,7 +257,7 @@ async fn open_questions_are_counted_per_item() -> Result<()> {
 async fn a_withdrawn_question_round_trips_and_is_no_longer_open() -> Result<()> {
     // Arrange
     let (db, item_id, asker) = item_in_new_database().await?;
-    let heap_id = store::items::find_item(&db, item_id).await?.context("item")?.heap_id;
+    let heap_id = heap_of(&db, item_id).await?;
     let open = question(item_id, asker, 1, QuestionKind::Question, &[], false)?;
     store::questions::insert_question(&db, &open).await?;
     store::questions::insert_question(&db, &question(item_id, asker, 2, QuestionKind::Question, &[], false)?).await?;
@@ -292,28 +289,16 @@ async fn a_withdrawn_question_round_trips_and_is_no_longer_open() -> Result<()> 
 async fn a_review_round_trips_with_its_link_piece_and_round() -> Result<()> {
     // Arrange
     let (db, item_id, asker) = item_in_new_database().await?;
-    let fields = NewQuestion::new(
+    let fields = question_fields(
         QuestionKind::Review,
-        QuestionText::parse("The API change")?,
-        None,
-        &[],
-        false,
-        None,
+        "The API change",
         ReviewInput {
             link: Some("https://example.com/pull/12"),
             piece: Some("the API"),
             document: None,
         },
     )?;
-    let review = Question::new(
-        QuestionId::from_uuid(Uuid::now_v7()),
-        item_id,
-        QuestionNumber::FIRST,
-        fields,
-        asker,
-        at(0)?,
-    )
-    .in_round(2);
+    let review = new_question(item_id, asker, 1, fields)?.in_round(2);
 
     // Act
     store::questions::insert_question(&db, &review).await?;
@@ -340,13 +325,9 @@ async fn a_document_review_round_trips_with_its_document_and_version() -> Result
     // Arrange
     let (db, item_id, asker) = item_in_new_database().await?;
     let ask = |kind, link| {
-        NewQuestion::new(
+        question_fields(
             kind,
-            QuestionText::parse("The spec")?,
-            None,
-            &[],
-            false,
-            None,
+            "The spec",
             ReviewInput {
                 link,
                 piece: None,
@@ -354,25 +335,16 @@ async fn a_document_review_round_trips_with_its_document_and_version() -> Result
             },
         )
     };
-    let review = Question::new(
-        QuestionId::from_uuid(Uuid::now_v7()),
+    let review = new_question(
         item_id,
-        QuestionNumber::FIRST,
+        asker,
+        1,
         ask(QuestionKind::DocumentReview, None)?
             .of_document("k3x9a.d3", RunLink::parse("https://example.com/h/ada/work/k3x9a/d3")?),
-        asker,
-        at(0)?,
-    )
+    )?
     .in_round(2)
     .on_version(VersionNumber::new(4).context("positive")?);
-    let pointing = Question::new(
-        QuestionId::from_uuid(Uuid::now_v7()),
-        item_id,
-        QuestionNumber::new(2).context("positive")?,
-        ask(QuestionKind::Question, None)?,
-        asker,
-        at(0)?,
-    );
+    let pointing = new_question(item_id, asker, 2, ask(QuestionKind::Question, None)?)?;
 
     // Act
     store::questions::insert_question(&db, &review).await?;

@@ -26,6 +26,22 @@ async fn add(w: &World, key: &str, kind: Kind, arrives_at: Option<i64>) -> Resul
     w.add(key, fields).await
 }
 
+/// Saves `patch` of the item at 1 ms.
+async fn change(w: &World, item: &Item, patch: ItemPatch) -> Result<()> {
+    let changed = item.apply_patch(&patch, w.user, at(1)?)?.context("changed")?;
+    store::items::update_item(&w.db, &changed, item.version, at(1)?)
+        .await?
+        .context("saved")?;
+    Ok(())
+}
+
+fn to_task() -> ItemPatch {
+    ItemPatch {
+        kind: Some(Kind::Task),
+        ..ItemPatch::default()
+    }
+}
+
 async fn count(w: &World, now: i64) -> Result<u32> {
     let counts = store::items::count_items_by_heap(&w.db, &[w.heap.id], &StateKind::OPEN, at(now)?).await?;
     Ok(counts.get(&w.heap.id).copied().unwrap_or(0))
@@ -53,21 +69,9 @@ async fn a_task_that_was_a_reminder_keeps_the_arrival_it_was_given() -> Result<(
     // Arrange
     let w = world().await?;
     let reminder = add(&w, "k3x9a", Kind::Reminder, Some(5_000)).await?;
-    let task = reminder
-        .apply_patch(
-            &ItemPatch {
-                kind: Some(Kind::Task),
-                ..ItemPatch::default()
-            },
-            w.user,
-            at(1)?,
-        )?
-        .context("changed")?;
 
     // Act
-    store::items::update_item(&w.db, &task, reminder.version, at(1)?)
-        .await?
-        .context("saved")?;
+    change(&w, &reminder, to_task()).await?;
     let read = store::items::find_item(&w.db, reminder.id).await?.context("item")?;
 
     // Assert
@@ -84,19 +88,7 @@ async fn a_reminder_to_come_is_not_counted_and_one_that_arrived_is() -> Result<(
     add(&w, "k3x9b", Kind::Note, None).await?;
     add(&w, "k3x9c", Kind::Reminder, Some(5_000)).await?;
     let converted = add(&w, "k3x9d", Kind::Reminder, Some(9_000)).await?;
-    let task = converted
-        .apply_patch(
-            &ItemPatch {
-                kind: Some(Kind::Task),
-                ..ItemPatch::default()
-            },
-            w.user,
-            at(1)?,
-        )?
-        .context("changed")?;
-    store::items::update_item(&w.db, &task, converted.version, at(1)?)
-        .await?
-        .context("saved")?;
+    change(&w, &converted, to_task()).await?;
 
     // Act
     let before = count(&w, 4_999).await?;
@@ -129,10 +121,7 @@ async fn non_closed_items_are_counted_with_reminders_to_come_and_without_closed_
             state: Some(state),
             ..ItemPatch::default()
         };
-        let changed = item.apply_patch(&patch, w.user, at(1)?)?.context("changed")?;
-        store::items::update_item(&w.db, &changed, item.version, at(1)?)
-            .await?
-            .context("saved")?;
+        change(&w, item, patch).await?;
     }
 
     // Act
