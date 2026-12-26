@@ -11,13 +11,13 @@ use anyhow::{Context, Result};
 use cli::{Access, Interrupt, Tool, ToolError, ToolReport, ToolStart, UsageLimit};
 use common::{
     Agent, AgentRun, Buffer, HEAP, ONCE, Outcome, START, StandIn, StandInPullRequests, TestCli, TestServer, TestUser,
-    add_note, add_step, change_heap, cli_in_heap, file, key, lines_with, reply, send_to_agent, take_back, wait_until,
-    with_preparing_heap,
+    add_house, add_note, add_step, change_heap, cli_in_heap, env_of, file, key, lines_with, reply, send_to_agent,
+    take_back, taken, wait_until, with_a_note, with_personal_as_default, with_preparing_heap,
 };
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Barrier, Notify, Semaphore};
 
 const LOOP: &[&str] = &["work", "run", "--tool", "claude", "--no-review"];
@@ -34,9 +34,17 @@ async fn with_prepared_note() -> Result<(TestServer, TestUser, TestCli, String)>
     server
         .send(&ada, "PUT", "/teams/ada/heaps/personal/agent?agent=ada-laptop", None)
         .await?;
-    let note = add_note(&server, &ada, "Rotate the certs").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (cli, note) = with_a_note(&server, &ada).await?;
     Ok((server, ada, cli, note))
+}
+
+/// [`with_prepared_note`], with a note for each of `more` too.
+async fn with_prepared_notes(more: &[&str]) -> Result<(TestServer, TestCli)> {
+    let (server, ada, cli, _) = with_prepared_note().await?;
+    for title in more {
+        add_note(&server, &ada, title).await?;
+    }
+    Ok((server, cli))
 }
 
 /// The key of the item a run works on, read from the brief's item heading line (`k3x9a  Rotate the certs`).
@@ -53,6 +61,188 @@ fn idle_agent(cost: Option<f64>) -> StandIn {
             ..ToolReport::default()
         })
     })
+}
+
+/// Checks that the loop ended well, having started the tool `runs` times.
+fn expect_runs(outcome: &Outcome, tool: &StandIn, runs: usize) {
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.starts().len(), eq(runs));
+}
+
+/// Checks that the loop ended well after one run, and returns how the tool was started for it.
+fn only_run(outcome: &Outcome, tool: &StandIn) -> ToolStart {
+    expect_that!(outcome.exited(0), eq(true));
+    let mut starts = tool.starts();
+    assert_that!(starts.len(), eq(1));
+    starts.remove(0)
+}
+
+/// Checks that the loop ended well after a run and its review, and returns how the tool was started for each.
+fn run_and_its_review(outcome: &Outcome, tool: &StandIn) -> (ToolStart, ToolStart) {
+    expect_that!(outcome.exited(0), eq(true));
+    let mut starts = tool.starts();
+    assert_that!(starts.len(), eq(2));
+    let review = starts.remove(1);
+    (starts.remove(0), review)
+}
+
+/// Checks that the loop ended well, and that its one line about `note` says `says`.
+fn expect_run_line(outcome: &Outcome, note: &str, says: &str) {
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(
+        lines_with(&outcome.stdout, note),
+        elements_are![contains_substring(says)]
+    );
+}
+
+/// The lines of a loop's runs, after its header. The heap is among the host's heaps already, so none says it was added.
+fn run_lines(outcome: &Outcome) -> Vec<&str> {
+    outcome.stdout.lines().skip(1).collect()
+}
+
+/// Checks that an item still waits in the queue.
+async fn expect_more_in_the_queue(cli: &TestCli) {
+    let next = cli.run(&["work", "next", "--quiet"]).await;
+    expect_that!(next.stdout.trim().is_empty(), eq(false));
+}
+
+/// Checks that the tool was never started and that `note` is still the next in the queue. `case` names the case in the
+/// failure message.
+async fn expect_nothing_claimed(cli: &TestCli, tool: &StandIn, note: &str, case: &str) {
+    cli.run(&["work", "accept", HEAP]).await;
+    let next = cli.run(&["work", "next"]).await;
+    expect_that!(tool.starts().len(), eq(0), "{case}");
+    expect_that!(next.stdout, not(contains_substring("started")), "{case}");
+    expect_that!(next.stdout, contains_substring(note), "{case}");
+}
+
+/// What [`idle_run`] leaves.
+struct IdleRun {
+    server: TestServer,
+    ada: TestUser,
+    cli: TestCli,
+    note: String,
+    start: ToolStart,
+}
+
+/// One run on [`with_prepared_note`]'s note, with `flags` and an agent that does nothing.
+async fn idle_run(flags: &[&str]) -> Result<IdleRun> {
+    let (server, ada, cli, note) = with_prepared_note().await?;
+    let tool = idle_agent(None);
+    let outcome = cli.run_work(&[ONCE, flags].concat(), &tool).await;
+    let start = only_run(&outcome, &tool);
+    Ok(IdleRun {
+        server,
+        ada,
+        cli,
+        note,
+        start,
+    })
+}
+
+/// What the person has while `work run` goes on: its output so far, and Ctrl-C.
+struct Terminal {
+    interrupt: UnboundedSender<Interrupt>,
+    stdout: Buffer,
+    stderr: Buffer,
+}
+
+impl Terminal {
+    fn new() -> (Self, UnboundedReceiver<Interrupt>) {
+        let (interrupt, interrupts) = unbounded_channel();
+        let (stdout, stderr) = (Buffer::default(), Buffer::default());
+        (
+            Self {
+                interrupt,
+                stdout,
+                stderr,
+            },
+            interrupts,
+        )
+    }
+
+    fn ctrl_c(&self) -> Result<()> {
+        Ok(self.interrupt.send(Interrupt::CtrlC)?)
+    }
+
+    /// Waits until the output has `text`.
+    async fn shows(&self, text: &str) -> Result<()> {
+        wait_until(&format!("{text:?} in the output"), || {
+            self.stdout.contents().contains(text)
+        })
+        .await
+    }
+
+    /// Waits until the notes on standard error have `text`.
+    async fn notes(&self, text: &str) -> Result<()> {
+        wait_until(&format!("{text:?} in the notes"), || {
+            self.stderr.contents().contains(text)
+        })
+        .await
+    }
+
+    /// Presses Ctrl-C and waits until the notes answer it with `text`.
+    async fn ctrl_c_and_read(&self, text: &str) -> Result<()> {
+        self.ctrl_c()?;
+        self.notes(text).await
+    }
+
+    /// Presses Ctrl-C twice, the second time once the notes have answered the first with `text`.
+    async fn ctrl_c_twice(&self, text: &str) -> Result<()> {
+        self.ctrl_c_and_read(text).await?;
+        self.ctrl_c()
+    }
+}
+
+/// Runs `upheap <args>`, a `work run`, while `person` watches it and presses keys. Returns what `person` did too.
+async fn run_watched<T>(
+    cli: &TestCli,
+    args: &[&str],
+    tool: &StandIn,
+    person: impl AsyncFnOnce(&Terminal) -> Result<T>,
+) -> Result<(Outcome, T)> {
+    let (terminal, interrupts) = Terminal::new();
+    let looping = cli.run_work_watched(args, tool, interrupts, &terminal.stdout, &terminal.stderr);
+    let (outcome, done) = tokio::join!(looping, person(&terminal));
+    Ok((outcome, done?))
+}
+
+/// [`run_watched`], for a loop with two workers in a new root. A loop that takes more than [`BOUND`] fails the test
+/// instead of hanging.
+async fn run_two_workers_watched<T>(
+    cli: &TestCli,
+    tool: &StandIn,
+    person: impl AsyncFnOnce(&Terminal) -> Result<T>,
+) -> Result<(Outcome, T)> {
+    let (_parent, _, args) = in_a_root(&[LOOP, &["--workers", "2"]].concat())?;
+    let args = as_strs(&args);
+    let (terminal, interrupts) = Terminal::new();
+    let looping = cli.run_work_watched(&args, tool, interrupts, &terminal.stdout, &terminal.stderr);
+    let (outcome, done) = tokio::join!(tokio::time::timeout(BOUND, looping), person(&terminal));
+    // First what the person waited for in vain: it says more than that the loop didn't end.
+    let done = done?;
+    Ok((outcome?, done))
+}
+
+/// Runs `work run --once` and takes the turn on `note` back once `ready`. Checks that the loop ended well and stopped
+/// the tool.
+async fn run_taken_back(
+    server: &TestServer,
+    ada: &TestUser,
+    cli: &TestCli,
+    note: &str,
+    tool: &StandIn,
+    ready: impl Future<Output = Result<()>>,
+) -> Result<Outcome> {
+    let taking_back = async {
+        ready.await?;
+        take_back(server, ada, note).await
+    };
+    let (outcome, taken_back) = tokio::join!(cli.run_work(ONCE, tool), taking_back);
+    taken_back?;
+    expect_that!(outcome.exited(0), eq(true));
+    expect_that!(tool.stopped(), eq(1));
+    Ok(outcome)
 }
 
 /// What most agents here do with a note: write its context, then say the goal is reached.
@@ -182,10 +372,7 @@ async fn the_agent_gets_the_instructions_the_heap_the_item_the_goal_and_the_pers
     let outcome = cli.run_work(ONCE, &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    expect_that!(starts.len(), eq(1));
-    let start = &starts[0];
+    let start = only_run(&outcome, &tool);
     expect_that!(start.access, eq(Access::Prepare));
     expect_that!(start.brief, starts_with("You are working on one item in Upheap"));
     expect_that!(start.brief, contains_substring("Goal: the item has its context."));
@@ -201,22 +388,15 @@ async fn the_agent_gets_the_instructions_the_heap_the_item_the_goal_and_the_pers
         )
     );
     expect_that!(start.brief, contains_substring("\nUse the new CA.\n<<<end shared-"));
-    let var = |name: &str| {
-        start
-            .env
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
-    };
     expect_that!(
-        var("UPHEAP_RUN").map(|run| uuid::Uuid::parse_str(run).is_ok()),
+        env_of(&start, "UPHEAP_RUN").map(|run| uuid::Uuid::parse_str(run).is_ok()),
         some(eq(true))
     );
     expect_that!(
-        var("UPHEAP_SERVER").map(|url| url.trim_end_matches('/')),
+        env_of(&start, "UPHEAP_SERVER").map(|url| url.trim_end_matches('/')),
         some(eq(server.url.as_str()))
     );
-    expect_that!(var("UPHEAP_HEAP"), some(eq("ada/personal")));
+    expect_that!(env_of(&start, "UPHEAP_HEAP"), some(eq("ada/personal")));
     Ok(())
 }
 
@@ -265,10 +445,7 @@ async fn the_agent_gets_the_contexts_of_the_heaps_above_root_first_without_those
     let outcome = cli.run_work(&[ONCE, &["--heap", "ada/acme"]].concat(), &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    expect_that!(starts.len(), eq(1));
-    let brief = &starts[0].brief;
+    let brief = &only_run(&outcome, &tool).brief;
     expect_that!(
         brief,
         contains_substring(
@@ -348,23 +525,18 @@ async fn the_loop_goes_on_to_the_next_item_then_says_it_is_idle_once_and_stops_o
     cli.run(&["work", "accept", HEAP]).await;
     let queue = cli.run(&["work", "next", "--quiet"]).await.stdout.trim().to_owned();
     let tool = context_writing_agent(&cli.agent(), 0.1);
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
     // Act: the loop runs until the idle line has been shown, then the person presses Ctrl-C.
-    let looping = cli.run_work_watched(LOOP, &tool, interrupts, &stdout, &stderr);
-    let stopping = async {
-        wait_until("the idle line", || stdout.contents().contains("Nothing to do.")).await?;
+    let (outcome, ()) = run_watched(&cli, LOOP, &tool, async |terminal| {
+        terminal.shows("Nothing to do.").await?;
         // Idle for a few waits: the line is still said once.
         tokio::time::sleep(StdDuration::from_millis(120)).await;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(())
-    };
-    let (outcome, stopped) = tokio::join!(looping, stopping);
+        terminal.ctrl_c()
+    })
+    .await?;
 
     // Assert
-    stopped?;
-    expect_that!(outcome.exited(0), eq(true));
+    expect_runs(&outcome, &tool, 2);
     let in_order: Vec<&str> = outcome
         .stdout
         .lines()
@@ -383,7 +555,6 @@ async fn the_loop_goes_on_to_the_next_item_then_says_it_is_idle_once_and_stops_o
             r"^\d\d:\d\d  Nothing to do\. Asking again in a minute\.$"
         )]
     );
-    expect_that!(tool.starts().len(), eq(2));
     Ok(())
 }
 
@@ -407,8 +578,7 @@ async fn an_agent_that_does_nothing_fails_with_the_servers_text_and_a_failed_too
 
     // Assert
     expect_that!(did_nothing.exited(0), eq(true));
-    // The header, then the run's lines: the heap is among the host's heaps already, so none says it was added.
-    let lines: Vec<&str> = did_nothing.stdout.lines().skip(1).collect();
+    let lines = run_lines(&did_nothing);
     expect_that!(
         lines[0],
         matches_regex(format!(
@@ -418,7 +588,7 @@ async fn an_agent_that_does_nothing_fails_with_the_servers_text_and_a_failed_too
     expect_that!(lines[1], starts_with("       "));
     expect_that!(lines[1].trim().is_empty(), eq(false));
     expect_that!(failed.exited(0), eq(true));
-    let lines: Vec<&str> = failed.stdout.lines().skip(1).collect();
+    let lines = run_lines(&failed);
     expect_that!(lines[0], ends_with("failed  0m00s  $0.40"));
     expect_that!(lines[1], eq("       claude ended with error_max_turns."));
     Ok(())
@@ -435,21 +605,16 @@ async fn three_failures_in_a_row_make_the_turn_stuck_and_the_loop_says_it_waits_
             ..ToolReport::default()
         })
     });
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
     // Act
-    let looping = cli.run_work_watched(LOOP, &tool, interrupts, &stdout, &stderr);
-    let stopping = async {
-        wait_until("the idle line", || stdout.contents().contains("Nothing to do.")).await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(())
-    };
-    let (outcome, stopped) = tokio::join!(looping, stopping);
+    let (outcome, ()) = run_watched(&cli, LOOP, &tool, async |terminal| {
+        terminal.shows("Nothing to do.").await?;
+        terminal.ctrl_c()
+    })
+    .await?;
 
     // Assert
-    stopped?;
-    expect_that!(outcome.exited(0), eq(true));
+    expect_runs(&outcome, &tool, 3);
     expect_that!(lines_with(&outcome.stdout, &format!("  {note}  ")).len(), eq(3));
     expect_that!(lines_with(&outcome.stdout, "claude exited with code 1.").len(), eq(3));
     expect_that!(
@@ -458,7 +623,6 @@ async fn three_failures_in_a_row_make_the_turn_stuck_and_the_loop_says_it_waits_
             "Nothing to do. 1 item waits for you. Asking again in a minute."
         )]
     );
-    expect_that!(tool.starts().len(), eq(3));
     Ok(())
 }
 
@@ -491,11 +655,7 @@ async fn heartbeats_keep_a_long_run_alive_past_the_lapse() -> Result<()> {
 
     // Assert
     waited?;
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(
-        lines_with(&outcome.stdout, &note),
-        elements_are![contains_substring("reached")]
-    );
+    expect_run_line(&outcome, &note, "reached");
     Ok(())
 }
 
@@ -532,11 +692,7 @@ async fn a_heartbeat_goes_out_when_the_machine_wakes_from_sleep() -> Result<()> 
 
     // Assert
     waited?;
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(
-        lines_with(&outcome.stdout, &note),
-        elements_are![contains_substring("reached")]
-    );
+    expect_run_line(&outcome, &note, "reached");
     Ok(())
 }
 
@@ -550,22 +706,14 @@ async fn taking_the_turn_back_mid_run_stops_the_tool_and_the_line_says_so() -> R
     let tool = endless_agent_that_says(&entered);
 
     // Act
-    let running = cli.run_work(ONCE, &tool);
-    let taking_back = async {
+    let ready = async {
         entered.notified().await;
-        take_back(&server, &ada, &note).await?;
-        anyhow::Ok(())
+        Ok(())
     };
-    let (outcome, taken) = tokio::join!(running, taking_back);
+    let outcome = run_taken_back(&server, &ada, &cli, &note, &tool, ready).await?;
 
     // Assert
-    taken?;
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(
-        lines_with(&outcome.stdout, &note),
-        elements_are![contains_substring("taken back")]
-    );
-    expect_that!(tool.stopped(), eq(1));
+    expect_run_line(&outcome, &note, "taken back");
     Ok(())
 }
 
@@ -602,11 +750,7 @@ async fn a_run_taken_back_is_recorded_only_once_its_stopped_tool_is_gone() -> Re
     expect_that!(line_before, eq(0));
     expect_that!(starts_before, eq(1));
     expect_that!(stopped_before, eq(1));
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(
-        lines_with(&outcome.stdout, &note),
-        elements_are![contains_substring("taken back")]
-    );
+    expect_run_line(&outcome, &note, "taken back");
     Ok(())
 }
 
@@ -643,59 +787,57 @@ async fn a_tool_still_ending_after_it_reached_keeps_its_cost() -> Result<()> {
     Ok(())
 }
 
-/// An agent that waits for the test to let it end, then writes the context and says reached.
-fn waiting_agent(agent: &Agent, entered: &Arc<Notify>, release: &Arc<Notify>) -> StandIn {
+/// A run that waits for the test to let it end, then writes the context and says reached.
+fn waiting_run(
+    agent: &Agent,
+    entered: &Arc<Notify>,
+    release: &Arc<Notify>,
+) -> impl Fn(ToolStart) -> AgentRun + Send + Sync + 'static {
     let (agent, entered, release) = (agent.clone(), entered.clone(), release.clone());
-    StandIn::new(move |start| {
+    move |start| {
         let (agent, entered, release) = (agent.clone(), entered.clone(), release.clone());
-        async move {
+        Box::pin(async move {
             entered.notify_one();
             release.notified().await;
             write_context_and_reach(&agent, &start).await;
             Ok(ToolReport::default())
-        }
-    })
+        })
+    }
+}
+
+/// An agent that plays [`waiting_run`].
+fn waiting_agent(agent: &Agent, entered: &Arc<Notify>, release: &Arc<Notify>) -> StandIn {
+    StandIn::new(waiting_run(agent, entered, release))
 }
 
 #[gtest]
 #[tokio::test]
 async fn one_ctrl_c_during_a_run_lets_it_end_and_stops_the_loop_before_the_next_claim() -> Result<()> {
     // Arrange: two prepared notes; the agent waits for the test.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
-    add_note(&server, &ada, "Tidy the wiki").await?;
+    let (_server, cli) = with_prepared_notes(&["Tidy the wiki"]).await?;
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let tool = waiting_agent(&cli.agent(), &entered, &release);
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
     // Act
-    let looping = cli.run_work_watched(LOOP, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
+    let (outcome, ()) = run_watched(&cli, LOOP, &tool, async |terminal| {
         entered.notified().await;
         // The machine's clock three minutes past the server's, which the run was claimed at.
         let real_now = jiff::Timestamp::now().as_millisecond();
         cli.clock_offset
             .store(START - real_now + 3 * 60 * 1000, Ordering::SeqCst);
-        interrupt.send(Interrupt::CtrlC)?;
-        wait_until("the stopping note", || {
-            stderr
-                .contents()
-                .contains("Stopping after this run. Ctrl-C again stops it now.")
-        })
-        .await?;
+        terminal
+            .ctrl_c_and_read("Stopping after this run. Ctrl-C again stops it now.")
+            .await?;
         release.notify_one();
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
-    let next = cli.run(&["work", "next", "--quiet"]).await;
+        Ok(())
+    })
+    .await?;
 
     // Assert
-    pressed?;
-    expect_that!(outcome.exited(0), eq(true));
+    expect_runs(&outcome, &tool, 1);
     expect_that!(lines_with(&outcome.stdout, "reached").len(), eq(1));
-    expect_that!(tool.starts().len(), eq(1));
     // The second note is still in the queue, not started.
-    expect_that!(next.stdout.trim().is_empty(), eq(false));
+    expect_more_in_the_queue(&cli).await;
     // The live run is listed under the note, with how long it has been going.
     let started = item_key_of(&tool.starts()[0]);
     expect_that!(
@@ -722,33 +864,29 @@ async fn a_second_ctrl_c_stops_the_tool_and_the_run_counts_as_failed() -> Result
     let (_server, _ada, cli, note) = with_prepared_note().await?;
     let entered = Arc::new(Notify::new());
     let tool = endless_agent_that_says(&entered);
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
     // Act
-    let looping = cli.run_work_watched(LOOP, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
+    let (outcome, ()) = run_watched(&cli, LOOP, &tool, async |terminal| {
         entered.notified().await;
-        interrupt.send(Interrupt::CtrlC)?;
-        wait_until("the stopping note", || {
-            stderr.contents().contains("Stopping after this run.")
-        })
-        .await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
+        terminal.ctrl_c_twice("Stopping after this run.").await
+    })
+    .await?;
 
     // Assert
-    pressed?;
     expect_that!(outcome.exited(0), eq(true));
-    // The header, then the run's lines: the heap is among the host's heaps already, so none says it was added.
-    let lines: Vec<&str> = outcome.stdout.lines().skip(1).collect();
+    let lines = run_lines(&outcome);
     expect_that!(lines[0], contains_substring(format!("  {note}  ")));
     expect_that!(lines[0], contains_substring("  failed  "));
     expect_that!(lines[1], eq("       Stopped by the person."));
     expect_that!(tool.stopped(), eq(1));
     Ok(())
+}
+
+/// Waits until the test has let `gate` give a permit, and uses it up.
+async fn wait_at(gate: &Semaphore) {
+    if let Ok(permit) = gate.acquire().await {
+        permit.forget();
+    }
 }
 
 /// An agent that waits until the test has let `gate` give it a permit, then writes the context and says reached.
@@ -757,9 +895,7 @@ fn gated_agent(agent: &Agent, gate: &Arc<Semaphore>) -> StandIn {
     StandIn::new(move |start| {
         let (agent, gate) = (agent.clone(), gate.clone());
         async move {
-            if let Ok(permit) = gate.acquire().await {
-                permit.forget();
-            }
+            wait_at(&gate).await;
             write_context_and_reach(&agent, &start).await;
             Ok(ToolReport::default())
         }
@@ -780,47 +916,36 @@ fn endless_agent_that_says(entered: &Arc<Notify>) -> StandIn {
     })
 }
 
-/// `--workers <n> --root <a new directory>`, with the directory kept alive by the returned guard.
-fn workers_in_a_root(n: u8) -> Result<(Vec<String>, tempfile::TempDir)> {
+/// `args` with `--root <a directory still to be made>`. Returns the directory's parent, which goes when dropped, the
+/// directory, and the arguments.
+fn in_a_root(args: &[&str]) -> Result<(tempfile::TempDir, std::path::PathBuf, Vec<String>)> {
     let parent = tempfile::tempdir()?;
-    let root = parent.path().join("runs").to_string_lossy().into_owned();
-    let args = ["--workers".to_owned(), n.to_string(), "--root".to_owned(), root].to_vec();
-    Ok((args, parent))
+    let root = parent.path().join("runs");
+    let args = [args, &["--root", &root.to_string_lossy()]]
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    Ok((parent, root, args))
 }
 
-fn with_args(base: &[&str], extra: &[String]) -> Vec<String> {
-    base.iter()
-        .map(|arg| (*arg).to_owned())
-        .chain(extra.iter().cloned())
-        .collect()
+fn as_strs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
 }
 
-/// Runs `args` as `work run`, failing the test instead of hanging when it takes more than 20 seconds.
+/// How long a loop with several workers may take: one worker alone could wait for another for ever.
+const BOUND: StdDuration = StdDuration::from_secs(20);
+
+/// Runs `args` as `work run`, failing the test instead of hanging when it takes more than [`BOUND`].
 async fn run_work_bounded(cli: &TestCli, args: &[String], tool: &StandIn) -> Result<Outcome> {
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    Ok(tokio::time::timeout(StdDuration::from_secs(20), cli.run_work(&args, tool)).await?)
-}
-
-/// [`run_work_bounded`], with `interrupts`, `stdout` and `stderr` that the test keeps hold of.
-async fn run_work_watched_bounded(
-    cli: &TestCli,
-    args: &[String],
-    tool: &StandIn,
-    interrupts: UnboundedReceiver<Interrupt>,
-    stdout: &Buffer,
-    stderr: &Buffer,
-) -> Result<Outcome> {
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let looping = cli.run_work_watched(&args, tool, interrupts, stdout, stderr);
-    Ok(tokio::time::timeout(StdDuration::from_secs(20), looping).await?)
+    Ok(tokio::time::timeout(BOUND, cli.run_work(&as_strs(args), tool)).await?)
 }
 
 #[gtest]
 #[tokio::test]
 async fn two_workers_work_two_items_at_once() -> Result<()> {
     // Arrange: two prepared notes, and an agent that finishes only once both runs are in.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
-    add_note(&server, &ada, "Tidy the wiki").await?;
+    let (_server, cli) = with_prepared_notes(&["Tidy the wiki"]).await?;
     let barrier = Arc::new(Barrier::new(2));
     let tool = {
         let (agent, barrier) = (cli.agent(), barrier.clone());
@@ -833,10 +958,10 @@ async fn two_workers_work_two_items_at_once() -> Result<()> {
             }
         })
     };
-    let (args, _root) = workers_in_a_root(2)?;
+    let (_parent, _root, args) = in_a_root(&[ONCE, &["--workers", "2"]].concat())?;
 
     // Act: one worker alone would wait at the barrier for ever, so the run is bounded.
-    let outcome = run_work_bounded(&cli, &with_args(ONCE, &args), &tool).await?;
+    let outcome = run_work_bounded(&cli, &args, &tool).await?;
 
     // Assert
     expect_that!(outcome.exited(0), eq(true));
@@ -860,40 +985,25 @@ async fn two_workers_work_two_items_at_once() -> Result<()> {
 #[tokio::test]
 async fn one_ctrl_c_with_two_runs_lets_both_end_and_claims_nothing_new() -> Result<()> {
     // Arrange: three prepared notes, two workers.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
-    add_note(&server, &ada, "Tidy the wiki").await?;
-    add_note(&server, &ada, "Water the plants").await?;
+    let (_server, cli) = with_prepared_notes(&["Tidy the wiki", "Water the plants"]).await?;
     let gate = Arc::new(Semaphore::new(0));
     let tool = gated_agent(&cli.agent(), &gate);
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
-    let (args, _root) = workers_in_a_root(2)?;
-    let args = with_args(LOOP, &args);
 
     // Act
-    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
+    let (outcome, ()) = run_two_workers_watched(&cli, &tool, async |terminal| {
         wait_until("both runs", || tool.starts().len() == 2).await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        wait_until("the stopping note", || {
-            stderr
-                .contents()
-                .contains("Stopping after the current runs. Ctrl-C again stops them now.")
-        })
-        .await?;
+        terminal
+            .ctrl_c_and_read("Stopping after the current runs. Ctrl-C again stops them now.")
+            .await?;
         gate.add_permits(2);
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
-    let outcome = outcome?;
-    let next = cli.run(&["work", "next", "--quiet"]).await;
+        Ok(())
+    })
+    .await?;
 
     // Assert
-    pressed?;
-    expect_that!(outcome.exited(0), eq(true));
+    expect_runs(&outcome, &tool, 2);
     expect_that!(lines_with(&outcome.stdout, "reached").len(), eq(2));
-    expect_that!(tool.starts().len(), eq(2));
-    expect_that!(next.stdout.trim().is_empty(), eq(false));
+    expect_more_in_the_queue(&cli).await;
     // Both live runs are listed under the note, each with its title and how long it has been going, in columns.
     let listed = lines_after(&outcome.stderr, "Stopping after the current runs.");
     expect_that!(listed.len(), eq(2));
@@ -920,34 +1030,19 @@ async fn one_ctrl_c_with_two_runs_lets_both_end_and_claims_nothing_new() -> Resu
 #[tokio::test]
 async fn a_second_ctrl_c_stops_every_run() -> Result<()> {
     // Arrange: two notes, two workers, agents that never end.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
-    add_note(&server, &ada, "Tidy the wiki").await?;
+    let (_server, cli) = with_prepared_notes(&["Tidy the wiki"]).await?;
     let tool = endless_agent();
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
-    let (args, _root) = workers_in_a_root(2)?;
-    let args = with_args(LOOP, &args);
 
     // Act
-    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
+    let (outcome, ()) = run_two_workers_watched(&cli, &tool, async |terminal| {
         wait_until("both runs", || tool.starts().len() == 2).await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        wait_until("the stopping note", || {
-            stderr.contents().contains("Stopping after the current runs.")
-        })
-        .await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
-    let outcome = outcome?;
+        terminal.ctrl_c_twice("Stopping after the current runs.").await
+    })
+    .await?;
 
     // Assert
-    pressed?;
     expect_that!(outcome.exited(0), eq(true));
-    // The header, then the run's lines: the heap is among the host's heaps already, so none says it was added.
-    let lines: Vec<&str> = outcome.stdout.lines().skip(1).collect();
+    let lines = run_lines(&outcome);
     expect_that!(lines.len(), eq(4));
     for pair in lines.chunks(2) {
         expect_that!(pair[0], contains_substring("  failed  "));
@@ -961,19 +1056,16 @@ async fn a_second_ctrl_c_stops_every_run() -> Result<()> {
 #[tokio::test]
 async fn several_workers_without_a_root_are_refused_before_any_request() -> Result<()> {
     // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let (_server, _ada, cli, note) = with_prepared_note().await?;
     let tool = idle_agent(None);
 
     // Act
     let outcome = cli.run_work(&[ONCE, &["--workers", "2"]].concat(), &tool).await;
-    cli.run(&["work", "accept", HEAP]).await;
-    let next = cli.run(&["work", "next", "--quiet"]).await;
 
     // Assert
     expect_that!(outcome.exited(2), eq(true));
     expect_that!(outcome.stderr, contains_substring("add --root"));
-    expect_that!(tool.starts().len(), eq(0));
-    expect_that!(next.stdout.trim().is_empty(), eq(false));
+    expect_nothing_claimed(&cli, &tool, &note, "").await;
     Ok(())
 }
 
@@ -1001,14 +1093,13 @@ async fn more_workers_than_items_say_nothing_to_do_at_most_once() -> Result<()> 
     // Arrange: one note, three workers.
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
     let tool = context_writing_agent(&cli.agent(), 0.1);
-    let (args, _root) = workers_in_a_root(3)?;
+    let (_parent, _root, args) = in_a_root(&[ONCE, &["--workers", "3"]].concat())?;
 
     // Act
-    let outcome = run_work_bounded(&cli, &with_args(ONCE, &args), &tool).await?;
+    let outcome = run_work_bounded(&cli, &args, &tool).await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(1));
+    expect_runs(&outcome, &tool, 1);
     expect_that!(lines_with(&outcome.stdout, "reached").len(), eq(1));
     expect_that!(lines_with(&outcome.stdout, "Nothing to do").len(), le(1));
     Ok(())
@@ -1129,10 +1220,8 @@ async fn with_a_root_each_item_runs_in_root_team_heap_key() -> Result<()> {
     // Each run prepares its note, so the next claims the other.
     let tool = context_writing_agent(&cli.agent(), 0.1);
     add_note(&server, &ada, "Renew the domain").await?;
-    let parent = tempfile::tempdir()?;
-    let root = parent.path().join("runs");
-    let root_arg = root.to_string_lossy().into_owned();
-    let once_in_root = [ONCE, &["--root", &root_arg]].concat();
+    let (_parent, root, args) = in_a_root(ONCE)?;
+    let once_in_root = as_strs(&args);
 
     // Act
     let one = cli.run_work(&once_in_root, &tool).await;
@@ -1167,53 +1256,32 @@ async fn with_a_root_each_item_runs_in_root_team_heap_key() -> Result<()> {
     Ok(())
 }
 
-/// The run id a tool was started with.
-fn run_id_of(start: &ToolStart) -> String {
-    start
-        .env
-        .iter()
-        .find(|(name, _)| name == "UPHEAP_RUN")
-        .map(|(_, id)| id.clone())
-        .unwrap_or_default()
+/// Where the log of the run a tool was started for is to be.
+fn log_of(cli: &TestCli, start: &ToolStart) -> std::path::PathBuf {
+    let run = env_of(start, "UPHEAP_RUN").unwrap_or_default();
+    cli.config_dir.path().join("runs").join(format!("{run}.jsonl"))
 }
 
 #[gtest]
 #[tokio::test]
 async fn the_tool_is_given_a_log_named_by_the_run_in_the_runs_directory_of_the_config() -> Result<()> {
-    // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = idle_agent(None);
-
-    // Act
-    let outcome = cli.run_work(ONCE, &tool).await;
+    // Arrange, act
+    let run = idle_run(&[]).await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let start = &tool.starts()[0];
-    let expected = cli
-        .config_dir
-        .path()
-        .join("runs")
-        .join(format!("{}.jsonl", run_id_of(start)));
-    expect_that!(start.log, some(eq(&expected)));
+    expect_that!(run.start.log, some(eq(&log_of(&run.cli, &run.start))));
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
 async fn the_tool_is_given_the_runs_own_token_beside_its_run() -> Result<()> {
-    // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = idle_agent(None);
-
-    // Act
-    let outcome = cli.run_work(ONCE, &tool).await;
+    // Arrange, act
+    let run = idle_run(&[]).await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let start = &tool.starts()[0];
-    expect_that!(env_of(start, "UPHEAP_TOKEN"), some(starts_with("uph_")));
-    expect_that!(env_of(start, "UPHEAP_RUN"), some(anything()));
+    expect_that!(env_of(&run.start, "UPHEAP_TOKEN"), some(starts_with("uph_")));
+    expect_that!(env_of(&run.start, "UPHEAP_RUN"), some(anything()));
     Ok(())
 }
 
@@ -1245,19 +1313,13 @@ async fn a_run_that_showed_no_activity_fails_with_that_text_and_points_to_its_lo
     let json = cli.run_work(&[ONCE, &["--json"]].concat(), &silent).await;
 
     // Assert
-    let path = cli
-        .config_dir
-        .path()
-        .join("runs")
-        .join(format!("{}.jsonl", run_id_of(&silent.starts()[0])));
-    // The header, then the run's lines: the heap is among the host's heaps already, so none says it was added.
-    let lines: Vec<&str> = with_log.stdout.lines().skip(1).collect();
+    let path = log_of(&cli, &silent.starts()[0]);
+    let lines = run_lines(&with_log);
     expect_that!(lines[0], contains_substring("failed"));
     expect_that!(lines[1], eq("       The agent showed no activity for 30 minutes."));
     expect_that!(lines[2], eq(&format!("       Log: {}", path.display())));
     expect_that!(lines.len(), eq(3));
-    let lines: Vec<&str> = without_log.stdout.lines().skip(1).collect();
-    expect_that!(lines.len(), eq(2));
+    expect_that!(run_lines(&without_log).len(), eq(2));
     expect_that!(json.stdout, not(contains_substring("Log:")));
     Ok(())
 }
@@ -1318,10 +1380,8 @@ async fn logs_older_than_seven_days_are_removed_when_the_loop_starts_and_nothing
 async fn a_later_run_on_the_same_item_starts_in_the_same_directory_with_what_was_left() -> Result<()> {
     // Arrange: the first run leaves a file and fails; the marker is dated back so a rewrite shows.
     let (_server, _ada, cli, note) = with_prepared_note().await?;
-    let parent = tempfile::tempdir()?;
-    let root = parent.path().join("runs");
-    let root_arg = root.to_string_lossy().into_owned();
-    let once_in_root = [ONCE, &["--root", &root_arg]].concat();
+    let (_parent, root, args) = in_a_root(ONCE)?;
+    let once_in_root = as_strs(&args);
     let failing = StandIn::new(|start: ToolStart| async move {
         if let Some(dir) = &start.dir {
             std::fs::write(dir.join("left.txt"), "half done").expect("the directory is there");
@@ -1380,8 +1440,7 @@ async fn a_looping_run_sweeps_again_between_claims_when_a_sweep_is_due() -> Resu
     // the sweep at the start has passed, so only a later sweep can remove it.
     let (server, _ada, mut cli, _note) = with_prepared_note().await?;
     cli.sweep_every = StdDuration::ZERO;
-    let parent = tempfile::tempdir()?;
-    let root = parent.path().join("runs");
+    let (_parent, root, args) = in_a_root(LOOP)?;
     let stray = root.join("ada").join("personal").join("zzzzz");
     let tool = {
         let (agent, stray, marker) = (
@@ -1399,38 +1458,32 @@ async fn a_looping_run_sweeps_again_between_claims_when_a_sweep_is_due() -> Resu
             }
         })
     };
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
-    let root_arg = root.to_string_lossy().into_owned();
-    let args = [LOOP, &["--root", &root_arg]].concat();
 
     // Act: once the run has made the directory, wait for a sweep to remove it, then stop the loop.
-    let looping = cli.run_work_watched(&args, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
+    let (outcome, ()) = run_watched(&cli, &as_strs(&args), &tool, async |terminal| {
         wait_until("the run to make the stray directory", || tool.starts().len() == 1).await?;
-        wait_until("a later sweep to remove it", || {
-            stderr
-                .contents()
-                .contains("Removed ada/personal/zzzzz: the item can't be found.")
-        })
-        .await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
+        terminal
+            .notes("Removed ada/personal/zzzzz: the item can't be found.")
+            .await?;
+        terminal.ctrl_c()
+    })
+    .await?;
 
     // Assert
-    pressed?;
-    expect_that!(outcome.exited(0), eq(true));
+    expect_runs(&outcome, &tool, 1);
     expect_that!(stray.exists(), eq(false));
-    expect_that!(tool.starts().len(), eq(1));
     Ok(())
 }
 
 /// Runs `work run --once` with `root` as its root and nothing to do, so all it does there is the sweep it starts with.
 async fn sweep(cli: &TestCli, root: &std::path::Path) -> Outcome {
+    sweep_with(cli, root, &[]).await
+}
+
+/// [`sweep`], with `flags` too.
+async fn sweep_with(cli: &TestCli, root: &std::path::Path, flags: &[&str]) -> Outcome {
     let root = root.to_string_lossy();
-    cli.run_work(&[ONCE, &["--root", &root]].concat(), &idle_agent(None))
+    cli.run_work(&[ONCE, flags, &["--root", &root]].concat(), &idle_agent(None))
         .await
 }
 
@@ -1439,8 +1492,7 @@ async fn sweep(cli: &TestCli, root: &std::path::Path) -> Outcome {
 async fn with_a_note_nobody_claims() -> Result<(TestServer, TestUser, TestCli, String)> {
     let server = TestServer::start().await?;
     let ada = server.register("ada", "Ada").await?;
-    let note = add_note(&server, &ada, "Rotate the certs").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (cli, note) = with_a_note(&server, &ada).await?;
     Ok((server, ada, cli, note))
 }
 
@@ -1540,12 +1592,9 @@ async fn the_sweep_keeps_an_open_items_directory() -> Result<()> {
     let (server, _ada, cli, note) = with_a_note_nobody_claims().await?;
     let parent = tempfile::tempdir()?;
     let dir = kept_directory(&server.url, parent.path(), "ada", "personal", &note, 1)?;
-    let root_arg = parent.path().to_string_lossy().into_owned();
 
     // Act
-    let outcome = cli
-        .run_work(&[ONCE, &["--quiet", "--root", &root_arg]].concat(), &idle_agent(None))
-        .await;
+    let outcome = sweep_with(&cli, parent.path(), &["--quiet"]).await;
 
     // Assert: nothing is removed and nothing is said about the sweep.
     expect_that!(outcome.exited(0), eq(true));
@@ -1591,7 +1640,6 @@ async fn a_directory_that_fails_to_delete_is_named_where_it_was_left_and_cleared
     std::fs::create_dir(&locked)?;
     std::fs::write(locked.join("file"), "")?;
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))?;
-    let root_arg = root.to_string_lossy().into_owned();
     let leftovers = || -> Result<Vec<std::path::PathBuf>> {
         Ok(std::fs::read_dir(root)?
             .filter_map(|entry| entry.ok())
@@ -1601,9 +1649,7 @@ async fn a_directory_that_fails_to_delete_is_named_where_it_was_left_and_cleared
     };
 
     // Act: one sweep fails to delete it.
-    let failed = cli
-        .run_work(&[ONCE, &["--root", &root_arg]].concat(), &idle_agent(None))
-        .await;
+    let failed = sweep(&cli, root).await;
 
     // Assert: the one warning names the leftover and says the next sweep tries again.
     let left = leftovers()?;
@@ -1621,9 +1667,7 @@ async fn a_directory_that_fails_to_delete_is_named_where_it_was_left_and_cleared
     expect_that!(failed.stderr.matches("warning:").count(), eq(1));
 
     // Act: the next sweep, once the leftover can be deleted.
-    let cleared = cli
-        .run_work(&[ONCE, &["--root", &root_arg]].concat(), &idle_agent(None))
-        .await;
+    let cleared = sweep(&cli, root).await;
 
     // Assert: it's gone, and nothing is said about it.
     expect_that!(cleared.exited(0), eq(true));
@@ -1640,25 +1684,9 @@ async fn the_sweep_says_nothing_in_quiet_mode_when_it_removes() -> Result<()> {
     let (server, _ada, cli, _note) = with_a_note_nobody_claims().await?;
     let parent = tempfile::tempdir()?;
     let dir = kept_directory(&server.url, parent.path(), "ada", "personal", "zzzzz", 1)?;
-    let root_arg = parent.path().to_string_lossy().into_owned();
 
     // Act
-    let outcome = cli
-        .run_work(
-            &[
-                "work",
-                "run",
-                "--tool",
-                "claude",
-                "--no-review",
-                "--once",
-                "--quiet",
-                "--root",
-                &root_arg,
-            ],
-            &idle_agent(None),
-        )
-        .await;
+    let outcome = sweep_with(&cli, parent.path(), &["--quiet"]).await;
 
     // Assert
     expect_that!(dir.exists(), eq(false));
@@ -1714,8 +1742,6 @@ async fn a_root_that_cannot_be_made_is_exit_6_and_nothing_is_claimed() -> Result
 
     // Act
     let outcome = cli.run_work(&[ONCE, &["--root", &root]].concat(), &tool).await;
-    cli.run(&["work", "accept", HEAP]).await;
-    let next = cli.run(&["work", "next"]).await;
 
     // Assert
     expect_that!(outcome.exited(6), eq(true));
@@ -1727,9 +1753,7 @@ async fn a_root_that_cannot_be_made_is_exit_6_and_nothing_is_claimed() -> Result
         outcome.stderr,
         contains_substring("hint: check that `--root` names a directory you can write to")
     );
-    expect_that!(tool.starts().len(), eq(0));
-    expect_that!(next.stdout, not(contains_substring("started")));
-    expect_that!(next.stdout, contains_substring(note.as_str()));
+    expect_nothing_claimed(&cli, &tool, &note, "").await;
     Ok(())
 }
 
@@ -1764,7 +1788,6 @@ async fn with_instructions_every_run_is_told_them_before_the_heap() -> Result<()
 #[tokio::test]
 async fn with_several_instructions_every_run_is_told_them_all_in_order_without_the_blank_ones() -> Result<()> {
     // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
     let dir = tempfile::tempdir()?;
     let shared = dir.path().join("shared.md");
     std::fs::write(&shared, "\nUse the implement skill for code changes.\n\n")?;
@@ -1773,33 +1796,21 @@ async fn with_several_instructions_every_run_is_told_them_all_in_order_without_t
     let machine = dir.path().join("machine.md");
     std::fs::write(&machine, "On this machine, run the e2e tests too.\n")?;
     let [shared, blank, machine] = [shared, blank, machine].map(|path| path.to_string_lossy().into_owned());
-    let tool = idle_agent(None);
 
     // Act
-    let outcome = cli
-        .run_work(
-            &[
-                ONCE,
-                &[
-                    "--instructions",
-                    &shared,
-                    "--instructions",
-                    &blank,
-                    "--instructions",
-                    &machine,
-                ],
-            ]
-            .concat(),
-            &tool,
-        )
-        .await;
+    let run = idle_run(&[
+        "--instructions",
+        &shared,
+        "--instructions",
+        &blank,
+        "--instructions",
+        &machine,
+    ])
+    .await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    assert_that!(starts.len(), eq(1));
     expect_that!(
-        starts[0].brief,
+        run.start.brief,
         contains_substring(
             "Use the implement skill for code changes.\n\nOn this machine, run the e2e tests too.\n\n# Shared text"
         )
@@ -1819,25 +1830,21 @@ const ALLOW_FLAGS: &[&str] = &[
     "D",
 ];
 
+/// Checks that a run was started with the extra rules `rules`, in this order.
+fn expect_allowed(start: &ToolStart, rules: &[&str]) {
+    let allowed: Vec<&str> = start.allow.iter().map(String::as_str).collect();
+    expect_that!(allowed, eq(rules));
+}
+
 #[gtest]
 #[tokio::test]
 async fn allow_rules_reach_a_prepare_run_with_allow_prepare_but_not_allow_do() -> Result<()> {
-    // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = idle_agent(None);
-
-    // Act
-    let outcome = cli.run_work(&[ONCE, ALLOW_FLAGS].concat(), &tool).await;
+    // Arrange, act
+    let run = idle_run(ALLOW_FLAGS).await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    assert_that!(starts.len(), eq(1));
-    expect_that!(starts[0].access, eq(Access::Prepare));
-    expect_that!(
-        starts[0].allow,
-        eq(&vec!["A".to_owned(), "B".to_owned(), "P".to_owned()])
-    );
+    expect_that!(run.start.access, eq(Access::Prepare));
+    expect_allowed(&run.start, &["A", "B", "P"]);
     Ok(())
 }
 
@@ -1855,14 +1862,9 @@ async fn allow_rules_reach_a_do_run_with_allow_do_but_not_allow_prepare() -> Res
     let outcome = cli.run_work(&[ONCE, ALLOW_FLAGS].concat(), &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    assert_that!(starts.len(), eq(1));
-    expect_that!(starts[0].access, eq(Access::Do));
-    expect_that!(
-        starts[0].allow,
-        eq(&vec!["A".to_owned(), "B".to_owned(), "D".to_owned()])
-    );
+    let start = only_run(&outcome, &tool);
+    expect_that!(start.access, eq(Access::Do));
+    expect_allowed(&start, &["A", "B", "D"]);
     Ok(())
 }
 
@@ -1872,42 +1874,26 @@ async fn allow_rules_reach_runs_with_a_root_too() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
     let tool = idle_agent(None);
-    let (root_args, _root) = workers_in_a_root(1)?;
-    let args = with_args(
-        ONCE,
-        &[root_args, ALLOW_FLAGS.iter().map(|arg| (*arg).to_owned()).collect()].concat(),
-    );
+    let (_parent, _root, args) = in_a_root(&[ONCE, &["--workers", "1"], ALLOW_FLAGS].concat())?;
 
     // Act
     let outcome = run_work_bounded(&cli, &args, &tool).await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    assert_that!(starts.len(), eq(1));
-    expect_that!(starts[0].dir, some(anything()));
-    expect_that!(
-        starts[0].allow,
-        eq(&vec!["A".to_owned(), "B".to_owned(), "P".to_owned()])
-    );
+    let start = only_run(&outcome, &tool);
+    expect_that!(start.dir, some(anything()));
+    expect_allowed(&start, &["A", "B", "P"]);
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
 async fn without_allow_flags_a_run_gets_no_extra_rules() -> Result<()> {
-    // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = idle_agent(None);
-
-    // Act
-    let outcome = cli.run_work(ONCE, &tool).await;
+    // Arrange, act
+    let run = idle_run(&[]).await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    assert_that!(starts.len(), eq(1));
-    expect_that!(starts[0].allow, is_empty());
+    expect_allowed(&run.start, &[]);
     Ok(())
 }
 
@@ -1915,7 +1901,7 @@ async fn without_allow_flags_a_run_gets_no_extra_rules() -> Result<()> {
 #[tokio::test]
 async fn a_bad_allow_rule_is_refused_before_any_request() -> Result<()> {
     // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
+    let (_server, _ada, cli, note) = with_prepared_note().await?;
     let tool = idle_agent(None);
     let cases = [
         ("", "an allow rule can't be empty"),
@@ -1937,14 +1923,12 @@ async fn a_bad_allow_rule_is_refused_before_any_request() -> Result<()> {
         for (rule, message) in cases {
             // Act
             let outcome = cli.run_work(&[ONCE, &[flag, rule]].concat(), &tool).await;
-            cli.run(&["work", "accept", HEAP]).await;
-            let next = cli.run(&["work", "next", "--quiet"]).await;
 
             // Assert
-            expect_that!(outcome.exited(2), eq(true), "{flag} {rule:?}");
-            expect_that!(outcome.stderr, contains_substring(message), "{flag} {rule:?}");
-            expect_that!(tool.starts().len(), eq(0), "{flag} {rule:?}");
-            expect_that!(next.stdout.trim().is_empty(), eq(false), "{flag} {rule:?}");
+            let case = format!("{flag} {rule:?}");
+            expect_that!(outcome.exited(2), eq(true), "{case}");
+            expect_that!(outcome.stderr, contains_substring(message), "{case}");
+            expect_nothing_claimed(&cli, &tool, &note, &case).await;
         }
         // A rule that would reach claude as a flag of its own.
         let dash = format!("{flag}=--permission-mode");
@@ -1955,9 +1939,7 @@ async fn a_bad_allow_rule_is_refused_before_any_request() -> Result<()> {
             contains_substring("an allow rule can't start with -"),
             "{dash}"
         );
-        expect_that!(tool.starts().len(), eq(0), "{dash}");
-        let next = cli.run(&["work", "next", "--quiet"]).await;
-        expect_that!(next.stdout.trim().is_empty(), eq(false), "{dash}");
+        expect_nothing_claimed(&cli, &tool, &note, &dash).await;
     }
     Ok(())
 }
@@ -1989,18 +1971,15 @@ async fn copilot_rules_may_hold_spaces_and_dashes_but_claudes_may_not() -> Resul
     let refused = cli
         .run_work(&[ONCE, &["--allow", "shell(gh pr)"]].concat(), &claude)
         .await;
-    let next = cli.run(&["work", "next", "--quiet"]).await;
 
     // Assert
-    expect_that!(accepted.exited(0), eq(true));
-    let starts = copilot.starts();
-    assert_that!(starts.len(), eq(1));
-    expect_that!(starts[0].tool, eq(Tool::Copilot));
-    expect_that!(starts[0].allow, eq(&vec!["shell(gh pr)".to_owned()]));
+    let start = only_run(&accepted, &copilot);
+    expect_that!(start.tool, eq(Tool::Copilot));
+    expect_allowed(&start, &["shell(gh pr)"]);
     expect_that!(refused.exited(2), eq(true));
     expect_that!(refused.stderr, contains_substring("--allow \"shell(gh pr)\""));
     expect_that!(claude.starts().len(), eq(0));
-    expect_that!(next.stdout.trim().is_empty(), eq(false));
+    expect_more_in_the_queue(&cli).await;
     Ok(())
 }
 
@@ -2047,54 +2026,22 @@ async fn the_allow_flags_are_in_the_help() -> Result<()> {
     Ok(())
 }
 
-#[gtest]
-#[tokio::test]
-async fn one_of_several_instructions_that_cannot_be_read_is_named_and_nothing_is_claimed() -> Result<()> {
-    // Arrange
-    let (_server, _ada, cli, note) = with_prepared_note().await?;
-    let dir = tempfile::tempdir()?;
-    let readable = file(&dir, "shared.md", "Use the implement skill for code changes.\n")?;
-    let missing = dir.path().join("not-there.md").to_string_lossy().into_owned();
-    let tool = idle_agent(None);
-
-    // Act
-    let outcome = cli
-        .run_work(
-            &[ONCE, &["--instructions", &readable, "--instructions", &missing]].concat(),
-            &tool,
-        )
-        .await;
-    cli.run(&["work", "accept", HEAP]).await;
-    let next = cli.run(&["work", "next"]).await;
-
-    // Assert
-    expect_that!(outcome.exited(6), eq(true));
-    expect_that!(
-        outcome.stderr,
-        starts_with(format!("error: couldn't read the instructions at {missing}").as_str())
-    );
-    expect_that!(tool.starts().len(), eq(0));
-    expect_that!(next.stdout, contains_substring(note.as_str()));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn instructions_that_cannot_be_read_are_exit_6_and_nothing_is_claimed() -> Result<()> {
-    // Arrange
+/// Checks that instructions that can't be read are named with a hint, and nothing is claimed. With `readable`, a file
+/// with that text is given before them.
+async fn expect_missing_instructions_refused(readable: Option<&str>) -> Result<()> {
     let (_server, _ada, cli, note) = with_prepared_note().await?;
     let dir = tempfile::tempdir()?;
     let missing = dir.path().join("not-there.md").to_string_lossy().into_owned();
+    let mut args = ONCE.to_vec();
+    let shared = readable.map(|text| file(&dir, "shared.md", text)).transpose()?;
+    if let Some(shared) = &shared {
+        args.extend(["--instructions", shared]);
+    }
+    args.extend(["--instructions", &missing]);
     let tool = idle_agent(None);
 
-    // Act
-    let outcome = cli
-        .run_work(&[ONCE, &["--instructions", &missing]].concat(), &tool)
-        .await;
-    cli.run(&["work", "accept", HEAP]).await;
-    let next = cli.run(&["work", "next"]).await;
+    let outcome = cli.run_work(&args, &tool).await;
 
-    // Assert
     expect_that!(outcome.exited(6), eq(true));
     expect_that!(
         outcome.stderr,
@@ -2104,10 +2051,20 @@ async fn instructions_that_cannot_be_read_are_exit_6_and_nothing_is_claimed() ->
         outcome.stderr,
         contains_substring("hint: check that `--instructions` names a text file you can read")
     );
-    expect_that!(tool.starts().len(), eq(0));
-    expect_that!(next.stdout, not(contains_substring("started")));
-    expect_that!(next.stdout, contains_substring(note.as_str()));
+    expect_nothing_claimed(&cli, &tool, &note, "").await;
     Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn one_of_several_instructions_that_cannot_be_read_is_named_and_nothing_is_claimed() -> Result<()> {
+    expect_missing_instructions_refused(Some("Use the implement skill for code changes.\n")).await
+}
+
+#[gtest]
+#[tokio::test]
+async fn instructions_that_cannot_be_read_are_exit_6_and_nothing_is_claimed() -> Result<()> {
+    expect_missing_instructions_refused(None).await
 }
 
 #[gtest]
@@ -2115,11 +2072,10 @@ async fn instructions_that_cannot_be_read_are_exit_6_and_nothing_is_claimed() ->
 async fn a_tool_that_is_not_installed_is_exit_6_and_nothing_is_claimed() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, note) = with_prepared_note().await?;
+    let tool = StandIn::not_installed();
 
     // Act
-    let outcome = cli.run_work(ONCE, &StandIn::not_installed()).await;
-    cli.run(&["work", "accept", HEAP]).await;
-    let next = cli.run(&["work", "next"]).await;
+    let outcome = cli.run_work(ONCE, &tool).await;
 
     // Assert
     expect_that!(outcome.exited(6), eq(true));
@@ -2129,8 +2085,7 @@ async fn a_tool_that_is_not_installed_is_exit_6_and_nothing_is_claimed() -> Resu
         eq("error: claude isn't installed, or isn't on PATH\n\
             hint: install Claude Code, or check that `claude --version` works in this shell\n")
     );
-    expect_that!(next.stdout, contains_substring(note.as_str()));
-    expect_that!(next.stdout, not(contains_substring("started")));
+    expect_nothing_claimed(&cli, &tool, &note, "").await;
     Ok(())
 }
 
@@ -2145,8 +2100,6 @@ async fn inside_a_run_it_is_refused_before_any_request() -> Result<()> {
     // Act
     let outcome = cli.run_work(ONCE, &tool).await;
     cli.env.run = None;
-    cli.run(&["work", "accept", HEAP]).await;
-    let next = cli.run(&["work", "next"]).await;
 
     // Assert
     expect_that!(outcome.exited(2), eq(true));
@@ -2154,8 +2107,7 @@ async fn inside_a_run_it_is_refused_before_any_request() -> Result<()> {
         outcome.stderr,
         contains_substring("work run starts runs; unset UPHEAP_RUN first")
     );
-    expect_that!(tool.starts().len(), eq(0));
-    expect_that!(next.stdout, contains_substring(note.as_str()));
+    expect_nothing_claimed(&cli, &tool, &note, "").await;
     Ok(())
 }
 
@@ -2205,18 +2157,8 @@ async fn quiet_prints_the_key_of_each_run_and_json_the_run_as_the_server_has_it(
     let tool = context_writing_agent(&cli.agent(), 0.05);
 
     // Act
-    let quiet = cli
-        .run_work(
-            &["work", "run", "--tool", "claude", "--no-review", "--once", "--quiet"],
-            &tool,
-        )
-        .await;
-    let json = cli
-        .run_work(
-            &["work", "run", "--tool", "claude", "--no-review", "--once", "--json"],
-            &tool,
-        )
-        .await;
+    let quiet = cli.run_work(&[ONCE, &["--quiet"]].concat(), &tool).await;
+    let json = cli.run_work(&[ONCE, &["--json"]].concat(), &tool).await;
 
     // Assert
     expect_that!(quiet.exited(0), eq(true));
@@ -2228,14 +2170,6 @@ async fn quiet_prints_the_key_of_each_run_and_json_the_run_as_the_server_has_it(
     expect_that!(run["end"], eq("reached"));
     expect_that!(run["cost_usd"], eq(0.05));
     expect_that!(run["item"]["key"], not(eq(&json!(first))));
-    Ok(())
-}
-
-/// Makes the heap `ada/house`, named House.
-async fn add_house(server: &TestServer, ada: &TestUser) -> Result<()> {
-    server
-        .send(ada, "POST", "/teams/ada/heaps", Some(json!({ "name": "House" })))
-        .await?;
     Ok(())
 }
 
@@ -2296,37 +2230,32 @@ async fn the_run_line_and_the_started_note_name_the_heap() -> Result<()> {
     Ok(())
 }
 
-#[gtest]
-#[tokio::test]
-async fn quiet_with_several_heaps_prints_team_heap_and_key() -> Result<()> {
-    // Arrange: the only item is in the second heap.
+/// A server with Ada and two heaps: Personal, and `ada/house`, which her agents take work from and which has a prepared
+/// note. Returns the note's key.
+async fn with_a_prepared_note_in_house() -> Result<(TestServer, TestUser, TestCli, String)> {
     let (server, ada) = with_preparing_heap().await?;
     add_house(&server, &ada).await?;
-    change_heap_house(&server, &ada).await?;
+    change_heap(&server, &ada, "ada/house", json!({ "agents_prepare": true })).await?;
     server.send(&ada, "PUT", "/teams/ada/heaps/house/agent", None).await?;
     let note = server
         .add_item(&ada, "ada/house", json!({ "title": "Fix the gutter" }))
         .await?;
     let note = key(&note)?.to_owned();
     let cli = cli_in_heap(&server, &ada).await?;
+    Ok((server, ada, cli, note))
+}
+
+#[gtest]
+#[tokio::test]
+async fn quiet_with_several_heaps_prints_team_heap_and_key() -> Result<()> {
+    // Arrange: the only item is in the second heap.
+    let (_server, _ada, cli, note) = with_a_prepared_note_in_house().await?;
     let tool = context_writing_agent(&cli.agent(), 0.05);
 
     // Act
     let quiet = cli
         .run_work(
-            &[
-                "work",
-                "run",
-                "--tool",
-                "claude",
-                "--no-review",
-                "--once",
-                "--quiet",
-                "--heap",
-                HEAP,
-                "--heap",
-                "ada/house",
-            ],
+            &[ONCE, &["--quiet", "--heap", HEAP, "--heap", "ada/house"]].concat(),
             &tool,
         )
         .await;
@@ -2334,21 +2263,6 @@ async fn quiet_with_several_heaps_prints_team_heap_and_key() -> Result<()> {
     // Assert
     expect_that!(quiet.exited(0), eq(true));
     expect_that!(quiet.stdout, eq(&format!("ada/house/{note}\n")));
-    Ok(())
-}
-
-/// Makes `ada/house` prepare every new note.
-async fn change_heap_house(server: &TestServer, ada: &TestUser) -> Result<()> {
-    let heap = server.send(ada, "GET", "/teams/ada/heaps/house", None).await?;
-    server
-        .send_with(
-            ada,
-            "PATCH",
-            "/teams/ada/heaps/house",
-            Some(json!({ "agents_prepare": true })),
-            &[("if-match", &heap["version"].to_string())],
-        )
-        .await?;
     Ok(())
 }
 
@@ -2361,8 +2275,7 @@ async fn with_no_heap_flag_a_loop_works_in_all_the_hosts_heaps() -> Result<()> {
     server
         .send(&ada, "PUT", "/teams/ada/heaps/house/agent?agent=ada-laptop", None)
         .await?;
-    cli.env.heap = None;
-    cli.run(&["heap", "use", "personal"]).await;
+    with_personal_as_default(&mut cli).await;
     let tool = idle_agent(None);
 
     // Act
@@ -2383,17 +2296,8 @@ async fn with_no_heap_flag_a_loop_works_in_all_the_hosts_heaps() -> Result<()> {
 async fn with_no_heap_named_a_loop_adds_the_default_heap_to_the_default_heaps_of_a_host_without_its_own() -> Result<()>
 {
     // Arrange: the agent's heaps hold House only, which has a prepared note, and the default heap is Personal.
-    let (server, ada) = with_preparing_heap().await?;
-    add_house(&server, &ada).await?;
-    change_heap_house(&server, &ada).await?;
-    server.send(&ada, "PUT", "/teams/ada/heaps/house/agent", None).await?;
-    let note = server
-        .add_item(&ada, "ada/house", json!({ "title": "Fix the gutter" }))
-        .await?;
-    let note = key(&note)?.to_owned();
-    let mut cli = cli_in_heap(&server, &ada).await?;
-    cli.env.heap = None;
-    cli.run(&["heap", "use", "personal"]).await;
+    let (_server, _ada, mut cli, note) = with_a_prepared_note_in_house().await?;
+    with_personal_as_default(&mut cli).await;
     let tool = idle_agent(None);
 
     // Act
@@ -2456,31 +2360,20 @@ async fn the_idle_line_is_said_again_when_the_split_changes_and_the_total_does_n
     let cli = cli_in_heap(&server, &ada).await?;
     cli.run(&["question", "ask", &note, "Which CA?"]).await;
     let tool = idle_agent(None);
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
     let args = [LOOP, &["--heap", HEAP, "--heap", "ada/house"]].concat();
 
     // Act: once the first idle line is shown, the note moves to House with its question, in one call, so no poll can
     // see a total other than 1.
-    let looping = cli.run_work_watched(&args, &tool, interrupts, &stdout, &stderr);
-    let changing = async {
-        wait_until("the first idle line", || {
-            stdout.contents().contains("1 item waits for you: 1 in Personal.")
-        })
-        .await?;
+    let (outcome, ()) = run_watched(&cli, &args, &tool, async |terminal| {
+        terminal.shows("1 item waits for you: 1 in Personal.").await?;
         move_to_house(&server, &ada, &note).await?;
-        wait_until("the second idle line", || {
-            stdout.contents().contains("1 item waits for you: 1 in House.")
-        })
-        .await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(())
-    };
-    let (outcome, changed) = tokio::join!(looping, changing);
+        terminal.shows("1 item waits for you: 1 in House.").await?;
+        terminal.ctrl_c()
+    })
+    .await?;
 
     // Assert
-    changed?;
-    expect_that!(outcome.exited(0), eq(true));
+    expect_runs(&outcome, &tool, 0);
     expect_that!(
         lines_with(&outcome.stdout, "Nothing to do."),
         elements_are![
@@ -2492,7 +2385,6 @@ async fn the_idle_line_is_said_again_when_the_split_changes_and_the_total_does_n
             )
         ]
     );
-    expect_that!(tool.starts().len(), eq(0));
     Ok(())
 }
 
@@ -2506,26 +2398,20 @@ async fn a_server_that_cannot_be_reached_is_exit_5_with_once() -> Result<()> {
     let tool = idle_agent(None);
 
     // Act
-    let outcome: Outcome = cli
-        .run_work(
-            &[
-                "work",
-                "run",
-                "--tool",
-                "claude",
-                "--no-review",
-                "--once",
-                "--heap",
-                HEAP,
-            ],
-            &tool,
-        )
-        .await;
+    let outcome = cli.run_work(&[ONCE, &["--heap", HEAP]].concat(), &tool).await;
 
     // Assert
     expect_that!(outcome.exited(5), eq(true));
     expect_that!(tool.starts().len(), eq(0));
     Ok(())
+}
+
+/// Why a tool that can't start didn't.
+fn would_not_start(why: &str) -> ToolError {
+    ToolError::WouldNotStart {
+        tool: Tool::Claude,
+        source: std::io::Error::other(why.to_owned()),
+    }
 }
 
 /// An agent whose first run is gated and says it is live, and whose second can't start once the first is live: the
@@ -2539,17 +2425,12 @@ fn one_run_live_then_one_that_cannot_start(agent: &Agent, gate: &Arc<Semaphore>)
         async move {
             if first {
                 live.notify_one();
-                if let Ok(permit) = gate.acquire().await {
-                    permit.forget();
-                }
+                wait_at(&gate).await;
                 write_context_and_reach(&agent, &start).await;
                 Ok(ToolReport::default())
             } else {
                 live.notified().await;
-                Err(ToolError::WouldNotStart {
-                    tool: Tool::Claude,
-                    source: std::io::Error::other("no such luck"),
-                })
+                Err(would_not_start("no such luck"))
             }
         }
     })
@@ -2559,39 +2440,26 @@ fn one_run_live_then_one_that_cannot_start(agent: &Agent, gate: &Arc<Semaphore>)
 #[tokio::test]
 async fn a_worker_that_fails_lets_the_other_run_end_claims_nothing_new_and_fails_the_command() -> Result<()> {
     // Arrange: three notes, two workers; one run goes live, the other can't start.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
-    add_note(&server, &ada, "Tidy the wiki").await?;
-    add_note(&server, &ada, "Water the plants").await?;
+    let (_server, cli) = with_prepared_notes(&["Tidy the wiki", "Water the plants"]).await?;
     let gate = Arc::new(Semaphore::new(0));
     let tool = one_run_live_then_one_that_cannot_start(&cli.agent(), &gate);
-    let (_interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
-    let (args, _root) = workers_in_a_root(2)?;
-    let args = with_args(LOOP, &args);
 
     // Act: the live run is released only once the loop has said it is stopping.
-    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
-    let releasing = async {
-        wait_until("the stopping note", || {
-            stderr.contents().contains("Stopping after the current runs:")
-        })
-        .await?;
+    let (outcome, ()) = run_two_workers_watched(&cli, &tool, async |terminal| {
+        terminal.notes("Stopping after the current runs:").await?;
         gate.add_permits(1);
-        anyhow::Ok(())
-    };
-    let (outcome, released) = tokio::join!(looping, releasing);
-    let outcome = outcome?;
-    let next = cli.run(&["work", "next", "--quiet"]).await;
+        Ok(())
+    })
+    .await?;
 
     // Assert
-    released?;
     expect_that!(outcome.exited(6), eq(true));
     expect_that!(outcome.stderr, contains_substring("Stopping after the current runs: "));
     expect_that!(outcome.stderr, contains_substring("Ctrl-C twice stops them now."));
     expect_that!(lines_with(&outcome.stdout, "reached").len(), eq(1));
     expect_that!(lines_with(&outcome.stdout, "failed").len(), eq(1));
     expect_that!(tool.starts().len(), eq(2));
-    expect_that!(next.stdout.trim().is_empty(), eq(false));
+    expect_more_in_the_queue(&cli).await;
     Ok(())
 }
 
@@ -2599,35 +2467,20 @@ async fn a_worker_that_fails_lets_the_other_run_end_claims_nothing_new_and_fails
 #[tokio::test]
 async fn after_a_worker_fails_the_first_ctrl_c_still_lets_the_live_run_end() -> Result<()> {
     // Arrange: as above.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
-    add_note(&server, &ada, "Tidy the wiki").await?;
+    let (_server, cli) = with_prepared_notes(&["Tidy the wiki"]).await?;
     let gate = Arc::new(Semaphore::new(0));
     let tool = one_run_live_then_one_that_cannot_start(&cli.agent(), &gate);
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
-    let (args, _root) = workers_in_a_root(2)?;
-    let args = with_args(LOOP, &args);
 
     // Act: one Ctrl-C after the failure; the run is released only when the loop has taken the press as the gentle one.
-    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
-        wait_until("the failure note", || {
-            stderr.contents().contains("Stopping after the current runs:")
-        })
-        .await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        wait_until("the gentle note", || {
-            stderr.contents().contains("Ctrl-C again stops them now.")
-        })
-        .await?;
+    let (outcome, ()) = run_two_workers_watched(&cli, &tool, async |terminal| {
+        terminal.notes("Stopping after the current runs:").await?;
+        terminal.ctrl_c_and_read("Ctrl-C again stops them now.").await?;
         gate.add_permits(1);
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
-    let outcome = outcome?;
+        Ok(())
+    })
+    .await?;
 
     // Assert
-    pressed?;
     expect_that!(outcome.exited(6), eq(true));
     expect_that!(lines_with(&outcome.stdout, "reached").len(), eq(1));
     expect_that!(outcome.stdout, not(contains_substring("Stopped by the person.")));
@@ -2639,9 +2492,7 @@ async fn after_a_worker_fails_the_first_ctrl_c_still_lets_the_live_run_end() -> 
 #[tokio::test]
 async fn a_worker_claims_again_while_another_run_goes_on() -> Result<()> {
     // Arrange: three notes, two workers; the first run is gated, the others are fast.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
-    add_note(&server, &ada, "Tidy the wiki").await?;
-    add_note(&server, &ada, "Water the plants").await?;
+    let (_server, cli) = with_prepared_notes(&["Tidy the wiki", "Water the plants"]).await?;
     let gate = Arc::new(Semaphore::new(0));
     let tool = {
         let (agent, gate, count) = (cli.agent(), gate.clone(), Arc::new(AtomicUsize::new(0)));
@@ -2649,43 +2500,34 @@ async fn a_worker_claims_again_while_another_run_goes_on() -> Result<()> {
             let (agent, gate) = (agent.clone(), gate.clone());
             let gated = count.fetch_add(1, Ordering::SeqCst) == 0;
             async move {
-                if gated && let Ok(permit) = gate.acquire().await {
-                    permit.forget();
+                if gated {
+                    wait_at(&gate).await;
                 }
                 write_context_and_reach(&agent, &start).await;
                 Ok(ToolReport::default())
             }
         })
     };
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
-    let (args, _root) = workers_in_a_root(2)?;
-    let args = with_args(LOOP, &args);
 
     // Act: both fast runs end while the gated one is still live; then the person stops after runs and it is released.
-    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
+    let (outcome, ()) = run_two_workers_watched(&cli, &tool, async |terminal| {
         let pressed = async {
             wait_until("two runs ended while one is live", || {
-                lines_with(&stdout.contents(), "reached").len() == 2
+                lines_with(&terminal.stdout.contents(), "reached").len() == 2
             })
             .await?;
-            interrupt.send(Interrupt::CtrlC)?;
-            wait_until("the stopping note", || stderr.contents().contains("Stopping after")).await
+            terminal.ctrl_c_and_read("Stopping after").await
         }
         .await;
         // Released on every path, so a wait that fails is what the test reports, not the gated run hanging.
         gate.add_permits(1);
         pressed
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
+    })
+    .await?;
 
     // Assert
-    pressed?;
-    let outcome = outcome?;
-    expect_that!(outcome.exited(0), eq(true));
+    expect_runs(&outcome, &tool, 3);
     expect_that!(lines_with(&outcome.stdout, "reached").len(), eq(3));
-    expect_that!(tool.starts().len(), eq(3));
     Ok(())
 }
 
@@ -2732,7 +2574,7 @@ async fn a_run_adds_a_task_with_steps_and_is_told_what_an_item_without_context_n
 
     // Assert
     expect_that!(ran.exited(0), eq(true));
-    let outcomes = std::mem::take(&mut *outcomes.lock().map_err(|_| anyhow::anyhow!("poisoned"))?);
+    let outcomes = taken(&outcomes)?;
     expect_that!(outcomes[0].exited(0), eq(true));
     let added = server.read_item(&ada, HEAP, outcomes[0].stdout.trim()).await?;
     expect_that!(added["kind"], eq("task"));
@@ -2754,6 +2596,14 @@ async fn a_run_adds_a_task_with_steps_and_is_told_what_an_item_without_context_n
     Ok(())
 }
 
+/// The first run of `note`, as the item's page returns it.
+async fn first_run(server: &TestServer, ada: &TestUser, note: &str) -> Result<Value> {
+    let item = server
+        .send(ada, "GET", &format!("/teams/ada/heaps/personal/items/{note}"), None)
+        .await?;
+    Ok(item["runs"][0].clone())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_run_sends_the_tools_own_start_and_exit_times_with_finish() -> Result<()> {
@@ -2766,10 +2616,7 @@ async fn a_run_sends_the_tools_own_start_and_exit_times_with_finish() -> Result<
 
     // Assert: the run on the item has both times, in order.
     expect_that!(outcome.exited(0), eq(true));
-    let item = server
-        .send(&ada, "GET", &format!("/teams/ada/heaps/personal/items/{note}"), None)
-        .await?;
-    let run = &item["runs"][0];
+    let run = first_run(&server, &ada, &note).await?;
     let (started, ended) = (
         run["tool_started_at"].as_i64().context("tool_started_at")?,
         run["tool_ended_at"].as_i64().context("tool_ended_at")?,
@@ -2783,68 +2630,39 @@ async fn a_run_sends_the_tools_own_start_and_exit_times_with_finish() -> Result<
 async fn a_tool_that_cannot_start_sends_no_tool_times() -> Result<()> {
     // Arrange
     let (server, ada, cli, note) = with_prepared_note().await?;
-    let tool = StandIn::new(|_start| async {
-        Err(ToolError::WouldNotStart {
-            tool: Tool::Claude,
-            source: std::io::Error::other("no such luck"),
-        })
-    });
+    let tool = StandIn::new(|_start| async { Err(would_not_start("no such luck")) });
 
     // Act
     let outcome = cli.run_work(ONCE, &tool).await;
 
     // Assert
     expect_that!(outcome.exited(0), eq(false));
-    let item = server
-        .send(&ada, "GET", &format!("/teams/ada/heaps/personal/items/{note}"), None)
-        .await?;
-    expect_that!(item["runs"][0]["end"], eq("failed"));
-    expect_that!(item["runs"][0]["tool_started_at"], eq(&Value::Null));
-    expect_that!(item["runs"][0]["tool_ended_at"], eq(&Value::Null));
-    expect_that!(item["runs"][0]["tool"], eq(&Value::Null));
-    expect_that!(item["runs"][0]["model"], eq(&Value::Null));
+    let run = first_run(&server, &ada, &note).await?;
+    expect_that!(run["end"], eq("failed"));
+    expect_that!(run["tool_started_at"], eq(&Value::Null));
+    expect_that!(run["tool_ended_at"], eq(&Value::Null));
+    expect_that!(run["tool"], eq(&Value::Null));
+    expect_that!(run["model"], eq(&Value::Null));
     Ok(())
 }
 
-/// The first run of `note`, as the item's page returns it.
-async fn first_run(server: &TestServer, ada: &TestUser, note: &str) -> Result<Value> {
-    let item = server
-        .send(ada, "GET", &format!("/teams/ada/heaps/personal/items/{note}"), None)
-        .await?;
-    Ok(item["runs"][0].clone())
+/// Checks which tool and model the first run of `note` is recorded with.
+async fn expect_recorded(server: &TestServer, ada: &TestUser, note: &str, tool: &str, model: Value) -> Result<()> {
+    let run = first_run(server, ada, note).await?;
+    expect_that!(run["tool"], eq(tool));
+    expect_that!(run["model"], eq(&model));
+    Ok(())
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_run_with_a_model_hands_it_to_the_tool_and_records_the_tool_and_the_model() -> Result<()> {
-    // Arrange
-    let (server, ada, cli, note) = with_prepared_note().await?;
-    let tool = idle_agent(None);
-
-    // Act
-    let outcome = cli
-        .run_work(
-            &[
-                "work",
-                "run",
-                "--tool",
-                "claude",
-                "--no-review",
-                "--once",
-                "--model",
-                "opus",
-            ],
-            &tool,
-        )
-        .await;
+    // Arrange, act
+    let run = idle_run(&["--model", "opus"]).await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts()[0].model.as_deref(), some(eq("opus")));
-    let run = first_run(&server, &ada, &note).await?;
-    expect_that!(run["tool"], eq("claude"));
-    expect_that!(run["model"], eq("opus"));
-    Ok(())
+    expect_that!(run.start.model.as_deref(), some(eq("opus")));
+    expect_recorded(&run.server, &run.ada, &run.note, "claude", json!("opus")).await
 }
 
 #[gtest]
@@ -2860,47 +2678,22 @@ async fn the_model_the_tool_reports_wins_over_the_one_given() -> Result<()> {
     });
 
     // Act
-    let outcome = cli
-        .run_work(
-            &[
-                "work",
-                "run",
-                "--tool",
-                "claude",
-                "--no-review",
-                "--once",
-                "--model",
-                "opus",
-            ],
-            &tool,
-        )
-        .await;
+    let outcome = cli.run_work(&[ONCE, &["--model", "opus"]].concat(), &tool).await;
 
     // Assert
     expect_that!(outcome.exited(0), eq(true));
-    let run = first_run(&server, &ada, &note).await?;
-    expect_that!(run["tool"], eq("claude"));
-    expect_that!(run["model"], eq("claude-opus-5-5"));
-    Ok(())
+    expect_recorded(&server, &ada, &note, "claude", json!("claude-opus-5-5")).await
 }
 
 #[gtest]
 #[tokio::test]
 async fn without_a_model_given_or_reported_the_run_records_its_tool_alone() -> Result<()> {
-    // Arrange
-    let (server, ada, cli, note) = with_prepared_note().await?;
-    let tool = idle_agent(None);
-
-    // Act
-    let outcome = cli.run_work(ONCE, &tool).await;
+    // Arrange, act
+    let run = idle_run(&[]).await?;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts()[0].model, none());
-    let run = first_run(&server, &ada, &note).await?;
-    expect_that!(run["tool"], eq("claude"));
-    expect_that!(run["model"], eq(&Value::Null));
-    Ok(())
+    expect_that!(run.start.model, none());
+    expect_recorded(&run.server, &run.ada, &run.note, "claude", Value::Null).await
 }
 
 #[gtest]
@@ -2911,21 +2704,7 @@ async fn an_empty_model_is_refused_before_any_request() -> Result<()> {
     let tool = idle_agent(None);
 
     // Act
-    let outcome = cli
-        .run_work(
-            &[
-                "work",
-                "run",
-                "--tool",
-                "claude",
-                "--no-review",
-                "--once",
-                "--model",
-                "",
-            ],
-            &tool,
-        )
-        .await;
+    let outcome = cli.run_work(&[ONCE, &["--model", ""]].concat(), &tool).await;
 
     // Assert
     expect_that!(outcome.exited(2), eq(true));
@@ -3031,10 +2810,7 @@ mod leftovers {
         StandIn::new(move |start: ToolStart| {
             let (left, then) = (left.clone(), then.clone());
             async move {
-                let leftover = start_leftover(&start.env, None).map_err(|err| ToolError::WouldNotStart {
-                    tool: Tool::Claude,
-                    source: std::io::Error::other(err),
-                })?;
+                let leftover = start_leftover(&start.env, None).map_err(|err| would_not_start(&err.to_string()))?;
                 left.lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .push(leftover);
@@ -3051,6 +2827,13 @@ mod leftovers {
             .collect()
     }
 
+    /// Checks that one leftover was started, and that it is gone.
+    fn expect_the_one_gone(left: &Mutex<Vec<Leftover>>) {
+        let pids = pids(left);
+        assert_that!(pids, len(eq(1)));
+        expect_that!(is_gone_soon(pids[0]), eq(true));
+    }
+
     #[gtest]
     #[tokio::test]
     async fn a_leftover_of_a_run_that_ends_normally_is_ended_and_the_run_recorded() -> Result<()> {
@@ -3065,9 +2848,7 @@ mod leftovers {
         // Assert
         expect_that!(outcome.exited(0), eq(true));
         expect_that!(lines_with(&outcome.stdout, &note), not(is_empty()));
-        let pids = pids(&left);
-        expect_that!(pids, len(eq(1)));
-        expect_that!(is_gone_soon(pids[0]), eq(true));
+        expect_the_one_gone(&left);
         Ok(())
     }
 
@@ -3081,21 +2862,11 @@ mod leftovers {
         let tool = leaving_agent(&left, std::future::pending::<Result<ToolReport, ToolError>>);
 
         // Act: the person takes the turn back once the leftover is there.
-        let running = cli.run_work(ONCE, &tool);
-        let taking_back = async {
-            wait_until("the leftover", || !pids(&left).is_empty()).await?;
-            take_back(&server, &ada, &note).await?;
-            anyhow::Ok(())
-        };
-        let (outcome, taken) = tokio::join!(running, taking_back);
+        let ready = wait_until("the leftover", || !pids(&left).is_empty());
+        run_taken_back(&server, &ada, &cli, &note, &tool, ready).await?;
 
         // Assert
-        taken?;
-        expect_that!(outcome.exited(0), eq(true));
-        expect_that!(tool.stopped(), eq(1));
-        let pids = pids(&left);
-        expect_that!(pids, len(eq(1)));
-        expect_that!(is_gone_soon(pids[0]), eq(true));
+        expect_the_one_gone(&left);
         Ok(())
     }
 
@@ -3122,19 +2893,51 @@ mod leftovers {
     }
 }
 
+/// The report of a run stopped at the usage limit, which resets `resets_in` from now.
+fn limit_report(resets_in: StdDuration) -> ToolReport {
+    ToolReport {
+        failure: Some("claude reported an error: You've hit your limit".to_owned()),
+        limit: Some(UsageLimit {
+            resets_at: jiff::Timestamp::now().checked_add(resets_in).ok(),
+            window: Some("five_hour".to_owned()),
+        }),
+        ..ToolReport::default()
+    }
+}
+
 /// An agent that stops at the usage limit, which resets `resets_in` from now, every time it is started.
 fn limited_agent(resets_in: StdDuration) -> StandIn {
     StandIn::new(move |_| async move {
         Ok(ToolReport {
             cost_usd: Some(1.5),
-            failure: Some("claude reported an error: You've hit your limit".to_owned()),
-            limit: Some(UsageLimit {
-                resets_at: jiff::Timestamp::now().checked_add(resets_in).ok(),
-                window: Some("five_hour".to_owned()),
-            }),
-            ..ToolReport::default()
+            ..limit_report(resets_in)
         })
     })
+}
+
+/// The line the loop says when it holds at the limit.
+const HOLD_LINE: &str = r"^\d\d:\d\d  Claude limit reached \(five_hour\), waiting until (\w{3} \d+ )?\d\d:\d\d\.$";
+
+/// Waits until the loop holds at the limit, then moves its clock past the hold and waits until the tool has been
+/// started `starts` times. Returns how many times it had been while the loop held.
+async fn outlast_the_hold(terminal: &Terminal, cli: &TestCli, tool: &StandIn, starts: usize) -> Result<usize> {
+    terminal.shows("waiting until").await?;
+    // Held: no claim for a good while by the loop's own checks.
+    tokio::time::sleep(StdDuration::from_millis(100)).await;
+    let while_held = tool.starts().len();
+    cli.clock_offset.fetch_add(3 * 60 * 1000, Ordering::SeqCst);
+    wait_until("the next run", || tool.starts().len() >= starts).await?;
+    Ok(while_held)
+}
+
+/// Checks that the hold line comes after the line it explains: of the lines with `kind` and the hold line, the first
+/// has `explained`.
+fn expect_hold_after(outcome: &Outcome, kind: &str, explained: &str) {
+    let first = outcome
+        .stdout
+        .lines()
+        .find(|line| line.contains(kind) || line.contains("Claude limit reached"));
+    expect_that!(first, some(contains_substring(explained)));
 }
 
 #[gtest]
@@ -3144,25 +2947,17 @@ async fn a_run_at_the_limit_is_limited_and_the_loop_holds_then_claims_the_same_i
     let (server, ada, cli, note) = with_prepared_note().await?;
     let started = jiff::Timestamp::now();
     let tool = limited_agent(StdDuration::from_secs(60));
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
     // Act
-    let looping = cli.run_work_watched(LOOP, &tool, interrupts, &stdout, &stderr);
-    let holding = async {
-        wait_until("the hold line", || stdout.contents().contains("waiting until")).await?;
-        // Held: no claim for a good while by the loop's own checks.
-        tokio::time::sleep(StdDuration::from_millis(100)).await;
-        let claims_while_held = tool.starts().len();
-        cli.clock_offset.fetch_add(3 * 60 * 1000, Ordering::SeqCst);
-        wait_until("the second run", || tool.starts().len() == 2).await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(claims_while_held)
-    };
-    let (outcome, claims_while_held) = tokio::join!(looping, holding);
+    let (outcome, claims_while_held) = run_watched(&cli, LOOP, &tool, async |terminal| {
+        let while_held = outlast_the_hold(terminal, &cli, &tool, 2).await?;
+        terminal.ctrl_c()?;
+        Ok(while_held)
+    })
+    .await?;
 
     // Assert
-    expect_that!(claims_while_held?, eq(1));
+    expect_that!(claims_while_held, eq(1));
     expect_that!(outcome.exited(0), eq(true));
     expect_that!(lines_with(&outcome.stdout, "hit the limit"), not(is_empty()));
     expect_that!(
@@ -3173,19 +2968,9 @@ async fn a_run_at_the_limit_is_limited_and_the_loop_holds_then_claims_the_same_i
     );
     expect_that!(
         lines_with(&outcome.stdout, "Claude limit reached")[0],
-        matches_regex(r"^\d\d:\d\d  Claude limit reached \(five_hour\), waiting until (\w{3} \d+ )?\d\d:\d\d\.$")
+        matches_regex(HOLD_LINE)
     );
-    // The hold line comes after the run's line it explains.
-    let order: Vec<&str> = outcome
-        .stdout
-        .lines()
-        .filter(|line| line.contains("hit the limit") || line.contains("Claude limit reached"))
-        .take(2)
-        .collect();
-    expect_that!(
-        order.first().is_some_and(|line| line.contains("hit the limit")),
-        eq(true)
-    );
+    expect_hold_after(&outcome, "hit the limit", "hit the limit");
     expect_that!(item_key_of(&tool.starts()[1]), eq(&note));
     // The limit reached the server, as the stand-in reported it: a minute after it was first started.
     let agents = server.send(&ada, "GET", "/me/agents", None).await?;
@@ -3202,16 +2987,14 @@ async fn a_run_at_the_limit_is_limited_and_the_loop_holds_then_claims_the_same_i
 #[tokio::test]
 async fn with_once_a_run_at_the_limit_says_when_to_run_again_and_exits_at_once() -> Result<()> {
     // Arrange: two notes, so a second run would be possible.
-    let (server, ada, cli, _note) = with_prepared_note().await?;
-    add_note(&server, &ada, "Tidy the wiki").await?;
+    let (_server, cli) = with_prepared_notes(&["Tidy the wiki"]).await?;
     let tool = limited_agent(StdDuration::from_secs(60));
 
     // Act
     let outcome = cli.run_work(ONCE, &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(1));
+    expect_runs(&outcome, &tool, 1);
     expect_that!(lines_with(&outcome.stdout, "hit the limit").len(), eq(1));
     expect_that!(lines_with(&outcome.stdout, "waiting until"), is_empty());
     expect_that!(
@@ -3229,22 +3012,16 @@ async fn ctrl_c_during_the_hold_ends_the_loop_at_once() -> Result<()> {
     // Arrange: a limit that resets in an hour.
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
     let tool = limited_agent(StdDuration::from_secs(60 * 60));
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
     // Act
-    let looping = cli.run_work_watched(LOOP, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
-        wait_until("the hold line", || stdout.contents().contains("waiting until")).await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
+    let (outcome, ()) = run_watched(&cli, LOOP, &tool, async |terminal| {
+        terminal.shows("waiting until").await?;
+        terminal.ctrl_c()
+    })
+    .await?;
 
     // Assert
-    pressed?;
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(1));
+    expect_runs(&outcome, &tool, 1);
     Ok(())
 }
 
@@ -3399,6 +3176,16 @@ where
     })
 }
 
+/// A review that ends at once and says nothing.
+async fn silent_review(_: ToolStart) -> Result<ToolReport, ToolError> {
+    Ok(ToolReport::default())
+}
+
+/// A tool whose runs write the context and say reached, and whose reviews are [`silent_review`]s.
+fn reaching_tool(cli: &TestCli) -> StandIn {
+    run_and_review(cli, reaching_run(&cli.agent()), silent_review)
+}
+
 /// A run that writes the context and says reached.
 fn reaching_run(agent: &Agent) -> impl Fn(ToolStart) -> AgentRun + Send + Sync + 'static {
     let agent = agent.clone();
@@ -3461,14 +3248,6 @@ fn adding_review(
     }
 }
 
-fn env_of<'a>(start: &'a ToolStart, name: &str) -> Option<&'a str> {
-    start
-        .env
-        .iter()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
-}
-
 #[gtest]
 #[tokio::test]
 async fn after_a_reached_run_a_review_starts_in_an_empty_directory_and_files_a_task_for_the_item() -> Result<()> {
@@ -3485,17 +3264,14 @@ async fn after_a_reached_run_a_review_starts_in_an_empty_directory_and_files_a_t
     let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    expect_that!(starts.len(), eq(2));
-    let (run, review) = (&starts[0], &starts[1]);
+    let (run, review) = run_and_its_review(&outcome, &tool);
     expect_that!(review.access, eq(Access::Review));
-    expect_that!(env_of(review, "UPHEAP_REVIEW"), eq(env_of(run, "UPHEAP_RUN")));
-    expect_that!(env_of(review, "UPHEAP_RUN"), none());
-    expect_that!(env_of(review, "UPHEAP_HEAP"), some(eq(HEAP)));
+    expect_that!(env_of(&review, "UPHEAP_REVIEW"), eq(env_of(&run, "UPHEAP_RUN")));
+    expect_that!(env_of(&review, "UPHEAP_RUN"), none());
+    expect_that!(env_of(&review, "UPHEAP_HEAP"), some(eq(HEAP)));
     // The run's own token, the same one for its review.
-    expect_that!(env_of(run, "UPHEAP_TOKEN"), some(starts_with("uph_")));
-    expect_that!(env_of(review, "UPHEAP_TOKEN"), eq(env_of(run, "UPHEAP_TOKEN")));
+    expect_that!(env_of(&run, "UPHEAP_TOKEN"), some(starts_with("uph_")));
+    expect_that!(env_of(&review, "UPHEAP_TOKEN"), eq(env_of(&run, "UPHEAP_TOKEN")));
     expect_that!(review.brief, starts_with("You are reviewing one agent run in Upheap"));
     expect_that!(
         review.brief,
@@ -3514,14 +3290,14 @@ async fn after_a_reached_run_a_review_starts_in_an_empty_directory_and_files_a_t
             .map(str::to_owned),
         some(eq(&format!(
             "{}.review.jsonl",
-            env_of(run, "UPHEAP_RUN").unwrap_or_default()
+            env_of(&run, "UPHEAP_RUN").unwrap_or_default()
         )))
     );
-    let seen = seen.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.clone();
+    let seen = taken(&seen)?;
     expect_that!(seen.len(), eq(1));
     expect_that!(seen[0].dir_was_there, eq(true));
     expect_that!(seen[0].dir_was_empty, eq(true));
-    let added: Vec<String> = added.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.clone();
+    let added = taken(&added)?;
     let task = server.read_item(&ada, HEAP, &added[0]).await?;
     expect_that!(task["kind"], eq("task"));
     expect_that!(task["origin"]["key"], eq(note.as_str()));
@@ -3561,12 +3337,8 @@ async fn a_failed_run_is_reviewed_too() -> Result<()> {
     let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(2));
-    expect_that!(
-        tool.starts()[1].brief,
-        contains_substring("Failure: claude exited with code 1.")
-    );
+    let (_run, review) = run_and_its_review(&outcome, &tool);
+    expect_that!(review.brief, contains_substring("Failure: claude exited with code 1."));
     expect_that!(
         lines_with(&outcome.stdout, "review:"),
         elements_are![matches_regex(format!(
@@ -3592,15 +3364,14 @@ async fn a_run_that_hit_the_usage_limit_is_not_reviewed() -> Result<()> {
                 ..ToolReport::default()
             })
         },
-        |_| async { Ok(ToolReport::default()) },
+        silent_review,
     );
 
     // Act
     let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(1));
+    expect_runs(&outcome, &tool, 1);
     Ok(())
 }
 
@@ -3614,63 +3385,26 @@ async fn a_review_at_the_limit_holds_the_loop_before_the_next_claim() -> Result<
     let clock = cli.clock_offset.clone();
     let tool = run_and_review(&cli, reaching_run(&cli.agent()), move |_| {
         let ahead = StdDuration::from_millis(u64::try_from(clock.load(Ordering::SeqCst)).unwrap_or(0));
-        async move {
-            Ok(ToolReport {
-                failure: Some("claude reported an error: You've hit your limit".to_owned()),
-                limit: Some(UsageLimit {
-                    resets_at: jiff::Timestamp::now()
-                        .checked_add(ahead + StdDuration::from_secs(60))
-                        .ok(),
-                    window: Some("five_hour".to_owned()),
-                }),
-                ..ToolReport::default()
-            })
-        }
+        async move { Ok(limit_report(ahead + StdDuration::from_secs(60))) }
     });
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
     // Act
-    let looping = cli.run_work_watched(REVIEWED_LOOP, &tool, interrupts, &stdout, &stderr);
-    let holding = async {
-        let watched = async {
-            wait_until("the hold line", || stdout.contents().contains("waiting until")).await?;
-            // Held: no claim for a good while by the loop's own checks.
-            tokio::time::sleep(StdDuration::from_millis(100)).await;
-            let starts_while_held = tool.starts().len();
-            cli.clock_offset.fetch_add(3 * 60 * 1000, Ordering::SeqCst);
-            wait_until("the next run", || tool.starts().len() >= 3).await?;
-            anyhow::Ok(starts_while_held)
-        }
-        .await;
+    let (outcome, starts_while_held) = run_watched(&cli, REVIEWED_LOOP, &tool, async |terminal| {
+        let while_held = outlast_the_hold(terminal, &cli, &tool, 3).await;
         // Stopped whatever was seen, so a loop that never held ends and the test fails instead of hanging.
-        interrupt.send(Interrupt::CtrlC)?;
-        watched
-    };
-    let (outcome, starts_while_held) = tokio::join!(looping, holding);
+        terminal.ctrl_c()?;
+        while_held
+    })
+    .await?;
 
     // Assert: the run and its review, then nothing until the hold ended.
-    expect_that!(starts_while_held?, eq(2));
+    expect_that!(starts_while_held, eq(2));
     expect_that!(outcome.exited(0), eq(true));
     expect_that!(
         lines_with(&outcome.stdout, "Claude limit reached"),
-        elements_are![matches_regex(
-            r"^\d\d:\d\d  Claude limit reached \(five_hour\), waiting until (\w{3} \d+ )?\d\d:\d\d\.$"
-        )]
+        elements_are![matches_regex(HOLD_LINE)]
     );
-    // The hold line comes after the review's line it explains.
-    let order: Vec<&str> = outcome
-        .stdout
-        .lines()
-        .filter(|line| line.contains("review failed") || line.contains("Claude limit reached"))
-        .take(2)
-        .collect();
-    expect_that!(
-        order
-            .first()
-            .is_some_and(|line| line.contains(&format!("{note}  review failed"))),
-        eq(true)
-    );
+    expect_hold_after(&outcome, "review failed", &format!("{note}  review failed"));
     Ok(())
 }
 
@@ -3697,8 +3431,7 @@ async fn a_run_that_left_no_log_or_an_empty_one_is_not_reviewed() -> Result<()> 
         let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
 
         // Assert: the review never started, so nothing was spent on it and nothing said.
-        expect_that!(outcome.exited(0), eq(true));
-        expect_that!(tool.starts().len(), eq(1));
+        expect_runs(&outcome, &tool, 1);
         expect_that!(outcome.stdout, not(contains_substring("review")));
         expect_that!(outcome.stderr, not(contains_substring("review")));
     }
@@ -3737,18 +3470,13 @@ async fn a_run_under_2_minutes_is_not_reviewed_and_one_of_2_minutes_is() -> Resu
 async fn with_no_review_a_run_is_not_reviewed() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
-        Ok(ToolReport::default())
-    });
+    let tool = reaching_tool(&cli);
 
     // Act
-    let outcome = cli
-        .run_work(&["work", "run", "--tool", "claude", "--once", "--no-review"], &tool)
-        .await;
+    let outcome = cli.run_work(&[REVIEWED_ONCE, &["--no-review"]].concat(), &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(1));
+    expect_runs(&outcome, &tool, 1);
     Ok(())
 }
 
@@ -3769,30 +3497,19 @@ async fn a_run_the_person_stopped_with_a_second_ctrl_c_is_not_reviewed() -> Resu
                     std::future::pending::<Result<ToolReport, ToolError>>().await
                 }
             },
-            |_| async { Ok(ToolReport::default()) },
+            silent_review,
         )
     };
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
     // Act
-    let looping = cli.run_work_watched(REVIEWED_LOOP, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
+    let (outcome, ()) = run_watched(&cli, REVIEWED_LOOP, &tool, async |terminal| {
         entered.notified().await;
-        interrupt.send(Interrupt::CtrlC)?;
-        wait_until("the stopping note", || {
-            stderr.contents().contains("Stopping after this run.")
-        })
-        .await?;
-        interrupt.send(Interrupt::CtrlC)?;
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
+        terminal.ctrl_c_twice("Stopping after this run.").await
+    })
+    .await?;
 
     // Assert
-    pressed?;
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(1));
+    expect_runs(&outcome, &tool, 1);
     Ok(())
 }
 
@@ -3802,43 +3519,19 @@ async fn after_one_ctrl_c_the_run_that_ends_is_not_reviewed() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    let tool = {
-        let (agent, entered, release) = (cli.agent(), entered.clone(), release.clone());
-        run_and_review(
-            &cli,
-            move |start| {
-                let (agent, entered, release) = (agent.clone(), entered.clone(), release.clone());
-                async move {
-                    entered.notify_one();
-                    release.notified().await;
-                    agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
-                    Ok(ToolReport::default())
-                }
-            },
-            |_| async { Ok(ToolReport::default()) },
-        )
-    };
-    let (interrupt, interrupts) = unbounded_channel();
-    let (stdout, stderr) = (Buffer::default(), Buffer::default());
+    let tool = run_and_review(&cli, waiting_run(&cli.agent(), &entered, &release), silent_review);
 
     // Act
-    let looping = cli.run_work_watched(REVIEWED_LOOP, &tool, interrupts, &stdout, &stderr);
-    let pressing = async {
+    let (outcome, ()) = run_watched(&cli, REVIEWED_LOOP, &tool, async |terminal| {
         entered.notified().await;
-        interrupt.send(Interrupt::CtrlC)?;
-        wait_until("the stopping note", || {
-            stderr.contents().contains("Stopping after this run.")
-        })
-        .await?;
+        terminal.ctrl_c_and_read("Stopping after this run.").await?;
         release.notify_one();
-        anyhow::Ok(())
-    };
-    let (outcome, pressed) = tokio::join!(looping, pressing);
+        Ok(())
+    })
+    .await?;
 
     // Assert
-    pressed?;
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(1));
+    expect_runs(&outcome, &tool, 1);
     Ok(())
 }
 
@@ -3859,8 +3552,8 @@ async fn a_review_that_fails_says_so_with_its_log_and_the_loop_exits_cleanly() -
     let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let run_id = env_of(&tool.starts()[0], "UPHEAP_RUN").unwrap_or_default().to_owned();
+    let (run, _review) = run_and_its_review(&outcome, &tool);
+    let run_id = env_of(&run, "UPHEAP_RUN").unwrap_or_default();
     expect_that!(
         lines_with(&outcome.stdout, "review failed:"),
         elements_are![matches_regex(format!(
@@ -3892,7 +3585,7 @@ async fn a_review_whose_start_is_refused_is_a_warning_and_the_loop_exits_cleanly
                     Ok(ToolReport::default())
                 }
             },
-            |_| async { Ok(ToolReport::default()) },
+            silent_review,
         )
     };
 
@@ -3900,8 +3593,7 @@ async fn a_review_whose_start_is_refused_is_a_warning_and_the_loop_exits_cleanly
     let outcome = cli.run_work(REVIEWED_ONCE, &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts().len(), eq(1));
+    expect_runs(&outcome, &tool, 1);
     expect_that!(
         lines_with(&outcome.stderr, "couldn't start the review"),
         elements_are![matches_regex(format!(
@@ -3912,58 +3604,27 @@ async fn a_review_whose_start_is_refused_is_a_warning_and_the_loop_exits_cleanly
     Ok(())
 }
 
-#[gtest]
-#[tokio::test]
-async fn a_review_model_reaches_the_review_and_the_run_keeps_the_model() -> Result<()> {
-    // Arrange
+/// Checks the models that a run and its review are started with when `flags` are given.
+async fn expect_models(flags: &[&str], run: &str, review: &str) -> Result<()> {
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
-        Ok(ToolReport::default())
-    });
-
-    // Act
-    let outcome = cli
-        .run_work(
-            &[
-                "work",
-                "run",
-                "--tool",
-                "claude",
-                "--once",
-                "--model",
-                "opus",
-                "--review-model",
-                "haiku",
-            ],
-            &tool,
-        )
-        .await;
-
-    // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts()[0].model.as_deref(), some(eq("opus")));
-    expect_that!(tool.starts()[1].model.as_deref(), some(eq("haiku")));
+    let tool = reaching_tool(&cli);
+    let outcome = cli.run_work(&[REVIEWED_ONCE, flags].concat(), &tool).await;
+    let (run_start, review_start) = run_and_its_review(&outcome, &tool);
+    expect_that!(run_start.model.as_deref(), some(eq(run)));
+    expect_that!(review_start.model.as_deref(), some(eq(review)));
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
+async fn a_review_model_reaches_the_review_and_the_run_keeps_the_model() -> Result<()> {
+    expect_models(&["--model", "opus", "--review-model", "haiku"], "opus", "haiku").await
+}
+
+#[gtest]
+#[tokio::test]
 async fn without_a_review_model_the_review_uses_the_runs_model() -> Result<()> {
-    // Arrange
-    let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
-        Ok(ToolReport::default())
-    });
-
-    // Act
-    let outcome = cli
-        .run_work(&["work", "run", "--tool", "claude", "--once", "--model", "opus"], &tool)
-        .await;
-
-    // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    expect_that!(tool.starts()[1].model.as_deref(), some(eq("opus")));
-    Ok(())
+    expect_models(&["--model", "opus"], "opus", "opus").await
 }
 
 /// Runs `git -C <dir> <args>` and returns its trimmed output, failing the test when git does.
@@ -4041,6 +3702,12 @@ fn cloning_run(
     }
 }
 
+/// Makes the branch for the pull request of the review `start` belongs to, in `worktree`.
+fn start_review_branch(start: &ToolStart, worktree: &std::path::Path) -> Result<String> {
+    let id = env_of(start, "UPHEAP_REVIEW").unwrap_or_default();
+    git(worktree, &["checkout", "--quiet", "-b", &format!("upheap-review/{id}")])
+}
+
 /// A review that records what it found, then makes the review branch in `repo/` and commits a docs change there.
 fn pull_request_review(
     seen: Arc<std::sync::Mutex<Option<SeenWorktree>>>,
@@ -4050,27 +3717,19 @@ fn pull_request_review(
         Box::pin(async move {
             let dir = start.dir.clone().unwrap_or_default();
             let worktree = dir.join("repo");
-            let id = env_of(&start, "UPHEAP_REVIEW").unwrap_or_default().to_owned();
             if let Ok(mut seen) = seen.lock() {
                 *seen = Some(SeenWorktree {
                     head: git(&worktree, &["rev-parse", "HEAD"]).unwrap_or_default(),
                     has_worktree: worktree.join(".git").exists(),
                 });
             }
-            let made = git(
-                &worktree,
-                &["checkout", "--quiet", "-b", &format!("upheap-review/{id}")],
-            )
-            .and_then(|_| {
+            let made = start_review_branch(&start, &worktree).and_then(|_| {
                 std::fs::write(worktree.join("CLAUDE.md"), "A fact.\n")?;
                 git(&worktree, &["add", "."])?;
                 git(&worktree, &["commit", "--quiet", "-m", "Docs: a fact"])
             });
             if let Err(err) = made {
-                return Err(ToolError::WouldNotStart {
-                    tool: Tool::Claude,
-                    source: std::io::Error::other(err.to_string()),
-                });
+                return Err(would_not_start(&err.to_string()));
             }
             Ok(ToolReport {
                 cost_usd: Some(0.09),
@@ -4081,20 +3740,9 @@ fn pull_request_review(
     }
 }
 
-/// `REVIEWED_ONCE` with `--root` in a new directory: the directory's parent, and the arguments.
-fn reviewed_once_in_a_root() -> Result<(tempfile::TempDir, std::path::PathBuf, Vec<String>)> {
-    let parent = tempfile::tempdir()?;
-    let root = parent.path().join("runs");
-    let args = [REVIEWED_ONCE, &["--root", &root.to_string_lossy()]]
-        .concat()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    Ok((parent, root, args))
-}
-
-/// After the loop: the item's clone is as the run left it, and the review's directory is gone.
-fn expect_review_gone(item_dir: &std::path::Path, review_dir: &std::path::Path, run_id: &str) -> Result<()> {
+/// After the loop: the item's clone in `item_dir` is as `run` left it, and the directory of its `review` is gone.
+fn expect_review_gone(item_dir: &std::path::Path, run: &ToolStart, review: &ToolStart) -> Result<()> {
+    let run_id = env_of(run, "UPHEAP_RUN").unwrap_or_default();
     let repo = item_dir.join("repo");
     expect_that!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])?, eq("work"));
     expect_that!(std::fs::read_to_string(repo.join("notes.txt"))?, eq("not committed"));
@@ -4104,7 +3752,7 @@ fn expect_review_gone(item_dir: &std::path::Path, review_dir: &std::path::Path, 
         git(&repo, &["branch", "--list", &format!("upheap-review/{run_id}")])?,
         eq("")
     );
-    expect_that!(review_dir.exists(), eq(false));
+    expect_that!(review.dir.clone().unwrap_or_default().exists(), eq(false));
     Ok(())
 }
 
@@ -4113,7 +3761,7 @@ fn expect_review_gone(item_dir: &std::path::Path, review_dir: &std::path::Path, 
 async fn under_a_root_the_review_works_in_a_worktree_of_each_clone_and_its_pull_request_is_recorded() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, note) = with_prepared_note().await?;
-    let (parent, root, args) = reviewed_once_in_a_root()?;
+    let (parent, root, args) = in_a_root(REVIEWED_ONCE)?;
     let (origin, seed) = make_origin(parent.path())?;
     let latest = Arc::new(std::sync::Mutex::new(String::new()));
     let seen = Arc::new(std::sync::Mutex::new(None));
@@ -4124,16 +3772,10 @@ async fn under_a_root_the_review_works_in_a_worktree_of_each_clone_and_its_pull_
     );
 
     // Act
-    let outcome = cli
-        .run_work(&args.iter().map(String::as_str).collect::<Vec<_>>(), &tool)
-        .await;
+    let outcome = cli.run_work(&as_strs(&args), &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    assert_that!(starts.len(), eq(2));
-    let (run, review) = (&starts[0], &starts[1]);
-    let run_id = env_of(run, "UPHEAP_RUN").unwrap_or_default().to_owned();
+    let (run, review) = run_and_its_review(&outcome, &tool);
     let item_dir = root.join("ada").join("personal").join(&note);
     expect_that!(review.access, eq(Access::ReviewWithPullRequests));
     let review_dir = review.dir.clone().unwrap_or_default();
@@ -4143,15 +3785,11 @@ async fn under_a_root_the_review_works_in_a_worktree_of_each_clone_and_its_pull_
         review.brief,
         contains_substring("Worktrees: repo/\nBranch for a pull request: upheap-review/")
     );
-    let latest = latest.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.clone();
-    let seen = seen
-        .lock()
-        .map_err(|_| anyhow::anyhow!("poisoned"))?
-        .clone()
-        .unwrap_or_default();
+    let latest = taken(&latest)?;
+    let seen: SeenWorktree = taken(&seen)?.unwrap_or_default();
     expect_that!(seen.has_worktree, eq(true));
     expect_that!(seen.head, eq(&latest));
-    expect_review_gone(&item_dir, &review_dir, &run_id)?;
+    expect_review_gone(&item_dir, &run, &review)?;
     // The server shows no review yet, so that it accepted the link is seen in the loop saying nothing of it.
     expect_that!(outcome.stderr, not(contains_substring("couldn't record the review")));
     expect_that!(
@@ -4168,36 +3806,24 @@ async fn under_a_root_the_review_works_in_a_worktree_of_each_clone_and_its_pull_
 async fn under_a_root_a_failed_review_still_leaves_no_worktree_behind() -> Result<()> {
     // Arrange: a review that makes its branch and then fails.
     let (_server, _ada, cli, note) = with_prepared_note().await?;
-    let (parent, root, args) = reviewed_once_in_a_root()?;
+    let (parent, root, args) = in_a_root(REVIEWED_ONCE)?;
     let (origin, seed) = make_origin(parent.path())?;
     let tool = run_and_review(
         &cli,
         cloning_run(&cli.agent(), origin, seed, Arc::default()),
         |start: ToolStart| async move {
             let worktree = start.dir.clone().unwrap_or_default().join("repo");
-            let id = env_of(&start, "UPHEAP_REVIEW").unwrap_or_default().to_owned();
-            let _ = git(
-                &worktree,
-                &["checkout", "--quiet", "-b", &format!("upheap-review/{id}")],
-            );
-            Err(ToolError::WouldNotStart {
-                tool: Tool::Claude,
-                source: std::io::Error::other("no such luck"),
-            })
+            let _ = start_review_branch(&start, &worktree);
+            Err(would_not_start("no such luck"))
         },
     );
 
     // Act
-    let outcome = cli
-        .run_work(&args.iter().map(String::as_str).collect::<Vec<_>>(), &tool)
-        .await;
+    let outcome = cli.run_work(&as_strs(&args), &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    let run_id = env_of(&starts[0], "UPHEAP_RUN").unwrap_or_default().to_owned();
-    let review_dir = starts[1].dir.clone().unwrap_or_default();
-    expect_review_gone(&root.join("ada").join("personal").join(&note), &review_dir, &run_id)?;
+    let (run, review) = run_and_its_review(&outcome, &tool);
+    expect_review_gone(&root.join("ada").join("personal").join(&note), &run, &review)?;
     expect_that!(lines_with(&outcome.stdout, "review failed:").len(), eq(1));
     Ok(())
 }
@@ -4207,21 +3833,14 @@ async fn under_a_root_a_failed_review_still_leaves_no_worktree_behind() -> Resul
 async fn under_a_root_with_no_clone_the_review_is_as_without_a_root() -> Result<()> {
     // Arrange: the run makes no clone.
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
-    let (_parent, root, args) = reviewed_once_in_a_root()?;
-    let tool = run_and_review(&cli, reaching_run(&cli.agent()), |_| async {
-        Ok(ToolReport::default())
-    });
+    let (_parent, root, args) = in_a_root(REVIEWED_ONCE)?;
+    let tool = reaching_tool(&cli);
 
     // Act
-    let outcome = cli
-        .run_work(&args.iter().map(String::as_str).collect::<Vec<_>>(), &tool)
-        .await;
+    let outcome = cli.run_work(&as_strs(&args), &tool).await;
 
     // Assert
-    expect_that!(outcome.exited(0), eq(true));
-    let starts = tool.starts();
-    assert_that!(starts.len(), eq(2));
-    let review = &starts[1];
+    let (_run, review) = run_and_its_review(&outcome, &tool);
     expect_that!(review.access, eq(Access::Review));
     expect_that!(review.brief, not(contains_substring("Worktrees:")));
     let review_dir = review.dir.clone().unwrap_or_default();

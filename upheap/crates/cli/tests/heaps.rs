@@ -109,24 +109,11 @@ async fn add_heap(server: &TestServer, ada: &TestUser, team: &str, slug: &str, p
 #[tokio::test]
 async fn heap_list_shows_heaps_under_their_parents_at_any_depth() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let ops = stored_heap(&server, &ada, "infra/ops").await?;
-    server
-        .send_with(
-            &ada,
-            "PATCH",
-            "/teams/infra/heaps/ops",
-            Some(json!({ "parent_id": stored_heap(&server, &ada, "infra/backlog").await?["id"] })),
-            &[("if-match", &ops["version"].to_string())],
-        )
-        .await?;
-    add_heap(&server, &ada, "infra", "kernel", Some("infra/ops")).await?;
+    let (server, ada, cli) = signed_in_with_a_tree().await?;
     add_heap(&server, &ada, "infra", "zeta", Some("infra/backlog")).await?;
     server
         .send(&ada, "POST", "/teams/infra/heaps/zeta/archive", None)
         .await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
 
     // Act
     let human = cli.run(&["heap", "list"]).await;
@@ -681,14 +668,18 @@ async fn heap_priority_refuses_a_number_out_of_range_on_the_command_line() -> Re
     Ok(())
 }
 
+/// [`signed_in_with_teams`], with a heap `infra/website` too.
+async fn signed_in_with_a_website() -> Result<(TestServer, TestUser, TestCli)> {
+    let (server, ada, cli) = signed_in_with_teams().await?;
+    add_heap(&server, &ada, "infra", "website", None).await?;
+    Ok((server, ada, cli))
+}
+
 #[gtest]
 #[tokio::test]
 async fn heap_edit_puts_a_heap_under_another() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    add_heap(&server, &ada, "infra", "website", None).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, cli) = signed_in_with_a_website().await?;
     let parent_id = stored_heap(&server, &ada, "infra/ops").await?["id"].clone();
 
     // Act
@@ -713,10 +704,7 @@ async fn heap_edit_puts_a_heap_under_another() -> Result<()> {
 #[tokio::test]
 async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    add_heap(&server, &ada, "infra", "website", None).await?;
-    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, mut cli) = signed_in_with_a_website().await?;
     cli.stdin = b"The public site\n".to_vec();
 
     // Act
@@ -865,30 +853,28 @@ async fn is_archived(server: &TestServer, ada: &TestUser, handle: &str) -> Resul
     Ok(!stored_heap(server, ada, handle).await?["archived_at"].is_null())
 }
 
-/// `infra/backlog` with `infra/ops` under it and `infra/kernel` under that.
-async fn ada_with_a_tree(server: &TestServer) -> Result<TestUser> {
-    let ada = ada_with_teams(server).await?;
-    let ops = stored_heap(server, &ada, "infra/ops").await?;
+/// [`signed_in_with_teams`], with `infra/ops` under `infra/backlog` and `infra/kernel` under that.
+async fn signed_in_with_a_tree() -> Result<(TestServer, TestUser, TestCli)> {
+    let (server, ada, cli) = signed_in_with_teams().await?;
+    let ops = stored_heap(&server, &ada, "infra/ops").await?;
     server
         .send_with(
             &ada,
             "PATCH",
             "/teams/infra/heaps/ops",
-            Some(json!({ "parent_id": stored_heap(server, &ada, "infra/backlog").await?["id"] })),
+            Some(json!({ "parent_id": stored_heap(&server, &ada, "infra/backlog").await?["id"] })),
             &[("if-match", &ops["version"].to_string())],
         )
         .await?;
-    add_heap(server, &ada, "infra", "kernel", Some("infra/ops")).await?;
-    Ok(ada)
+    add_heap(&server, &ada, "infra", "kernel", Some("infra/ops")).await?;
+    Ok((server, ada, cli))
 }
 
 #[gtest]
 #[tokio::test]
 async fn heap_archive_with_active_heaps_under_it_is_refused_naming_them() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_a_tree(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, cli) = signed_in_with_a_tree().await?;
 
     // Act
     let refused = cli.run(&["heap", "archive", "infra/backlog"]).await;
@@ -914,13 +900,11 @@ upheap heap archive infra/backlog --with-descendants\n"
 #[tokio::test]
 async fn heap_archive_with_descendants_takes_the_heaps_under_it_and_unarchive_brings_them_back() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_a_tree(&server).await?;
+    let (server, ada, cli) = signed_in_with_a_tree().await?;
     add_heap(&server, &ada, "infra", "old", Some("infra/ops")).await?;
     server
         .send(&ada, "POST", "/teams/infra/heaps/old/archive", None)
         .await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
 
     // Act
     let archived = cli
@@ -979,9 +963,7 @@ async fn heap_archive_and_unarchive_of_a_lone_heap_say_when_nothing_changed() ->
 #[tokio::test]
 async fn heap_unarchive_of_a_child_whose_parent_is_archived_is_refused() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_a_tree(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = signed_in_with_a_tree().await?;
     cli.run(&["heap", "archive", "infra/backlog", "--with-descendants"])
         .await;
 

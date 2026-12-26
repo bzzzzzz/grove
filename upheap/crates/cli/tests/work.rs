@@ -5,7 +5,7 @@ mod common;
 use anyhow::{Context, Result};
 use common::{
     HEAP, Outcome, TestCli, TestServer, TestUser, ada_in_heap, add_note, cli_in_heap, file, key,
-    take_work_from_the_heap, with_preparing_heap,
+    take_work_from_the_heap, with_a_note, with_preparing_heap,
 };
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -14,8 +14,7 @@ use serde_json::{Value, json};
 async fn with_prepared_note() -> Result<(TestServer, TestUser, TestCli, String)> {
     let (server, ada) = with_preparing_heap().await?;
     take_work_from_the_heap(&server, &ada).await?;
-    let note = add_note(&server, &ada, "Rotate the certs").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (cli, note) = with_a_note(&server, &ada).await?;
     Ok((server, ada, cli, note))
 }
 

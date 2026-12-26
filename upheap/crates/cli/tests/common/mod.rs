@@ -222,6 +222,29 @@ pub fn expect_unreadable(refused: &Outcome, path: &str, flag: &str) {
     );
 }
 
+/// What `item show` says of `item`, and what it prints with `--json`.
+pub async fn show_item(cli: &TestCli, item: &str) -> Result<(Outcome, Value)> {
+    let shown = cli.run(&["item", "show", item]).await;
+    let json = cli.run(&["item", "show", item, "--json"]).await;
+    Ok((shown, serde_json::from_str(&json.stdout)?))
+}
+
+/// Checks that a command on an item that isn't there points to the list of items.
+pub fn expect_unknown_item(refused: &Outcome) {
+    expect_that!(refused.exited(4), eq(true));
+    expect_that!(refused.stderr, contains_substring("upheap item list"));
+}
+
+/// Checks that each of `runs` went well, and that the rows of `item`'s `list` have `texts` in `field`, in this order.
+pub fn expect_texts(runs: &[&Outcome], item: &Value, (list, field): (&str, &str), texts: &[&str]) {
+    for (index, run) in runs.iter().enumerate() {
+        expect_that!(run.exited(0), eq(true), "{list} {index}");
+    }
+    for (index, text) in texts.iter().enumerate() {
+        expect_that!(item[list][index][field], eq(*text), "{list} {index}");
+    }
+}
+
 /// Checks that a change to the closed item `key` was refused with how to reopen it, and with `--json` as the problem.
 pub fn expect_closed(refused: &Outcome, as_json: &Outcome, key: &str) -> Result<()> {
     expect_that!(refused.exited(3), eq(true));
@@ -268,6 +291,26 @@ pub async fn with_preparing_heap() -> Result<(TestServer, TestUser)> {
 pub async fn take_work_from_the_heap(server: &TestServer, ada: &TestUser) -> Result<()> {
     server.send(ada, "PUT", "/teams/ada/heaps/personal/agent", None).await?;
     Ok(())
+}
+
+/// Adds the note "Rotate the certs" to Ada's personal heap, and signs the CLI in there. Returns the note's key too.
+pub async fn with_a_note(server: &TestServer, ada: &TestUser) -> Result<(TestCli, String)> {
+    let note = add_note(server, ada, "Rotate the certs").await?;
+    Ok((cli_in_heap(server, ada).await?, note))
+}
+
+/// Makes the heap `ada/house`, named House.
+pub async fn add_house(server: &TestServer, ada: &TestUser) -> Result<()> {
+    server
+        .send(ada, "POST", "/teams/ada/heaps", Some(json!({ "name": "House" })))
+        .await?;
+    Ok(())
+}
+
+/// Names no heap to the CLI any more, and makes Ada's personal heap its default.
+pub async fn with_personal_as_default(cli: &mut TestCli) {
+    cli.env.heap = None;
+    cli.run(&["heap", "use", "personal"]).await;
 }
 
 /// Adds a note to Ada's personal heap, and returns its key.
@@ -917,6 +960,21 @@ pub async fn wait_until(what: &str, mut condition: impl FnMut() -> bool) -> Resu
     Ok(())
 }
 
+/// What `start` sets the environment variable `name` to.
+pub fn env_of<'a>(start: &'a ToolStart, name: &str) -> Option<&'a str> {
+    start
+        .env
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+/// Takes what an agent has kept for the test to look at.
+pub fn taken<T: Default>(kept: &Mutex<T>) -> Result<T> {
+    let mut kept = kept.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+    Ok(std::mem::take(&mut *kept))
+}
+
 /// A run of an agent tool, on its way to a report.
 pub type AgentRun = Pin<Box<dyn Future<Output = Result<ToolReport, ToolError>> + Send>>;
 
@@ -1096,13 +1154,7 @@ impl Agent {
     }
 
     async fn upheap_as(&self, start: &ToolStart, args: &[&str], stdin: &str, in_run: bool) -> Outcome {
-        let var = |name: &str| {
-            start
-                .env
-                .iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.clone())
-        };
+        let var = |name: &str| env_of(start, name).map(str::to_owned);
         let mut env = self.env.clone();
         env.run = var("UPHEAP_RUN").filter(|_| in_run);
         env.review = var("UPHEAP_REVIEW").filter(|_| in_run);

@@ -3,17 +3,20 @@
 mod common;
 
 use anyhow::Result;
-use common::signed_out;
+use common::{Outcome, signed_out};
 use googletest::prelude::*;
+
+/// What `upheap guide show` says with nobody signed in.
+async fn guide_shown() -> Result<Outcome> {
+    let (_server, cli) = signed_out().await?;
+    Ok(cli.run(&["guide", "show"]).await)
+}
 
 #[gtest]
 #[tokio::test]
 async fn guide_show_prints_the_commands_and_the_instructions_with_nobody_signed_in() -> Result<()> {
-    // Arrange
-    let (_server, cli) = signed_out().await?;
-
     // Act
-    let shown = cli.run(&["guide", "show"]).await;
+    let shown = guide_shown().await?;
 
     // Assert
     expect_that!(shown.exited(0), eq(true));
@@ -59,11 +62,8 @@ async fn guide_show_works_where_the_config_file_is_broken() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn guide_show_lists_the_commands_of_work_with_their_arguments() -> Result<()> {
-    // Arrange
-    let (_server, cli) = signed_out().await?;
-
     // Act
-    let shown = cli.run(&["guide", "show"]).await;
+    let shown = guide_shown().await?;
 
     // Assert
     expect_that!(
