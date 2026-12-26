@@ -3,33 +3,47 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestCli, TestServer, TestUser, ada_with_items, cli_in_heap, key};
+use common::{
+    HEAP, Outcome, TestCli, TestServer, TestUser, ada_in_heap, add_note, cli_in_heap, file, key,
+    take_work_from_the_heap, with_preparing_heap,
+};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
 /// A server with Ada and a heap that prepares every new note, with a note added in it. Returns the note's key.
 async fn with_prepared_note() -> Result<(TestServer, TestUser, TestCli, String)> {
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let heap = server.send(&ada, "GET", "/teams/ada/heaps/personal", None).await?;
-    server
-        .send_with(
-            &ada,
-            "PATCH",
-            "/teams/ada/heaps/personal",
-            Some(json!({ "agents_prepare": true })),
-            &[("if-match", &heap["version"].to_string())],
-        )
-        .await?;
-    server
-        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
-        .await?;
-    let note = server
-        .add_item(&ada, HEAP, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let note = key(&note)?.to_owned();
+    let (server, ada) = with_preparing_heap().await?;
+    take_work_from_the_heap(&server, &ada).await?;
+    let note = add_note(&server, &ada, "Rotate the certs").await?;
     let cli = cli_in_heap(&server, &ada).await?;
     Ok((server, ada, cli, note))
+}
+
+/// Claims the next item and lets its run end as a failure, then leaves the run. Returns what `work finish` said.
+async fn fail_a_run(cli: &mut TestCli) -> Outcome {
+    cli.claim().await;
+    let finished = cli.run(&["work", "finish", "--failure", "The tool crashed"]).await;
+    cli.env.run = None;
+    finished
+}
+
+/// Makes `note` a defined task: a description, a step, and the kind. Fails the test when one of them is refused.
+async fn make_a_defined_task(cli: &TestCli, note: &str) {
+    let edited = cli
+        .run(&[
+            "item",
+            "edit",
+            note,
+            "--description",
+            "The certs expire on Friday. Done when: they are rotated.",
+            "-q",
+        ])
+        .await;
+    let task = cli.run(&["item", "to-task", note, "-q"]).await;
+    let step = cli.run(&["step", "add", note, "Order the certs", "-q"]).await;
+    expect_that!(edited.exited(0), eq(true));
+    expect_that!(task.exited(0), eq(true));
+    expect_that!(step.exited(0), eq(true));
 }
 
 #[gtest]
@@ -38,9 +52,7 @@ async fn a_script_that_plays_the_agent_takes_a_note_to_with_context() -> Result<
     // Arrange: the heap prepares the note, so it is in the queue at once.
     let (server, ada, mut cli, note) = with_prepared_note().await?;
     let dir = tempfile::tempdir()?;
-    let context = dir.path().join("context.md");
-    std::fs::write(&context, "The certs expire on Friday.\n")?;
-    let context = context.to_string_lossy().into_owned();
+    let context = file(&dir, "context.md", "The certs expire on Friday.\n")?;
 
     // Act
     let next = cli.run(&["work", "next"]).await;
@@ -101,8 +113,7 @@ async fn hand_back_gives_the_turn_back_with_a_reason() -> Result<()> {
     // Arrange
     let (server, ada, mut cli, note) = with_prepared_note().await?;
     let without_run = cli.run(&["work", "hand-back", "--reason", "Nothing to do"]).await;
-    let claim = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claim.stdout.trim().to_owned());
+    cli.claim().await;
 
     // Act
     let handed = cli
@@ -139,8 +150,7 @@ async fn watch_ends_the_run_and_says_when_the_item_comes_back() -> Result<()> {
     let (server, ada, mut cli, note) = with_prepared_note().await?;
     let pr = "https://github.com/acme/app/pull/12";
     let without_run = cli.run(&["work", "watch", pr]).await;
-    let claim = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claim.stdout.trim().to_owned());
+    cli.claim().await;
 
     // Act
     let refused = cli
@@ -177,13 +187,8 @@ async fn reached_says_so_when_a_turn_sent_all_the_way_goes_on() -> Result<()> {
     // Arrange: a note sent all the way, in a heap that doesn't prepare.
     let server = TestServer::start().await?;
     let ada = server.register("ada", "Ada").await?;
-    server
-        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
-        .await?;
-    let note = server
-        .add_item(&ada, HEAP, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let note = key(&note)?.to_owned();
+    take_work_from_the_heap(&server, &ada).await?;
+    let note = add_note(&server, &ada, "Rotate the certs").await?;
     let sent = server
         .send(
             &ada,
@@ -193,29 +198,14 @@ async fn reached_says_so_when_a_turn_sent_all_the_way_goes_on() -> Result<()> {
         )
         .await;
     let mut cli = cli_in_heap(&server, &ada).await?;
-    let claim = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claim.stdout.trim().to_owned());
-    let edited = cli
-        .run(&[
-            "item",
-            "edit",
-            &note,
-            "--description",
-            "The certs expire on Friday. Done when: they are rotated.",
-            "-q",
-        ])
-        .await;
-    let task = cli.run(&["item", "to-task", &note, "-q"]).await;
-    let step = cli.run(&["step", "add", &note, "Order the certs", "-q"]).await;
+    cli.claim().await;
+    make_a_defined_task(&cli, &note).await;
 
     // Act
     let reached = cli.run(&["work", "reached", "--result", "Defined the task"]).await;
 
     // Assert
     expect_that!(sent.is_ok(), eq(true));
-    expect_that!(edited.exited(0), eq(true));
-    expect_that!(task.exited(0), eq(true));
-    expect_that!(step.exited(0), eq(true));
     expect_that!(reached.exited(0), eq(true));
     expect_that!(
         reached.stdout,
@@ -229,20 +219,8 @@ async fn reached_says_so_when_a_turn_sent_all_the_way_goes_on() -> Result<()> {
 async fn reached_with_a_stage_says_what_it_skipped() -> Result<()> {
     // Arrange: a run on a note, which it makes a task with a context and a step.
     let (_server, _ada, mut cli, note) = with_prepared_note().await?;
-    let claim = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claim.stdout.trim().to_owned());
-    let edited = cli
-        .run(&[
-            "item",
-            "edit",
-            &note,
-            "--description",
-            "The certs expire on Friday. Done when: they are rotated.",
-            "-q",
-        ])
-        .await;
-    let task = cli.run(&["item", "to-task", &note, "-q"]).await;
-    let step = cli.run(&["step", "add", &note, "Order the certs", "-q"]).await;
+    cli.claim().await;
+    make_a_defined_task(&cli, &note).await;
 
     // Act
     let reached = cli
@@ -250,9 +228,6 @@ async fn reached_with_a_stage_says_what_it_skipped() -> Result<()> {
         .await;
 
     // Assert
-    expect_that!(edited.exited(0), eq(true));
-    expect_that!(task.exited(0), eq(true));
-    expect_that!(step.exited(0), eq(true));
     expect_that!(
         reached.stdout,
         eq(&format!(
@@ -333,8 +308,7 @@ async fn next_says_how_many_items_wait_for_you() -> Result<()> {
 async fn a_run_cannot_add_tags_so_create_tags_names_them_and_changes_nothing() -> Result<()> {
     // Arrange
     let (server, ada, mut cli, note) = with_prepared_note().await?;
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    cli.claim().await;
 
     // Act
     let edited = cli
@@ -397,8 +371,7 @@ async fn what_a_run_is_refused_is_exit_3_with_the_servers_message_and_a_hint() -
     let other = server.add_item(&ada, HEAP, json!({ "title": "Tidy the wiki" })).await?;
     let other = key(&other)?.to_owned();
     // The other item must rank below the prepared note to leave the claim to it: it has no turn, so it can't be claimed.
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    cli.claim().await;
 
     // Act
     let title = cli.run(&["item", "edit", &note, "--title", "Other"]).await;
@@ -450,10 +423,7 @@ async fn three_failed_runs_make_item_show_say_the_turn_is_stuck() -> Result<()> 
 
     // Act
     for _ in 0..3 {
-        let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-        cli.env.run = Some(claimed.stdout.trim().to_owned());
-        finished.push(cli.run(&["work", "finish", "--failure", "The tool crashed"]).await);
-        cli.env.run = None;
+        finished.push(fail_a_run(&mut cli).await);
     }
     let shown = cli.run(&["item", "show", &note]).await;
     let next = cli.run(&["work", "next"]).await;
@@ -477,10 +447,7 @@ async fn question_list_counts_a_stuck_turn_it_does_not_list() -> Result<()> {
     // Arrange
     let (_server, _ada, mut cli, _note) = with_prepared_note().await?;
     for _ in 0..3 {
-        let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-        cli.env.run = Some(claimed.stdout.trim().to_owned());
-        cli.run(&["work", "finish", "--failure", "The tool crashed"]).await;
-        cli.env.run = None;
+        fail_a_run(&mut cli).await;
     }
 
     // Act
@@ -501,8 +468,7 @@ async fn question_list_counts_a_stuck_turn_it_does_not_list() -> Result<()> {
 async fn a_next_item_that_was_started_says_so() -> Result<()> {
     // Arrange: one failed run, so the turn has had a run.
     let (_server, _ada, mut cli, _note) = with_prepared_note().await?;
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    cli.claim().await;
     cli.run(&["work", "finish"]).await;
     cli.env.run = None;
 
@@ -518,9 +484,7 @@ async fn a_next_item_that_was_started_says_so() -> Result<()> {
 #[tokio::test]
 async fn the_run_header_is_only_sent_when_upheap_run_is_set() -> Result<()> {
     // Arrange: ordinary commands keep working without a run, and with one they are held to it.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, mut cli) = ada_in_heap().await?;
     let first = key(&items[0])?;
 
     // Act
@@ -578,9 +542,7 @@ async fn queue_lists_the_items_in_order_with_their_reasons() -> Result<()> {
 #[tokio::test]
 async fn queue_with_nothing_to_do_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let queue = cli.run(&["work", "queue"]).await;
@@ -596,8 +558,7 @@ async fn queue_with_nothing_to_do_says_so() -> Result<()> {
 async fn a_queued_item_that_was_started_says_so() -> Result<()> {
     // Arrange: one failed run, so the turn has had a run.
     let (_server, _ada, mut cli, _note) = with_prepared_note().await?;
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    cli.claim().await;
     cli.run(&["work", "finish"]).await;
     cli.env.run = None;
 
@@ -714,8 +675,7 @@ async fn person_comments(server: &TestServer, ada: &TestUser, note: &str, body: 
 async fn a_run_is_shown_the_persons_new_comment_before_its_next_command_once() -> Result<()> {
     // Arrange
     let (server, ada, mut cli, note) = with_prepared_note().await?;
-    let claim = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claim.stdout.trim().to_owned());
+    cli.claim().await;
     person_comments(&server, &ada, &note, "Use the internal CA.\nNot Let's Encrypt.").await?;
 
     // Act
@@ -755,11 +715,8 @@ async fn an_end_command_is_refused_with_the_comment_and_goes_through_when_run_ag
     // Arrange
     let (server, ada, mut cli, note) = with_prepared_note().await?;
     let dir = tempfile::tempdir()?;
-    let context = dir.path().join("context.md");
-    std::fs::write(&context, "The certs expire on Friday.\n")?;
-    let context = context.to_string_lossy().into_owned();
-    let claim = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claim.stdout.trim().to_owned());
+    let context = file(&dir, "context.md", "The certs expire on Friday.\n")?;
+    cli.claim().await;
     cli.env.working_dir = Some(dir.path().to_path_buf());
     let edited = cli
         .run(&["item", "edit", &note, "--context-file", &context, "-q"])
@@ -816,9 +773,7 @@ async fn comment_add_says_the_agent_sees_it_only_while_a_run_is_live() -> Result
 async fn a_script_reviews_a_run_that_ended_and_adds_an_item_in_the_review() -> Result<()> {
     // Arrange: a run that has ended.
     let (_server, _ada, mut cli, note) = with_prepared_note().await?;
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    let run = claimed.stdout.trim().to_owned();
-    cli.env.run = Some(run.clone());
+    let run = cli.claim().await;
     cli.run(&["work", "finish", "--failure", "The tool crashed"]).await;
     cli.env.run = None;
 

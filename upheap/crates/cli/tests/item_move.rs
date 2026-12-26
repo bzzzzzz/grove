@@ -5,12 +5,12 @@ mod common;
 use std::sync::Arc;
 
 use anyhow::Result;
-use common::{HEAP, TestServer, TestUser, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, TestUser, ada_in_heap, ada_with_items, cli_in_heap, key};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use upheap_testing::ScriptedKeys;
 
-/// Makes the heap `slug` in Ada's personal team.
+/// Makes the heap called `name` in Ada's personal team.
 async fn add_heap(server: &TestServer, ada: &TestUser, name: &str) -> Result<()> {
     server
         .send(ada, "POST", "/teams/ada/heaps", Some(json!({ "name": name })))
@@ -18,14 +18,35 @@ async fn add_heap(server: &TestServer, ada: &TestUser, name: &str) -> Result<()>
     Ok(())
 }
 
+/// [`ada_in_heap`], with an empty heap `ada/other` to move items to.
+async fn with_other_heap() -> Result<(TestServer, TestUser, Vec<Value>, TestCli)> {
+    let (server, ada, items, cli) = ada_in_heap().await?;
+    add_heap(&server, &ada, "Other").await?;
+    Ok((server, ada, items, cli))
+}
+
+/// Makes a team called Shared with a heap called `heap`, and returns the team's slug.
+async fn add_team_with_heap(server: &TestServer, ada: &TestUser, heap: &str) -> Result<String> {
+    let team = server
+        .send(ada, "POST", "/teams", Some(json!({ "name": "Shared" })))
+        .await?;
+    let slug = team["slug"].as_str().unwrap_or_default().to_owned();
+    server
+        .send(
+            ada,
+            "POST",
+            &format!("/teams/{slug}/heaps"),
+            Some(json!({ "name": heap })),
+        )
+        .await?;
+    Ok(slug)
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_item_moves_and_the_command_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = with_other_heap().await?;
     let key = key(&items[2])?;
 
     // Act
@@ -50,9 +71,7 @@ async fn the_item_moves_and_the_command_says_so() -> Result<()> {
 #[tokio::test]
 async fn an_item_already_in_the_heap_is_left_alone() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
 
     // Act
@@ -105,10 +124,7 @@ async fn a_key_the_heap_already_has_is_replaced_and_quiet_prints_the_key_it_has_
 #[tokio::test]
 async fn tags_the_heap_has_no_match_for_are_named() -> Result<()> {
     // Arrange: the first item has the tag Infra.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = with_other_heap().await?;
 
     // Act
     let moved = cli.run(&["item", "move", key(&items[0])?, "ada/other"]).await;
@@ -131,18 +147,7 @@ async fn an_item_moves_to_a_heap_of_another_team() -> Result<()> {
     // Arrange
     let server = TestServer::start().await?;
     let (ada, items) = ada_with_items(&server).await?;
-    let team = server
-        .send(&ada, "POST", "/teams", Some(json!({ "name": "Shared" })))
-        .await?;
-    let slug = team["slug"].as_str().unwrap_or_default().to_owned();
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/{slug}/heaps"),
-            Some(json!({ "name": "Work" })),
-        )
-        .await?;
+    let slug = add_team_with_heap(&server, &ada, "Work").await?;
     let cli = cli_in_heap(&server, &ada).await?;
     let key = key(&items[0])?;
 
@@ -170,18 +175,7 @@ async fn a_bare_slug_is_looked_for_in_the_items_team_first() -> Result<()> {
     let server = TestServer::start().await?;
     let (ada, items) = ada_with_items(&server).await?;
     add_heap(&server, &ada, "Backlog").await?;
-    let team = server
-        .send(&ada, "POST", "/teams", Some(json!({ "name": "Shared" })))
-        .await?;
-    let slug = team["slug"].as_str().unwrap_or_default().to_owned();
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/{slug}/heaps"),
-            Some(json!({ "name": "Backlog" })),
-        )
-        .await?;
+    add_team_with_heap(&server, &ada, "Backlog").await?;
     let cli = cli_in_heap(&server, &ada).await?;
     let key = key(&items[0])?;
 
@@ -206,10 +200,7 @@ async fn a_bare_slug_is_looked_for_in_the_items_team_first() -> Result<()> {
 #[tokio::test]
 async fn json_prints_the_item_as_the_server_sent_it() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = with_other_heap().await?;
     let key = key(&items[1])?;
 
     // Act
@@ -227,10 +218,7 @@ async fn json_prints_the_item_as_the_server_sent_it() -> Result<()> {
 #[tokio::test]
 async fn several_items_move_with_one_command() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = with_other_heap().await?;
     let (first, second) = (key(&items[1])?, key(&items[2])?);
 
     // Act
@@ -260,11 +248,8 @@ async fn several_items_move_with_one_command() -> Result<()> {
 #[tokio::test]
 async fn a_refused_item_is_told_and_the_rest_move() -> Result<()> {
     // Arrange: the first item is done.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
+    let (server, ada, items, cli) = with_other_heap().await?;
     server.set_state(&ada, HEAP, &items[0], "done").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
     let (closed, open) = (key(&items[0])?, key(&items[1])?);
 
     // Act
@@ -297,10 +282,7 @@ async fn a_refused_item_is_told_and_the_rest_move() -> Result<()> {
 #[tokio::test]
 async fn quiet_prints_the_keys_of_the_items_that_moved() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = with_other_heap().await?;
     let (first, second) = (key(&items[0])?, key(&items[1])?);
 
     // Act
@@ -316,11 +298,8 @@ async fn quiet_prints_the_keys_of_the_items_that_moved() -> Result<()> {
 #[tokio::test]
 async fn quiet_still_tells_a_refusal_on_stderr() -> Result<()> {
     // Arrange: the first item is done.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
+    let (server, ada, items, cli) = with_other_heap().await?;
     server.set_state(&ada, HEAP, &items[0], "done").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
     let (closed, open) = (key(&items[0])?, key(&items[1])?);
 
     // Act
@@ -337,10 +316,7 @@ async fn quiet_still_tells_a_refusal_on_stderr() -> Result<()> {
 #[tokio::test]
 async fn an_item_named_twice_moves_once_and_is_refused_once() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = with_other_heap().await?;
     let first = key(&items[0])?;
 
     // Act
@@ -358,10 +334,7 @@ async fn an_item_named_twice_moves_once_and_is_refused_once() -> Result<()> {
 #[tokio::test]
 async fn an_item_already_in_the_heap_is_sent_and_said_to_be_there() -> Result<()> {
     // Arrange: the second item is in ada/other already.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = with_other_heap().await?;
     let (first, second) = (key(&items[0])?, key(&items[1])?);
     cli.run(&["item", "move", second, "ada/other"]).await;
 
@@ -401,11 +374,8 @@ async fn an_item_already_in_the_heap_is_sent_and_said_to_be_there() -> Result<()
 #[tokio::test]
 async fn json_with_several_items_prints_the_servers_answer() -> Result<()> {
     // Arrange: the first item is done.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
+    let (server, ada, items, cli) = with_other_heap().await?;
     server.set_state(&ada, HEAP, &items[0], "done").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
     let (closed, open) = (key(&items[0])?, key(&items[1])?);
 
     // Act
@@ -426,10 +396,7 @@ async fn json_with_several_items_prints_the_servers_answer() -> Result<()> {
 #[tokio::test]
 async fn an_unreadable_item_fails_the_command_before_anything_moves() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    add_heap(&server, &ada, "Other").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = with_other_heap().await?;
     let first = key(&items[0])?;
 
     // Act

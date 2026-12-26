@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_a_run, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, file, key, with_item, with_item_in_a_run};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -11,27 +11,22 @@ use serde_json::Value;
 const FIRST: &str = "# Rotate the certs\n\nUse the internal CA.\n\n- one\n- two\n\n```make\nall:\n\tbuild\n```\n";
 const SECOND: &str = "# Rotate the certs, again\n\nUse the internal CA.\n\nAnd then check.\n";
 
-/// A server with Ada, her CLI and an item's key.
-async fn with_item() -> Result<(TestServer, TestCli, String)> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let item = key(&items[0])?.to_owned();
-    let cli = cli_in_heap(&server, &ada).await?;
-    Ok((server, cli, item))
-}
-
-/// Writes `text` to a file in `dir` and returns its path.
-fn file(dir: &tempfile::TempDir, name: &str, text: &str) -> Result<String> {
-    let path = dir.path().join(name);
-    std::fs::write(&path, text)?;
-    Ok(path.to_string_lossy().into_owned())
+/// [`with_item`], with `text` published as the item's first document from a file. Returns the document's name too, and
+/// the directory of the file.
+async fn with_document(text: &str) -> Result<(TestServer, TestCli, String, String, tempfile::TempDir)> {
+    let (server, _ada, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", text)?])
+        .await;
+    let doc = format!("{item}.d1");
+    Ok((server, cli, item, doc, dir))
 }
 
 #[gtest]
 #[tokio::test]
 async fn doc_add_publishes_a_file_and_prints_the_name_and_a_link() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
+    let (_server, _ada, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
     let path = file(&dir, "plan.md", FIRST)?;
 
@@ -55,7 +50,7 @@ async fn doc_add_publishes_a_file_and_prints_the_name_and_a_link() -> Result<()>
 #[tokio::test]
 async fn doc_add_reads_stdin_and_takes_the_title_from_the_flag_when_given() -> Result<()> {
     // Arrange
-    let (_server, mut cli, item) = with_item().await?;
+    let (_server, _ada, mut cli, item) = with_item().await?;
     cli.stdin = b"No heading here.\n".to_vec();
 
     // Act
@@ -98,11 +93,7 @@ async fn doc_add_without_a_heading_or_a_title_fails_before_any_request() -> Resu
 #[tokio::test]
 async fn doc_revise_publishes_the_next_version() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", FIRST)?])
-        .await;
-    let name = format!("{item}.d1");
+    let (_server, cli, item, name, dir) = with_document(FIRST).await?;
 
     // Act
     let revised = cli
@@ -131,11 +122,7 @@ async fn doc_revise_publishes_the_next_version() -> Result<()> {
 #[tokio::test]
 async fn doc_show_prints_a_version_its_source_or_its_blocks() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", FIRST)?])
-        .await;
-    let name = format!("{item}.d1");
+    let (_server, cli, item, name, dir) = with_document(FIRST).await?;
     cli.run(&["doc", "revise", &name, "--file", &file(&dir, "two.md", SECOND)?])
         .await;
 
@@ -168,7 +155,7 @@ async fn doc_show_prints_a_version_its_source_or_its_blocks() -> Result<()> {
 #[tokio::test]
 async fn doc_list_and_item_show_list_the_documents_with_their_latest_title() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
+    let (_server, _ada, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
     let before = cli.run(&["doc", "list", &item]).await;
     cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", FIRST)?])
@@ -217,7 +204,7 @@ fn address_of(bytes: &[u8]) -> String {
 #[tokio::test]
 async fn doc_add_uploads_the_local_images_and_names_them_by_address() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
+    let (_server, _ada, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("mockup.png"), PNG)?;
     let source = "# Mockups\n\nSee ![the mockup](./mockup.png \"t\") and ![again](mockup.png), or ![remote](https://x.test/a.png).\n";
@@ -243,7 +230,7 @@ async fn doc_add_uploads_the_local_images_and_names_them_by_address() -> Result<
 #[tokio::test]
 async fn a_missing_image_file_is_a_usage_error_before_anything_is_published() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
+    let (_server, _ada, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
     let path = file(&dir, "plan.md", "# Plan\n\n![a](./gone.png)\n")?;
 
@@ -266,7 +253,7 @@ async fn a_missing_image_file_is_a_usage_error_before_anything_is_published() ->
 #[tokio::test]
 async fn a_file_that_is_not_an_image_is_refused_by_the_server_naming_the_path() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
+    let (_server, _ada, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")?;
     let path = file(&dir, "plan.md", "# Plan\n\n![a](a.svg)\n")?;
@@ -284,7 +271,7 @@ async fn a_file_that_is_not_an_image_is_refused_by_the_server_naming_the_path() 
 #[tokio::test]
 async fn doc_revise_leaves_image_addresses_alone() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
+    let (_server, _ada, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
     std::fs::write(dir.path().join("mockup.png"), PNG)?;
     cli.run(&[
@@ -316,7 +303,7 @@ async fn doc_revise_leaves_image_addresses_alone() -> Result<()> {
 #[tokio::test]
 async fn doc_add_naming_an_image_address_the_item_lacks_is_refused_with_the_address_and_a_hint() -> Result<()> {
     // Arrange: the address of an image never uploaded to this item.
-    let (_server, cli, item) = with_item().await?;
+    let (_server, _ada, cli, item) = with_item().await?;
     let dir = tempfile::tempdir()?;
     let address = address_of(PNG);
     let path = file(&dir, "plan.md", &format!("# Plan\n\n![a]({address})\n"))?;
@@ -362,11 +349,7 @@ async fn block_key(cli: &TestCli, doc: &str, version: &str, text: &str) -> Resul
 #[tokio::test]
 async fn doc_comments_shows_threads_with_the_quote_and_the_replies_indented() -> Result<()> {
     // Arrange
-    let (_server, mut cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    let doc = format!("{item}.d1");
-    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
-        .await;
+    let (_server, mut cli, _item, doc, dir) = with_document(BLOCKS_V1).await?;
     let key_a = block_key(&cli, &doc, "1", "Block A.").await?;
     let on_block = file(&dir, "a.md", "Is this right?\n\nSecond line.\n")?;
     let on_document = file(&dir, "d.md", "Overall: good.\n")?;
@@ -421,11 +404,7 @@ async fn doc_comments_shows_threads_with_the_quote_and_the_replies_indented() ->
 #[tokio::test]
 async fn doc_comments_since_a_version_shows_the_threads_with_a_comment_made_since_it_was_published() -> Result<()> {
     // Arrange
-    let (server, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    let doc = format!("{item}.d1");
-    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
-        .await;
+    let (server, cli, _item, doc, dir) = with_document(BLOCKS_V1).await?;
     let text = file(&dir, "c.md", "A comment.\n")?;
     cli.run(&["doc", "comment", &doc, "--file", &text]).await;
     server.advance(domain::Duration::from_millis(1));
@@ -470,11 +449,7 @@ async fn doc_comments_since_a_version_shows_the_threads_with_a_comment_made_sinc
 #[tokio::test]
 async fn item_show_and_doc_list_count_the_comments_and_the_new_ones() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    let doc = format!("{item}.d1");
-    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
-        .await;
+    let (_server, cli, item, doc, dir) = with_document(BLOCKS_V1).await?;
     let before = cli.run(&["doc", "list", &item]).await;
     let text = file(&dir, "c.md", "A comment.\n")?;
     cli.run(&["doc", "comment", &doc, "--file", &text]).await;
@@ -495,11 +470,7 @@ async fn item_show_and_doc_list_count_the_comments_and_the_new_ones() -> Result<
 #[tokio::test]
 async fn a_bad_comment_argument_is_a_usage_error_and_an_unknown_comment_is_not_found() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    let doc = format!("{item}.d1");
-    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", BLOCKS_V1)?])
-        .await;
+    let (_server, cli, _item, doc, dir) = with_document(BLOCKS_V1).await?;
     let text = file(&dir, "c.md", "A reply.\n")?;
 
     // Act
@@ -524,11 +495,7 @@ const DIFF_SECOND: &str = "# Rotate the certs, again\n\nUse the external CA.\n\n
 #[tokio::test]
 async fn doc_diff_prints_what_changed_between_two_versions() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", DIFF_FIRST)?])
-        .await;
-    let name = format!("{item}.d1");
+    let (_server, cli, _item, name, dir) = with_document(DIFF_FIRST).await?;
     cli.run(&["doc", "revise", &name, "--file", &file(&dir, "two.md", DIFF_SECOND)?])
         .await;
 
@@ -568,11 +535,7 @@ async fn doc_diff_prints_what_changed_between_two_versions() -> Result<()> {
 #[tokio::test]
 async fn doc_diff_refuses_a_first_version_and_names_a_missing_one() -> Result<()> {
     // Arrange
-    let (_server, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    cli.run(&["doc", "add", &item, "--file", &file(&dir, "one.md", DIFF_FIRST)?])
-        .await;
-    let name = format!("{item}.d1");
+    let (_server, cli, _item, name, dir) = with_document(DIFF_FIRST).await?;
 
     // Act
     let only_one = cli.run(&["doc", "diff", &name]).await;
@@ -591,15 +554,6 @@ async fn doc_diff_refuses_a_first_version_and_names_a_missing_one() -> Result<()
     Ok(())
 }
 
-/// A server with Ada, her CLI in a run on an item, with `work` as its working directory, and the item's key.
-async fn with_item_in_a_run(work: &std::path::Path) -> Result<(TestServer, TestCli, String)> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let item = key(&items[0])?.to_owned();
-    let cli = cli_in_a_run(&server, &ada, &item, work).await?;
-    Ok((server, cli, item))
-}
-
 #[gtest]
 #[tokio::test]
 async fn in_a_run_doc_add_and_revise_read_only_a_file_under_the_working_directory() -> Result<()> {
@@ -609,7 +563,7 @@ async fn in_a_run_doc_add_and_revise_read_only_a_file_under_the_working_director
     let outside = file(&elsewhere, "plan.md", FIRST)?;
     std::fs::write(work.path().join("plan.md"), FIRST)?;
     let inside = "plan.md";
-    let (_server, cli, item) = with_item_in_a_run(work.path()).await?;
+    let (_server, _ada, cli, item) = with_item_in_a_run(work.path()).await?;
 
     // Act
     let refused_add = cli.run(&["doc", "add", &item, "--file", &outside]).await;
@@ -637,7 +591,7 @@ async fn in_a_run_an_image_outside_the_working_directory_is_refused_and_one_insi
     std::fs::write(outer.path().join("secret.png"), PNG)?;
     std::fs::write(work.join("mockup.png"), PNG)?;
     let absolute = outer.path().join("secret.png").display().to_string();
-    let (_server, cli, item) = with_item_in_a_run(&work).await?;
+    let (_server, _ada, cli, item) = with_item_in_a_run(&work).await?;
     let escaping = work.join("escaping.md");
     std::fs::write(&escaping, "# Plan\n\n![a](../secret.png)\n")?;
     let named = work.join("named.md");

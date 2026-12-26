@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key, lines_with};
+use common::{HEAP, TestCli, TestServer, ada_in_heap, ada_with_items, cli_in_heap, key, lines_with, send_to_agent};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -11,9 +11,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn item_list_shows_the_ranked_list_in_columns() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
 
     // Act
     let listed = cli.run(&["item", "list"]).await;
@@ -40,9 +38,7 @@ async fn item_list_shows_the_ranked_list_in_columns() -> Result<()> {
 #[tokio::test]
 async fn item_list_json_is_the_servers_body_and_quiet_is_the_keys() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     let expected = server
         .send(&ada, "GET", "/teams/ada/heaps/personal/items", None)
         .await?;
@@ -68,9 +64,7 @@ async fn item_list_json_is_the_servers_body_and_quiet_is_the_keys() -> Result<()
 #[gtest]
 #[tokio::test]
 async fn item_list_filters_by_the_api_flags_and_by_tag_name() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
 
     let large = cli.run(&["item", "list", "-q", "--effort", "l"]).await;
     let small_or_large = cli.run(&["item", "list", "-q", "--effort", "s,l"]).await;
@@ -96,14 +90,7 @@ async fn item_list_filters_by_agent_state_and_turn_target() -> Result<()> {
     let server = TestServer::start().await?;
     let (ada, items) = ada_with_items(&server).await?;
     let sent = key(&items[0])?;
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{sent}/turn"),
-            Some(json!({ "accept_heap": true, "reach": "one" })),
-        )
-        .await?;
+    send_to_agent(&server, &ada, sent).await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     let queued = cli.run(&["item", "list", "-q", "--agent", "queued"]).await;
@@ -127,9 +114,7 @@ async fn item_list_filters_by_agent_state_and_turn_target() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn item_list_text_narrows_by_title_only() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // The word is only in the first item's description, which lists don't carry.
     let by_description = cli.run(&["item", "list", "-q", "EXPIRE"]).await;
@@ -326,9 +311,7 @@ async fn item_list_takes_a_bare_heap_slug_and_says_when_none_is_set() -> Result<
 #[gtest]
 #[tokio::test]
 async fn a_refusal_prints_the_servers_message_and_code() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     let missing = cli.run(&["item", "list", "--heap", "ada/nope"]).await;
     let missing_json = cli.run(&["item", "list", "--heap", "ada/nope", "--json"]).await;
@@ -350,9 +333,7 @@ async fn a_refusal_prints_the_servers_message_and_code() -> Result<()> {
 #[tokio::test]
 async fn a_reader_that_stops_early_isnt_an_error() -> Result<()> {
     // As `upheap item list -q | head -1`: the pipe closes after the first line.
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     let listed = cli
         .run_into(&["item", "list", "-q"], Box::new(common::ClosedPipe))
@@ -619,9 +600,7 @@ async fn item_list_all_heaps_says_so_when_there_is_nothing() -> Result<()> {
 #[tokio::test]
 async fn item_list_all_heaps_doesnt_go_with_the_one_heap_flags_and_sends_nothing() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     for flags in [
         &["--heap", "ada/personal"][..],
@@ -706,9 +685,7 @@ async fn item_list_all_heaps_team_tag_keeps_the_items_with_that_team_tag() -> Re
 
 /// Blocks `items[1]` on `items[0]` and closes the blocker as won't do, leaving `items[2]` open.
 async fn with_a_gone_blocker() -> Result<(TestServer, common::TestUser, Vec<Value>, TestCli)> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     server
         .edit_item(
             &ada,
@@ -791,9 +768,7 @@ async fn blocker_gone_across_heaps_names_the_heap_the_blocker_moved_to() -> Resu
 #[tokio::test]
 async fn blocker_gone_says_so_when_nothing_waits() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let listed = cli.run(&["item", "list", "--blocker", "gone"]).await;
@@ -831,9 +806,7 @@ async fn question_list_counts_a_gone_blocker_and_names_the_command_that_lists_it
 #[tokio::test]
 async fn blocker_gone_lists_a_reminder_to_come_whose_blocker_was_closed() -> Result<()> {
     // Arrange: a reminder that joins the list later, blocked on an item then closed as won't do.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let reminder = cli
         .run(&["item", "add", "Renew the domain", "--reminder", "2099-03-12", "-q"])
         .await;

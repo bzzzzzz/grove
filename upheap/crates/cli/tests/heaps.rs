@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{TestCli, TestServer, TestUser, key};
+use common::{TestCli, TestServer, TestUser, ada_in_an_empty_heap, file, key};
 use googletest::prelude::*;
 use serde_json::json;
 
@@ -36,6 +36,14 @@ async fn ada_with_teams(server: &TestServer) -> Result<TestUser> {
     }
     server.send(&ada, "POST", "/teams/ada/heaps/old/archive", None).await?;
     Ok(ada)
+}
+
+/// A server with Ada and her teams ([`ada_with_teams`]), and the CLI signed in as her, in no heap.
+async fn signed_in_with_teams() -> Result<(TestServer, TestUser, TestCli)> {
+    let server = TestServer::start().await?;
+    let ada = ada_with_teams(&server).await?;
+    let cli = TestCli::signed_in(&server, &ada).await?;
+    Ok((server, ada, cli))
 }
 
 #[gtest]
@@ -142,9 +150,7 @@ async fn heap_list_shows_heaps_under_their_parents_at_any_depth() -> Result<()> 
 #[tokio::test]
 async fn heap_use_sets_the_default_which_heap_list_marks() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, _ada, cli) = signed_in_with_teams().await?;
 
     // Act
     let used = cli.run(&["heap", "use", "ops"]).await;
@@ -179,9 +185,7 @@ async fn heap_use_sets_the_default_which_heap_list_marks() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn heap_use_refuses_a_slug_two_teams_have() -> Result<()> {
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = signed_in_with_teams().await?;
 
     let used = cli.run(&["heap", "use", "backlog"]).await;
 
@@ -197,9 +201,7 @@ async fn heap_use_refuses_a_slug_two_teams_have() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn heap_use_refuses_a_heap_the_caller_doesnt_have() -> Result<()> {
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = signed_in_with_teams().await?;
 
     let unknown = cli.run(&["heap", "use", "infra/nope"]).await;
     let malformed = cli.run(&["heap", "use", "a/b/c"]).await;
@@ -245,9 +247,7 @@ async fn heap_use_with_another_server_saves_the_server_with_the_heap() -> Result
 #[tokio::test]
 async fn heap_show_prints_the_context_indented_or_how_to_write_one() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, mut cli) = signed_in_with_teams().await?;
     cli.env.heap = Some("ada/personal".to_owned());
     let ops = server.send(&ada, "GET", "/teams/infra/heaps/ops", None).await?;
     server
@@ -303,9 +303,7 @@ async fn heap_show_prints_the_context_indented_or_how_to_write_one() -> Result<(
 #[tokio::test]
 async fn heap_show_says_whether_agents_prepare_new_notes() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, cli) = signed_in_with_teams().await?;
     let ops = server.send(&ada, "GET", "/teams/infra/heaps/ops", None).await?;
     server
         .send_with(
@@ -340,13 +338,9 @@ async fn heap_show_says_whether_agents_prepare_new_notes() -> Result<()> {
 #[tokio::test]
 async fn heap_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, mut cli) = signed_in_with_teams().await?;
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("context.txt");
-    std::fs::write(&path, "Docs: the wiki\r\n\tReview on GitHub\n")?;
-    let path = path.to_string_lossy().into_owned();
+    let path = file(&dir, "context.txt", "Docs: the wiki\r\n\tReview on GitHub\n")?;
 
     // Act
     let from_file = cli.run(&["heap", "edit", "infra/ops", "--context-file", &path]).await;
@@ -386,9 +380,7 @@ async fn heap_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Re
 #[tokio::test]
 async fn heap_edit_adds_replaces_and_removes_named_links_and_heap_show_lists_them() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, cli) = signed_in_with_teams().await?;
 
     // Act
     let added = cli
@@ -449,9 +441,7 @@ async fn heap_edit_adds_replaces_and_removes_named_links_and_heap_show_lists_the
 #[tokio::test]
 async fn heap_edit_does_nothing_without_a_flag_and_refuses_both_or_an_unreadable_file() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = signed_in_with_teams().await?;
 
     // Act
     let none = cli.run(&["heap", "edit", "infra/ops"]).await;
@@ -487,9 +477,7 @@ async fn heap_edit_does_nothing_without_a_flag_and_refuses_both_or_an_unreadable
 #[tokio::test]
 async fn heap_add_makes_a_heap_in_the_personal_team_or_the_named_one() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = signed_in_with_teams().await?;
 
     // Act
     let personal = cli.run(&["heap", "add", "Road Map"]).await;
@@ -599,9 +587,7 @@ async fn heap_weights_sets_the_tag_order_and_heap_show_prints_it() -> Result<()>
 #[tokio::test]
 async fn heap_weights_says_no_change_when_the_weights_are_already_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = common::cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_in_an_empty_heap().await?;
 
     // Act
     let same = cli.run(&["heap", "weights", "--need", "10"]).await;
@@ -619,9 +605,7 @@ async fn heap_weights_says_no_change_when_the_weights_are_already_so() -> Result
 #[tokio::test]
 async fn heap_weights_without_a_flag_does_nothing() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = common::cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_in_an_empty_heap().await?;
 
     // Act
     let human = cli.run(&["heap", "weights"]).await;
@@ -645,9 +629,7 @@ async fn heap_weights_without_a_flag_does_nothing() -> Result<()> {
 #[tokio::test]
 async fn heap_weights_json_prints_the_response_body() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = common::cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_in_an_empty_heap().await?;
 
     // Act
     let json = cli.run(&["heap", "weights", "--need", "45", "--json"]).await;
@@ -662,9 +644,7 @@ async fn heap_weights_json_prints_the_response_body() -> Result<()> {
 #[tokio::test]
 async fn heap_priority_sets_yours_and_heap_show_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = signed_in_with_teams().await?;
 
     // Act
     let set = cli.run(&["heap", "priority", "3", "infra/ops"]).await;
@@ -689,9 +669,7 @@ async fn heap_priority_sets_yours_and_heap_show_says_so() -> Result<()> {
 #[tokio::test]
 async fn heap_priority_refuses_a_number_out_of_range_on_the_command_line() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = signed_in_with_teams().await?;
 
     // Act
     let zero = cli.run(&["heap", "priority", "0", "infra/ops"]).await;
@@ -775,9 +753,7 @@ async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()
 #[tokio::test]
 async fn heap_edit_refuses_a_parent_of_another_team_and_changes_nothing() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, cli) = signed_in_with_teams().await?;
 
     // Act
     let refused = cli
@@ -802,9 +778,7 @@ async fn heap_edit_refuses_a_parent_of_another_team_and_changes_nothing() -> Res
 #[tokio::test]
 async fn heap_add_with_a_parent_goes_to_the_parents_team_or_the_notes() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, cli) = signed_in_with_teams().await?;
     let note = server
         .add_item(&ada, "infra/ops", json!({ "title": "Kernel work is big" }))
         .await?;
@@ -980,9 +954,7 @@ async fn heap_archive_with_descendants_takes_the_heaps_under_it_and_unarchive_br
 #[tokio::test]
 async fn heap_archive_and_unarchive_of_a_lone_heap_say_when_nothing_changed() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = signed_in_with_teams().await?;
 
     // Act
     let archived = cli.run(&["heap", "archive", "infra/ops"]).await;
@@ -1027,9 +999,7 @@ async fn heap_unarchive_of_a_child_whose_parent_is_archived_is_refused() -> Resu
 #[tokio::test]
 async fn the_root_heap_is_refused_a_parent_and_archiving_before_the_request() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = ada_with_teams(&server).await?;
-    let mut cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, mut cli) = signed_in_with_teams().await?;
     cli.stdin = b"The whole team\n".to_vec();
 
     // Act

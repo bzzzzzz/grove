@@ -10,29 +10,21 @@ use std::time::Duration as StdDuration;
 use anyhow::{Context, Result};
 use cli::{Access, Interrupt, Tool, ToolError, ToolReport, ToolStart, UsageLimit};
 use common::{
-    Agent, Buffer, HEAP, Outcome, START, StandIn, StandInPullRequests, TestCli, TestServer, TestUser, change_heap,
-    cli_in_heap, key, lines_with, wait_until,
+    Agent, AgentRun, Buffer, HEAP, ONCE, Outcome, START, StandIn, StandInPullRequests, TestCli, TestServer, TestUser,
+    add_note, add_step, change_heap, cli_in_heap, file, key, lines_with, reply, send_to_agent, take_back, wait_until,
+    with_preparing_heap,
 };
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::{Barrier, Notify, Semaphore};
 
-const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--no-review", "--once"];
 const LOOP: &[&str] = &["work", "run", "--tool", "claude", "--no-review"];
 
 /// [`ONCE`] and [`LOOP`] with the review on, for the tests of the review.
 const REVIEWED_ONCE: &[&str] = &["work", "run", "--tool", "claude", "--once"];
 const REVIEWED_LOOP: &[&str] = &["work", "run", "--tool", "claude"];
-
-/// A server with Ada and a heap that prepares every new note.
-async fn with_preparing_heap() -> Result<(TestServer, TestUser)> {
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    change_heap(&server, &ada, HEAP, json!({ "agents_prepare": true })).await?;
-    Ok((server, ada))
-}
 
 /// [`with_preparing_heap`], with a note added in it, and the CLI signed in as Ada. Returns the note's key.
 async fn with_prepared_note() -> Result<(TestServer, TestUser, TestCli, String)> {
@@ -45,24 +37,6 @@ async fn with_prepared_note() -> Result<(TestServer, TestUser, TestCli, String)>
     let note = add_note(&server, &ada, "Rotate the certs").await?;
     let cli = cli_in_heap(&server, &ada).await?;
     Ok((server, ada, cli, note))
-}
-
-async fn add_note(server: &TestServer, ada: &TestUser, title: &str) -> Result<String> {
-    let note = server.add_item(ada, HEAP, json!({ "title": title })).await?;
-    Ok(key(&note)?.to_owned())
-}
-
-/// Replies to question `number` of `item` as Ada.
-async fn reply(server: &TestServer, ada: &TestUser, item: &str, number: u32, reply: Value) -> Result<Value> {
-    server
-        .send_with(
-            ada,
-            "PATCH",
-            &format!("/teams/ada/heaps/personal/items/{item}/questions/{number}"),
-            Some(json!({ "reply": reply })),
-            &[("if-match", "1")],
-        )
-        .await
 }
 
 /// The key of the item a run works on, read from the brief's item heading line (`k3x9a  Rotate the certs`).
@@ -79,6 +53,19 @@ fn idle_agent(cost: Option<f64>) -> StandIn {
             ..ToolReport::default()
         })
     })
+}
+
+/// What most agents here do with a note: write its context, then say the goal is reached.
+async fn write_context_and_reach(agent: &Agent, start: &ToolStart) {
+    let item = item_key_of(start);
+    agent
+        .upheap_with_stdin(
+            start,
+            &["item", "edit", &item, "--context-file", "-", "-q"],
+            "Context.\n",
+        )
+        .await;
+    agent.upheap(start, &["work", "reached", "--result", "Done"]).await;
 }
 
 /// An agent that writes the item's context and says it reached the goal, for a note.
@@ -560,29 +547,13 @@ async fn taking_the_turn_back_mid_run_stops_the_tool_and_the_line_says_so() -> R
     let (server, ada, mut cli, note) = with_prepared_note().await?;
     cli.heartbeat_every = StdDuration::from_millis(25);
     let entered = Arc::new(Notify::new());
-    let tool = {
-        let entered = entered.clone();
-        StandIn::new(move |_| {
-            let entered = entered.clone();
-            async move {
-                entered.notify_one();
-                std::future::pending::<Result<ToolReport, ToolError>>().await
-            }
-        })
-    };
+    let tool = endless_agent_that_says(&entered);
 
     // Act
     let running = cli.run_work(ONCE, &tool);
     let taking_back = async {
         entered.notified().await;
-        server
-            .send(
-                &ada,
-                "DELETE",
-                &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-                None,
-            )
-            .await?;
+        take_back(&server, &ada, &note).await?;
         anyhow::Ok(())
     };
     let (outcome, taken) = tokio::join!(running, taking_back);
@@ -606,17 +577,7 @@ async fn a_run_taken_back_is_recorded_only_once_its_stopped_tool_is_gone() -> Re
     cli.heartbeat_every = StdDuration::from_millis(25);
     let entered = Arc::new(Notify::new());
     let gate = Arc::new(Semaphore::new(0));
-    let tool = {
-        let entered = entered.clone();
-        StandIn::new(move |_| {
-            let entered = entered.clone();
-            async move {
-                entered.notify_one();
-                std::future::pending::<Result<ToolReport, ToolError>>().await
-            }
-        })
-        .with_settle_gate(gate.clone())
-    };
+    let tool = endless_agent_that_says(&entered).with_settle_gate(gate.clone());
     let (_, no_interrupts) = unbounded_channel();
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
@@ -624,14 +585,7 @@ async fn a_run_taken_back_is_recorded_only_once_its_stopped_tool_is_gone() -> Re
     let running = cli.run_work_watched(ONCE, &tool, no_interrupts, &stdout, &stderr);
     let watching = async {
         entered.notified().await;
-        server
-            .send(
-                &ada,
-                "DELETE",
-                &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-                None,
-            )
-            .await?;
+        take_back(&server, &ada, &note).await?;
         wait_until("the loop to ask whether the tool is gone", || tool.settles_asked() == 1).await?;
         let (line_before, starts_before, stopped_before) = (
             lines_with(&stdout.contents(), &note).len(),
@@ -667,15 +621,7 @@ async fn a_tool_still_ending_after_it_reached_keeps_its_cost() -> Result<()> {
     let tool = StandIn::new(move |start| {
         let agent = agent.clone();
         async move {
-            let item = item_key_of(&start);
-            agent
-                .upheap_with_stdin(
-                    &start,
-                    &["item", "edit", &item, "--context-file", "-", "-q"],
-                    "Context.\n",
-                )
-                .await;
-            agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+            write_context_and_reach(&agent, &start).await;
             tokio::time::sleep(StdDuration::from_millis(300)).await;
             Ok(ToolReport {
                 cost_usd: Some(0.31),
@@ -705,15 +651,7 @@ fn waiting_agent(agent: &Agent, entered: &Arc<Notify>, release: &Arc<Notify>) ->
         async move {
             entered.notify_one();
             release.notified().await;
-            let item = item_key_of(&start);
-            agent
-                .upheap_with_stdin(
-                    &start,
-                    &["item", "edit", &item, "--context-file", "-", "-q"],
-                    "Context.\n",
-                )
-                .await;
-            agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+            write_context_and_reach(&agent, &start).await;
             Ok(ToolReport::default())
         }
     })
@@ -783,16 +721,7 @@ async fn a_second_ctrl_c_stops_the_tool_and_the_run_counts_as_failed() -> Result
     // Arrange: an agent that never ends on its own.
     let (_server, _ada, cli, note) = with_prepared_note().await?;
     let entered = Arc::new(Notify::new());
-    let tool = {
-        let entered = entered.clone();
-        StandIn::new(move |_| {
-            let entered = entered.clone();
-            async move {
-                entered.notify_one();
-                std::future::pending::<Result<ToolReport, ToolError>>().await
-            }
-        })
-    };
+    let tool = endless_agent_that_says(&entered);
     let (interrupt, interrupts) = unbounded_channel();
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
 
@@ -831,15 +760,7 @@ fn gated_agent(agent: &Agent, gate: &Arc<Semaphore>) -> StandIn {
             if let Ok(permit) = gate.acquire().await {
                 permit.forget();
             }
-            let item = item_key_of(&start);
-            agent
-                .upheap_with_stdin(
-                    &start,
-                    &["item", "edit", &item, "--context-file", "-", "-q"],
-                    "Context.\n",
-                )
-                .await;
-            agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+            write_context_and_reach(&agent, &start).await;
             Ok(ToolReport::default())
         }
     })
@@ -848,6 +769,15 @@ fn gated_agent(agent: &Agent, gate: &Arc<Semaphore>) -> StandIn {
 /// An agent that never ends on its own.
 fn endless_agent() -> StandIn {
     StandIn::new(|_| std::future::pending::<Result<ToolReport, ToolError>>())
+}
+
+/// [`endless_agent`], which says when it has started.
+fn endless_agent_that_says(entered: &Arc<Notify>) -> StandIn {
+    let entered = entered.clone();
+    StandIn::new(move |_| {
+        entered.notify_one();
+        std::future::pending::<Result<ToolReport, ToolError>>()
+    })
 }
 
 /// `--workers <n> --root <a new directory>`, with the directory kept alive by the returned guard.
@@ -871,6 +801,20 @@ async fn run_work_bounded(cli: &TestCli, args: &[String], tool: &StandIn) -> Res
     Ok(tokio::time::timeout(StdDuration::from_secs(20), cli.run_work(&args, tool)).await?)
 }
 
+/// [`run_work_bounded`], with `interrupts`, `stdout` and `stderr` that the test keeps hold of.
+async fn run_work_watched_bounded(
+    cli: &TestCli,
+    args: &[String],
+    tool: &StandIn,
+    interrupts: UnboundedReceiver<Interrupt>,
+    stdout: &Buffer,
+    stderr: &Buffer,
+) -> Result<Outcome> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let looping = cli.run_work_watched(&args, tool, interrupts, stdout, stderr);
+    Ok(tokio::time::timeout(StdDuration::from_secs(20), looping).await?)
+}
+
 #[gtest]
 #[tokio::test]
 async fn two_workers_work_two_items_at_once() -> Result<()> {
@@ -884,15 +828,7 @@ async fn two_workers_work_two_items_at_once() -> Result<()> {
             let (agent, barrier) = (agent.clone(), barrier.clone());
             async move {
                 barrier.wait().await;
-                let item = item_key_of(&start);
-                agent
-                    .upheap_with_stdin(
-                        &start,
-                        &["item", "edit", &item, "--context-file", "-", "-q"],
-                        "Context.\n",
-                    )
-                    .await;
-                agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+                write_context_and_reach(&agent, &start).await;
                 Ok(ToolReport::default())
             }
         })
@@ -933,13 +869,9 @@ async fn one_ctrl_c_with_two_runs_lets_both_end_and_claims_nothing_new() -> Resu
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
     let (args, _root) = workers_in_a_root(2)?;
     let args = with_args(LOOP, &args);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     // Act
-    let looping = tokio::time::timeout(
-        StdDuration::from_secs(20),
-        cli.run_work_watched(&args, &tool, interrupts, &stdout, &stderr),
-    );
+    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
     let pressing = async {
         wait_until("both runs", || tool.starts().len() == 2).await?;
         interrupt.send(Interrupt::CtrlC)?;
@@ -995,13 +927,9 @@ async fn a_second_ctrl_c_stops_every_run() -> Result<()> {
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
     let (args, _root) = workers_in_a_root(2)?;
     let args = with_args(LOOP, &args);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     // Act
-    let looping = tokio::time::timeout(
-        StdDuration::from_secs(20),
-        cli.run_work_watched(&args, &tool, interrupts, &stdout, &stderr),
-    );
+    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
     let pressing = async {
         wait_until("both runs", || tool.starts().len() == 2).await?;
         interrupt.send(Interrupt::CtrlC)?;
@@ -1098,26 +1026,12 @@ async fn defined_task_with_go_ahead(server: &TestServer, ada: &TestUser) -> Resu
         )
         .await?;
     for title in ["Buy paint", "Paint it"] {
-        server
-            .send(
-                ada,
-                "POST",
-                &format!("/teams/ada/heaps/personal/items/{task}/steps"),
-                Some(json!({ "title": title })),
-            )
-            .await?;
+        add_step(server, ada, &task, title).await?;
     }
     server
         .edit_item(ada, HEAP, &task, json!({ "stage": "defined" }))
         .await?;
-    server
-        .send(
-            ada,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{task}/turn"),
-            Some(json!({ "accept_heap": true, "reach": "one" })),
-        )
-        .await?;
+    send_to_agent(server, ada, &task).await?;
     Ok(task)
 }
 
@@ -1480,15 +1394,7 @@ async fn a_looping_run_sweeps_again_between_claims_when_a_sweep_is_due() -> Resu
             async move {
                 std::fs::create_dir_all(&stray).expect("the stray directory");
                 std::fs::write(stray.join(".upheap-run"), marker).expect("its marker");
-                let item = item_key_of(&start);
-                agent
-                    .upheap_with_stdin(
-                        &start,
-                        &["item", "edit", &item, "--context-file", "-", "-q"],
-                        "Context.\n",
-                    )
-                    .await;
-                agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+                write_context_and_reach(&agent, &start).await;
                 Ok(ToolReport::default())
             }
         })
@@ -1521,6 +1427,13 @@ async fn a_looping_run_sweeps_again_between_claims_when_a_sweep_is_due() -> Resu
     Ok(())
 }
 
+/// Runs `work run --once` with `root` as its root and nothing to do, so all it does there is the sweep it starts with.
+async fn sweep(cli: &TestCli, root: &std::path::Path) -> Outcome {
+    let root = root.to_string_lossy();
+    cli.run_work(&[ONCE, &["--root", &root]].concat(), &idle_agent(None))
+        .await
+}
+
 /// A server with Ada, a heap that leaves its notes alone, the CLI signed in as Ada, and an open note in it. Nothing
 /// is claimed there, so a run only sweeps.
 async fn with_a_note_nobody_claims() -> Result<(TestServer, TestUser, TestCli, String)> {
@@ -1545,12 +1458,9 @@ async fn the_sweep_removes_the_directory_of_a_closed_item() -> Result<()> {
     let root = parent.path();
     let first = kept_directory(&server.url, root, "ada", "personal", &done, 1)?;
     let second = kept_directory(&server.url, root, "ada", "personal", &wont, 1)?;
-    let root_arg = root.to_string_lossy().into_owned();
 
     // Act
-    let outcome = cli
-        .run_work(&[ONCE, &["--root", &root_arg]].concat(), &idle_agent(None))
-        .await;
+    let outcome = sweep(&cli, root).await;
 
     // Assert: both are gone, and so are the heap and team directories they leave empty.
     expect_that!(outcome.exited(0), eq(true));
@@ -1579,12 +1489,9 @@ async fn the_sweep_removes_the_directory_of_an_item_that_cannot_be_found() -> Re
     let no_item = kept_directory(&server.url, root, "ada", "personal", "zzzzz", 1)?;
     let no_heap = kept_directory(&server.url, root, "ada", "elsewhere", "zzzzz", 1)?;
     let no_team = kept_directory(&server.url, root, "other", "personal", "zzzzz", 1)?;
-    let root_arg = root.to_string_lossy().into_owned();
 
     // Act
-    let outcome = cli
-        .run_work(&[ONCE, &["--root", &root_arg]].concat(), &idle_agent(None))
-        .await;
+    let outcome = sweep(&cli, root).await;
 
     // Assert: only the item in a heap that reads fine is gone; a 404 for the heap may be someone else's.
     expect_that!(outcome.exited(0), eq(true));
@@ -1608,12 +1515,9 @@ async fn the_sweep_removes_a_directory_unused_for_7_days_and_keeps_a_recent_one(
     let parent = tempfile::tempdir()?;
     let old = kept_directory(&server.url, parent.path(), "ada", "personal", &old_item, 8)?;
     let recent = kept_directory(&server.url, parent.path(), "ada", "personal", &recent_item, 6)?;
-    let root_arg = parent.path().to_string_lossy().into_owned();
 
     // Act
-    let outcome = cli
-        .run_work(&[ONCE, &["--root", &root_arg]].concat(), &idle_agent(None))
-        .await;
+    let outcome = sweep(&cli, parent.path()).await;
 
     // Assert
     expect_that!(outcome.exited(0), eq(true));
@@ -1662,12 +1566,9 @@ async fn the_sweep_asks_nothing_about_another_servers_directory_and_removes_it_o
     let other = "https://other.example";
     let recent = kept_directory(other, parent.path(), "ada", "personal", "zzzzz", 1)?;
     let old = kept_directory(other, parent.path(), "ada", "personal", "yyyyy", 8)?;
-    let root_arg = parent.path().to_string_lossy().into_owned();
 
     // Act
-    let outcome = cli
-        .run_work(&[ONCE, &["--root", &root_arg]].concat(), &idle_agent(None))
-        .await;
+    let outcome = sweep(&cli, parent.path()).await;
 
     // Assert
     expect_that!(outcome.exited(0), eq(true));
@@ -1785,12 +1686,9 @@ async fn the_sweep_leaves_old_run_directories_and_anything_else_alone() -> Resul
     let too_shallow = root.join("ada/zzzzz");
     std::fs::create_dir_all(&too_shallow)?;
     std::fs::write(too_shallow.join(".upheap-run"), "x")?;
-    let root_arg = root.to_string_lossy().into_owned();
 
     // Act
-    let outcome = cli
-        .run_work(&[ONCE, &["--root", &root_arg]].concat(), &idle_agent(None))
-        .await;
+    let outcome = sweep(&cli, root).await;
 
     // Assert
     expect_that!(outcome.exited(0), eq(true));
@@ -1841,9 +1739,7 @@ async fn with_instructions_every_run_is_told_them_before_the_heap() -> Result<()
     // Arrange
     let (_server, _ada, cli, _note) = with_prepared_note().await?;
     let dir = tempfile::tempdir()?;
-    let file = dir.path().join("how-i-work.md");
-    std::fs::write(&file, "Use the implement skill for code changes.\n")?;
-    let file_arg = file.to_string_lossy().into_owned();
+    let file_arg = file(&dir, "how-i-work.md", "Use the implement skill for code changes.\n")?;
     let tool = idle_agent(None);
 
     // Act
@@ -2157,9 +2053,7 @@ async fn one_of_several_instructions_that_cannot_be_read_is_named_and_nothing_is
     // Arrange
     let (_server, _ada, cli, note) = with_prepared_note().await?;
     let dir = tempfile::tempdir()?;
-    let readable = dir.path().join("shared.md");
-    std::fs::write(&readable, "Use the implement skill for code changes.\n")?;
-    let readable = readable.to_string_lossy().into_owned();
+    let readable = file(&dir, "shared.md", "Use the implement skill for code changes.\n")?;
     let missing = dir.path().join("not-there.md").to_string_lossy().into_owned();
     let tool = idle_agent(None);
 
@@ -2648,15 +2542,7 @@ fn one_run_live_then_one_that_cannot_start(agent: &Agent, gate: &Arc<Semaphore>)
                 if let Ok(permit) = gate.acquire().await {
                     permit.forget();
                 }
-                let item = item_key_of(&start);
-                agent
-                    .upheap_with_stdin(
-                        &start,
-                        &["item", "edit", &item, "--context-file", "-", "-q"],
-                        "Context.\n",
-                    )
-                    .await;
-                agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+                write_context_and_reach(&agent, &start).await;
                 Ok(ToolReport::default())
             } else {
                 live.notified().await;
@@ -2682,13 +2568,9 @@ async fn a_worker_that_fails_lets_the_other_run_end_claims_nothing_new_and_fails
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
     let (args, _root) = workers_in_a_root(2)?;
     let args = with_args(LOOP, &args);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     // Act: the live run is released only once the loop has said it is stopping.
-    let looping = tokio::time::timeout(
-        StdDuration::from_secs(20),
-        cli.run_work_watched(&args, &tool, interrupts, &stdout, &stderr),
-    );
+    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
     let releasing = async {
         wait_until("the stopping note", || {
             stderr.contents().contains("Stopping after the current runs:")
@@ -2725,13 +2607,9 @@ async fn after_a_worker_fails_the_first_ctrl_c_still_lets_the_live_run_end() -> 
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
     let (args, _root) = workers_in_a_root(2)?;
     let args = with_args(LOOP, &args);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     // Act: one Ctrl-C after the failure; the run is released only when the loop has taken the press as the gentle one.
-    let looping = tokio::time::timeout(
-        StdDuration::from_secs(20),
-        cli.run_work_watched(&args, &tool, interrupts, &stdout, &stderr),
-    );
+    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
     let pressing = async {
         wait_until("the failure note", || {
             stderr.contents().contains("Stopping after the current runs:")
@@ -2774,15 +2652,7 @@ async fn a_worker_claims_again_while_another_run_goes_on() -> Result<()> {
                 if gated && let Ok(permit) = gate.acquire().await {
                     permit.forget();
                 }
-                let item = item_key_of(&start);
-                agent
-                    .upheap_with_stdin(
-                        &start,
-                        &["item", "edit", &item, "--context-file", "-", "-q"],
-                        "Context.\n",
-                    )
-                    .await;
-                agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+                write_context_and_reach(&agent, &start).await;
                 Ok(ToolReport::default())
             }
         })
@@ -2791,13 +2661,9 @@ async fn a_worker_claims_again_while_another_run_goes_on() -> Result<()> {
     let (stdout, stderr) = (Buffer::default(), Buffer::default());
     let (args, _root) = workers_in_a_root(2)?;
     let args = with_args(LOOP, &args);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     // Act: both fast runs end while the gated one is still live; then the person stops after runs and it is released.
-    let looping = tokio::time::timeout(
-        StdDuration::from_secs(20),
-        cli.run_work_watched(&args, &tool, interrupts, &stdout, &stderr),
-    );
+    let looping = run_work_watched_bounded(&cli, &args, &tool, interrupts, &stdout, &stderr);
     let pressing = async {
         let pressed = async {
             wait_until("two runs ended while one is live", || {
@@ -3218,14 +3084,7 @@ mod leftovers {
         let running = cli.run_work(ONCE, &tool);
         let taking_back = async {
             wait_until("the leftover", || !pids(&left).is_empty()).await?;
-            server
-                .send(
-                    &ada,
-                    "DELETE",
-                    &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-                    None,
-                )
-                .await?;
+            take_back(&server, &ada, &note).await?;
             anyhow::Ok(())
         };
         let (outcome, taken) = tokio::join!(running, taking_back);
@@ -3250,12 +3109,9 @@ mod leftovers {
         let inside = dir.join("deeper");
         std::fs::create_dir(&inside)?;
         let leftover = start_leftover(&[], Some(&inside))?;
-        let root_arg = parent.path().to_string_lossy().into_owned();
 
         // Act
-        let outcome = cli
-            .run_work(&[ONCE, &["--root", &root_arg]].concat(), &idle_agent(None))
-            .await;
+        let outcome = sweep(&cli, parent.path()).await;
 
         // Assert
         expect_that!(outcome.exited(0), eq(true));
@@ -3544,25 +3400,12 @@ where
 }
 
 /// A run that writes the context and says reached.
-fn reaching_run(
-    agent: &Agent,
-) -> impl Fn(ToolStart) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolReport, ToolError>> + Send>>
-+ Send
-+ Sync
-+ 'static {
+fn reaching_run(agent: &Agent) -> impl Fn(ToolStart) -> AgentRun + Send + Sync + 'static {
     let agent = agent.clone();
     move |start: ToolStart| {
         let agent = agent.clone();
         Box::pin(async move {
-            let item = item_key_of(&start);
-            agent
-                .upheap_with_stdin(
-                    &start,
-                    &["item", "edit", &item, "--context-file", "-", "-q"],
-                    "Context.\n",
-                )
-                .await;
-            agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+            write_context_and_reach(&agent, &start).await;
             Ok(ToolReport {
                 cost_usd: Some(0.31),
                 ..ToolReport::default()
@@ -3576,10 +3419,7 @@ fn adding_review(
     agent: &Agent,
     seen: &Arc<std::sync::Mutex<Vec<SeenReview>>>,
     added: &Arc<std::sync::Mutex<Vec<String>>>,
-) -> impl Fn(ToolStart) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolReport, ToolError>> + Send>>
-+ Send
-+ Sync
-+ 'static {
+) -> impl Fn(ToolStart) -> AgentRun + Send + Sync + 'static {
     let (agent, seen, added) = (agent.clone(), seen.clone(), added.clone());
     move |start: ToolStart| {
         let (agent, seen, added) = (agent.clone(), seen.clone(), added.clone());
@@ -4046,15 +3886,7 @@ async fn a_review_whose_start_is_refused_is_a_warning_and_the_loop_exits_cleanly
             move |start| {
                 let agent = agent.clone();
                 async move {
-                    let item = item_key_of(&start);
-                    agent
-                        .upheap_with_stdin(
-                            &start,
-                            &["item", "edit", &item, "--context-file", "-", "-q"],
-                            "Context.\n",
-                        )
-                        .await;
-                    agent.upheap(&start, &["work", "reached", "--result", "Done"]).await;
+                    write_context_and_reach(&agent, &start).await;
                     let run = env_of(&start, "UPHEAP_RUN").unwrap_or_default().to_owned();
                     agent.upheap_outside(&start, &["work", "review-start", &run]).await;
                     Ok(ToolReport::default())
@@ -4192,10 +4024,7 @@ fn cloning_run(
     origin: std::path::PathBuf,
     seed: std::path::PathBuf,
     latest: Arc<std::sync::Mutex<String>>,
-) -> impl Fn(ToolStart) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolReport, ToolError>> + Send>>
-+ Send
-+ Sync
-+ 'static {
+) -> impl Fn(ToolStart) -> AgentRun + Send + Sync + 'static {
     let reach = reaching_run(agent);
     move |start: ToolStart| {
         let dir = start.dir.clone().unwrap_or_default();
@@ -4215,10 +4044,7 @@ fn cloning_run(
 /// A review that records what it found, then makes the review branch in `repo/` and commits a docs change there.
 fn pull_request_review(
     seen: Arc<std::sync::Mutex<Option<SeenWorktree>>>,
-) -> impl Fn(ToolStart) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ToolReport, ToolError>> + Send>>
-+ Send
-+ Sync
-+ 'static {
+) -> impl Fn(ToolStart) -> AgentRun + Send + Sync + 'static {
     move |start: ToolStart| {
         let seen = seen.clone();
         Box::pin(async move {

@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, TestUser, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, TestUser, cli_in_heap, key, send_to_agent};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -161,17 +161,8 @@ async fn a_task_is_made_from_a_note_and_the_note_became_it() -> Result<()> {
 async fn in_a_run_the_note_became_ends_the_turn_and_a_need_above_the_notes_is_refused() -> Result<()> {
     // Arrange: a note sent to an agent, and a run on it.
     let (server, ada, mut cli, note) = with_a_note().await?;
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-            Some(json!({ "accept_heap": true, "reach": "one" })),
-        )
-        .await?;
-    cli.run(&["work", "accept", HEAP]).await;
-    let claim = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claim.stdout.trim().to_owned());
+    send_to_agent(&server, &ada, &note).await?;
+    cli.accept_and_claim(HEAP).await;
 
     // Act
     let too_high = cli
@@ -281,17 +272,8 @@ async fn in_a_run_the_note_to_step_reaches_the_turn() -> Result<()> {
     // Arrange
     let (server, ada, mut cli, note) = with_a_note().await?;
     let task = add_task(&server, &ada).await?;
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{note}/turn"),
-            Some(json!({ "accept_heap": true, "reach": "one" })),
-        )
-        .await?;
-    cli.run(&["work", "accept", HEAP]).await;
-    let claim = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claim.stdout.trim().to_owned());
+    send_to_agent(&server, &ada, &note).await?;
+    cli.accept_and_claim(HEAP).await;
 
     // Act
     let moved = cli.run(&["item", "to-step", &note, "--task", &task]).await;

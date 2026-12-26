@@ -3,30 +3,9 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, TestUser, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestCli, add_step, cli_in_heap, file, key, with_task};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-/// A server with Ada and her items, the first of which is a task. Returns the first item's key too.
-async fn with_task() -> Result<(TestServer, TestUser, Vec<Value>, String)> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let task = key(&items[0])?.to_owned();
-    server.edit_item(&ada, HEAP, &task, json!({ "kind": "task" })).await?;
-    Ok((server, ada, items, task))
-}
-
-/// Adds a step to the task through the API.
-async fn add_step(server: &TestServer, user: &TestUser, task: &str, title: &str) -> Result<Value> {
-    server
-        .send(
-            user,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{task}/steps"),
-            Some(json!({ "title": title })),
-        )
-        .await
-}
 
 #[gtest]
 #[tokio::test]
@@ -122,9 +101,7 @@ async fn step_add_reads_the_context_from_a_file_or_stdin() -> Result<()> {
     let (server, ada, _, task) = with_task().await?;
     let mut cli = cli_in_heap(&server, &ada).await?;
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("context.txt");
-    std::fs::write(&path, "Use the blue stack\n")?;
-    let path = path.to_string_lossy().into_owned();
+    let path = file(&dir, "context.txt", "Use the blue stack\n")?;
 
     // Act
     let from_file = cli

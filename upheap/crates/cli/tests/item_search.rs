@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{TestCli, TestServer, ada_with_items, cli_in_heap, key, lines_with};
+use common::{TestCli, TestServer, ada_in_heap, ada_with_items, key, lines_with};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -102,9 +102,7 @@ async fn item_search_needs_the_text() -> Result<()> {
 #[tokio::test]
 async fn item_search_dims_closed_rows_on_a_terminal_and_prints_plain_text_otherwise() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, mut cli) = ada_in_heap().await?;
     cli.run(&["item", "done", key(&items[1])?]).await;
     let faint = "\u{1b}[2m";
 

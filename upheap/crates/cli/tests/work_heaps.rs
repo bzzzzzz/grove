@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{TestServer, cli_in_heap};
+use common::ada_in_an_empty_heap;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -12,9 +12,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn a_new_persons_set_is_empty_and_says_how_to_add() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_in_an_empty_heap().await?;
 
     // Act
     let heaps = cli.run(&["work", "heaps"]).await;
@@ -41,9 +39,7 @@ async fn a_new_persons_set_is_empty_and_says_how_to_add() -> Result<()> {
 #[tokio::test]
 async fn accepting_says_now_then_already_and_the_heap_is_listed() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_in_an_empty_heap().await?;
 
     // Act
     let first = cli.run(&["work", "accept", "ada/personal"]).await;
@@ -80,9 +76,7 @@ async fn accepting_says_now_then_already_and_the_heap_is_listed() -> Result<()> 
 #[tokio::test]
 async fn leaving_says_no_longer_then_didnt() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_in_an_empty_heap().await?;
     cli.run(&["work", "accept", "personal"]).await;
 
     // Act
@@ -108,9 +102,7 @@ async fn leaving_says_no_longer_then_didnt() -> Result<()> {
 #[tokio::test]
 async fn leaving_a_heap_where_the_agent_holds_items_lists_them_and_exits_3_until_take_back() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, cli) = ada_in_an_empty_heap().await?;
     cli.run(&["work", "accept", "personal"]).await;
     let first = server
         .add_item(&ada, "ada/personal", json!({ "title": "Rotate the certs" }))

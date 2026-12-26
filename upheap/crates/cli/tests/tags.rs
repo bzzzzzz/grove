@@ -3,7 +3,9 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestCli, TestServer, TestUser, ada_with_items, cli_in_heap, key};
+use common::{
+    HEAP, TestCli, TestServer, TestUser, ada_in_an_empty_heap, ada_in_heap, ada_with_items, cli_in_heap, key,
+};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -23,9 +25,7 @@ async fn tags(server: &TestServer, user: &TestUser) -> Result<Vec<Value>> {
 #[tokio::test]
 async fn tag_list_prints_each_tag_with_its_whole_description_and_quiet_prints_names() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     add_tag(
         &server,
         &ada,
@@ -53,9 +53,7 @@ async fn tag_list_prints_each_tag_with_its_whole_description_and_quiet_prints_na
 #[tokio::test]
 async fn tag_list_in_a_heap_without_tags_nudges_toward_tag_add() -> Result<()> {
     // Arrange: ada_with_items makes the Infra tag, so register on its own.
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_in_an_empty_heap().await?;
 
     // Act
     let listed = cli.run(&["tag", "list"]).await;
@@ -74,9 +72,7 @@ async fn tag_list_in_a_heap_without_tags_nudges_toward_tag_add() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn tag_list_json_is_the_servers_body() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     let listed = cli.run(&["tag", "list", "--json"]).await;
 
@@ -90,9 +86,7 @@ async fn tag_list_json_is_the_servers_body() -> Result<()> {
 #[tokio::test]
 async fn tag_add_creates_the_tag_with_its_description() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli
@@ -115,9 +109,7 @@ async fn tag_add_creates_the_tag_with_its_description() -> Result<()> {
 #[tokio::test]
 async fn tag_add_with_a_taken_name_ignoring_case_is_refused_and_creates_nothing() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli.run(&["tag", "add", "INFRA"]).await;
@@ -134,9 +126,7 @@ async fn tag_add_with_a_taken_name_ignoring_case_is_refused_and_creates_nothing(
 #[tokio::test]
 async fn tag_add_quiet_prints_the_name_and_json_the_created_tag() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let quiet = cli.run(&["tag", "add", "Ops", "-q"]).await;
@@ -171,9 +161,7 @@ async fn tag_add_by_someone_outside_the_heap_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn tag_edit_renames_a_tag_found_ignoring_case() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let edited = cli.run(&["tag", "edit", "infra", "--name", "Platform"]).await;
@@ -189,9 +177,7 @@ async fn tag_edit_renames_a_tag_found_ignoring_case() -> Result<()> {
 #[tokio::test]
 async fn tag_add_with_a_colour_keeps_it_and_tag_edit_changes_it() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli.run(&["tag", "add", "Ops", "--color", "rose"]).await;
@@ -215,9 +201,7 @@ async fn tag_add_with_a_colour_keeps_it_and_tag_edit_changes_it() -> Result<()> 
 #[tokio::test]
 async fn tag_edit_by_id_clears_the_description() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     let ops = add_tag(
         &server,
         &ada,
@@ -241,9 +225,7 @@ async fn tag_edit_by_id_clears_the_description() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn tag_edit_to_the_same_name_says_nothing_changed() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     let edited = cli.run(&["tag", "edit", "Infra", "--name", "Infra"]).await;
 
@@ -278,9 +260,7 @@ async fn tag_edit_with_nothing_to_change_makes_no_request() -> Result<()> {
 #[tokio::test]
 async fn tag_edit_of_an_unknown_tag_names_the_closest_without_offering_to_add_it() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let edited = cli.run(&["tag", "edit", "Nope", "--name", "X"]).await;
@@ -298,9 +278,7 @@ async fn tag_edit_of_an_unknown_tag_names_the_closest_without_offering_to_add_it
 #[tokio::test]
 async fn only_putting_an_unknown_tag_on_an_item_offers_to_add_it() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
 
     // Act
@@ -324,9 +302,7 @@ async fn only_putting_an_unknown_tag_on_an_item_offers_to_add_it() -> Result<()>
 #[tokio::test]
 async fn a_team_tag_of_a_name_a_heap_tag_has_is_refused_with_the_reach_and_the_line_that_confirms_it() -> Result<()> {
     // Arrange: Infra is a heap tag with one item.
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let refused = cli
@@ -369,9 +345,7 @@ async fn a_team_tag_of_a_name_a_heap_tag_has_is_refused_with_the_reach_and_the_l
 #[tokio::test]
 async fn tag_list_merges_heap_and_team_tags_by_name_and_team_lists_the_teams_alone() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     add_tag(&server, &ada, json!({ "name": "billing" })).await?;
     server
         .send(&ada, "POST", "/teams/ada/tags", Some(json!({ "name": "Ops" })))
