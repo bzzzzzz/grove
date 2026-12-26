@@ -77,6 +77,13 @@ async fn expect_no_review_or_proposal(w: &World, key: &str, reason: &str) -> Res
     Ok(())
 }
 
+/// The person's reply closed the task as done, and its turn is over.
+fn expect_closed(closed: &TestResponse) {
+    expect_that!(closed.status, eq(StatusCode::OK));
+    expect_that!(closed.body["state"], eq(&json!("done")));
+    expect_that!(closed.body["turn"], eq(&Value::Null));
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_review_asked_in_a_done_run_has_its_link_piece_and_round() -> Result<()> {
@@ -378,9 +385,7 @@ async fn two_reviews_one_approved_end_to_end() -> Result<()> {
     );
     expect_that!(question(&round2.body, 4 - 1)["review"]["round"], eq(&json!(2)));
     expect_that!(proposal.status, eq(StatusCode::CREATED));
-    expect_that!(closed.status, eq(StatusCode::OK));
-    expect_that!(closed.body["state"], eq(&json!("done")));
-    expect_that!(closed.body["turn"], eq(&Value::Null));
+    expect_closed(&closed);
     expect_that!(closed.body["with_agent"], eq(false));
     expect_that!(closed.body["closed_by"]["display_name"].is_string(), eq(true));
     let id = id_of(&closed.body);
@@ -407,9 +412,7 @@ async fn a_task_with_no_reviews_closes_from_a_proposal_alone() -> Result<()> {
 
     // Assert
     expect_that!(proposal.status, eq(StatusCode::CREATED));
-    expect_that!(closed.status, eq(StatusCode::OK));
-    expect_that!(closed.body["state"], eq(&json!("done")));
-    expect_that!(closed.body["turn"], eq(&Value::Null));
+    expect_closed(&closed);
     Ok(())
 }
 

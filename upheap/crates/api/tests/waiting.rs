@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, own_and_shared, registered};
+use common::{TestApp, beta_and_alpha, own_and_shared, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::waiting::MAX_WAITING_ROWS;
@@ -251,9 +251,7 @@ async fn an_item_waits_for_you_while_it_is_open_with_an_open_question_in_an_acti
             json!({ "state": "done" }),
         )
         .await?;
-    let closed_list = app
-        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
-        .await?;
+    let closed_list = app.closed_items(&session, &heap).await?;
     app.set_heap_archived(&heap, true).await?;
     let archived_read = app.get_item(&session, &heap, &quiet).await?;
 
@@ -318,18 +316,8 @@ async fn the_count_says_how_many_wait_when_the_cap_holds_back_rows() -> Result<(
 #[tokio::test]
 async fn equal_scores_in_two_heaps_order_by_heap_name_whatever_order_the_heaps_were_made_in() -> Result<()> {
     // Arrange
-    let (app, session, _) = registered().await?;
-    let (team, _) = app.shared_heap(&session).await?;
-    let team_url = app.team_url(&team).await?;
-    let mut heaps = Vec::new();
-    // Made in reverse, so neither creation order nor ID order is the name order.
-    for name in ["Beta", "Alpha"] {
-        let made = app
-            .post(&session, &format!("{team_url}/heaps"), json!({ "name": name }))
-            .await?;
-        heaps.push(made.body["id"].as_str().context("heap id")?.to_owned());
-    }
-    for (heap, title) in heaps.iter().zip(["In Beta", "In Alpha"]) {
+    let (app, session, beta, alpha) = beta_and_alpha().await?;
+    for (heap, title) in [(&beta, "In Beta"), (&alpha, "In Alpha")] {
         let key = item(&app, &session, heap, title, "expected").await?;
         ask_text(&app, &session, heap, &key, "Which?").await?;
     }

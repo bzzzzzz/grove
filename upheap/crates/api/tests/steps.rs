@@ -564,10 +564,7 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
     t.app
         .patch(&t.session, &t.path, &fetched["version"], json!({ "state": "done" }))
         .await?;
-    let closed = t
-        .app
-        .read(&t.session, &format!("{}/items/closed", t.app.heap_url(&t.heap).await?))
-        .await?;
+    let closed = t.app.closed_items(&t.session, &t.heap).await?;
 
     // Assert
     expect_that!(closed["items"][0]["steps"], eq(&Value::Null));

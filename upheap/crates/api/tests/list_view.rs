@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestResponse, World, id_of, refusal, registered, titles, world};
+use common::{TestResponse, World, field_refusal, id_of, refusal, registered, titles, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -261,9 +261,10 @@ async fn a_tag_of_another_heap_is_refused() -> Result<()> {
     let response = w.list(&format!("tag={foreign}")).await?;
 
     // Assert
-    expect_that!(response.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(response.body["code"], eq(&json!("tag_not_in_heap")));
-    expect_that!(response.body["field"], eq(&json!("tag")));
+    expect_that!(
+        field_refusal(&response),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "tag_not_in_heap", "tag"))
+    );
     Ok(())
 }
 

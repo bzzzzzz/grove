@@ -8,7 +8,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{
-    CSRF, TestApp, TestResponse, allowed_actions, expect_version_needed, history_actions, id_of, registered, texts,
+    CSRF, TestApp, TestResponse, allowed_actions, expect_version_needed, history_actions, id_of, refusal, registered,
+    texts,
 };
 use domain::Duration;
 use googletest::prelude::*;
@@ -264,6 +265,18 @@ async fn an_open_turn_is_taken_back_when_the_target_heap_is_outside_its_holders_
     Ok(())
 }
 
+/// The audit entry of a move from "Personal" to "Agent work" that dropped the tag "infra".
+fn expect_left_with_its_tag(move_entry: &Value) {
+    expect_that!(
+        changes(move_entry),
+        contains(eq(&change("heap", "Heap", Some("Personal"), Some("Agent work"))))
+    );
+    expect_that!(
+        changes(move_entry),
+        contains(eq(&change("tags", "Tags", Some("infra"), None)))
+    );
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_history_follows_the_item_to_the_new_heap() -> Result<()> {
@@ -305,14 +318,7 @@ async fn the_history_follows_the_item_to_the_new_heap() -> Result<()> {
     let move_entry = &log["entries"][1];
     expect_that!(move_entry["phrase"], eq(&json!("moved item")));
     expect_that!(move_entry["entity"]["label"], eq(&json!("Rotate all the certs")));
-    expect_that!(
-        changes(move_entry),
-        contains(eq(&change("heap", "Heap", Some("Personal"), Some("Agent work"))))
-    );
-    expect_that!(
-        changes(move_entry),
-        contains(eq(&change("tags", "Tags", Some("infra"), None)))
-    );
+    expect_left_with_its_tag(move_entry);
     // The entry is recorded in the heap the item went to, and the old heap's own log doesn't have it.
     let old_heap_log = w
         .app
@@ -348,14 +354,7 @@ async fn the_plain_heap_logs_name_what_moved_between_the_heaps() -> Result<()> {
     expect_that!(moved.status, eq(StatusCode::OK));
     let move_entry = &target_log["entries"][0];
     expect_that!(move_entry["action"], eq(&json!("item_moved")));
-    expect_that!(
-        changes(move_entry),
-        contains(eq(&change("heap", "Heap", Some("Personal"), Some("Agent work"))))
-    );
-    expect_that!(
-        changes(move_entry),
-        contains(eq(&change("tags", "Tags", Some("infra"), None)))
-    );
+    expect_left_with_its_tag(move_entry);
     let item_entries: Vec<&Value> = source_log["entries"]
         .as_array()
         .context("entries")?
@@ -484,13 +483,23 @@ async fn tags_are_kept_by_name_ignoring_case_and_the_rest_are_dropped() -> Resul
     Ok(())
 }
 
+/// Adds "A" to the heap of `blocker`, blocked by it.
+async fn waiting_for(app: &TestApp, session: &str, blocker: &Value) -> Result<Value> {
+    let heap = blocker["heap_id"].as_str().context("heap_id")?;
+    let a = app.new_item(session, heap, json!({ "title": "A" })).await?;
+    let blocked = json!({ "state": "blocked", "blocked_by_item_id": id_of(blocker) });
+    edit(app, session, &a, blocked)
+        .await?
+        .ensure(StatusCode::OK, "block A")?;
+    Ok(a)
+}
+
 #[gtest]
 #[tokio::test]
 async fn items_left_behind_keep_the_moved_blocker_and_wait_for_the_person() -> Result<()> {
     // Arrange: M waits for B, and A waits for M.
     let w = world().await?;
     let b = w.app.new_item(&w.session, &w.from, json!({ "title": "B" })).await?;
-    let a = w.app.new_item(&w.session, &w.from, json!({ "title": "A" })).await?;
     edit(
         &w.app,
         &w.session,
@@ -499,14 +508,7 @@ async fn items_left_behind_keep_the_moved_blocker_and_wait_for_the_person() -> R
     )
     .await?
     .ensure(StatusCode::OK, "block M")?;
-    edit(
-        &w.app,
-        &w.session,
-        &a,
-        json!({ "state": "blocked", "blocked_by_item_id": id_of(&w.item) }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "block A")?;
+    let a = waiting_for(&w.app, &w.session, &w.item).await?;
     w.app.clock.advance(Duration::from_millis(1));
 
     // Act
@@ -565,15 +567,7 @@ async fn items_left_behind_keep_the_moved_blocker_and_wait_for_the_person() -> R
 async fn a_blocker_moved_back_holds_what_it_left_again() -> Result<()> {
     // Arrange: A waits for M, which is moved away.
     let w = world().await?;
-    let a = w.app.new_item(&w.session, &w.from, json!({ "title": "A" })).await?;
-    edit(
-        &w.app,
-        &w.session,
-        &a,
-        json!({ "state": "blocked", "blocked_by_item_id": id_of(&w.item) }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "block A")?;
+    let a = waiting_for(&w.app, &w.session, &w.item).await?;
     w.moved().await?.ensure(StatusCode::OK, "move")?;
 
     // Act
@@ -606,8 +600,7 @@ async fn moving_to_the_heap_it_is_in_changes_nothing() -> Result<()> {
     expect_that!(same.status, eq(StatusCode::OK));
     expect_that!(same.body["version"], eq(&w.item["version"]));
     expect_that!(same.body["heap_id"], eq(&json!(w.from)));
-    expect_that!(stale.status, eq(StatusCode::CONFLICT));
-    expect_that!(stale.body["code"], eq(&json!("version_conflict")));
+    expect_that!(refusal(&stale), eq((StatusCode::CONFLICT, "version_conflict")));
     expect_that!(audit.len(), eq(1));
     Ok(())
 }
@@ -634,8 +627,10 @@ async fn a_missing_heap_and_a_heap_of_a_team_the_caller_is_not_in_are_not_found(
 
     // Assert
     for refused in [&nowhere, &strangers] {
-        expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-        expect_that!(refused.body["code"], eq(&json!("heap_not_in_team")));
+        expect_that!(
+            refusal(refused),
+            eq((StatusCode::UNPROCESSABLE_ENTITY, "heap_not_in_team"))
+        );
         expect_that!(refused.body["field"], eq(&json!("heap_id")));
     }
     expect_that!(outsider.status, eq(StatusCode::NOT_FOUND));
@@ -659,8 +654,7 @@ async fn an_archived_heap_on_either_side_refuses_the_move() -> Result<()> {
 
     // Assert
     for refused in [&archived_target, &archived_source] {
-        expect_that!(refused.status, eq(StatusCode::CONFLICT));
-        expect_that!(refused.body["code"], eq(&json!("heap_archived")));
+        expect_that!(refusal(refused), eq((StatusCode::CONFLICT, "heap_archived")));
     }
     expect_that!(allowed_actions(&read.body), is_empty());
     Ok(())
@@ -678,8 +672,7 @@ async fn a_closed_item_cannot_move() -> Result<()> {
     let refused = move_item(&w.app, &w.session, &url, &closed.body["version"], &w.to).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("item_closed")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "item_closed")));
     expect_that!(allowed_actions(&closed.body), not(contains(eq(&"move"))));
     Ok(())
 }
@@ -739,8 +732,7 @@ async fn a_run_may_not_move_an_item() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(refused.body["code"], eq(&json!("run_forbidden")));
+    expect_that!(refusal(&refused), eq((StatusCode::FORBIDDEN, "run_forbidden")));
     Ok(())
 }
 
@@ -825,6 +817,19 @@ async fn across() -> Result<Across> {
 impl Across {
     async fn item_url(&self) -> Result<String> {
         self.app.item_url(id_of(&self.item)).await
+    }
+
+    /// Ada makes a heap from the item in the first team. Returns its ID.
+    async fn make_heap(&self) -> Result<String> {
+        let url = self.app.heap_url(&self.from).await?;
+        let team = url.split("/heaps/").next().context("heap url")?;
+        let body = json!({ "name": "Blog move", "origin_id": self.item["id"] });
+        let made = self
+            .app
+            .post(&self.ada, &format!("{team}/heaps"), body)
+            .await?
+            .ensure(StatusCode::CREATED, "make heap")?;
+        Ok(id_of(&made.body).to_owned())
     }
 
     /// Ada moves the item to the second team's heap.
@@ -976,16 +981,7 @@ async fn a_turn_stays_when_the_item_moves_to_another_team() -> Result<()> {
 async fn a_note_with_a_heap_made_from_it_stays_in_its_team() -> Result<()> {
     // Arrange: a heap is made from the note.
     let w = across().await?;
-    let url = w.app.heap_url(&w.from).await?;
-    let url = url.split("/heaps/").next().context("heap url")?.to_owned();
-    w.app
-        .post(
-            &w.ada,
-            &format!("{url}/heaps"),
-            json!({ "name": "Blog move", "origin_id": w.item["id"] }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "make heap")?;
+    w.make_heap().await?;
     let same_team = w.app.child_heap(&w.ada, &w.from, "Second").await?;
 
     // Act
@@ -993,8 +989,7 @@ async fn a_note_with_a_heap_made_from_it_stays_in_its_team() -> Result<()> {
     let within = move_current(&w.app, &w.ada, &w.item_url().await?, &same_team).await?;
 
     // Assert
-    expect_that!(across.status, eq(StatusCode::CONFLICT));
-    expect_that!(across.body["code"], eq(&json!("note_has_heaps")));
+    expect_that!(refusal(&across), eq((StatusCode::CONFLICT, "note_has_heaps")));
     expect_that!(within.status, eq(StatusCode::OK));
     Ok(())
 }
@@ -1004,27 +999,14 @@ async fn a_note_with_a_heap_made_from_it_stays_in_its_team() -> Result<()> {
 async fn a_note_with_an_archived_heap_made_from_it_stays_in_its_team() -> Result<()> {
     // Arrange: a heap is made from the note, then archived.
     let w = across().await?;
-    let url = w.app.heap_url(&w.from).await?;
-    let url = url.split("/heaps/").next().context("heap url")?.to_owned();
-    let made = w
-        .app
-        .post(
-            &w.ada,
-            &format!("{url}/heaps"),
-            json!({ "name": "Blog move", "origin_id": w.item["id"] }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "make heap")?;
-    w.app
-        .set_heap_archived(made.body["id"].as_str().context("heap id")?, true)
-        .await?;
+    let made = w.make_heap().await?;
+    w.app.set_heap_archived(&made, true).await?;
 
     // Act
     let across = w.moved().await?;
 
     // Assert
-    expect_that!(across.status, eq(StatusCode::CONFLICT));
-    expect_that!(across.body["code"], eq(&json!("note_has_heaps")));
+    expect_that!(refusal(&across), eq((StatusCode::CONFLICT, "note_has_heaps")));
     Ok(())
 }
 
@@ -1033,15 +1015,7 @@ async fn a_note_with_an_archived_heap_made_from_it_stays_in_its_team() -> Result
 async fn an_item_that_waited_for_the_moved_one_never_names_it() -> Result<()> {
     // Arrange: A waits for the item in the first team.
     let w = across().await?;
-    let a = w.app.new_item(&w.ada, &w.from, json!({ "title": "A" })).await?;
-    edit(
-        &w.app,
-        &w.ada,
-        &a,
-        json!({ "state": "blocked", "blocked_by_item_id": id_of(&w.item) }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "block A")?;
+    let a = waiting_for(&w.app, &w.ada, &w.item).await?;
     w.moved().await?.ensure(StatusCode::OK, "move")?;
 
     // Act

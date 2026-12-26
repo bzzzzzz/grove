@@ -4,9 +4,10 @@ use std::ops::Deref;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
+use googletest::prelude::*;
 use serde_json::json;
 
-use super::{World, world};
+use super::{TestResponse, World, id_of, world};
 
 /// A [`World`] with an item called "Held" in the heap, sent, and a live run on it.
 pub struct Held {
@@ -25,6 +26,15 @@ impl Deref for Held {
 
     fn deref(&self) -> &World {
         &self.world
+    }
+}
+
+impl Held {
+    /// The item in `added` was made in the run, as its history says.
+    pub async fn expect_added_in_run(&self, added: &TestResponse) -> Result<()> {
+        let runs = self.app.audit_runs(id_of(&added.body)).await?;
+        expect_that!(runs, eq(&vec![("item_created".to_owned(), Some(self.run.clone()))]));
+        Ok(())
     }
 }
 

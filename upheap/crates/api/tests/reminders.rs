@@ -6,7 +6,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{START, TestResponse, World, code, field_refusal, texts, world};
+use common::{START, TestResponse, World, field_refusal, refusal, texts, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -152,17 +152,24 @@ async fn the_list_shows_reminders_to_come_soonest_first_when_asked() -> Result<(
     Ok(())
 }
 
+/// The reminder "Renew the domain" for 5 January. Returns the world and its key.
+async fn reminded_on_the_5th() -> Result<(World, String)> {
+    let w = world().await?;
+    let reminder = w.remind("Renew the domain", "2027-01-05").await?;
+    let key = reminder.body["key"].as_str().context("key")?;
+    let key = key.to_owned();
+    Ok((w, key))
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_reminder_is_ranked_as_due_that_day_once_its_date_comes() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let reminder = w.remind("Renew the domain", "2027-01-05").await?;
-    let key = reminder.body["key"].as_str().context("key")?;
+    let (w, key) = reminded_on_the_5th().await?;
 
     // Act: the day arrives.
     w.app.clock.advance(Duration::from_hours(3 * 24 + 12));
-    let row = w.ranked_row(key).await?.context("listed on its date")?;
+    let row = w.ranked_row(&key).await?.context("listed on its date")?;
     let list = w.list("reminders=shown").await?;
     let counts = w.open_counts().await?;
 
@@ -198,26 +205,24 @@ async fn a_date_today_or_in_the_past_is_listed_at_once() -> Result<()> {
 #[tokio::test]
 async fn a_reminder_becomes_a_task_in_place_and_is_listed_at_once() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let reminder = w.remind("Renew the domain", "2027-01-05").await?;
-    let key = reminder.body["key"].as_str().context("key")?;
+    let (w, key) = reminded_on_the_5th().await?;
 
     // Act
-    let made = w.edit(key, json!({ "kind": "task" })).await?;
+    let made = w.edit(&key, json!({ "kind": "task" })).await?;
 
     // Assert
     expect_that!(made.status, eq(StatusCode::OK));
-    expect_that!(made.body["key"], eq(&reminder.body["key"]));
+    expect_that!(made.body["key"], eq(&json!(key)));
     expect_that!(made.body["kind"], eq(&json!("task")));
     expect_that!(made.body["stage"], eq(&json!("as_written")));
     expect_that!(made.body["arrives_at"], eq(&Value::Null));
     expect_that!(made.body["due"]["date"], eq(&json!("2027-01-05")));
     expect_that!(made.body["due"]["firm"], eq(&json!(true)));
-    expect_that!(w.ranked_row(key).await?, some(anything()));
+    expect_that!(w.ranked_row(&key).await?, some(anything()));
 
     // It ages from the change, not from the date it was set for, which is still ahead.
     w.app.clock.advance(Duration::from_days(21));
-    let row = w.ranked_row(key).await?.context("listed")?;
+    let row = w.ranked_row(&key).await?.context("listed")?;
     let labels = texts(&row["contributors"], "/label");
     expect_that!(labels, contains(starts_with("Waiting 3 weeks")));
     Ok(())
@@ -264,8 +269,10 @@ async fn a_reminders_date_moves_and_cannot_be_cleared() -> Result<()> {
         .await?;
 
     // Assert: it leaves the list until its new date.
-    expect_that!(cleared.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&cleared), some(eq("reminder_needs_date")));
+    expect_that!(
+        refusal(&cleared),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "reminder_needs_date"))
+    );
     expect_that!(moved.status, eq(StatusCode::OK));
     expect_that!(moved.body["due"]["firm"], eq(&json!(true)));
     expect_that!(moved.body["arrives_at"], eq(&json!(JOINS_ON_THE_5TH)));
@@ -294,8 +301,7 @@ async fn only_a_note_or_a_reminder_can_become_a_task() -> Result<()> {
 
     // Assert
     for refused in [&note_to_reminder, &task_to_reminder, &reminder_to_note] {
-        expect_that!(refused.status, eq(StatusCode::CONFLICT));
-        expect_that!(code(refused), some(eq("kind_change_not_allowed")));
+        expect_that!(refusal(refused), eq((StatusCode::CONFLICT, "kind_change_not_allowed")));
     }
     Ok(())
 }
@@ -325,8 +331,7 @@ async fn a_reminder_cant_be_sent_to_an_agent_until_it_is_a_task() -> Result<()> 
     expect_that!(actions, not(contains(eq(&"send_to_agent"))));
     expect_that!(actions, not(contains(eq(&"add_step"))));
     expect_that!(reminder.body["next_goal"], eq(&Value::Null));
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("turn_needs_note_or_task")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "turn_needs_note_or_task")));
     expect_that!(sent.status, eq(StatusCode::CREATED));
     Ok(())
 }
@@ -336,13 +341,7 @@ async fn a_reminder_cant_be_sent_to_an_agent_until_it_is_a_task() -> Result<()> 
 async fn a_heap_that_prepares_gives_a_new_reminder_no_turn_and_the_queue_skips_it() -> Result<()> {
     // Arrange
     let w = world().await?;
-    let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.read(&w.session, &path).await?;
-    let on = w
-        .app
-        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
-        .await?;
-    expect_that!(on.status, eq(StatusCode::OK));
+    w.prepare().await?;
 
     // Act
     let reminder = w.remind("Renew the domain", "2027-01-05").await?;
@@ -350,13 +349,9 @@ async fn a_heap_that_prepares_gives_a_new_reminder_no_turn_and_the_queue_skips_i
         .app
         .new_item(&w.session, &w.heap, json!({ "title": "A note" }))
         .await?;
-    let heap_ref = path
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/");
     let queue = w
         .app
-        .get(&w.session, &format!("/api/v1/work/next?heaps={heap_ref}"))
+        .get(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
         .await?;
 
     // Assert

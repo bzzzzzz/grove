@@ -4,10 +4,10 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
-use common::{TestApp, registered};
+use common::{TestApp, refusal, registered};
 use domain::Duration;
 use googletest::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use service::auth::SessionToken;
 
 #[gtest]
@@ -114,22 +114,25 @@ async fn a_new_item_with_a_field_the_server_does_not_have_is_refused_and_not_cre
 
     // Assert
     for refused in [&top, &due, &origin] {
-        expect_that!(refused.status, eq(StatusCode::BAD_REQUEST));
-        expect_that!(refused.body["code"], eq(&json!("invalid_body")));
+        expect_that!(refusal(refused), eq((StatusCode::BAD_REQUEST, "invalid_body")));
     }
     expect_that!(list["ranked"].as_array().map(Vec::len), some(eq(1)));
     Ok(())
+}
+
+/// Ada, by that name, with an item in her heap. Returns the app, her session, the heap's ID and the item.
+async fn adas_item(title: &str) -> Result<(TestApp, String, String, Value)> {
+    let app = TestApp::start().await?;
+    let (session, heap) = app.register_as("ada@example.test", "Ada").await?;
+    let item = app.new_item(&session, &heap, json!({ "title": title })).await?;
+    Ok((app, session, heap, item))
 }
 
 #[gtest]
 #[tokio::test]
 async fn items_say_who_added_them_and_how_long_ago() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register_as("ada@example.test", "Ada").await?;
-    let created = app
-        .new_item(&session, &heap, json!({ "title": "Write the docs" }))
-        .await?;
+    let (app, session, heap, created) = adas_item("Write the docs").await?;
     let me = app.me(&session).await?;
     app.clock.advance(Duration::from_days(4));
 
@@ -197,8 +200,7 @@ async fn edits_need_the_current_version() -> Result<()> {
     expect_that!(missing.status, eq(StatusCode::PRECONDITION_REQUIRED));
     expect_that!(first.status, eq(StatusCode::OK));
     expect_that!(first.body["version"], eq(&json!(2)));
-    expect_that!(stale.status, eq(StatusCode::CONFLICT));
-    expect_that!(stale.body["code"], eq(&json!("version_conflict")));
+    expect_that!(refusal(&stale), eq((StatusCode::CONFLICT, "version_conflict")));
     Ok(())
 }
 
@@ -250,15 +252,12 @@ async fn closed_items_reopen_only_within_a_week() -> Result<()> {
             &[csrf, ("if-match", "2")],
         )
         .await?;
-    let closed = app
-        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
-        .await?;
+    let closed = app.closed_items(&session, &heap).await?;
 
     // Assert
     expect_that!(inside.status, eq(StatusCode::OK));
     expect_that!(inside.body["state"], eq(&json!("open")));
-    expect_that!(outside.status, eq(StatusCode::CONFLICT));
-    expect_that!(outside.body["code"], eq(&json!("reopen_window_expired")));
+    expect_that!(refusal(&outside), eq((StatusCode::CONFLICT, "reopen_window_expired")));
     expect_that!(closed["items"][0]["allowed_actions"], eq(&json!(["comment"])));
     Ok(())
 }
@@ -301,9 +300,7 @@ async fn closed_items_say_who_closed_them_and_are_grouped_by_day() -> Result<()>
     let new = close_item(&app, &ada, &created[2], "done").await?;
 
     // Act
-    let closed = app
-        .read(&ada, &format!("{}/items/closed", app.heap_url(&heap).await?))
-        .await?;
+    let closed = app.closed_items(&ada, &heap).await?;
     let mid = app
         .read(
             &ada,
@@ -335,9 +332,7 @@ async fn closed_items_say_who_closed_them_and_are_grouped_by_day() -> Result<()>
 #[tokio::test]
 async fn reopening_clears_who_closed_an_item() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register_as("ada@example.test", "Ada").await?;
-    let created = app.new_item(&session, &heap, json!({ "title": "Ship it" })).await?;
+    let (app, session, heap, created) = adas_item("Ship it").await?;
     let closed = close_item(&app, &session, &created, "done").await?;
     let url = app.item_url(created["id"].as_str().unwrap_or_default()).await?;
 
@@ -407,8 +402,7 @@ async fn writes_without_the_csrf_header_are_refused() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(response.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(response.body["code"], eq(&json!("csrf_header_missing")));
+    expect_that!(refusal(&response), eq((StatusCode::FORBIDDEN, "csrf_header_missing")));
     Ok(())
 }
 

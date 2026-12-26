@@ -90,6 +90,17 @@ impl World {
         Ok((key_of(&note).to_owned(), run))
     }
 
+    /// A note that an agent's run failed on. Returns its key and the run.
+    async fn failed_note(&self, title: &str) -> Result<(String, String)> {
+        let note = self.add(title).await?;
+        self.send_turn_in(&self.heap, key_of(&note)).await?;
+        let run = self.claim_in(&self.heap).await?;
+        self.run_call(&run, "finish", json!({ "failure": "The tool crashed" }))
+            .await?
+            .ensure(StatusCode::OK, "finish")?;
+        Ok((key_of(&note).to_owned(), run))
+    }
+
     async fn results(&self, query: &str) -> Result<TestResponse> {
         self.app.get(&self.session, &format!("/api/v1/me/results{query}")).await
     }
@@ -187,11 +198,7 @@ async fn a_run_records_what_it_reached_and_the_other_ends_record_nothing() -> Re
 
     w.became_note("Rotate the locks").await?;
 
-    let failing = w.add("Rotate the seals").await?;
-    w.send_turn_in(&w.heap, key_of(&failing)).await?;
-    let failed = w.claim_in(&w.heap).await?;
-    w.run_call(&failed, "finish", json!({ "failure": "The tool crashed" }))
-        .await?;
+    let (_, failed) = w.failed_note("Rotate the seals").await?;
     let handing = w.add("Rotate the bolts").await?;
     w.send_turn_in(&w.heap, key_of(&handing)).await?;
     let handed = w.claim_in(&w.heap).await?;
@@ -252,16 +259,13 @@ async fn results_hold_reached_runs_newest_first_with_what_they_reached() -> Resu
     let w = world().await?;
     let (first, first_run) = w.reached_note("First note").await?;
     w.app.clock.advance(Duration::from_minutes(5));
-    let failing = w.add("Failing note").await?;
-    w.send_turn_in(&w.heap, key_of(&failing)).await?;
-    let failed = w.claim_in(&w.heap).await?;
-    w.run_call(&failed, "finish", json!({ "failure": "Crashed" })).await?;
+    let (failing, _) = w.failed_note("Failing note").await?;
     w.app.clock.advance(Duration::from_minutes(5));
     let second = w.add("Second note").await?;
     w.send_turn_in(&w.heap, key_of(&second)).await?;
     // The failed note is claimed first: take it back so the queue offers the second.
     w.app
-        .delete(&w.session, &format!("{}/turn", w.item_path(key_of(&failing)).await?))
+        .delete(&w.session, &format!("{}/turn", w.item_path(&failing).await?))
         .await?;
     let second_run = w.claim_in(&w.heap).await?;
     w.reached_with(

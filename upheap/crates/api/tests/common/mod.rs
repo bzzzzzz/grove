@@ -30,9 +30,9 @@ use upheap_testing::{ManualClock, ScriptedKeys, TestServices};
 #[allow(unused_imports)]
 pub use {
     held::{Held, held},
-    ops::{HEAP_ACTIONS, actions, diff_of, id_of, question, texts},
+    ops::{HEAP_ACTIONS, actions, diff_of, expect_takes_back, id_of, question, texts, with_fields},
     own_note::{OwnNote, own_item, own_note},
-    people::{TwoHeaps, TwoPeople, expect_shared, own_and_shared, two_heaps, two_people},
+    people::{TwoHeaps, TwoPeople, beta_and_alpha, expect_shared, own_and_shared, two_heaps, two_people},
     upheap_testing::START,
     world::{World, world},
 };
@@ -285,12 +285,9 @@ impl TestApp {
 
     /// Creates an item in `heap` from `body`, whatever the outcome. A body without a `need` gets `"expected"`, so
     /// tests about other fields don't have to say it; send the request yourself to leave it out.
-    pub async fn create_item(&self, session: &str, heap: &str, mut body: Value) -> Result<TestResponse> {
-        if let Value::Object(fields) = &mut body {
-            fields.entry("need").or_insert_with(|| Value::from("expected"));
-        }
-        self.post(session, &format!("{}/items", self.heap_url(heap).await?), body)
-            .await
+    pub async fn create_item(&self, session: &str, heap: &str, body: Value) -> Result<TestResponse> {
+        let path = format!("{}/items", self.heap_url(heap).await?);
+        self.post(session, &path, with_a_need(body)).await
     }
 
     /// Creates an item that must succeed, and returns its body.
@@ -700,6 +697,11 @@ pub fn username_for(email: &str) -> String {
 /// The code of a refusal.
 pub fn code(response: &TestResponse) -> Option<&str> {
     response.body["code"].as_str()
+}
+
+/// The `body` of a new item, with the need "expected" when it names none.
+pub fn with_a_need(body: Value) -> Value {
+    with_fields(json!({ "need": "expected" }), body)
 }
 
 /// The status and the code of a refusal, to compare both at once.

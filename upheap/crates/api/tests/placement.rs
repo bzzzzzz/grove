@@ -340,8 +340,10 @@ async fn an_anchor_in_another_heap_is_refused_like_a_missing_one() -> Result<()>
 
     // Assert
     for response in &refused {
-        expect_that!(response.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-        expect_that!(response.body["code"], eq(&json!("anchor_not_ranked")));
+        expect_that!(
+            refusal(response),
+            eq((StatusCode::UNPROCESSABLE_ENTITY, "anchor_not_ranked"))
+        );
         expect_that!(response.body["field"], eq(&json!("anchor")));
     }
     Ok(())
@@ -376,8 +378,7 @@ async fn a_reminder_to_come_cannot_be_placed() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("item_not_ranked")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "item_not_ranked")));
     Ok(())
 }
 
@@ -420,8 +421,7 @@ async fn a_closed_item_cannot_be_placed() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("item_closed")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "item_closed")));
     Ok(())
 }
 
@@ -477,7 +477,6 @@ async fn a_run_may_not_place_an_item() -> Result<()> {
     let refused = w.place_with(3, &json!(1), body, &[run]).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(refused.body["code"], eq(&json!("run_forbidden")));
+    expect_that!(refusal(&refused), eq((StatusCode::FORBIDDEN, "run_forbidden")));
     Ok(())
 }

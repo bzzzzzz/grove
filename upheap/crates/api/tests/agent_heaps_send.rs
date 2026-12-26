@@ -6,7 +6,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestResponse, TwoPeople, code, id_of, texts, two_people};
+use common::{CSRF, TestResponse, TwoPeople, expect_takes_back, id_of, refusal, texts, two_people};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -62,12 +62,17 @@ impl TwoPeople {
 
     /// Asks a question in `run`, on its item.
     async fn ask_in_run(&self, session: &str, run: &str, key: &str) -> Result<()> {
+        self.ask_in_run_in(&self.heap, session, run, key).await
+    }
+
+    /// [`TwoPeople::ask_in_run`], for an item in `heap`.
+    async fn ask_in_run_in(&self, heap: &str, session: &str, run: &str, key: &str) -> Result<()> {
         self.app
             .send_in_run(
                 session,
                 run,
                 Method::POST,
-                &format!("{}/questions", self.app.item_path(&self.heap, key).await?),
+                &format!("{}/questions", self.app.item_path(heap, key).await?),
                 Some(json!({ "kind": "question", "text": "Which one?" })),
             )
             .await?
@@ -135,6 +140,37 @@ impl TwoPeople {
         self.app.delete(session, &url).await
     }
 
+    /// The entries of the heaps added to Ada's agent heaps.
+    async fn added_entries(&self) -> Result<Vec<Value>> {
+        let ada = self.app.user_id(&self.admin).await?;
+        self.app.audit_diffs(&ada, "agent_heap_added").await
+    }
+
+    /// Ada's agent works on a sent item of the heap, which is in its set. Returns the item's key and the run.
+    async fn running(&self) -> Result<(String, String)> {
+        self.accept(&self.admin).await?;
+        let key = self.add_sent(&self.admin, "Rotate the certs").await?;
+        Ok((key, self.claim(&self.admin).await?))
+    }
+
+    async fn finish(&self, run: &str) -> Result<()> {
+        self.run_call(&self.admin, run, "finish", json!({}))
+            .await?
+            .ensure(StatusCode::OK, "finish")?;
+        Ok(())
+    }
+
+    /// The item `key` in `heap` lost its turn, as Ada's agents no longer take work from there.
+    async fn expect_taken_back(&self, heap: &str, key: &str) -> Result<()> {
+        expect_that!(self.turn_in(heap, key).await?, eq(&Value::Null), "the turn of {key}");
+        expect_that!(
+            self.taken_back_whys(heap, key).await?,
+            elements_are![eq("agent_heap_removed")],
+            "the entries of {key}"
+        );
+        Ok(())
+    }
+
     /// The `why` of the turn_taken_back entries of the item `key` in `heap`, oldest first.
     async fn taken_back_whys(&self, heap: &str, key: &str) -> Result<Vec<String>> {
         let item = self.app.get_item(&self.admin, heap, key).await?;
@@ -165,14 +201,10 @@ async fn a_send_outside_the_set_is_refused_and_with_accept_heap_adds_the_heap() 
         .send(&w.admin, &again, json!({ "reach": "one", "accept_heap": true }))
         .await?;
     let set = w.agent_heaps(&w.admin).await?;
-    let entries = w
-        .app
-        .audit_diffs(&w.app.user_id(&w.admin).await?, "agent_heap_added")
-        .await?;
+    let entries = w.added_entries().await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_not_agents")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_not_agents")));
     expect_that!(after_refusal["turn"], eq(&Value::Null));
     expect_that!(set_after_refusal, is_empty());
     expect_that!(accepted.status, eq(StatusCode::CREATED));
@@ -188,12 +220,7 @@ async fn a_send_outside_the_set_is_refused_and_with_accept_heap_adds_the_heap() 
 async fn a_send_in_a_heap_made_from_an_item_of_an_agent_heap_needs_no_accept() -> Result<()> {
     // Arrange: Ada's agent heaps hold the heap, and a heap is made from one of its notes.
     let w = two_people().await?;
-    w.accept(&w.admin).await?;
-    let note = w
-        .app
-        .new_item(&w.admin, &w.heap, json!({ "title": "A move", "description": "Why" }))
-        .await?;
-    let made_id = make_heap(&w, "Blog move", Some(&note["id"])).await?;
+    let (_, made_id) = heap_from_a_note(&w).await?;
     let key = w.add_in(&w.admin, &made_id, "Write it").await?;
 
     // Act
@@ -233,10 +260,7 @@ async fn a_heap_a_run_makes_from_its_item_joins_the_persons_agent_heaps_and_stay
         .await?;
     let made_id = made.body["id"].as_str().context("made heap id")?.to_owned();
     let set = w.agent_heaps(&w.admin).await?;
-    let entries = w
-        .app
-        .audit_diffs(&w.app.user_id(&w.admin).await?, "agent_heap_added")
-        .await?;
+    let entries = w.added_entries().await?;
     let left = w.leave(&w.admin, true).await?;
     let set_after_leaving = w.agent_heaps(&w.admin).await?;
 
@@ -282,8 +306,7 @@ async fn an_item_added_with_a_send_outside_the_set_is_refused_and_not_added() ->
         .await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_not_agents")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_not_agents")));
     expect_that!(after_refusal, eq(before));
     expect_that!(accepted.status, eq(StatusCode::CREATED));
     expect_that!(accepted.body["with_agent"], eq(true));
@@ -330,9 +353,7 @@ async fn a_heap_that_prepares_opens_the_turn_only_for_an_adder_whose_agent_takes
 async fn changes_asked_by_someone_outside_the_set_are_refused_and_with_accept_heap_go_to_them() -> Result<()> {
     // Arrange: Ada's agent brings an item to a stable state; Bob asks for changes.
     let w = two_people().await?;
-    w.accept(&w.admin).await?;
-    let key = w.add_sent(&w.admin, "Rotate the certs").await?;
-    let run = w.claim(&w.admin).await?;
+    let (key, run) = w.running().await?;
     w.run_call(&w.admin, &run, "reached", json!({ "result": "Added the context" }))
         .await?
         .ensure(StatusCode::OK, "reached")?;
@@ -346,8 +367,7 @@ async fn changes_asked_by_someone_outside_the_set_are_refused_and_with_accept_he
         .await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_not_agents")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_not_agents")));
     expect_that!(accepted.status, eq(StatusCode::CREATED));
     expect_that!(
         accepted.body["turn"]["opened_by"]["id"],
@@ -363,9 +383,7 @@ async fn holding_two(w: &TwoPeople) -> Result<(String, String, String)> {
     let a = w.add_sent(&w.admin, "Asked").await?;
     let run_a = w.claim(&w.admin).await?;
     w.ask_in_run(&w.admin, &run_a, &a).await?;
-    w.run_call(&w.admin, &run_a, "finish", json!({}))
-        .await?
-        .ensure(StatusCode::OK, "finish")?;
+    w.finish(&run_a).await?;
     let b = w.add_sent(&w.admin, "Running").await?;
     let run_b = w.claim(&w.admin).await?;
     Ok((a, b, run_b))
@@ -389,27 +407,19 @@ async fn taking_a_heap_out_previews_then_takes_back_and_lets_the_running_turn_fi
     let (item_a, item_b) = (w.get(&w.admin, &a).await?, w.get(&w.admin, &b).await?);
 
     // Assert
-    expect_that!(preview.status, eq(StatusCode::OK));
-    expect_that!(preview.body["changed"], eq(false));
-    expect_that!(preview.body["taken_back"][0]["key"], eq(&json!(a)));
+    expect_takes_back(&preview, false, &json!(a));
     expect_that!(preview.body["taken_back"][0]["title"], eq(&json!("Asked")));
     expect_that!(preview.body["finishing"][0]["key"], eq(&json!(b)));
     expect_that!(preview.body["finishing"][0]["heap_slug"].as_str(), some(not(eq(""))));
     expect_that!(after_preview.0["turn"], not(eq(&Value::Null)));
     expect_that!(after_preview.1["turn"], not(eq(&Value::Null)));
     expect_that!(after_preview.2, elements_are![eq(&w.heap)]);
-    expect_that!(done.body["changed"], eq(true));
+    expect_takes_back(&done, true, &json!(a));
     expect_that!(done.body["heaps"], eq(&json!([])));
-    expect_that!(done.body["taken_back"][0]["key"], eq(&json!(a)));
     expect_that!(done.body["finishing"][0]["key"], eq(&json!(b)));
-    expect_that!(item_a["turn"], eq(&Value::Null));
     expect_that!(item_a["questions"][0]["state"], eq(&json!("withdrawn")));
     expect_that!(item_b["turn"], not(eq(&Value::Null)));
-    expect_that!(
-        w.taken_back_whys(&w.heap, &a).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    w.expect_taken_back(&w.heap, &a).await
 }
 
 /// Ada's agent heaps hold the heap, a heap is made from one of its notes, and Ada holds a queued turn on an item in
@@ -421,14 +431,29 @@ async fn holding_in_a_made_heap(w: &TwoPeople) -> Result<(String, String)> {
 
 /// As [`holding_in_a_made_heap`], and returns the note's key too.
 async fn holding_below_a_note(w: &TwoPeople) -> Result<(String, String, String)> {
+    let (note, made_id) = heap_from_a_note(w).await?;
+    let key = add_sent_in(w, &made_id, "Write it").await?;
+    Ok((note, made_id, key))
+}
+
+/// [`holding_below_a_note`] with the made heap itself among Ada's agent heaps. Returns the world too, first.
+async fn holding_in_an_accepted_made_heap() -> Result<(TwoPeople, String, String, String)> {
+    let w = two_people().await?;
+    let (note, made_id, key) = holding_below_a_note(&w).await?;
+    w.accept_too(&made_id).await?;
+    Ok((w, note, made_id, key))
+}
+
+/// Ada's agent heaps hold the heap, and a heap is made from one of its notes. Returns the note's key and the made
+/// heap's ID.
+async fn heap_from_a_note(w: &TwoPeople) -> Result<(String, String)> {
     w.accept(&w.admin).await?;
     let note = w
         .app
         .new_item(&w.admin, &w.heap, json!({ "title": "A move", "description": "Why" }))
         .await?;
     let made_id = make_heap(w, "Blog move", Some(&note["id"])).await?;
-    let key = add_sent_in(w, &made_id, "Write it").await?;
-    Ok((note["key"].as_str().context("note key")?.to_owned(), made_id, key))
+    Ok((note["key"].as_str().context("note key")?.to_owned(), made_id))
 }
 
 /// Ada holds a queued turn on an item in a heap made from a note of `made_id`. Returns the new heap's ID and the item's
@@ -462,6 +487,19 @@ async fn add_sent_in(w: &TwoPeople, heap: &str, title: &str) -> Result<String> {
     Ok(key)
 }
 
+/// Ada taking the heap out says that it takes back the turn of `key` in the made heap, and does it once confirmed.
+async fn expect_leaving_takes_back(w: &TwoPeople, made_id: &str, key: &str) -> Result<()> {
+    let preview = w.leave(&w.admin, false).await?;
+    let after_preview = w.turn_in(made_id, key).await?;
+    let done = w.leave(&w.admin, true).await?;
+
+    expect_takes_back(&preview, false, &json!(key));
+    expect_that!(after_preview, not(eq(&Value::Null)));
+    expect_takes_back(&done, true, &json!(key));
+    expect_that!(w.turn_in(made_id, key).await?, eq(&Value::Null));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn taking_out_a_heap_takes_back_turns_in_a_heap_made_from_it_that_the_set_reached_only_through_it() -> Result<()>
@@ -470,29 +508,15 @@ async fn taking_out_a_heap_takes_back_turns_in_a_heap_made_from_it_that_the_set_
     let w = two_people().await?;
     let (made_id, key) = holding_in_a_made_heap(&w).await?;
 
-    // Act
-    let preview = w.leave(&w.admin, false).await?;
-    let after_preview = w.turn_in(&made_id, &key).await?;
-    let done = w.leave(&w.admin, true).await?;
-    let after = w.turn_in(&made_id, &key).await?;
-
-    // Assert
-    expect_that!(preview.body["changed"], eq(false));
-    expect_that!(preview.body["taken_back"][0]["key"], eq(&json!(key)));
-    expect_that!(after_preview, not(eq(&Value::Null)));
-    expect_that!(done.body["changed"], eq(true));
-    expect_that!(done.body["taken_back"][0]["key"], eq(&json!(key)));
-    expect_that!(after, eq(&Value::Null));
-    Ok(())
+    // Act and assert
+    expect_leaving_takes_back(&w, &made_id, &key).await
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_open_when_its_origin_heap_is_taken_out() -> Result<()> {
     // Arrange
-    let w = two_people().await?;
-    let (made_id, key) = holding_in_a_made_heap(&w).await?;
-    w.accept_too(&made_id).await?;
+    let (w, _, made_id, key) = holding_in_an_accepted_made_heap().await?;
 
     // Act
     let done = w.leave(&w.admin, false).await?;
@@ -544,8 +568,7 @@ async fn a_heap_made_from_an_archived_agent_heap_is_outside_the_set_for_the_queu
     // Assert: the made heap gives work again once it is itself in the set.
     expect_that!(queue_before, elements_are![eq(&key)]);
     expect_that!(queue_after, is_empty());
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_not_agents")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_not_agents")));
     expect_that!(accepted.status, eq(StatusCode::CREATED));
     expect_that!(
         w.agent_heaps(&w.admin).await?,
@@ -563,30 +586,13 @@ async fn a_run_in_a_heap_made_from_an_agent_heap_archived_meanwhile_has_its_turn
     let (made_id, key) = holding_in_a_made_heap(&w).await?;
     let run = w.claim(&w.admin).await?;
     w.app.set_heap_archived(&w.heap, true).await?;
-    let path = w.app.item_path(&made_id, &key).await?;
-    w.app
-        .send_in_run(
-            &w.admin,
-            &run,
-            Method::POST,
-            &format!("{path}/questions"),
-            Some(json!({ "kind": "question", "text": "Which one?" })),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "ask")?;
+    w.ask_in_run_in(&made_id, &w.admin, &run, &key).await?;
 
     // Act
-    let finished = w.run_call(&w.admin, &run, "finish", json!({})).await?;
-    let item = w.app.get(&w.admin, &path).await?.body;
+    w.finish(&run).await?;
 
     // Assert
-    expect_that!(finished.status, eq(StatusCode::OK));
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(
-        w.taken_back_whys(&made_id, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    w.expect_taken_back(&made_id, &key).await
 }
 
 #[gtest]
@@ -597,17 +603,8 @@ async fn taking_out_an_archived_agent_heap_takes_back_the_turns_in_the_heaps_mad
     let (made_id, key) = holding_in_a_made_heap(&w).await?;
     w.app.set_heap_archived(&w.heap, true).await?;
 
-    // Act
-    let preview = w.leave(&w.admin, false).await?;
-    let done = w.leave(&w.admin, true).await?;
-    let after = w.turn_in(&made_id, &key).await?;
-
-    // Assert
-    expect_that!(preview.body["changed"], eq(false));
-    expect_that!(preview.body["taken_back"][0]["key"], eq(&json!(key)));
-    expect_that!(done.body["changed"], eq(true));
-    expect_that!(after, eq(&Value::Null));
-    Ok(())
+    // Act and assert
+    expect_leaving_takes_back(&w, &made_id, &key).await
 }
 
 #[gtest]
@@ -637,17 +634,10 @@ async fn the_running_turn_is_taken_back_when_its_run_finishes_as_asked() -> Resu
     w.ask_in_run(&w.admin, &run_b, &b).await?;
 
     // Act
-    let finished = w.run_call(&w.admin, &run_b, "finish", json!({})).await?;
-    let item = w.get(&w.admin, &b).await?;
+    w.finish(&run_b).await?;
 
     // Assert
-    expect_that!(finished.status, eq(StatusCode::OK));
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(
-        w.taken_back_whys(&w.heap, &b).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    w.expect_taken_back(&w.heap, &b).await
 }
 
 #[gtest]
@@ -687,23 +677,15 @@ async fn a_run_in_a_taken_out_heap_that_reaches_ends_the_turn_and_opens_no_next_
 async fn a_run_in_a_taken_out_heap_that_watches_has_its_turn_taken_back() -> Result<()> {
     // Arrange
     let w = two_people().await?;
-    w.accept(&w.admin).await?;
-    let key = w.add_sent(&w.admin, "Rotate the certs").await?;
-    let run = w.claim(&w.admin).await?;
+    let (key, run) = w.running().await?;
     w.leave(&w.admin, true).await?;
 
     // Act
     let watched = w.watch(&run).await?;
-    let item = w.get(&w.admin, &key).await?;
 
     // Assert
     expect_that!(watched.status, eq(StatusCode::OK));
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(
-        w.taken_back_whys(&w.heap, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    w.expect_taken_back(&w.heap, &key).await
 }
 
 /// Takes the heap out while a run works on `key`, which it finishes.
@@ -720,17 +702,30 @@ async fn leave_while_running(w: &TwoPeople, key: &str) -> Result<()> {
 /// Ada's agent asks a question in a live run on an item, then the heap is taken out while the run is live. Returns the
 /// item's key.
 async fn running_when_taken_out(w: &TwoPeople) -> Result<String> {
-    w.accept(&w.admin).await?;
-    let key = w.add_sent(&w.admin, "Rotate the certs").await?;
-    let run = w.claim(&w.admin).await?;
+    let (key, run) = w.running().await?;
     w.ask_in_run(&w.admin, &run, &key).await?;
     leave_while_running(w, &key).await?;
     Ok(key)
 }
 
-/// A claim over every agent heap of `session`, which may find no work.
-async fn claim_any(w: &TwoPeople, session: &str) -> Result<TestResponse> {
-    w.app.post(session, "/api/v1/work/runs", json!({})).await
+/// Claims over every agent heap of `session`, which may find no work.
+async fn claim_any(w: &TwoPeople, session: &str) -> Result<()> {
+    w.app
+        .post(session, "/api/v1/work/runs", json!({}))
+        .await?
+        .ensure(StatusCode::OK, "claim")?;
+    Ok(())
+}
+
+/// The run on `key` lapses, and the next claim of `session` takes its turn back with its question.
+async fn expect_lapse_taken_back(w: &TwoPeople, key: &str, session: &str) -> Result<()> {
+    w.app.clock.advance(Duration::from_minutes(31));
+
+    claim_any(w, session).await?;
+
+    let item = w.get(&w.admin, key).await?;
+    expect_that!(item["questions"][0]["state"], eq(&json!("withdrawn")));
+    w.expect_taken_back(&w.heap, key).await
 }
 
 #[gtest]
@@ -740,21 +735,9 @@ async fn a_run_that_lapses_after_its_heap_was_taken_out_has_its_turn_taken_back_
     // Arrange
     let w = two_people().await?;
     let key = running_when_taken_out(&w).await?;
-    w.app.clock.advance(Duration::from_minutes(31));
 
-    // Act
-    let claimed = claim_any(&w, &w.admin).await?;
-    let item = w.get(&w.admin, &key).await?;
-
-    // Assert
-    expect_that!(claimed.status, eq(StatusCode::OK), "claim: {}", claimed.body);
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(item["questions"][0]["state"], eq(&json!("withdrawn")));
-    expect_that!(
-        w.taken_back_whys(&w.heap, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    // Act and assert
+    expect_lapse_taken_back(&w, &key, &w.admin).await
 }
 
 #[gtest]
@@ -765,21 +748,9 @@ async fn a_run_that_lapses_after_its_heap_was_taken_out_has_its_turn_taken_back_
     let w = two_people().await?;
     let key = running_when_taken_out(&w).await?;
     w.accept(&w.member).await?;
-    w.app.clock.advance(Duration::from_minutes(31));
 
-    // Act
-    let claimed = claim_any(&w, &w.member).await?;
-    let item = w.get(&w.admin, &key).await?;
-
-    // Assert
-    expect_that!(claimed.status, eq(StatusCode::OK), "claim: {}", claimed.body);
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(item["questions"][0]["state"], eq(&json!("withdrawn")));
-    expect_that!(
-        w.taken_back_whys(&w.heap, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    // Act and assert
+    expect_lapse_taken_back(&w, &key, &w.member).await
 }
 
 #[gtest]
@@ -791,9 +762,7 @@ async fn retrying_a_turn_stuck_by_a_lapse_after_its_heap_was_taken_out_takes_it_
     let key = w.add_sent(&w.admin, "Rotate the certs").await?;
     for _ in 0..2 {
         let run = w.claim(&w.admin).await?;
-        w.run_call(&w.admin, &run, "finish", json!({}))
-            .await?
-            .ensure(StatusCode::OK, "finish")?;
+        w.finish(&run).await?;
     }
     w.claim(&w.admin).await?;
     w.leave(&w.admin, true).await?;
@@ -811,10 +780,13 @@ async fn retrying_a_turn_stuck_by_a_lapse_after_its_heap_was_taken_out_takes_it_
     // Assert
     expect_that!(retried.status, eq(StatusCode::OK), "retry: {}", retried.body);
     expect_that!(retried.body["turn"], eq(&Value::Null));
-    expect_that!(
-        w.taken_back_whys(&w.heap, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
+    w.expect_taken_back(&w.heap, &key).await
+}
+
+/// The item `key` still has its turn, and none was taken back.
+async fn expect_kept(w: &TwoPeople, key: &str) -> Result<()> {
+    expect_that!(w.turn_in(&w.heap, key).await?, not(eq(&Value::Null)));
+    expect_that!(w.taken_back_whys(&w.heap, key).await?, is_empty());
     Ok(())
 }
 
@@ -827,14 +799,10 @@ async fn a_live_run_in_a_taken_out_heap_keeps_its_turn_through_the_holders_claim
     w.app.clock.advance(Duration::from_minutes(29));
 
     // Act
-    let claimed = claim_any(&w, &w.admin).await?;
-    let item = w.get(&w.admin, &key).await?;
+    claim_any(&w, &w.admin).await?;
 
     // Assert
-    expect_that!(claimed.status, eq(StatusCode::OK), "claim: {}", claimed.body);
-    expect_that!(item["turn"], not(eq(&Value::Null)));
-    expect_that!(w.taken_back_whys(&w.heap, &key).await?, is_empty());
-    Ok(())
+    expect_kept(&w, &key).await
 }
 
 #[gtest]
@@ -842,20 +810,15 @@ async fn a_live_run_in_a_taken_out_heap_keeps_its_turn_through_the_holders_claim
 async fn a_run_that_lapses_in_an_agent_heap_leaves_its_turn_open() -> Result<()> {
     // Arrange
     let w = two_people().await?;
-    w.accept(&w.admin).await?;
-    let key = w.add_sent(&w.admin, "Rotate the certs").await?;
-    let first = w.claim(&w.admin).await?;
+    let (key, first) = w.running().await?;
     w.app.clock.advance(Duration::from_minutes(31));
 
     // Act
     let second = w.claim(&w.admin).await?;
-    let item = w.get(&w.admin, &key).await?;
 
     // Assert
     expect_that!(second, not(eq(&first)));
-    expect_that!(item["turn"], not(eq(&Value::Null)));
-    expect_that!(w.taken_back_whys(&w.heap, &key).await?, is_empty());
-    Ok(())
+    expect_kept(&w, &key).await
 }
 
 /// Moves the note `key` from the heap to `target`, as `session`.
@@ -884,17 +847,8 @@ async fn moving_a_note_out_of_the_set_takes_back_the_turns_in_the_heaps_made_fro
     move_note(&w, &w.member, &note, &elsewhere).await?;
 
     // Assert
-    expect_that!(w.turn_in(&made_id, &key).await?, eq(&Value::Null));
-    expect_that!(w.turn_in(&nested_id, &nested_key).await?, eq(&Value::Null));
-    expect_that!(
-        w.taken_back_whys(&made_id, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    expect_that!(
-        w.taken_back_whys(&nested_id, &nested_key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    w.expect_taken_back(&made_id, &key).await?;
+    w.expect_taken_back(&nested_id, &nested_key).await
 }
 
 #[gtest]
@@ -918,9 +872,7 @@ async fn a_turn_in_a_made_heap_stays_when_the_note_moves_to_another_heap_of_the_
 #[tokio::test]
 async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_when_the_note_moves_out() -> Result<()> {
     // Arrange
-    let w = two_people().await?;
-    let (note, made_id, key) = holding_below_a_note(&w).await?;
-    w.accept_too(&made_id).await?;
+    let (w, note, made_id, key) = holding_in_an_accepted_made_heap().await?;
     let elsewhere = make_heap(&w, "Elsewhere", None).await?;
 
     // Act
@@ -929,6 +881,13 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_when_the_note_mov
     // Assert
     expect_that!(w.turn_in(&made_id, &key).await?, not(eq(&Value::Null)));
     Ok(())
+}
+
+/// The turn of `key` in the made heap stays while `run` works on it, and is taken back once the run ends.
+async fn expect_kept_until_the_run_ends(w: &TwoPeople, run: &str, made_id: &str, key: &str) -> Result<()> {
+    expect_that!(w.turn_in(made_id, key).await?, not(eq(&Value::Null)));
+    w.watch(run).await?.ensure(StatusCode::OK, "watch")?;
+    w.expect_taken_back(made_id, key).await
 }
 
 #[gtest]
@@ -943,18 +902,9 @@ async fn a_running_turn_in_a_made_heap_finishes_and_is_taken_back_when_its_run_e
 
     // Act
     move_note(&w, &w.admin, &note, &elsewhere).await?;
-    let during = w.turn_in(&made_id, &key).await?;
-    let watched = w.watch(&run).await?;
 
     // Assert
-    expect_that!(during, not(eq(&Value::Null)));
-    expect_that!(watched.status, eq(StatusCode::OK));
-    expect_that!(w.turn_in(&made_id, &key).await?, eq(&Value::Null));
-    expect_that!(
-        w.taken_back_whys(&made_id, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    expect_kept_until_the_run_ends(&w, &run, &made_id, &key).await
 }
 
 #[gtest]
@@ -969,26 +919,15 @@ async fn archiving_a_heap_takes_back_the_turns_in_the_heaps_made_from_its_items_
     w.app.archive_heap(&w.admin, &w.heap).await?;
 
     // Assert
-    expect_that!(w.turn_in(&made_id, &key).await?, eq(&Value::Null));
-    expect_that!(w.turn_in(&nested_id, &nested_key).await?, eq(&Value::Null));
-    expect_that!(
-        w.taken_back_whys(&made_id, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    expect_that!(
-        w.taken_back_whys(&nested_id, &nested_key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    w.expect_taken_back(&made_id, &key).await?;
+    w.expect_taken_back(&nested_id, &nested_key).await
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_when_the_heap_above_is_archived() -> Result<()> {
     // Arrange
-    let w = two_people().await?;
-    let (_, made_id, key) = holding_below_a_note(&w).await?;
-    w.accept_too(&made_id).await?;
+    let (w, _, made_id, key) = holding_in_an_accepted_made_heap().await?;
 
     // Act
     w.app.archive_heap(&w.admin, &w.heap).await?;
@@ -1009,16 +948,7 @@ async fn a_running_turn_in_a_made_heap_finishes_when_the_heap_above_is_archived(
 
     // Act
     w.app.archive_heap(&w.admin, &w.heap).await?;
-    let during = w.turn_in(&made_id, &key).await?;
-    let watched = w.watch(&run).await?;
 
     // Assert
-    expect_that!(during, not(eq(&Value::Null)));
-    expect_that!(watched.status, eq(StatusCode::OK));
-    expect_that!(w.turn_in(&made_id, &key).await?, eq(&Value::Null));
-    expect_that!(
-        w.taken_back_whys(&made_id, &key).await?,
-        elements_are![eq("agent_heap_removed")]
-    );
-    Ok(())
+    expect_kept_until_the_run_ends(&w, &run, &made_id, &key).await
 }

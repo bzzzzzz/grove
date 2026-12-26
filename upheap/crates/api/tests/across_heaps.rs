@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, expect_shared, id_of, own_and_shared, refusal, registered};
+use common::{TestApp, beta_and_alpha, expect_shared, id_of, own_and_shared, refusal, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::across_heaps::MAX_ACROSS_HEAPS_ROWS;
@@ -91,8 +91,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
 
     // Assert
     for response in [other, missing, malformed] {
-        expect_that!(response.status, eq(StatusCode::NOT_FOUND));
-        expect_that!(response.body["code"], eq(&json!("not_found")));
+        expect_that!(refusal(&response), eq((StatusCode::NOT_FOUND, "not_found")));
     }
     Ok(())
 }
@@ -138,11 +137,7 @@ async fn items_are_ordered_by_score_across_heaps_each_with_its_heap() -> Result<
 #[tokio::test]
 async fn equal_scores_in_two_heaps_order_by_heap_name_whatever_order_the_heaps_were_made_in() -> Result<()> {
     // Arrange
-    let (app, session, _) = registered().await?;
-    let (team, _) = app.shared_heap(&session).await?;
-    // Made in reverse, so neither creation order nor ID order is the name order.
-    let beta = app.new_heap(&session, &team, json!({ "name": "Beta" })).await?;
-    let alpha = app.new_heap(&session, &team, json!({ "name": "Alpha" })).await?;
+    let (app, session, beta, alpha) = beta_and_alpha().await?;
     item(&app, &session, &beta, "In Beta", "expected").await?;
     item(&app, &session, &alpha, "In Alpha", "expected").await?;
 

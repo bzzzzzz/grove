@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, Held, TestResponse, code, held, id_of};
+use common::{CSRF, Held, TestResponse, code, held, id_of, refusal, with_a_need};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -22,10 +22,8 @@ impl Held {
             .await
     }
 
-    async fn add_to(&self, heap: &str, mut body: Value) -> Result<TestResponse> {
-        if let Value::Object(fields) = &mut body {
-            fields.entry("need").or_insert_with(|| Value::from("expected"));
-        }
+    async fn add_to(&self, heap: &str, body: Value) -> Result<TestResponse> {
+        let body = with_a_need(body);
         self.post(&format!("{}/items", self.app.heap_url(heap).await?), body)
             .await
     }
@@ -162,12 +160,9 @@ async fn a_run_is_refused_an_item_with_no_context_or_a_blank_one_or_a_reminder()
         .await?;
 
     // Assert
-    expect_that!(none.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&none), some(eq("run_add_needs_context")));
-    expect_that!(blank.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&blank), some(eq("run_add_needs_context")));
-    expect_that!(reminder.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&reminder), some(eq("run_add_reminder")));
+    expect_that!(refusal(&none), eq((StatusCode::FORBIDDEN, "run_add_needs_context")));
+    expect_that!(refusal(&blank), eq((StatusCode::FORBIDDEN, "run_add_needs_context")));
+    expect_that!(refusal(&reminder), eq((StatusCode::FORBIDDEN, "run_add_reminder")));
     Ok(())
 }
 
@@ -186,8 +181,7 @@ async fn a_run_is_refused_an_item_it_would_send_and_adds_nothing() -> Result<()>
     let after = s.app.read(&s.session, &list).await?;
 
     // Assert
-    expect_that!(sent.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&sent), some(eq("run_add_sent")));
+    expect_that!(refusal(&sent), eq((StatusCode::FORBIDDEN, "run_add_sent")));
     expect_that!(after, eq(&before));
     Ok(())
 }
@@ -208,8 +202,7 @@ async fn a_run_that_is_over_or_not_the_callers_adds_nothing() -> Result<()> {
     let stranger = s.add_run_of_another_user().await?;
 
     // Assert
-    expect_that!(over.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&over), some(eq("run_over")));
+    expect_that!(refusal(&over), eq((StatusCode::CONFLICT, "run_over")));
     expect_that!(stranger.status, eq(StatusCode::NOT_FOUND));
     Ok(())
 }
@@ -260,12 +253,9 @@ async fn a_run_adds_steps_to_what_it_added_and_nothing_else_there() -> Result<()
     let other_step = s.post(&format!("{other_path}/steps"), json!({ "title": "No" })).await?;
 
     // Assert
-    expect_that!(patch.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&patch), some(eq("run_wrong_item")));
-    expect_that!(comment.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&comment), some(eq("run_wrong_item")));
-    expect_that!(other_step.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&other_step), some(eq("run_wrong_item")));
+    expect_that!(refusal(&patch), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
+    expect_that!(refusal(&comment), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
+    expect_that!(refusal(&other_step), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
     Ok(())
 }
 
@@ -292,8 +282,7 @@ async fn a_later_run_on_the_same_item_cant_add_steps_to_what_an_earlier_run_adde
         .await?;
 
     // Assert
-    expect_that!(step.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&step), some(eq("run_wrong_item")));
+    expect_that!(refusal(&step), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
     Ok(())
 }
 
@@ -340,10 +329,8 @@ async fn every_other_write_outside_the_runs_item_is_still_refused() -> Result<()
         .await?;
 
     // Assert
-    expect_that!(patch.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&patch), some(eq("run_wrong_item")));
-    expect_that!(tag.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&tag), some(eq("run_forbidden")));
+    expect_that!(refusal(&patch), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
+    expect_that!(refusal(&tag), eq((StatusCode::FORBIDDEN, "run_forbidden")));
     Ok(())
 }
 
@@ -382,9 +369,7 @@ async fn the_audit_entry_of_an_item_a_run_added_carries_the_run() -> Result<()> 
     let added = s.add(json!({ "title": "Follow up", "description": "Context" })).await?;
 
     // Assert
-    let id = id_of(&added.body);
-    let runs = s.app.audit_runs(id).await?;
-    expect_that!(runs, eq(&vec![("item_created".to_owned(), Some(s.run.clone()))]));
+    s.expect_added_in_run(&added).await?;
     Ok(())
 }
 

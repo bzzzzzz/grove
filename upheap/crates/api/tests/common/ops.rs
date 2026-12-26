@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use googletest::prelude::*;
 use serde_json::{Value, json};
 
 use super::{CSRF, TestApp, TestResponse};
@@ -89,10 +90,15 @@ impl TestApp {
         Ok(())
     }
 
-    pub async fn rename_heap(&self, session: &str, heap_id: &str, name: &str) -> Result<()> {
+    /// Changes the heap at its current version, whatever the outcome.
+    async fn edit_heap(&self, session: &str, heap_id: &str, body: Value) -> Result<TestResponse> {
         let path = self.heap_url(heap_id).await?;
         let version = self.read(session, &path).await?["version"].clone();
-        self.patch(session, &path, &version, json!({ "name": name }))
+        self.patch(session, &path, &version, body).await
+    }
+
+    pub async fn rename_heap(&self, session: &str, heap_id: &str, name: &str) -> Result<()> {
+        self.edit_heap(session, heap_id, json!({ "name": name }))
             .await?
             .ensure(StatusCode::OK, "rename")?;
         Ok(())
@@ -100,10 +106,7 @@ impl TestApp {
 
     /// Turns the heap's `agents_prepare` setting to `on`.
     pub async fn set_prepare(&self, session: &str, heap_id: &str, on: bool) -> Result<TestResponse> {
-        let path = self.heap_url(heap_id).await?;
-        let version = self.read(session, &path).await?["version"].clone();
-        self.patch(session, &path, &version, json!({ "agents_prepare": on }))
-            .await
+        self.edit_heap(session, heap_id, json!({ "agents_prepare": on })).await
     }
 
     /// Adds an item from `body` that must succeed, and returns its key.
@@ -123,6 +126,11 @@ impl TestApp {
         let response = self.create_item(session, heap_id, body).await?;
         let list = self.items(session, heap_id, "?reminders=shown").await?;
         Ok((response, list))
+    }
+
+    /// The heap's closed items.
+    pub async fn closed_items(&self, session: &str, heap_id: &str) -> Result<Value> {
+        self.items(session, heap_id, "/closed").await
     }
 
     /// The row of the item with `key` in the heap's list, unless it isn't listed.
@@ -255,6 +263,22 @@ pub fn diff_of<'a>(entries: &'a [(String, Value)], action: &str) -> Result<&'a V
         .find(|(got, _)| got == action)
         .map(|(_, diff)| diff)
         .with_context(|| format!("no {action} entry"))
+}
+
+/// What an agent leaving heaps answers: whether it was done (`changed`) or only previewed, and that the turn of the
+/// item with `key` is the first it takes back.
+pub fn expect_takes_back(response: &TestResponse, changed: bool, key: &Value) {
+    expect_that!(response.status, eq(StatusCode::OK));
+    expect_that!(response.body["changed"], eq(changed));
+    expect_that!(response.body["taken_back"][0]["key"], eq(key));
+}
+
+/// `body` with the fields of `extra`, which win.
+pub fn with_fields(mut body: Value, extra: Value) -> Value {
+    if let (Value::Object(body), Value::Object(extra)) = (&mut body, extra) {
+        body.extend(extra);
+    }
+    body
 }
 
 /// The ID of what the API returned, or nothing.

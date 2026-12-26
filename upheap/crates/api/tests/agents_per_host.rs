@@ -6,7 +6,7 @@ use std::ops::Deref;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{START, TestResponse, World, field_refusal, id_of, key_of, refusal, texts, world};
+use common::{START, TestResponse, World, expect_takes_back, field_refusal, id_of, key_of, refusal, texts, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -441,9 +441,7 @@ async fn removing_an_agent_previews_then_takes_back_and_a_claim_brings_it_back_e
     let claimed = w.claimed_key(Some("laptop")).await?;
     let back = w.agents().await?;
 
-    expect_that!(preview.status, eq(StatusCode::OK));
-    expect_that!(preview.body["changed"], eq(false));
-    expect_that!(preview.body["taken_back"][0]["key"], eq(&item["key"]));
+    expect_takes_back(&preview, false, &item["key"]);
     expect_that!(listed_after_preview.as_array().map(Vec::len), some(eq(1)));
     expect_that!(done.body["changed"], eq(true));
     expect_that!(done.body["heaps"], eq(&json!([])));

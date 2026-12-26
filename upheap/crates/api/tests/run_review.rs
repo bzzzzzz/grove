@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{CSRF, Held, TestResponse, code, held, id_of};
+use common::{CSRF, Held, TestResponse, code, held, with_fields};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -39,13 +39,11 @@ impl Held {
     }
 
     /// An add in the review.
-    async fn add(&self, mut body: Value) -> Result<TestResponse> {
-        if let Value::Object(fields) = &mut body {
-            fields.entry("need").or_insert_with(|| Value::from("expected"));
-            fields
-                .entry("description")
-                .or_insert_with(|| Value::from("Found while working"));
-        }
+    async fn add(&self, body: Value) -> Result<TestResponse> {
+        let body = with_fields(
+            json!({ "need": "expected", "description": "Found while working" }),
+            body,
+        );
         let path = format!("{}/items", self.app.heap_url(&self.heap).await?);
         self.post(&path, Some(body), &[("upheap-review", &self.run)]).await
     }
@@ -85,9 +83,7 @@ async fn a_run_that_ended_is_reviewed_an_item_is_added_in_its_name_and_the_revie
     expect_that!(added.body["added_in_run"], eq(&json!(true)));
     expect_that!(added.body["origin"]["key"], eq(&json!(s.held)));
     expect_that!(added.body["turn"], eq(&Value::Null));
-    let id = id_of(&added.body);
-    let runs = s.app.audit_runs(id).await?;
-    expect_that!(runs, eq(&vec![("item_created".to_owned(), Some(s.run.clone()))]));
+    s.expect_added_in_run(&added).await?;
     expect_that!(finished.status, eq(StatusCode::OK));
     let review = &finished.body["review"];
     expect_that!(review["ended_at"].is_i64(), eq(true));

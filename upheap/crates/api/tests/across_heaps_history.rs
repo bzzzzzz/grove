@@ -66,9 +66,7 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
     // Act
     let all = app.read(&session, "/api/v1/me/items/closed").await?;
     let scoped = app.read(&session, "/api/v1/me/items/closed?team=shared").await?;
-    let own = app
-        .read(&session, &format!("{}/items/closed", app.heap_url(&shared).await?))
-        .await?;
+    let own = app.closed_items(&session, &shared).await?;
 
     // Assert
     expect_that!(
@@ -158,8 +156,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
         "/api/v1/me/audit?team=Not%20A%20Handle",
     ] {
         let response = app.get(&session, path).await?;
-        expect_that!(response.status, eq(StatusCode::NOT_FOUND));
-        expect_that!(response.body["code"], eq(&json!("not_found")));
+        expect_that!(refusal(&response), eq((StatusCode::NOT_FOUND, "not_found")));
     }
     Ok(())
 }

@@ -9,6 +9,7 @@ use domain::step::{NewStep, Step, StepNumber, StepPatch, StepPlacement, StepProg
 use domain::text::Context as StepContext;
 use domain::{ItemId, StepId, UserId, Version};
 use googletest::prelude::*;
+use store::DatabaseConnection;
 use uuid::Uuid;
 
 fn step(item_id: ItemId, author: UserId, number: u32, position: u32, title: &str) -> Result<Step> {
@@ -110,12 +111,18 @@ async fn an_update_needs_the_stored_version() -> Result<()> {
     Ok(())
 }
 
+/// A new database with an item that has the step "One".
+async fn item_with_a_step() -> Result<(DatabaseConnection, ItemId, UserId)> {
+    let (db, item_id, author) = item_in_new_database().await?;
+    store::steps::insert_step(&db, &step(item_id, author, 1, 0, "One")?).await?;
+    Ok((db, item_id, author))
+}
+
 #[gtest]
 #[tokio::test]
 async fn shifting_makes_room_after_a_position() -> Result<()> {
     // Arrange
-    let (db, item_id, author) = item_in_new_database().await?;
-    store::steps::insert_step(&db, &step(item_id, author, 1, 0, "One")?).await?;
+    let (db, item_id, author) = item_with_a_step().await?;
     store::steps::insert_step(&db, &step(item_id, author, 2, 1, "Two")?).await?;
 
     // Act
@@ -135,8 +142,7 @@ async fn shifting_makes_room_after_a_position() -> Result<()> {
 #[tokio::test]
 async fn a_number_is_unique_within_its_item() -> Result<()> {
     // Arrange
-    let (db, item_id, author) = item_in_new_database().await?;
-    store::steps::insert_step(&db, &step(item_id, author, 1, 0, "One")?).await?;
+    let (db, item_id, author) = item_with_a_step().await?;
 
     // Act
     let again = store::steps::insert_step(&db, &step(item_id, author, 1, 1, "Again")?).await;

@@ -86,6 +86,20 @@ impl World {
     }
 }
 
+/// The request went through and moved these `items`, in this order.
+fn expect_moved(response: &TestResponse, items: &[&Value]) {
+    expect_that!(response.status, eq(StatusCode::OK));
+    let expected: Vec<String> = items.iter().map(|item| id(item)).collect();
+    expect_that!(ids(&response.body["moved"]), eq(&expected));
+}
+
+/// The first item that didn't move is `item`, and its problem has `code`.
+fn expect_first_left(response: &TestResponse, item: &Value, code: &str) {
+    let left = &response.body["not_moved"][0];
+    expect_that!(left["id"], eq(&item["id"]));
+    expect_that!(left["problem"]["code"], eq(&json!(code)));
+}
+
 #[gtest]
 #[tokio::test]
 async fn three_items_move_in_one_request() -> Result<()> {
@@ -96,11 +110,7 @@ async fn three_items_move_in_one_request() -> Result<()> {
     let moved = w.move_all(&[&w.items[0], &w.items[1], &w.items[2]]).await?;
 
     // Assert
-    expect_that!(moved.status, eq(StatusCode::OK));
-    expect_that!(
-        ids(&moved.body["moved"]),
-        eq(&w.items.iter().map(id).collect::<Vec<_>>())
-    );
+    expect_moved(&moved, &[&w.items[0], &w.items[1], &w.items[2]]);
     expect_that!(moved.body["not_moved"], eq(&json!([])));
     for item in moved.body["moved"].as_array().into_iter().flatten() {
         expect_that!(item["heap_id"], eq(&json!(w.to)));
@@ -123,8 +133,7 @@ async fn an_item_already_in_the_target_is_unchanged_and_the_other_moves() -> Res
     let moved = w.move_all(&[already, &w.items[1]]).await?;
 
     // Assert
-    expect_that!(moved.status, eq(StatusCode::OK));
-    expect_that!(ids(&moved.body["moved"]), eq(&vec![id(&w.items[1])]));
+    expect_moved(&moved, &[&w.items[1]]);
     expect_that!(ids(&moved.body["unchanged"]), eq(&vec![id(&w.items[0])]));
     expect_that!(moved.body["unchanged"][0]["version"], eq(&already["version"]));
     expect_that!(moved.body["not_moved"], eq(&json!([])));
@@ -147,11 +156,9 @@ async fn a_closed_item_is_named_and_the_others_move() -> Result<()> {
     let moved = w.move_all(&[&w.items[0], &closed.body, &w.items[2]]).await?;
 
     // Assert
-    expect_that!(moved.status, eq(StatusCode::OK));
-    expect_that!(ids(&moved.body["moved"]), eq(&vec![id(&w.items[0]), id(&w.items[2])]));
+    expect_moved(&moved, &[&w.items[0], &w.items[2]]);
     expect_that!(moved.body["not_moved"].as_array().map(Vec::len), some(eq(1)));
-    expect_that!(moved.body["not_moved"][0]["id"], eq(&json!(id(&w.items[1]))));
-    expect_that!(moved.body["not_moved"][0]["problem"]["code"], eq(&json!("item_closed")));
+    expect_first_left(&moved, &w.items[1], "item_closed");
     expect_that!(moved.body["not_moved"][0]["problem"]["status"], eq(&json!(409)));
     expect_that!(moved_entries(&w.app, &id(&w.items[1])).await?, eq(0));
     Ok(())
@@ -171,13 +178,8 @@ async fn a_stale_version_is_a_conflict_for_that_item_only() -> Result<()> {
     let moved = w.move_all(&[&w.items[0], &w.items[1], &w.items[2]]).await?;
 
     // Assert
-    expect_that!(moved.status, eq(StatusCode::OK));
-    expect_that!(ids(&moved.body["moved"]), eq(&vec![id(&w.items[1]), id(&w.items[2])]));
-    expect_that!(moved.body["not_moved"][0]["id"], eq(&json!(id(&w.items[0]))));
-    expect_that!(
-        moved.body["not_moved"][0]["problem"]["code"],
-        eq(&json!("version_conflict"))
-    );
+    expect_moved(&moved, &[&w.items[1], &w.items[2]]);
+    expect_first_left(&moved, &w.items[0], "version_conflict");
     Ok(())
 }
 

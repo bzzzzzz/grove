@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, actions, note};
+use common::{CSRF, TestApp, TestResponse, actions, field_refusal, note, refusal};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::IMAGE_MAX_BYTES;
@@ -66,6 +66,31 @@ impl Documents {
         self.publish("Second", "Two.\n").await?;
         self.revise("First again", "One, again.\n").await?;
         Ok(())
+    }
+
+    /// Makes what comes next later than what is there.
+    fn tick(&self) {
+        self.app.clock.advance(domain::Duration::from_millis(1));
+    }
+
+    /// Comments on document 1.
+    async fn comment(&self, body: Value) -> Result<TestResponse> {
+        self.comment_at("", body).await
+    }
+
+    /// Posts to the comments of document 1, with `rest` after their path.
+    async fn comment_at(&self, rest: &str, body: Value) -> Result<TestResponse> {
+        let path = format!("{}/1/comments{rest}", self.path);
+        self.app.post(&self.session, &path, body).await
+    }
+
+    /// Reads a block's page in `version` of document 1, for `dest` (`Sec-Fetch-Dest`).
+    async fn block_for(&self, dest: &str, version: u32, key: &str) -> Result<TestResponse> {
+        let path = format!("{}/1/versions/{version}/blocks/{key}", self.path);
+        let headers = [("sec-fetch-dest", dest)];
+        self.app
+            .send_with(Method::GET, &path, Some(&self.session), None, &headers)
+            .await
     }
 
     /// Reads the documents' path with `rest` after it.
@@ -162,6 +187,15 @@ async fn unchanged_blocks_keep_their_key_across_versions() -> Result<()> {
     Ok(())
 }
 
+/// Checks the documents that `publish_two` published, with their versions.
+fn expect_the_two(documents: &[Value]) {
+    expect_that!(documents.len(), eq(2));
+    expect_that!(documents[0]["number"], eq(&json!(1)));
+    expect_that!(documents[0]["versions"][0]["title"], eq(&json!("First")));
+    expect_that!(documents[0]["versions"][1]["title"], eq(&json!("First again")));
+    expect_that!(documents[1]["versions"].as_array().map(Vec::len), some(eq(1)));
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_list_has_every_document_with_its_version_summaries() -> Result<()> {
@@ -177,17 +211,13 @@ async fn the_list_has_every_document_with_its_version_summaries() -> Result<()> 
     expect_that!(empty.body, eq(&json!({ "documents": [] })));
     expect_that!(listed.status, eq(StatusCode::OK));
     let documents = listed.body["documents"].as_array().context("no documents")?;
-    expect_that!(documents.len(), eq(2));
-    expect_that!(documents[0]["number"], eq(&json!(1)));
-    expect_that!(documents[0]["versions"][0]["title"], eq(&json!("First")));
-    expect_that!(documents[0]["versions"][1]["title"], eq(&json!("First again")));
+    expect_the_two(documents);
     expect_that!(
         documents[0]["versions"][1]["created_by"]["display_name"],
         eq(&json!("Tester"))
     );
     expect_that!(documents[0]["versions"][0].get("source"), none());
     expect_that!(documents[1]["number"], eq(&json!(2)));
-    expect_that!(documents[1]["versions"].as_array().map(Vec::len), some(eq(1)));
     Ok(())
 }
 
@@ -210,11 +240,7 @@ async fn the_item_carries_its_documents_and_the_list_rows_do_not() -> Result<()>
     // Assert
     expect_that!(fresh.body["documents"], eq(&json!([])));
     let documents = item.body["documents"].as_array().context("no documents")?;
-    expect_that!(documents.len(), eq(2));
-    expect_that!(documents[0]["number"], eq(&json!(1)));
-    expect_that!(documents[0]["versions"][0]["title"], eq(&json!("First")));
-    expect_that!(documents[0]["versions"][1]["title"], eq(&json!("First again")));
-    expect_that!(documents[1]["versions"].as_array().map(Vec::len), some(eq(1)));
+    expect_the_two(documents);
     let rows = listed.body["ranked"].as_array().context("no rows")?;
     expect_that!(rows.is_empty(), eq(false));
     for row in rows {
@@ -250,9 +276,10 @@ async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
     let publish_on_none = publish(&d.app, &d.session, &format!("{path}/9/versions"), "T", "One.\n").await?;
 
     // Assert
-    expect_that!(blank.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(blank.body["field"], eq(&json!("source")));
-    expect_that!(blank.body["code"], eq(&json!("field_empty")));
+    expect_that!(
+        field_refusal(&blank),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "field_empty", "source"))
+    );
     expect_that!(untitled.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(untitled.body["field"], eq(&json!("title")));
     expect_that!(unknown_field.status, eq(StatusCode::BAD_REQUEST));
@@ -278,8 +305,7 @@ async fn publishing_in_an_archived_heap_is_refused_and_reading_still_works() -> 
     let read = d.get("/1").await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("heap_archived")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_archived")));
     expect_that!(read.status, eq(StatusCode::OK));
     Ok(())
 }
@@ -291,11 +317,11 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
     let d = documents().await?;
     let item = d.app.read(&d.session, &d.path.replace("/documents", "")).await?;
     let id = item["id"].as_str().context("no id")?.to_owned();
-    d.app.clock.advance(domain::Duration::from_millis(1));
+    d.tick();
 
     // Act
     d.publish("Plan", "One.\n").await?;
-    d.app.clock.advance(domain::Duration::from_millis(1));
+    d.tick();
     d.revise("Plan 2", "Two.\n").await?;
     let entries = d.app.audit_entries(&id).await?;
     let history = d.app.history(&d.session, &d.heap, &id).await?;
@@ -322,55 +348,56 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
     Ok(())
 }
 
-/// Sends the note to an agent and claims it in a run. Returns the run's ID.
-async fn claim_run(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<String> {
-    app.accept_heap(session, heap).await?;
-    app.send_turn(session, heap, key, json!({ "reach": "one" }))
-        .await?
-        .ensure(StatusCode::CREATED, "send")?;
-    app.claimed(session, heap).await
+impl Documents {
+    /// Sends the note to an agent and claims it in a run. Returns the run's ID.
+    async fn claim_run(&self) -> Result<String> {
+        self.app.accept_heap(&self.session, &self.heap).await?;
+        self.app
+            .send_turn(&self.session, &self.heap, &self.key, json!({ "reach": "one" }))
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
+        self.app.claimed(&self.session, &self.heap).await
+    }
+
+    /// Posts `body` to `path` in `run`.
+    async fn post_in_run(&self, run: &str, path: &str, body: Value) -> Result<TestResponse> {
+        self.app
+            .send_in_run(&self.session, run, Method::POST, path, Some(body))
+            .await
+    }
+
+    /// Adds another item to the heap and returns its key.
+    async fn other_item(&self) -> Result<String> {
+        self.app
+            .new_item_key(&self.session, &self.heap, json!({ "title": "Another item" }))
+            .await
+    }
+}
+
+/// An open note, and the path of another item's documents.
+async fn documents_of_two_items() -> Result<(Documents, String)> {
+    let d = documents().await?;
+    let other_key = d.other_item().await?;
+    let other_path = documents_path(&d.app, &d.heap, &other_key).await?;
+    Ok((d, other_path))
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_run_publishes_on_its_own_item_only() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let other_key = app
-        .new_item_key(&session, &heap, json!({ "title": "Another item" }))
-        .await?;
-    let run = claim_run(&app, &session, &heap, &key).await?;
-    let path = documents_path(&app, &heap, &key).await?;
+    let (d, other_path) = documents_of_two_items().await?;
+    let run = d.claim_run().await?;
+    let versions = format!("{}/1/versions", d.path);
+    let one = json!({ "title": "Plan", "source": "One.\n" });
+    let two = json!({ "title": "Plan", "source": "Two.\n" });
+
     // Act
-    let own = app
-        .send_in_run(
-            &session,
-            &run,
-            Method::POST,
-            &path,
-            Some(json!({ "title": "Plan", "source": "One.\n" })),
-        )
-        .await?;
-    let own_version = app
-        .send_in_run(
-            &session,
-            &run,
-            Method::POST,
-            &format!("{path}/1/versions"),
-            Some(json!({ "title": "Plan", "source": "Two.\n" })),
-        )
-        .await?;
-    let elsewhere = app
-        .send_in_run(
-            &session,
-            &run,
-            Method::POST,
-            &documents_path(&app, &heap, &other_key).await?,
-            Some(json!({ "title": "Plan", "source": "One.\n" })),
-        )
-        .await?;
-    let read = app.get(&session, &format!("{path}/1?version=1")).await?;
-    let by_person = publish(&app, &session, &format!("{path}/1/versions"), "Plan", "Three.\n").await?;
+    let own = d.post_in_run(&run, &d.path, one.clone()).await?;
+    let own_version = d.post_in_run(&run, &versions, two).await?;
+    let elsewhere = d.post_in_run(&run, &other_path, one).await?;
+    let read = d.get("/1?version=1").await?;
+    let by_person = d.revise("Plan", "Three.\n").await?;
 
     // Assert
     expect_that!(own.status, eq(StatusCode::CREATED));
@@ -391,30 +418,15 @@ const BLOCKS_V2: &str = "Block A.\n\nBlock B, edited.\n";
 async fn comments_make_threads_and_a_reply_to_a_reply_joins_the_root_thread() -> Result<()> {
     // Arrange
     let d = documents().await?;
-    let path = &d.path;
     let v1 = d.publish("Plan", BLOCKS_V1).await?;
     let block_a = keys(&v1.body)[0].clone();
-    let comments = format!("{path}/1/comments");
 
     // Act
-    let on_block = d
-        .app
-        .post(&d.session, &comments, json!({ "body": " On A ", "block": block_a }))
-        .await?;
-    let on_document = d.app.post(&d.session, &comments, json!({ "body": "Overall" })).await?;
-    let reply = d
-        .app
-        .post(
-            &d.session,
-            &format!("{comments}/1/replies"),
-            json!({ "body": "Agreed" }),
-        )
-        .await?;
-    let reply_to_reply = d
-        .app
-        .post(&d.session, &format!("{comments}/3/replies"), json!({ "body": "Done" }))
-        .await?;
-    let listed = d.app.get(&d.session, &comments).await?;
+    let on_block = d.comment(json!({ "body": " On A ", "block": block_a })).await?;
+    let on_document = d.comment(json!({ "body": "Overall" })).await?;
+    let reply = d.comment_at("/1/replies", json!({ "body": "Agreed" })).await?;
+    let reply_to_reply = d.comment_at("/3/replies", json!({ "body": "Done" })).await?;
+    let listed = d.get("/1/comments").await?;
 
     // Assert
     expect_that!(on_block.status, eq(StatusCode::CREATED));
@@ -452,33 +464,18 @@ async fn comments_make_threads_and_a_reply_to_a_reply_joins_the_root_thread() ->
 async fn a_comment_stays_on_its_version_and_its_block_key_is_on_the_next_when_unchanged() -> Result<()> {
     // Arrange
     let d = documents().await?;
-    let path = &d.path;
     let v1 = d.publish("Plan", BLOCKS_V1).await?;
     let v2 = d.revise("Plan", BLOCKS_V2).await?;
     let (v1_keys, v2_keys) = (keys(&v1.body), keys(&v2.body));
-    let comments = format!("{path}/1/comments");
 
     // Act
     let on_a = d
-        .app
-        .post(
-            &d.session,
-            &comments,
-            json!({ "body": "On A", "version": 1, "block": v1_keys[0] }),
-        )
+        .comment(json!({ "body": "On A", "version": 1, "block": v1_keys[0] }))
         .await?;
     let on_b = d
-        .app
-        .post(
-            &d.session,
-            &comments,
-            json!({ "body": "On B", "version": 1, "block": v1_keys[1] }),
-        )
+        .comment(json!({ "body": "On B", "version": 1, "block": v1_keys[1] }))
         .await?;
-    let on_latest = d
-        .app
-        .post(&d.session, &comments, json!({ "body": "Latest", "block": v2_keys[1] }))
-        .await?;
+    let on_latest = d.comment(json!({ "body": "Latest", "block": v2_keys[1] })).await?;
 
     // Assert
     expect_that!(on_a.status, eq(StatusCode::CREATED));
@@ -501,27 +498,14 @@ async fn bad_comments_are_refused_and_unknown_things_are_not_found() -> Result<(
     let d = documents().await?;
     let path = &d.path;
     let v1 = d.publish("Plan", BLOCKS_V1).await?;
-    let comments = format!("{path}/1/comments");
-    d.app.post(&d.session, &comments, json!({ "body": "First" })).await?;
+    d.comment(json!({ "body": "First" })).await?;
 
     // Act
-    let unknown_version = d
-        .app
-        .post(&d.session, &comments, json!({ "body": "x", "version": 5 }))
-        .await?;
-    let unknown_block = d
-        .app
-        .post(&d.session, &comments, json!({ "body": "x", "block": "nope" }))
-        .await?;
-    let block_of_nothing = d
-        .app
-        .post(&d.session, &comments, json!({ "body": "x", "version": 1, "block": "" }))
-        .await?;
-    let blank = d.app.post(&d.session, &comments, json!({ "body": "  " })).await?;
-    let no_comment = d
-        .app
-        .post(&d.session, &format!("{comments}/99/replies"), json!({ "body": "x" }))
-        .await?;
+    let unknown_version = d.comment(json!({ "body": "x", "version": 5 })).await?;
+    let unknown_block = d.comment(json!({ "body": "x", "block": "nope" })).await?;
+    let block_of_nothing = d.comment(json!({ "body": "x", "version": 1, "block": "" })).await?;
+    let blank = d.comment(json!({ "body": "  " })).await?;
+    let no_comment = d.comment_at("/99/replies", json!({ "body": "x" })).await?;
     let no_document = d
         .app
         .post(&d.session, &format!("{path}/7/comments"), json!({ "body": "x" }))
@@ -529,12 +513,14 @@ async fn bad_comments_are_refused_and_unknown_things_are_not_found() -> Result<(
     let list_no_document = d.get("/7/comments").await?;
 
     // Assert
-    expect_that!(unknown_version.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(unknown_version.body["field"], eq(&json!("version")));
-    expect_that!(unknown_version.body["code"], eq(&json!("unknown_version")));
-    expect_that!(unknown_block.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(unknown_block.body["field"], eq(&json!("block")));
-    expect_that!(unknown_block.body["code"], eq(&json!("unknown_block")));
+    expect_that!(
+        field_refusal(&unknown_version),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "unknown_version", "version"))
+    );
+    expect_that!(
+        field_refusal(&unknown_block),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "unknown_block", "block"))
+    );
     expect_that!(block_of_nothing.body["code"], eq(&json!("unknown_block")));
     expect_that!(blank.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(blank.body["field"], eq(&json!("body")));
@@ -550,22 +536,18 @@ async fn bad_comments_are_refused_and_unknown_things_are_not_found() -> Result<(
 async fn a_document_counts_its_comments_and_those_since_its_latest_version() -> Result<()> {
     // Arrange
     let d = documents().await?;
-    let path = &d.path;
     let item_path = d.app.item_path(&d.heap, &d.key).await?;
     d.publish("Plan", BLOCKS_V1).await?;
-    d.app.clock.advance(domain::Duration::from_millis(1));
-    let comments = format!("{path}/1/comments");
-    d.app.post(&d.session, &comments, json!({ "body": "One" })).await?;
-    d.app
-        .post(&d.session, &format!("{comments}/1/replies"), json!({ "body": "Two" }))
-        .await?;
+    d.tick();
+    d.comment(json!({ "body": "One" })).await?;
+    d.comment_at("/1/replies", json!({ "body": "Two" })).await?;
     let before = d.app.get(&d.session, &item_path).await?;
-    d.app.clock.advance(domain::Duration::from_millis(1));
+    d.tick();
 
     // Act
     d.revise("Plan", BLOCKS_V2).await?;
-    d.app.clock.advance(domain::Duration::from_millis(1));
-    d.app.post(&d.session, &comments, json!({ "body": "Three" })).await?;
+    d.tick();
+    d.comment(json!({ "body": "Three" })).await?;
     let after = d.app.get(&d.session, &item_path).await?;
     let version = d.get("/1?version=1").await?;
     let listed = d.get("").await?;
@@ -591,21 +573,17 @@ async fn a_run_comments_on_its_own_item_and_each_comment_writes_an_audit_entry()
     let block = keys(&v1.body)[0].clone();
     let item = d.app.get(&d.session, &d.path.replace("/documents", "")).await?;
     let id = item.body["id"].as_str().context("no id")?.to_owned();
-    let run = claim_run(&d.app, &d.session, &d.heap, &d.key).await?;
-    let comments = format!("{path}/1/comments");
+    let run = d.claim_run().await?;
 
     // Act
     let by_run = d
-        .app
-        .send_in_run(
-            &d.session,
+        .post_in_run(
             &run,
-            Method::POST,
-            &comments,
-            Some(json!({ "body": "Agent", "block": block })),
+            &format!("{path}/1/comments"),
+            json!({ "body": "Agent", "block": block }),
         )
         .await?;
-    let by_person = d.app.post(&d.session, &comments, json!({ "body": "Person" })).await?;
+    let by_person = d.comment(json!({ "body": "Person" })).await?;
     let entries = d.app.audit_entries(&id).await?;
 
     // Assert
@@ -634,31 +612,21 @@ async fn a_run_comments_on_its_own_item_and_each_comment_writes_an_audit_entry()
 async fn comments_since_a_version_are_the_threads_with_a_comment_made_since_it_was_published() -> Result<()> {
     // Arrange
     let d = documents().await?;
-    let path = &d.path;
     d.publish("Plan", BLOCKS_V1).await?;
-    let comments = format!("{path}/1/comments");
-    d.app
-        .post(&d.session, &comments, json!({ "body": "Before v2" }))
-        .await?;
-    d.app
-        .post(&d.session, &comments, json!({ "body": "Old thread" }))
-        .await?;
-    d.app.clock.advance(domain::Duration::from_millis(1));
+    d.comment(json!({ "body": "Before v2" })).await?;
+    d.comment(json!({ "body": "Old thread" })).await?;
+    d.tick();
     d.revise("Plan", BLOCKS_V2).await?;
-    d.app.clock.advance(domain::Duration::from_millis(1));
+    d.tick();
     // A reply makes its whole thread new, and a comment on the stale v1 is new too.
-    d.app
-        .post(&d.session, &format!("{comments}/2/replies"), json!({ "body": "Reply" }))
-        .await?;
-    d.app
-        .post(&d.session, &comments, json!({ "body": "Stale page", "version": 1 }))
-        .await?;
+    d.comment_at("/2/replies", json!({ "body": "Reply" })).await?;
+    d.comment(json!({ "body": "Stale page", "version": 1 })).await?;
 
     // Act
-    let since_2 = d.app.get(&d.session, &format!("{comments}?since_version=2")).await?;
-    let since_1 = d.app.get(&d.session, &format!("{comments}?since_version=1")).await?;
-    let unknown = d.app.get(&d.session, &format!("{comments}?since_version=3")).await?;
-    let zero = d.app.get(&d.session, &format!("{comments}?since_version=0")).await?;
+    let since_2 = d.get("/1/comments?since_version=2").await?;
+    let since_1 = d.get("/1/comments?since_version=1").await?;
+    let unknown = d.get("/1/comments?since_version=3").await?;
+    let zero = d.get("/1/comments?since_version=0").await?;
 
     // Assert
     expect_that!(since_2.status, eq(StatusCode::OK));
@@ -679,44 +647,26 @@ async fn comments_since_a_version_are_the_threads_with_a_comment_made_since_it_w
 #[tokio::test]
 async fn a_run_comments_on_its_own_item_only() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let other_key = app
-        .new_item_key(&session, &heap, json!({ "title": "Another item" }))
-        .await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let other_path = documents_path(&app, &heap, &other_key).await?;
-    publish(&app, &session, &path, "Plan", "One.\n").await?;
-    publish(&app, &session, &other_path, "Plan", "One.\n").await?;
+    let (d, other_path) = documents_of_two_items().await?;
+    d.publish("Plan", "One.\n").await?;
+    publish(&d.app, &d.session, &other_path, "Plan", "One.\n").await?;
+    let comments = format!("{}/1/comments", d.path);
     let other_comments = format!("{other_path}/1/comments");
-    app.post(&session, &other_comments, json!({ "body": "First" })).await?;
-    let run = claim_run(&app, &session, &heap, &key).await?;
+    d.app
+        .post(&d.session, &other_comments, json!({ "body": "First" }))
+        .await?;
+    let run = d.claim_run().await?;
 
     // Act
-    let own = app
-        .send_in_run(
-            &session,
-            &run,
-            Method::POST,
-            &format!("{path}/1/comments"),
-            Some(json!({ "body": "Mine" })),
-        )
+    let own = d.post_in_run(&run, &comments, json!({ "body": "Mine" })).await?;
+    let comment = d
+        .post_in_run(&run, &other_comments, json!({ "body": "Theirs" }))
         .await?;
-    let comment = app
-        .send_in_run(
-            &session,
+    let reply = d
+        .post_in_run(
             &run,
-            Method::POST,
-            &other_comments,
-            Some(json!({ "body": "Theirs" })),
-        )
-        .await?;
-    let reply = app
-        .send_in_run(
-            &session,
-            &run,
-            Method::POST,
             &format!("{other_comments}/1/replies"),
-            Some(json!({ "body": "Theirs" })),
+            json!({ "body": "Theirs" }),
         )
         .await?;
 
@@ -730,33 +680,57 @@ async fn a_run_comments_on_its_own_item_only() -> Result<()> {
 
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
 
-async fn upload(app: &TestApp, session: &str, heap: &str, key: &str, bytes: &[u8]) -> Result<TestResponse> {
-    app.send_bytes(
-        Method::POST,
-        &format!("{}/items/{key}/images", app.heap_url(heap).await?),
-        Some(session),
-        bytes.to_vec(),
-        &[CSRF],
-    )
-    .await
+impl Documents {
+    /// The path of the images of the item with `key`, with `rest` after it.
+    async fn images(&self, key: &str, rest: &str) -> Result<String> {
+        Ok(format!("{}/images{rest}", self.app.item_path(&self.heap, key).await?))
+    }
+
+    async fn upload(&self, bytes: &[u8]) -> Result<TestResponse> {
+        self.upload_with(&self.key, bytes, &[CSRF]).await
+    }
+
+    /// Uploads an image to the item with `key`, with `headers`.
+    async fn upload_with(&self, key: &str, bytes: &[u8], headers: &[(&str, &str)]) -> Result<TestResponse> {
+        let path = self.images(key, "").await?;
+        self.app
+            .send_bytes(Method::POST, &path, Some(&self.session), bytes.to_vec(), headers)
+            .await
+    }
+
+    /// Uploads an image and returns its address, `image:` and its hash.
+    async fn uploaded(&self, bytes: &[u8]) -> Result<String> {
+        let uploaded = self.upload(bytes).await?;
+        Ok(uploaded.body["address"].as_str().context("no address")?.to_owned())
+    }
+}
+
+fn header_of(response: &TestResponse, name: &str) -> Option<String> {
+    let value = response.headers.get(name)?;
+    value.to_str().ok().map(str::to_owned)
+}
+
+/// The item took the image, and took it `again` as the one it has.
+fn expect_same_image(first: &TestResponse, again: &TestResponse) {
+    expect_that!(first.status, eq(StatusCode::CREATED));
+    expect_that!(again.status, eq(StatusCode::CREATED));
+    expect_that!(again.body, eq(&first.body));
 }
 
 #[gtest]
 #[tokio::test]
 async fn an_image_is_uploaded_once_and_the_same_bytes_answer_the_same() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let d = documents().await?;
 
     // Act
-    let first = upload(&app, &session, &heap, &key, PNG).await?;
-    let again = upload(&app, &session, &heap, &key, PNG).await?;
+    let first = d.upload(PNG).await?;
+    let again = d.upload(PNG).await?;
 
     // Assert
-    expect_that!(first.status, eq(StatusCode::CREATED));
     let address = first.body["address"].as_str().context("no address")?;
     expect_that!(address.len(), eq("image:".len() + 64));
-    expect_that!(again.status, eq(StatusCode::CREATED));
-    expect_that!(again.body, eq(&first.body));
+    expect_same_image(&first, &again);
     Ok(())
 }
 
@@ -764,24 +738,20 @@ async fn an_image_is_uploaded_once_and_the_same_bytes_answer_the_same() -> Resul
 #[tokio::test]
 async fn an_svg_or_an_empty_body_is_not_an_image() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let d = documents().await?;
 
     // Act
-    let svg = upload(
-        &app,
-        &session,
-        &heap,
-        &key,
-        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
-    )
-    .await?;
-    let empty = upload(&app, &session, &heap, &key, b"").await?;
+    let svg = d
+        .upload(b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>")
+        .await?;
+    let empty = d.upload(b"").await?;
 
     // Assert
     for refused in [svg, empty] {
-        expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-        expect_that!(refused.body["field"], eq(&json!("image")));
-        expect_that!(refused.body["code"], eq(&json!("unsupported_image")));
+        expect_that!(
+            field_refusal(&refused),
+            eq((StatusCode::UNPROCESSABLE_ENTITY, "unsupported_image", "image"))
+        );
     }
     Ok(())
 }
@@ -790,20 +760,22 @@ async fn an_svg_or_an_empty_body_is_not_an_image() -> Result<()> {
 #[tokio::test]
 async fn an_image_over_the_limit_is_too_large() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let d = documents().await?;
     let mut most = PNG.to_vec();
     most.resize(IMAGE_MAX_BYTES, 0);
     let mut over = most.clone();
     over.push(0);
 
     // Act
-    let at_limit = upload(&app, &session, &heap, &key, &most).await?;
-    let too_large = upload(&app, &session, &heap, &key, &over).await?;
+    let at_limit = d.upload(&most).await?;
+    let too_large = d.upload(&over).await?;
 
     // Assert
     expect_that!(at_limit.status, eq(StatusCode::CREATED));
-    expect_that!(too_large.status, eq(StatusCode::PAYLOAD_TOO_LARGE));
-    expect_that!(too_large.body["code"], eq(&json!("image_too_large")));
+    expect_that!(
+        refusal(&too_large),
+        eq((StatusCode::PAYLOAD_TOO_LARGE, "image_too_large"))
+    );
     Ok(())
 }
 
@@ -811,33 +783,23 @@ async fn an_image_over_the_limit_is_too_large() -> Result<()> {
 #[tokio::test]
 async fn an_image_is_served_with_its_headers_to_a_session_without_a_csrf_header() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let address = upload(&app, &session, &heap, &key, PNG).await?.body["address"]
-        .as_str()
-        .context("no address")?
-        .to_owned();
+    let d = documents().await?;
+    let address = d.uploaded(PNG).await?;
     let sha = address.strip_prefix("image:").context("scheme")?;
-    let path = format!("{}/items/{key}/images/{sha}", app.heap_url(&heap).await?);
+    let path = d.images(&d.key, &format!("/{sha}")).await?;
 
     // Act
-    let read = app.send_with(Method::GET, &path, Some(&session), None, &[]).await?;
-    let unknown = app
-        .get(
-            &session,
-            &format!("{}/items/{key}/images/{}", app.heap_url(&heap).await?, "0".repeat(64)),
-        )
+    let read = d.app.send_with(Method::GET, &path, Some(&d.session), None, &[]).await?;
+    let unknown = d
+        .app
+        .get(&d.session, &d.images(&d.key, &format!("/{}", "0".repeat(64))).await?)
         .await?;
-    let malformed = app
-        .get(
-            &session,
-            &format!("{}/items/{key}/images/nope", app.heap_url(&heap).await?),
-        )
-        .await?;
+    let malformed = d.app.get(&d.session, &d.images(&d.key, "/nope").await?).await?;
 
     // Assert
     expect_that!(read.status, eq(StatusCode::OK));
     expect_that!(read.raw, eq(&PNG.to_vec()));
-    let header = |name: &str| read.headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let header = |name: &str| header_of(&read, name);
     expect_that!(header("content-type"), some(eq("image/png")));
     expect_that!(header("x-content-type-options"), some(eq("nosniff")));
     expect_that!(
@@ -857,23 +819,15 @@ async fn an_image_is_served_with_its_headers_to_a_session_without_a_csrf_header(
 #[tokio::test]
 async fn an_image_of_one_item_is_not_found_on_another() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let other_key = app.new_item_key(&session, &heap, json!({ "title": "Another" })).await?;
-    let address = upload(&app, &session, &heap, &key, PNG).await?.body["address"]
-        .as_str()
-        .context("no address")?
-        .to_owned();
+    let d = documents().await?;
+    let other_key = d.other_item().await?;
+    let address = d.uploaded(PNG).await?;
+    let sha = address.strip_prefix("image:").context("scheme")?;
 
     // Act
-    let read = app
-        .get(
-            &session,
-            &format!(
-                "{}/items/{other_key}/images/{}",
-                app.heap_url(&heap).await?,
-                address.strip_prefix("image:").context("scheme")?
-            ),
-        )
+    let read = d
+        .app
+        .get(&d.session, &d.images(&other_key, &format!("/{sha}")).await?)
         .await?;
 
     // Assert
@@ -888,11 +842,7 @@ async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte
     let d = documents().await?;
     let mut addresses = Vec::new();
     for n in 0..=20 {
-        let uploaded = upload(&d.app, &d.session, &d.heap, &d.key, &png_with(n)).await?;
-        addresses.push(format!(
-            "![a]({})",
-            uploaded.body["address"].as_str().context("no address")?
-        ));
+        addresses.push(format!("![a]({})", d.uploaded(&png_with(n)).await?));
     }
     // Twenty, one of them twice.
     let most = format!("{}\n\n{}\n", addresses[..20].join("\n\n"), addresses[0]);
@@ -906,12 +856,14 @@ async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte
 
     // Assert
     expect_that!(within.status, eq(StatusCode::CREATED));
-    expect_that!(over.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(over.body["field"], eq(&json!("source")));
-    expect_that!(over.body["code"], eq(&json!("too_many_images")));
-    expect_that!(too_long.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(too_long.body["field"], eq(&json!("source")));
-    expect_that!(too_long.body["code"], eq(&json!("field_too_long")));
+    expect_that!(
+        field_refusal(&over),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "too_many_images", "source"))
+    );
+    expect_that!(
+        field_refusal(&too_long),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "field_too_long", "source"))
+    );
     Ok(())
 }
 
@@ -919,29 +871,14 @@ async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte
 #[tokio::test]
 async fn a_run_uploads_an_image_on_its_own_item_only() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let other_key = app.new_item_key(&session, &heap, json!({ "title": "Another" })).await?;
-    let run = claim_run(&app, &session, &heap, &key).await?;
-    let to = |key: String| {
-        let app = &app;
-        let heap = &heap;
-        let session = &session;
-        let run = &run;
-        async move {
-            app.send_bytes(
-                Method::POST,
-                &format!("{}/items/{key}/images", app.heap_url(heap).await?),
-                Some(session),
-                PNG.to_vec(),
-                &[CSRF, ("upheap-run", run)],
-            )
-            .await
-        }
-    };
+    let d = documents().await?;
+    let other_key = d.other_item().await?;
+    let run = d.claim_run().await?;
+    let in_run = [CSRF, ("upheap-run", run.as_str())];
 
     // Act
-    let own = to(key).await?;
-    let elsewhere = to(other_key).await?;
+    let own = d.upload_with(&d.key, PNG, &in_run).await?;
+    let elsewhere = d.upload_with(&other_key, PNG, &in_run).await?;
 
     // Assert
     expect_that!(own.status, eq(StatusCode::CREATED));
@@ -954,7 +891,6 @@ async fn a_run_uploads_an_image_on_its_own_item_only() -> Result<()> {
 async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Result<()> {
     // Arrange
     let d = documents().await?;
-    let path = &d.path;
     let source = "```rust\nlet x = 1;\n```\n\n```html\n<title>T</title><b>Hi</b>\n```\n";
 
     // Act
@@ -962,48 +898,17 @@ async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Re
     let blocks = &published.body["blocks"];
     let code_key = blocks[0]["key"].as_str().context("code key")?;
     let frame_key = blocks[1]["key"].as_str().context("frame key")?;
-    let block_path = |version: u32, key: &str| format!("{path}/1/versions/{version}/blocks/{key}");
-    let in_frame = |key: &str, version: u32| {
-        let path = block_path(version, key);
-        let d = &d;
-        async move {
-            d.app
-                .send_with(
-                    Method::GET,
-                    &path,
-                    Some(&d.session),
-                    None,
-                    &[("sec-fetch-dest", "iframe")],
-                )
-                .await
-        }
-    };
-    let served = in_frame(frame_key, 1).await?;
-    let in_tab = d
-        .app
-        .send_with(
-            Method::GET,
-            &block_path(1, frame_key),
-            Some(&d.session),
-            None,
-            &[("sec-fetch-dest", "document")],
-        )
-        .await?;
-    let no_dest = d.app.get(&d.session, &block_path(1, frame_key)).await?;
-    let code = in_frame(code_key, 1).await?;
-    let unknown_key = in_frame("000000000000", 1).await?;
-    let unknown_version = in_frame(frame_key, 2).await?;
+    let served = d.block_for("iframe", 1, frame_key).await?;
+    let in_tab = d.block_for("document", 1, frame_key).await?;
+    let no_dest = d.get(&format!("/1/versions/1/blocks/{frame_key}")).await?;
+    let code = d.block_for("iframe", 1, code_key).await?;
+    let unknown_key = d.block_for("iframe", 1, "000000000000").await?;
+    let unknown_version = d.block_for("iframe", 2, frame_key).await?;
 
     // Assert
     expect_that!(blocks[1]["kind"], eq(&json!("frame")));
     expect_that!(served.status, eq(StatusCode::OK));
-    let header = |name: &str| {
-        served
-            .headers
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-    };
+    let header = |name: &str| header_of(&served, name);
     expect_that!(header("content-type"), some(eq("text/html; charset=utf-8")));
     expect_that!(header("x-content-type-options"), some(eq("nosniff")));
     expect_that!(
@@ -1032,22 +937,12 @@ async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Re
 async fn an_html_block_left_open_at_its_end_is_closed_before_the_height_script() -> Result<()> {
     // Arrange
     let d = documents().await?;
-    let path = &d.path;
     let source = "```html\n<p>Notes</p><textarea>draft\n```\n";
     let published = d.publish("Mockup", source).await?;
     let frame_key = published.body["blocks"][0]["key"].as_str().context("frame key")?;
 
     // Act
-    let served = d
-        .app
-        .send_with(
-            Method::GET,
-            &format!("{path}/1/versions/1/blocks/{frame_key}"),
-            Some(&d.session),
-            None,
-            &[("sec-fetch-dest", "iframe")],
-        )
-        .await?;
+    let served = d.block_for("iframe", 1, frame_key).await?;
 
     // Assert
     expect_that!(served.status, eq(StatusCode::OK));
@@ -1067,9 +962,10 @@ async fn an_html_block_over_256_kb_is_refused_with_its_line() -> Result<()> {
     let refused = d.publish("Big", &source).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(refused.body["code"], eq(&json!("html_too_large")));
-    expect_that!(refused.body["field"], eq(&json!("source")));
+    expect_that!(
+        field_refusal(&refused),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "html_too_large", "source"))
+    );
     expect_that!(
         refused.body["title"].as_str(),
         some(eq("html block at line 3 is 257 KB; a block may hold at most 256 KB"))
@@ -1088,26 +984,34 @@ fn changes(diff: &Value) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-#[gtest]
-#[tokio::test]
-async fn a_diff_defaults_to_the_latest_version_against_the_one_before() -> Result<()> {
-    // Arrange
+/// A document with the versions to compare.
+async fn three_versions() -> Result<Documents> {
     let d = documents().await?;
     d.publish("Plan", DIFF_V1).await?;
     d.revise("Plan", DIFF_V2).await?;
     d.revise("Plan", DIFF_V3).await?;
+    Ok(d)
+}
+
+/// The diff goes from one version to another, and its three blocks have these changes.
+fn expect_compared(response: &TestResponse, versions: [u64; 2], blocks: [&str; 3]) {
+    expect_that!(response.status, eq(StatusCode::OK));
+    let compared = ["from", "to"].map(|side| response.body[side]["number"].as_u64());
+    expect_that!(compared, eq(versions.map(Some)));
+    expect_that!(changes(&response.body), eq(&blocks));
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_diff_defaults_to_the_latest_version_against_the_one_before() -> Result<()> {
+    // Arrange
+    let d = three_versions().await?;
 
     // Act
     let response = d.get("/1/diff").await?;
 
     // Assert
-    expect_that!(response.status, eq(StatusCode::OK));
-    expect_that!(response.body["from"]["number"], eq(&json!(2)));
-    expect_that!(response.body["to"]["number"], eq(&json!(3)));
-    expect_that!(
-        changes(&response.body),
-        elements_are![eq(&"same"), eq(&"same"), eq(&"changed")]
-    );
+    expect_compared(&response, [2, 3], ["same", "same", "changed"]);
     let changed = &response.body["blocks"][2];
     expect_that!(changed["text"], eq(&json!("Brand new.\n")));
     expect_that!(changed["old"]["text"], eq(&json!("Goes away.\n")));
@@ -1121,22 +1025,13 @@ async fn a_diff_defaults_to_the_latest_version_against_the_one_before() -> Resul
 #[tokio::test]
 async fn a_diff_of_an_explicit_pair_has_a_word_diff_in_a_changed_paragraph() -> Result<()> {
     // Arrange
-    let d = documents().await?;
-    d.publish("Plan", DIFF_V1).await?;
-    d.revise("Plan", DIFF_V2).await?;
-    d.revise("Plan", DIFF_V3).await?;
+    let d = three_versions().await?;
 
     // Act
     let response = d.get("/1/diff?from=1&to=3").await?;
 
     // Assert
-    expect_that!(response.status, eq(StatusCode::OK));
-    expect_that!(response.body["from"]["number"], eq(&json!(1)));
-    expect_that!(response.body["to"]["number"], eq(&json!(3)));
-    expect_that!(
-        changes(&response.body),
-        elements_are![eq(&"same"), eq(&"changed"), eq(&"changed")]
-    );
+    expect_compared(&response, [1, 3], ["same", "changed", "changed"]);
     let paragraph = &response.body["blocks"][1];
     expect_that!(paragraph["old"]["text"], eq(&json!("Ship the web app on Friday\n")));
     expect_that!(paragraph["words"]["pieces"].as_array().map(Vec::len), some(gt(1)));
@@ -1176,9 +1071,10 @@ async fn a_diff_whose_from_is_not_older_than_to_is_refused_on_from() -> Result<(
 
     // Assert
     for response in [no_params, equal, reversed] {
-        expect_that!(response.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-        expect_that!(response.body["code"], eq(&json!("invalid_fields")));
-        expect_that!(response.body["field"], eq(&json!("from")));
+        expect_that!(
+            field_refusal(&response),
+            eq((StatusCode::UNPROCESSABLE_ENTITY, "invalid_fields", "from"))
+        );
     }
     Ok(())
 }
@@ -1194,24 +1090,21 @@ fn png_with(n: u8) -> Vec<u8> {
 #[tokio::test]
 async fn an_item_takes_no_new_image_past_its_count_but_takes_one_it_has() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let d = documents().await?;
 
     // Act
-    let first = upload(&app, &session, &heap, &key, &png_with(1)).await?;
+    let first = d.upload(&png_with(1)).await?;
     for n in 2..100 {
-        upload(&app, &session, &heap, &key, &png_with(n)).await?;
+        d.upload(&png_with(n)).await?;
     }
-    let last = upload(&app, &session, &heap, &key, &png_with(100)).await?;
-    let over = upload(&app, &session, &heap, &key, &png_with(101)).await?;
-    let again = upload(&app, &session, &heap, &key, &png_with(1)).await?;
+    let last = d.upload(&png_with(100)).await?;
+    let over = d.upload(&png_with(101)).await?;
+    let again = d.upload(&png_with(1)).await?;
 
     // Assert
-    expect_that!(first.status, eq(StatusCode::CREATED));
     expect_that!(last.status, eq(StatusCode::CREATED));
-    expect_that!(over.status, eq(StatusCode::CONFLICT));
-    expect_that!(over.body["code"], eq(&json!("too_many_item_images")));
-    expect_that!(again.status, eq(StatusCode::CREATED));
-    expect_that!(again.body, eq(&first.body));
+    expect_that!(refusal(&over), eq((StatusCode::CONFLICT, "too_many_item_images")));
+    expect_same_image(&first, &again);
     Ok(())
 }
 
@@ -1219,19 +1112,17 @@ async fn an_item_takes_no_new_image_past_its_count_but_takes_one_it_has() -> Res
 #[tokio::test]
 async fn an_item_takes_no_new_image_past_its_bytes_but_takes_one_it_has() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let d = documents().await?;
 
     // Act
-    let first = upload(&app, &session, &heap, &key, &png_with(1)).await?;
-    app.grow_an_image(100 * 1024 * 1024 - 10).await?;
-    let second = upload(&app, &session, &heap, &key, &png_with(2)).await?;
-    let again = upload(&app, &session, &heap, &key, &png_with(1)).await?;
+    let first = d.upload(&png_with(1)).await?;
+    d.app.grow_an_image(100 * 1024 * 1024 - 10).await?;
+    let second = d.upload(&png_with(2)).await?;
+    let again = d.upload(&png_with(1)).await?;
 
     // Assert
-    expect_that!(first.status, eq(StatusCode::CREATED));
-    expect_that!(second.status, eq(StatusCode::CONFLICT));
-    expect_that!(second.body["code"], eq(&json!("item_images_too_large")));
-    expect_that!(again.status, eq(StatusCode::CREATED));
+    expect_that!(refusal(&second), eq((StatusCode::CONFLICT, "item_images_too_large")));
+    expect_same_image(&first, &again);
     Ok(())
 }
 
@@ -1250,8 +1141,7 @@ async fn an_item_has_at_most_fifty_documents() -> Result<()> {
     let new_version = d.revise("Doc", "Edited.\n").await?;
 
     // Assert
-    expect_that!(one_more.status, eq(StatusCode::CONFLICT));
-    expect_that!(one_more.body["code"], eq(&json!("too_many_documents")));
+    expect_that!(refusal(&one_more), eq((StatusCode::CONFLICT, "too_many_documents")));
     expect_that!(new_version.status, eq(StatusCode::CREATED));
     Ok(())
 }
@@ -1273,8 +1163,7 @@ async fn a_document_has_at_most_five_hundred_versions() -> Result<()> {
     let one_more = publish(&d.app, &d.session, &versions, "Doc", "Version 501.\n").await?;
 
     // Assert
-    expect_that!(one_more.status, eq(StatusCode::CONFLICT));
-    expect_that!(one_more.body["code"], eq(&json!("too_many_versions")));
+    expect_that!(refusal(&one_more), eq((StatusCode::CONFLICT, "too_many_versions")));
     Ok(())
 }
 
@@ -1284,8 +1173,7 @@ async fn a_version_naming_an_image_the_item_lacks_is_refused_and_nothing_is_writ
     // Arrange
     let d = documents().await?;
     let path = &d.path;
-    let uploaded = upload(&d.app, &d.session, &d.heap, &d.key, PNG).await?;
-    let have = uploaded.body["address"].as_str().context("no address")?.to_owned();
+    let have = d.uploaded(PNG).await?;
     let lacked = format!("image:{}", "a".repeat(64));
     let source = format!(
         "![a]({have})\n\n![b]({lacked})\n\n![c](image:nope)\n\n`![d](image:{})`\n",
@@ -1302,9 +1190,10 @@ async fn a_version_naming_an_image_the_item_lacks_is_refused_and_nothing_is_writ
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));
     for refused in [&new_document, &new_version] {
-        expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-        expect_that!(refused.body["code"], eq(&json!("missing_image")));
-        expect_that!(refused.body["field"], eq(&json!("source")));
+        expect_that!(
+            field_refusal(refused),
+            eq((StatusCode::UNPROCESSABLE_ENTITY, "missing_image", "source"))
+        );
         expect_that!(
             refused.body["title"],
             eq(&json!(format!(

@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse, names, registered};
+use common::{TestApp, TestResponse, names, refusal, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -176,8 +176,10 @@ async fn a_heap_tag_cannot_take_the_name_of_a_team_tag() -> Result<()> {
 
     // Assert
     for refused in [&created, &renamed] {
-        expect_that!(refused.status, eq(StatusCode::CONFLICT));
-        expect_that!(refused.body["code"], eq(&json!("tag_name_taken_by_team_tag")));
+        expect_that!(
+            refusal(refused),
+            eq((StatusCode::CONFLICT, "tag_name_taken_by_team_tag"))
+        );
         expect_that!(
             refused.body["title"],
             eq(&json!("\"bug\" is a team tag; use it instead"))
@@ -204,8 +206,7 @@ async fn a_team_tag_taking_a_name_a_heap_tag_of_the_team_has_needs_the_merge_con
 
     // Assert
     for refused in [&made, &renamed] {
-        expect_that!(refused.status, eq(StatusCode::CONFLICT));
-        expect_that!(refused.body["code"], eq(&json!("tag_merge_unconfirmed")));
+        expect_that!(refusal(refused), eq((StatusCode::CONFLICT, "tag_merge_unconfirmed")));
     }
     expect_that!(other_teams_name.status, eq(StatusCode::CREATED));
     Ok(())
@@ -231,8 +232,7 @@ async fn team_tag_names_are_unique_and_edits_check_the_version() -> Result<()> {
     expect_that!(onto.body["code"], eq(&json!("tag_name_taken")));
     expect_that!(recase.status, eq(StatusCode::OK));
     expect_that!(recase.body["version"], eq(&json!(2)));
-    expect_that!(stale.status, eq(StatusCode::CONFLICT));
-    expect_that!(stale.body["code"], eq(&json!("version_conflict")));
+    expect_that!(refusal(&stale), eq((StatusCode::CONFLICT, "version_conflict")));
     expect_that!(unchanged.status, eq(StatusCode::OK));
     expect_that!(unchanged.body["version"], eq(&json!(2)));
     Ok(())
@@ -294,8 +294,10 @@ async fn a_team_tag_of_another_team_is_not_a_tag_of_the_heap() -> Result<()> {
 
     // Assert
     expect_that!(item.get("id"), some(anything()));
-    expect_that!(on_item.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(on_item.body["code"], eq(&json!("tag_not_in_heap")));
+    expect_that!(
+        refusal(&on_item),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "tag_not_in_heap"))
+    );
     expect_that!(by_other_team.status, eq(StatusCode::NOT_FOUND));
     expect_that!(by_heap_path.status, eq(StatusCode::NOT_FOUND));
     expect_that!(heap_tag_on_team_path.status, eq(StatusCode::NOT_FOUND));
@@ -442,8 +444,10 @@ async fn a_team_tag_gets_a_colour_and_a_colour_edit_is_returned_and_audited() ->
     // Assert
     expect_that!(second["color"], not(eq(&first["color"])));
     expect_that!(given.body["color"], eq(&json!("pink")));
-    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(refused.body["code"], eq(&json!("value_unknown")));
+    expect_that!(
+        refusal(&refused),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "value_unknown"))
+    );
     expect_that!(edited.body["color"], eq(&json!("teal")));
     expect_that!(edited.body["version"].as_u64(), some(eq(2)));
     expect_that!(

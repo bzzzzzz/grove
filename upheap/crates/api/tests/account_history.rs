@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse, refusal, registered};
+use common::{TestApp, TestResponse, TwoPeople, refusal, registered, two_people};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -156,9 +156,13 @@ async fn the_time_label_is_in_the_requests_time_zone() -> Result<()> {
 #[tokio::test]
 async fn a_priority_change_is_listed_for_the_person_who_made_it_only() -> Result<()> {
     // Arrange
-    let (app, ada, _) = registered().await?;
-    let (team, heap) = app.shared_heap(&ada).await?;
-    let bob = app.register_member(&team, "bob@example.test").await?;
+    let TwoPeople {
+        app,
+        admin: ada,
+        member: bob,
+        heap,
+        ..
+    } = two_people().await?;
     app.clock.advance(Duration::from_minutes(1));
 
     // Act
