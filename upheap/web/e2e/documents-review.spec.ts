@@ -1,28 +1,8 @@
 // A document review (ux.md, Waiting for me and Documents): an agent asks for a review of a document, Waiting for me
 // shows a row that opens the document, and the verdict is given on the document's page after commenting on it. The
 // agent's side goes through the API, as a loop would. Server build only.
-import type { Page } from "@playwright/test";
 
-import { addToAgentHeaps, expect, fillEditor, isPhone, test } from "./fixtures";
-
-test.beforeEach(async ({ page, heapPath }) => {
-  await addToAgentHeaps(page, heapPath);
-});
-
-const headers = { "x-csrf-protection": "1" };
-
-/** `team/heap`, as the queue names a heap. */
-const refOf = (heapPath: string) =>
-  heapPath
-    .split("/")
-    .filter((part) => part !== "" && part !== "teams" && part !== "heaps")
-    .join("/");
-
-async function patch(page: Page, url: string, version: number, data: object) {
-  const done = await page.request.patch(url, { headers: { ...headers, "if-match": `"${version}"` }, data });
-  expect(done.status()).toBe(200);
-  return done.json();
-}
+import { expect, fillEditor, headers, isPhone, patch, refOf, test } from "./fixtures";
 
 test("a document review is opened from Waiting for me and answered on the document's page", async ({
   page,

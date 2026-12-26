@@ -1,5 +1,6 @@
 // A record's `mermaid` fences drawn as diagrams, and its `html` fences live in sandboxed frames that can't reach the
 // reader, as Upheap's documents show them (upheap/web/e2e/documents.spec.ts).
+import { expectSandboxed } from "../../../../web/shared/e2e/sandbox";
 import { expect, test } from "./fixtures";
 
 test("a Mermaid fence draws as a diagram, in a frame of its own", async ({ page }) => {
@@ -30,86 +31,14 @@ test("an html fence shows live in a sandboxed frame, sized to its content", asyn
   await expect(page.frameLocator('iframe[title="Probe"]').getByText("Probe")).toBeVisible();
 });
 
-test("an html fence's frame can't reach the reader", async ({ page, context, cspViolations }, testInfo) => {
+test("an html fence's frame can't reach the reader", async ({ page, cspViolations }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "The sandbox doesn't depend on the width.");
-  const probe = async () => {
-    const out: string[] = [];
-    const note = (name: string, blocked: boolean) => out.push(name + ":" + (blocked ? "blocked" : "LEAK"));
-    const attempt = (name: string, fn: () => void) => {
-      try {
-        fn();
-        note(name, false);
-      } catch {
-        note(name, true);
-      }
-    };
-    attempt("cookie", () => {
-      if (!document.cookie) throw new Error("none");
-    });
-    attempt("storage", () => {
-      localStorage.getItem("a");
-      sessionStorage.getItem("a");
-    });
-    attempt("parent", () => window.parent.document);
-    const rejects = (promise: Promise<unknown>) =>
-      promise.then(
-        () => false,
-        () => true,
-      );
-    note("fetch-api", await rejects(fetch("/api/graphs")));
-    note("fetch-net", await rejects(fetch("http://evil.test/x")));
-    new Image().src = "http://evil.test/img";
-    note("popup", window.open("http://evil.test/pop") === null);
-    try {
-      if (window.top) window.top.location.href = "http://evil.test/top";
-      out.push("top:LEAK");
-    } catch {
-      out.push("top:blocked");
-    }
-    const form = document.createElement("form");
-    form.action = "http://evil.test/form";
-    form.method = "post";
-    document.body.append(form);
-    form.submit();
-    return out;
-  };
-  let requests = 0;
-  await page.route("http://evil.test/**", (route) => {
-    requests += 1;
-    return route.abort();
+  await expectSandboxed(page, cspViolations, {
+    open: () => page.goto("/g/Notes/Diagrams"),
+    title: "Probe",
+    address: "/frames/Diagrams?block=1",
+    api: "/api/graphs",
   });
-  let pages = 0;
-  context.on("page", () => {
-    pages += 1;
-  });
-
-  await page.goto("/g/Notes/Diagrams");
-  const url = page.url();
-  await expect(page.frameLocator('iframe[title="Probe"]').getByText("Probe")).toBeVisible();
-  // The block's own scripts don't run, so the probes run from here, in the frame, whatever its policy says.
-  const inner = page.frames().find((frame) => frame.url().includes("/frames/Diagrams?block=1"));
-  expect(await inner?.evaluate(() => origin)).toBe("null");
-  const results = await inner?.evaluate(probe);
-  expect(results).toEqual([
-    "cookie:blocked",
-    "storage:blocked",
-    "parent:blocked",
-    "fetch-api:blocked",
-    "fetch-net:blocked",
-    "popup:blocked",
-    "top:blocked",
-  ]);
-  expect(page.url()).toBe(url);
-  // The frame can't navigate itself to another site: the reader's frame-src stops it before any request.
-  await inner?.evaluate(() => {
-    location.href = "http://evil.test/nav";
-  });
-  await expect.poll(() => inner?.url()).toBe("chrome-error://chromewebdata/");
-  expect(requests).toBe(0);
-  expect(pages).toBe(0);
-  // The frame's own policy and the reader's frame-src logged what the probes tried: that is the test, not a fault.
-  expect(cspViolations).not.toHaveLength(0);
-  cspViolations.length = 0;
 });
 
 test("an html fence's script doesn't run, and its address answers frames only", async ({

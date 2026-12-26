@@ -9,6 +9,7 @@ import {
   expect,
   fieldButton,
   goTo,
+  headers,
   heapTagOnNewItem,
   itemPane,
   moreEntry,
@@ -132,7 +133,7 @@ test("a team tag's History reads its rename on the Team page and on a heap's Tag
 /** Makes the heap tag `name` in the heap at `path` through the API. */
 async function addHeapTag(page: Page, path: string, name: string) {
   const made = await page.request.post(`/api/v1${path}/tags`, {
-    headers: { "x-csrf-protection": "1" },
+    headers,
     data: { name },
   });
   expect(made.status()).toBe(201);

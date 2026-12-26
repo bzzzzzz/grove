@@ -4,28 +4,10 @@
 // would. Server build only.
 import type { Locator, Page } from "@playwright/test";
 
-import { addToAgentHeaps, expect, isPhone, itemPane, test } from "./fixtures";
+import { expect, headers, isPhone, itemPane, patch, refOf, test } from "./fixtures";
 
 // A claim names the test's heap, and gives work only from the account's agent heaps.
-test.beforeEach(async ({ page, heapPath }) => {
-  await addToAgentHeaps(page, heapPath);
-});
-
-const headers = { "x-csrf-protection": "1" };
 const PR = "https://example.test/acme/fence/pull/7";
-
-/** `team/heap`, as the queue names a heap. */
-const refOf = (heapPath: string) =>
-  heapPath
-    .split("/")
-    .filter((part) => part !== "" && part !== "teams" && part !== "heaps")
-    .join("/");
-
-async function patch(page: Page, url: string, version: number, data: object) {
-  const done = await page.request.patch(url, { headers: { ...headers, "if-match": `"${version}"` }, data });
-  expect(done.status()).toBe(200);
-  return done.json();
-}
 
 /** A defined task with `steps` steps, sent to an agent and claimed by a run. */
 async function taskInRun(page: Page, heapPath: string, title: string, steps: number) {

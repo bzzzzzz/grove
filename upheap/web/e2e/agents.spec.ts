@@ -2,21 +2,9 @@
 // the API, as a loop would: add, send, claim, reach. Server build only.
 import type { Page } from "@playwright/test";
 
-import { addToAgentHeaps, expect, isPhone, test } from "./fixtures";
+import { expect, headers, isPhone, openAgents, refOf, test } from "./fixtures";
 
 // A claim names the test's heap, and gives work only from the account's agent heaps.
-test.beforeEach(async ({ page, heapPath }) => {
-  await addToAgentHeaps(page, heapPath);
-});
-
-const headers = { "x-csrf-protection": "1" };
-
-/** `team/heap`, as the queue names a heap. */
-const refOf = (heapPath: string) =>
-  heapPath
-    .split("/")
-    .filter((part) => part !== "" && part !== "teams" && part !== "heaps")
-    .join("/");
 
 /** Adds a note with a context, sends it to an agent and claims it. Returns the item's address and the run's ID. */
 async function claimed(page: Page, heapPath: string, title: string) {
@@ -57,12 +45,6 @@ async function seedReached(
 
 /** The navigation entry, which counts nothing. */
 const entry = (page: Page) => page.getByRole("link", { name: "Agents", exact: true });
-
-async function openAgents(page: Page) {
-  await page.reload();
-  await entry(page).click();
-  await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
-}
 
 test("with nothing finished, the page says how to start an agent", async ({ page }) => {
   await openAgents(page);

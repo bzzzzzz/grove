@@ -3,16 +3,7 @@
 // through the API, as a loop would. Server build only.
 import type { Page } from "@playwright/test";
 
-import { addItem, expect, itemPane, row, seed, test } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
-
-/** `team/heap`, as the queue names a heap. */
-const refOf = (heapPath: string) =>
-  heapPath
-    .split("/")
-    .filter((part) => part !== "" && part !== "teams" && part !== "heaps")
-    .join("/");
+import { addItem, expect, headers, itemPane, openAgents, refOf, row, seed, test } from "./fixtures";
 
 /** Takes the test's heap out of the agent's heaps, where the fixture put it. */
 async function takeOut(page: Page, heapPath: string) {
@@ -20,13 +11,6 @@ async function takeOut(page: Page, heapPath: string) {
 }
 
 const section = (page: Page) => page.getByRole("region", { name: "Default heaps" });
-
-/** Goes to the Agents page through its navigation entry, after a reload so the sets read are the server's. */
-async function openAgents(page: Page) {
-  await page.reload();
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
-}
 
 async function openSection(page: Page) {
   await openAgents(page);

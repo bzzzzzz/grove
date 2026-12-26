@@ -2,9 +2,7 @@
 // its pages, the switcher as a tree and the Parent card.
 import type { Page } from "@playwright/test";
 
-import { expect, test } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
+import { expect, headers, test } from "./fixtures";
 
 /** Makes a heap in the team of `heapPath`, under `parent` if given, and returns its address in the app. */
 async function makeHeap(page: Page, heapPath: string, name: string, parent?: { id: string }) {

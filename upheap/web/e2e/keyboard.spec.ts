@@ -1,5 +1,5 @@
 import { type Page } from "@playwright/test";
-import { addHeaps, addItem, expect, isPhone, itemPane, openItem, row, test } from "./fixtures";
+import { addHeaps, addItem, expect, headers, isPhone, itemPane, openItem, row, test } from "./fixtures";
 
 test("b blocks the focused row and moves to the next", async ({ page }) => {
   await addItem(page, "First", { effort: "S", impact: "XL" });
@@ -66,7 +66,7 @@ test("the keys sit at the window's bottom, for a short heap as for a long one", 
   // Long: at the window's bottom while scrolled, and right under the last row at the end.
   for (let n = 1; n <= 30; n++) {
     const created = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers: { "x-csrf-protection": "1" },
+      headers,
       data: { title: `Long ${n}`, need: "expected" },
     });
     expect(created.status()).toBe(201);
