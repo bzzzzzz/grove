@@ -1,8 +1,8 @@
 // The parts of a tag's settings that a heap's Tags tab and the Team page's Tags section share: the New tag card, a tag
 // as a row, and the form that edits it. What differs between a heap's tags and a team's comes in as `TagSettings`.
-import { Ellipsis, Pencil, Users } from "lucide-react";
+import { Pencil, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { Button, Label, Menu, MenuTrigger, Radio, RadioGroup } from "react-aria-components";
+import { Label, Radio, RadioGroup } from "react-aria-components";
 
 import { ApiProblem } from "../api/client";
 import type { HeapSummary, MergeReach, Tag, TagColor } from "../api/schema";
@@ -11,7 +11,7 @@ import { useCreateTagIn, useUpdateTagIn, type TagScope } from "../api/queries/ta
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { InlineError } from "../components/ErrorText";
-import { MenuEntry, MenuPopover } from "../components/Menu";
+import { MenuEntry, MoreMenu } from "../components/Menu";
 import { tagChipColor, tagColors, tagDotColor } from "../components/tagColor";
 import { useToast } from "../components/UndoToast";
 import { useReturnFocus } from "../components/useConfirmation";
@@ -207,18 +207,11 @@ function MakeTeamTag({ tag, heap, team, teamName }: { tag: Tag; heap: HeapSummar
 
   return (
     <>
-      <MenuTrigger>
-        <Button aria-label={`More for ${tag.name}`} className={compactButtonClass.icon}>
-          <Ellipsis aria-hidden="true" className="size-4" />
-        </Button>
-        <MenuPopover placement="bottom end">
-          <Menu aria-label={`More for ${tag.name}`} className="outline-none">
-            <MenuEntry id="make-team-tag" icon={Users} onAction={make}>
-              Make a team tag
-            </MenuEntry>
-          </Menu>
-        </MenuPopover>
-      </MenuTrigger>
+      <MoreMenu label={`More for ${tag.name}`} className={compactButtonClass.icon}>
+        <MenuEntry id="make-team-tag" icon={Users} onAction={make}>
+          Make a team tag
+        </MenuEntry>
+      </MoreMenu>
       {reach && (
         <MergeConfirm
           mutation={create}

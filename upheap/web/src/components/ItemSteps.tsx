@@ -1,19 +1,8 @@
 import { linkClass, Markdown } from "@grove/web-shared/Markdown";
 import { Link } from "@tanstack/react-router";
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronRight,
-  CircleMinus,
-  Ellipsis,
-  GripVertical,
-  Minus,
-  Plus,
-  Undo2,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, CircleMinus, GripVertical, Minus, Plus, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";
-import { Button, Checkbox, Menu, MenuTrigger } from "react-aria-components";
+import { Button, Checkbox } from "react-aria-components";
 
 import type { HeapRef } from "../api/client";
 import type { Item, Step, StepPatch } from "../api/schema";
@@ -21,13 +10,14 @@ import { useAddStep, useUpdateStep } from "../api/queries/steps";
 import { compactButtonClass, editorBoxClass, focusClass, textButtonClass, iconButtonClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
-import { MenuEntry, MenuPopover } from "./Menu";
+import { MenuEntry, MoreMenu } from "./Menu";
 import { useOverListLink } from "./overList";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 import { useDragToReorder, type GripProps } from "./useDragToReorder";
 import { titleKeys } from "./titleKeys";
 import { useReturnFocus } from "./useConfirmation";
+import { DropLine } from "./DropLine";
 
 /**
  * A task's steps (ux.md, The item point 11): a checklist, inline at every width, each step saving as it's changed. An
@@ -132,13 +122,7 @@ export function ItemSteps({ heapRef, item }: { heapRef: HeapRef; item: Item }) {
               }
             />
           ))}
-          {drag.lineY !== null && (
-            <li
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 h-0.5 bg-accent"
-              style={{ top: drag.lineY - 1 }}
-            />
-          )}
+          {drag.lineY !== null && <DropLine y={drag.lineY} />}
         </ul>
       )}
       <span role="status" className="sr-only">
@@ -318,34 +302,27 @@ function StepRow({
           </Button>
         )}
         {canEdit && (
-          <MenuTrigger>
-            <Button aria-label="Step actions" className={stepButtonClass}>
-              <Ellipsis aria-hidden="true" className="size-4" />
-            </Button>
-            <MenuPopover placement="bottom end">
-              <Menu aria-label="Step actions" className="outline-none">
-                {canMoveUp && (
-                  <MenuEntry id="move-up" icon={ArrowUp} onAction={() => onMove(-1)}>
-                    Move up
-                  </MenuEntry>
-                )}
-                {canMoveDown && (
-                  <MenuEntry id="move-down" icon={ArrowDown} onAction={() => onMove(1)}>
-                    Move down
-                  </MenuEntry>
-                )}
-                {dropped ? (
-                  <MenuEntry id="restore" icon={Undo2} onAction={() => onSave({ state: "open" })}>
-                    Restore
-                  </MenuEntry>
-                ) : (
-                  <MenuEntry id="drop" icon={CircleMinus} onAction={() => onSave({ state: "dropped" })}>
-                    Drop
-                  </MenuEntry>
-                )}
-              </Menu>
-            </MenuPopover>
-          </MenuTrigger>
+          <MoreMenu label="Step actions" className={stepButtonClass}>
+            {canMoveUp && (
+              <MenuEntry id="move-up" icon={ArrowUp} onAction={() => onMove(-1)}>
+                Move up
+              </MenuEntry>
+            )}
+            {canMoveDown && (
+              <MenuEntry id="move-down" icon={ArrowDown} onAction={() => onMove(1)}>
+                Move down
+              </MenuEntry>
+            )}
+            {dropped ? (
+              <MenuEntry id="restore" icon={Undo2} onAction={() => onSave({ state: "open" })}>
+                Restore
+              </MenuEntry>
+            ) : (
+              <MenuEntry id="drop" icon={CircleMinus} onAction={() => onSave({ state: "dropped" })}>
+                Drop
+              </MenuEntry>
+            )}
+          </MoreMenu>
         )}
       </div>
       {contextShown && (

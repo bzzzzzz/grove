@@ -48,6 +48,7 @@ import { useListKeys } from "../components/listKeys";
 import { HeapNotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
 import { MatchCount } from "../components/MatchCount";
+import { DropLine } from "../components/DropLine";
 
 /**
  * The main view: what to work on, highest priority first. The server applies the view (`view`, from the URL); the
@@ -765,13 +766,7 @@ function ItemList({
           );
         })}
       </AnimatePresence>
-      {placing?.lineY != null && (
-        <li
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 h-0.5 bg-accent"
-          style={{ top: placing.lineY - 1 }}
-        />
-      )}
+      {placing?.lineY != null && <DropLine y={placing.lineY} />}
     </ol>
   );
 }

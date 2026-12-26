@@ -3,7 +3,7 @@ import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components
 
 import type { DueInput } from "../api/schema";
 import { useDueChoices } from "../api/queries/items";
-import { choiceButtonClass, FieldFrame, FieldLabel, type FieldLayout } from "./ChoiceButtons";
+import { choiceButtonClass, FieldFrame, FieldLabel, type FieldLayout, chipRowClass } from "./ChoiceButtons";
 import { SheetChoice } from "./Sheet";
 import { dateInputClass } from "./DateField";
 
@@ -110,7 +110,7 @@ export function DuePicker({
         selectedKeys={picked === null ? [] : [picked]}
         onSelectionChange={onSelectionChange}
         isDisabled={disabled}
-        className={chips ? "-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]" : "flex flex-wrap gap-1.5"}
+        className={chips ? chipRowClass : "flex flex-wrap gap-1.5"}
       >
         {noneChoice && (
           <ToggleButton id={NONE} className={choiceClass}>

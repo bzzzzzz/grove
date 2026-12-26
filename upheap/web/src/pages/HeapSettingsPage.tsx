@@ -1,7 +1,7 @@
 import { linkClass, Markdown } from "@grove/web-shared/Markdown";
 import { Link, Outlet } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
-import { Fragment, useId, useRef, useState, type FormEvent } from "react";
+import { Fragment, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 
 import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
@@ -31,6 +31,8 @@ import { useReturnFocus } from "../components/useConfirmation";
 const cardTextClass = "mt-2 text-sm/normal text-ink-soft";
 /** What a card says while it has nothing to show. */
 const emptyClass = "mt-2 text-sm/normal text-muted";
+/** What a form says when the heap was changed meanwhile, on a line of its own. */
+const conflictClass = "basis-full text-sm text-overdue-ink";
 const hintClass = "mt-2 text-xs/normal text-muted max-sm:text-[13px]";
 
 // A tab is a link, so each one has its own address and Back steps between them. The active one is underlined in the
@@ -621,7 +623,7 @@ function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canE
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <SaveOrCancel pending={update.isPending} onCancel={close} />
             {update.error instanceof ApiProblem && update.error.code === "version_conflict" ? (
-              <p role="alert" className="basis-full text-sm text-overdue-ink">
+              <p role="alert" className={conflictClass}>
                 Someone else changed this heap meanwhile. Save again to replace their links with yours.
               </p>
             ) : (
@@ -647,16 +649,7 @@ function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canE
               the context.
             </p>
           )}
-          {canEdit && (
-            <button
-              ref={editButton}
-              type="button"
-              onClick={edit}
-              className={`${compactButtonClass.bordered} mt-4 max-sm:w-full`}
-            >
-              Edit
-            </button>
-          )}
+          {canEdit && <EditButton ref={editButton} onClick={edit} />}
         </>
       )}
     </section>
@@ -728,12 +721,12 @@ function HeapContextCard({ team, heap, canEdit }: { team: string; heap: Heap; ca
           />
           <SaveOrCancel pending={update.isPending} onCancel={close} />
           {contextChanged ? (
-            <p role="alert" className="basis-full text-sm text-overdue-ink">
+            <p role="alert" className={conflictClass}>
               Someone else changed the context while you were editing. Their version is above; Save again to replace it
               with yours, or Cancel to keep theirs.
             </p>
           ) : conflictShown ? (
-            <p role="alert" className="basis-full text-sm text-overdue-ink">
+            <p role="alert" className={conflictClass}>
               The heap&apos;s settings changed while you were editing, but not its context. Save again to save yours.
             </p>
           ) : (
@@ -753,23 +746,28 @@ function HeapContextCard({ team, heap, canEdit }: { team: string; heap: Heap; ca
             </p>
           )}
           {canEdit && (
-            <button
+            <EditButton
               ref={editButton}
-              type="button"
               onClick={() => {
                 update.reset();
                 setStartedFrom(heap.context ?? null);
                 setDraft(heap.context ?? "");
                 setEditing(true);
               }}
-              className={`${compactButtonClass.bordered} mt-4 max-sm:w-full`}
-            >
-              Edit
-            </button>
+            />
           )}
         </>
       )}
     </section>
+  );
+}
+
+/** The button that turns a card into its form. */
+function EditButton(props: { ref: RefObject<HTMLButtonElement | null>; onClick: () => void }) {
+  return (
+    <button {...props} type="button" className={`${compactButtonClass.bordered} mt-4 max-sm:w-full`}>
+      Edit
+    </button>
   );
 }
 

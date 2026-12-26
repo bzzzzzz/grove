@@ -15,6 +15,7 @@ import { PopoverSheet } from "./PopoverSheet";
 import { formatDate, isToCome } from "./reminders";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
+import { sectionClass } from "./sectionHeading";
 
 // With spaces, so the line reads as "Task · With context · Open" to anything that takes its text.
 const dot = (
@@ -244,7 +245,7 @@ function RankChip({ entry }: { entry: RankedItem }) {
           </ul>
         )}
         {entry.held_back_by.length > 0 && (
-          <div className={hasContributors ? "flex flex-col gap-2 border-t border-line pt-3" : "contents"}>
+          <div className={hasContributors ? sectionClass : "contents"}>
             <h3 id={heldBackId} className={fieldLabelClass}>
               Held back by
             </h3>

@@ -22,7 +22,7 @@ import { useMe } from "../api/queries/me";
 import { heapTags, useTags } from "../api/queries/tags";
 import { useSendToAgent } from "../api/queries/turns";
 import { useAddAnother } from "./addAnother";
-import { ChoiceButtons, FieldFrame, FieldLabel, choiceButtonClass } from "./ChoiceButtons";
+import { ChoiceButtons, FieldFrame, FieldLabel, choiceButtonClass, chipRowClass } from "./ChoiceButtons";
 import { DateField } from "./DateField";
 import { DuePicker } from "./DuePicker";
 import { RequestId } from "./RequestId";
@@ -962,7 +962,7 @@ function PhoneChips({
 }) {
   const [tagsOpen, setTagsOpen] = useState(false);
   return (
-    <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
+    <div className={chipRowClass}>
       <SizeChip label="Effort" value={draft.effort} onChange={(effort) => set("effort", effort)} />
       <SizeChip label="Impact" value={draft.impact} onChange={(impact) => set("impact", impact)} />
       {draft.tags.map((tag) => (

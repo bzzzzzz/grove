@@ -56,6 +56,20 @@ function focusRow(from: HTMLElement, step: number) {
   return row;
 }
 
+/** Says at the end of a row that the item waits for the person. Hidden, as the words are in the link's name too. */
+function WaitsWords() {
+  return (
+    <span aria-hidden="true" className="hidden shrink-0 text-xs font-semibold text-accent-ink sm:inline">
+      waits for you
+    </span>
+  );
+}
+
+/** Says the same where the end of the row is tight. */
+function WaitsDot() {
+  return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />;
+}
+
 /** The arrow keys on a row's link: they move the focus to the row beside it. */
 function moveOnArrow(event: KeyboardEvent<HTMLAnchorElement>) {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -311,10 +325,7 @@ export function ItemRow({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {/* Where the end of the row is tight, a dot says it; the words are in the link's name. */}
-            {item.waits_for_you && (
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
-            )}
+            {item.waits_for_you && <WaitsDot />}
             {/* The same slot says an agent has the item, with a mark: the two never show together. */}
             {item.turn && agentWorks && <PhoneMark item={item} turn={item.turn} />}
             {/* The link covers the whole row, under the buttons and tags. */}
@@ -394,11 +405,7 @@ export function ItemRow({
             <Kbd title="Mark done">X</Kbd>
           </span>
         )}
-        {item.waits_for_you && (
-          <span aria-hidden="true" className="hidden shrink-0 text-xs font-semibold text-accent-ink sm:inline">
-            waits for you
-          </span>
-        )}
+        {item.waits_for_you && <WaitsWords />}
         {/* Quiet marks at the end, in fixed slots so they line up: the kind (a note has none) and the stage. */}
         <span className="flex shrink-0 items-center gap-1.5">
           <span className="flex w-3.5 justify-center">
@@ -523,9 +530,7 @@ export function ComingRow({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {item.waits_for_you && (
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
-            )}
+            {item.waits_for_you && <WaitsDot />}
             <Link
               {...link}
               replace={itemOpen}
@@ -552,11 +557,7 @@ export function ComingRow({
             {heapLabel && <HeapLink label={heapLabel} />}
           </div>
         </div>
-        {item.waits_for_you && (
-          <span aria-hidden="true" className="hidden shrink-0 text-xs font-semibold text-accent-ink sm:inline">
-            waits for you
-          </span>
-        )}
+        {item.waits_for_you && <WaitsWords />}
       </div>
     </li>
   );

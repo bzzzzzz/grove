@@ -30,7 +30,7 @@ import { useFocusAfterRender } from "./useFocusAfterRender";
 import { useUserNameAtStart } from "./userName";
 import { isFocusLost, useWaitNotes, WaitNotes, waitRowClass } from "./waitNotes";
 import { Saving } from "./Saving";
-import { sectionHeadingClass } from "./sectionHeading";
+import { sectionHeadingClass, sectionClass } from "./sectionHeading";
 
 export const isClosedMeanwhile = (error: Error) => error instanceof ApiProblem && error.code === "item_closed";
 
@@ -396,7 +396,7 @@ export function ItemQuestions({ heapRef, item, waits }: { heapRef: HeapRef; item
   const first = waits.open[0];
   if ((item.questions ?? []).length === 0 && !canAsk && !asking) return null;
   return (
-    <section aria-label="Questions" className="flex flex-col gap-2 border-t border-line pt-3">
+    <section aria-label="Questions" className={sectionClass}>
       <h3 className={sectionHeadingClass}>Questions</h3>
       {first && (
         <Button
