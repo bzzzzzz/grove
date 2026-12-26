@@ -2,10 +2,16 @@
 // agent. Nothing in the web app runs a loop, so the claims are made through the API, as a loop would. Server build only.
 import type { Page } from "@playwright/test";
 
-import { claimRun, expect, headers, openAgents, seed, test } from "./fixtures";
+import { claimRun, expect, headers, openAgents, refOf, seed, test } from "./fixtures";
 
 const defaults = (page: Page) => page.getByRole("region", { name: "Default heaps" });
 const agentSection = (page: Page, name: string) => page.getByRole("region", { name });
+
+/** Makes the agent `laptop`, by its first claim. Nothing is there to take, so it gets no run. */
+async function makeLaptop(page: Page, heapPath: string) {
+  const data = { heaps: [refOf(heapPath)], agent: "laptop" };
+  expect((await page.request.post("/api/v1/work/runs", { headers, data })).status()).toBe(200);
+}
 
 /** Makes the test's heap the own heap of the agent `laptop`, not a Default one, and sends it "Rotate the certs". */
 async function sendToLaptop(page: Page, heapPath: string) {
@@ -22,7 +28,7 @@ test("with no agent the page has only the Default heaps, with no group heading",
 });
 
 test("an agent that claimed is listed, and heaps added to it become its own", async ({ page, heapPath }) => {
-  await claimRun(page, heapPath, "laptop");
+  await makeLaptop(page, heapPath);
   await openAgents(page);
 
   await expect(page.getByRole("heading", { name: "Where agents take work from", level: 2 })).toBeVisible();
@@ -55,7 +61,7 @@ test("taking an agent's only heap out puts it back on the Default heaps, and Und
   page,
   heapPath,
 }) => {
-  await claimRun(page, heapPath, "laptop");
+  await makeLaptop(page, heapPath);
   const added = await page.request.put(`/api/v1${heapPath}/agent?agent=laptop`, { headers });
   expect(added.status()).toBe(200);
   await openAgents(page);
