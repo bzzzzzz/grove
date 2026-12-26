@@ -5,28 +5,19 @@
 use std::collections::BTreeSet;
 
 use crate::ids::coded_enum;
-use crate::text::{parse_name, parse_optional};
+use crate::text::text_type;
 use crate::validation::{Field, ValidationError};
 use crate::{HeapId, TagId, TeamId, Timestamp, Version};
 
 /// Most tags one item can carry. Bounds the request size; real items carry a handful.
 pub const MAX_TAGS_PER_ITEM: usize = 50;
 
-/// A tag name: trimmed, 1 to 50 characters. Unique among a heap's tags (its own and its team's), ignoring case.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TagName(String);
+text_type!(
+    /// A tag name: trimmed, 1 to 50 characters. Unique among a heap's tags (its own and its team's), ignoring case.
+    TagName = parse_name(Field::Name, 50)
+);
 
 impl TagName {
-    pub const MAX_CHARS: usize = 50;
-
-    pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_name(raw, Field::Name, Self::MAX_CHARS).map(Self)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
     /// The form uniqueness is checked on: lowercase, so "Infra" and "infra" are the same tag.
     ///
     /// Stored next to the name rather than left to the database, which folds only ASCII case. The store compares the
@@ -36,21 +27,7 @@ impl TagName {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TagDescription(String);
-
-impl TagDescription {
-    pub const MAX_CHARS: usize = 1_000;
-
-    /// Blank input means "no description" and gives `None`.
-    pub fn parse(raw: &str) -> Result<Option<Self>, ValidationError> {
-        Ok(parse_optional(raw, Field::Description, Self::MAX_CHARS)?.map(Self))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+text_type!(TagDescription = parse_optional(Field::Description, 1_000));
 
 coded_enum! {
     /// A tag's colour, one of a fixed palette. Declared in palette order, which is the order a colour is picked in.

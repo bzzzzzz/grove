@@ -7,7 +7,7 @@ use crate::heap::Heap;
 use crate::ids::coded_enum;
 use crate::item::{Item, ItemError, Kind, Stage};
 use crate::run::{PullRequestLink, Run, STUCK_AFTER};
-use crate::text::parse_optional;
+use crate::text::text_type;
 use crate::validation::Field;
 use crate::{ItemId, Timestamp, TurnId, UserId, ValidationError};
 
@@ -147,22 +147,11 @@ impl TakeBackWhy {
     }
 }
 
-/// The optional text the person sends an agent with: trimmed, blank means none, at most 2,000 characters. Line
-/// breaks are allowed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TurnLine(String);
-
-impl TurnLine {
-    pub const MAX_CHARS: usize = 2_000;
-
-    pub fn parse(raw: &str) -> Result<Option<Self>, ValidationError> {
-        parse_optional(raw, Field::Line, Self::MAX_CHARS).map(|text| text.map(Self))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+text_type!(
+    /// The optional text the person sends an agent with: trimmed, blank means none, at most 2,000 characters. Line
+    /// breaks are allowed.
+    TurnLine = parse_optional(Field::Line, 2_000)
+);
 
 /// How and when a turn ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

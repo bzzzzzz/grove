@@ -2,7 +2,7 @@
 
 use crate::handle::Handle;
 use crate::ids::coded_enum;
-use crate::text::parse_name;
+use crate::text::text_type;
 use crate::validation::{Field, ValidationError};
 use crate::{Timestamp, UserId, Version};
 
@@ -35,21 +35,10 @@ impl Email {
     }
 }
 
-/// The name shown for a user: trimmed, 1 to 100 characters.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DisplayName(String);
-
-impl DisplayName {
-    pub const MAX_CHARS: usize = 100;
-
-    pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_name(raw, Field::DisplayName, Self::MAX_CHARS).map(Self)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+text_type!(
+    /// The name shown for a user: trimmed, 1 to 100 characters.
+    DisplayName = parse_name(Field::DisplayName, 100)
+);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct User {
