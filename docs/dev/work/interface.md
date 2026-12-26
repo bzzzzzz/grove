@@ -13,7 +13,8 @@ line where they differ from the definition.
 - [x] The reader on the library.
 - [x] The review on the library: its buttons, fields and the question before a delete.
 - [x] The bar of `grove home` on the library.
-- [x] The destination beside the review's Add: its server says where the files go, and the box shows the mark.
+- [x] The destination beside the review's Add: its server says where the files go, and the box shows the mark. Read
+      on another computer through `grove share`, it names the computer that has the graph.
 - [x] Upheap on the library: its buttons (`buttons.ts` names the library's looks), fields, group labels, radii and
       colours, besides the key chip, titles, links, states and palette it had already.
 - [x] Upheap's overlays and its choice among a few are the library's: the sheet, the question before an action, the
@@ -22,9 +23,6 @@ line where they differ from the definition.
 
 ## What isn't as ux.md has it yet
 
-- **The destination through a share.** The review's page says "stays on this Mac" of the computer that serves it. Read
-  from another computer through `grove share`, it should say that computer's name, which the page's server doesn't
-  know.
 - **The destination in the app's bar** has no words for a graph with no classifier.
 
 ## Design

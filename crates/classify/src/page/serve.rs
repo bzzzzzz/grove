@@ -328,7 +328,9 @@ async fn on_graph<T: Send + 'static>(
 /// What there is to go over in the graph, as `grove classify list` has it; how many captures wait for a run; who is asked
 /// about them, and where the files go then; and why the last run failed, if it did.
 async fn list(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
-    let listed = on_graph(&shared, limit, graph, |_, grove| {
+    // Through `grove share`, which names the graphs, the page is read on another computer.
+    let from_elsewhere = limit.is_set();
+    let listed = on_graph(&shared, limit, graph, move |_, grove| {
         let reading = Reading::of(&grove)?;
         let mut items = review::items(&grove, &reading);
         for item in items.iter_mut().filter_map(Value::as_object_mut) {
@@ -342,7 +344,7 @@ async fn list(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<Str
             "items": items,
             "waiting": if is_on { reading.waiting().len() } else { 0 },
             "agent": agent.as_ref().map(agent::Agent::name),
-            "destination": agent.as_ref().map_or_else(|| json!({"kind": "nothing"}), agent::Agent::destination),
+            "destination": agent.as_ref().map_or_else(|| json!({"kind": "nothing"}), |agent| agent.destination(from_elsewhere)),
             "last_run": run::read_end(&grove),
         }))
     })

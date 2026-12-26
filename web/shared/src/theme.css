@@ -43,7 +43,6 @@
   --accent-soft: #fffbeb;
   --accent-ink: #92400e;
   /* Words on a ground of full amber, dark in both themes. */
-  --on-accent: #0c0a09;
   --done: #0f766e;
   --overdue-soft: #fee2e2;
   --overdue-ink: #991b1b;
@@ -82,7 +81,6 @@
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-accent-ink: var(--accent-ink);
-  --color-on-accent: var(--on-accent);
   --color-done: var(--done);
   --color-overdue-soft: var(--overdue-soft);
   --color-overdue-ink: var(--overdue-ink);

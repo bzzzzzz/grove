@@ -405,6 +405,33 @@ fn the_graphs_that_list_the_classifier_or_have_suggestions_and_allow_it_are_ther
 }
 
 #[gtest]
+fn files_for_a_model_here_stay_on_this_computer_which_is_named_to_another() {
+    let site = answered(&answer());
+    let _server = site.serve();
+    let session = site.sign_in();
+    let root = site.setup.path("graph");
+    site.setup.configure(&format!(
+        "[classify]\nollama = \"m\"\nport = {}\n[[graphs]]\nroot = {root:?}\nextensions = [\"classify\"]\n",
+        site.port
+    ));
+
+    let here = session.list();
+    let own = [("Cookie", session.cookie.as_str()), ("Sec-Fetch-Site", "same-origin")];
+    let shared = [own[0], own[1], ("Grove-Graphs", "graph")];
+    let elsewhere = site.request("GET", GRAPH, &shared, None).json();
+
+    let this = if cfg!(target_os = "macos") {
+        "this Mac"
+    } else {
+        "this computer"
+    };
+    expect_eq!(here["destination"], json!({"kind": "stays", "on": this}));
+    expect_eq!(elsewhere["destination"]["kind"], json!("stays"));
+    let name = elsewhere["destination"]["on"].as_str().unwrap_or_default();
+    expect_that!(name, all!(not(eq("")), not(starts_with("this "))));
+}
+
+#[gtest]
 fn a_filing_is_corrected_in_place_and_accepted() {
     let site = answered(&answer());
     let _server = site.serve();

@@ -18,7 +18,7 @@ The app is one React app whose layout changes with the width: **phone**, **table
 
 ## Principles
 
-1. **Consistent look.** One set of tokens: stone neutrals, amber for "in progress" and for the next action, teal
+1. **Consistent look.** One set of tokens: stone neutrals, amber for "in progress", ink for the main button, teal
    for done, red only for a firm due date that's overdue. Tags take their own colour from a palette on the chip's border
    and text, with no fill; amber and red are left out of it, so the accent and overdue keep their meaning. A control
    looks the same wherever it appears: S M L XL buttons, the due choices and the tag chips are identical in the item

@@ -17,20 +17,19 @@ import { changeLabel, isClosed, NEXT_STATES, STAGE_LABELS } from "./labels";
 import { MenuChoice, MenuEntry, MenuHeading, MoreMenu } from "@grove/web-shared/ui/Menu";
 import { MoveToHeap } from "./MoveToHeap";
 import { PopoverSheet } from "@grove/web-shared/ui/PopoverSheet";
+import { sheetButtonClass } from "@grove/web-shared/ui/Button";
 import { Saving } from "@grove/web-shared/ui/Saving";
 import { isToCome } from "./reminders";
 import { Sheet, SheetChoice, sheetRowClass } from "@grove/web-shared/ui/Sheet";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
-import { iconButtonClass, focusClass } from "./buttons";
+import { compactButtonClass, iconButtonClass, focusClass } from "./buttons";
 
-/** The main state button is filled with the accent, the next action's colour, with dark text for contrast in both themes. */
-const stateButtonClass =
-  "inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:brightness-95 pointer-coarse:h-11";
+/** The main state button is the item's main button, filled with ink. */
+const stateButtonClass = compactButtonClass.primary;
 
 /** The same, as the phone's bar shows it: 52 px tall and wide. */
-const barButtonClass =
-  "inline-flex h-13 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-accent text-[15px] font-semibold text-on-accent";
+const barButtonClass = `${sheetButtonClass("main")} min-w-0 flex-1`;
 
 /** The state the main button moves the item to, or the kind it makes it. */
 type Main = { label: string; state: ItemState } | { label: "Make it a task"; state?: undefined };

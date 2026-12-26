@@ -40,9 +40,9 @@ by the folder each is in: `Notes (Work)` and `Notes (Home)`.
 Drop files anywhere on a graph's page, or choose them, write what they are or where they belong if you like, and press
 Add. They are copied to that graph's inbox, each with your comment, and a suggestion comes up once the classifier has
 looked at them. The box says where they go when they are read: "goes to" and the program your graph's agent is, which
-may send them on, "stays on this Mac" with a model on your own computer, or "nothing is sent" while the classifier is
-off. With no file, what you write becomes a note of its own. A file can have up to 256 MB. A folder can't be added here:
-put it on Grove's bar.
+may send them on, "stays on this Mac" with a model on your own computer (on another device, that computer's name), or
+"nothing is sent" while the classifier is off. With no file, what you write becomes a note of its own. A file can have
+up to 256 MB. A folder can't be added here: put it on Grove's bar.
 
 ## Going over a graph
 

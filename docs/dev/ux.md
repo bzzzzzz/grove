@@ -37,7 +37,7 @@ names, so no part names a colour of the palette.
 | `sunken` | What lies under it: the sidebar, the rows of files, a field inside a floating panel |
 | `line`, `line-strong` | A border between things; a border that has to show, as a button's or a field's |
 | `ink`, `ink-soft`, `muted` | Titles and text; rows, labels and controls at rest; counts, hints and what stands in for content |
-| `accent`, `accent-soft`, `accent-ink`, `on-accent` | Amber: see below; the last is text on full amber |
+| `accent`, `accent-soft`, `accent-ink` | Amber: see below |
 | `done` | Teal: see below |
 | `overdue-soft`, `overdue-ink` | Red: see below |
 | `scrim` | What dims the page behind a dialog, a sheet or the palette |
@@ -48,8 +48,7 @@ What each colour means, on every surface:
    a switch that is on, the focus ring. Its ink is the colour of a link. It is at one fifth strength behind a row,
    and full only as a line: a ring, a tab's underline, a border.
 2. **Amber is not the main button.** That is ink ([Parts](#parts), point 1), so that amber on a screen always says
-   "here" and never "press this". One button is filled with amber: the one on an Upheap item that moves it to its next
-   state, such as Start, as it shows the state the item is about to take.
+   "here" and never "press this".
 3. **Teal is done, and safe:** an item that is finished, text that was added, a file that stays on this computer.
 4. **Red is what failed, what is overdue and what can't be undone:** an error's words, a button that deletes, the
    ground of a question that asks before deleting. Nothing else is red.

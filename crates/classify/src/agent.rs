@@ -5,6 +5,8 @@ use crate::graph::Tg;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 /// Who `grove ask` asks about the graph's files. The person names it in their configuration.
 #[derive(Deserialize)]
@@ -40,10 +42,11 @@ impl Agent {
     }
 
     /// Where the graph's files go when it is asked, for the page: they stay on this computer with a model here, and go
-    /// to a command, which may send them on.
-    pub fn destination(&self) -> Value {
+    /// to a command, which may send them on. Read `from_elsewhere`, on another computer, this one is said by its name.
+    pub fn destination(&self, from_elsewhere: bool) -> Value {
         match self {
             Agent::Command(_) => json!({"kind": "goes", "to": self.name()}),
+            Agent::Ollama(_) if from_elsewhere => json!({"kind": "stays", "on": own_name()}),
             Agent::Ollama(_) => json!({"kind": "stays", "on": THIS_COMPUTER}),
         }
     }
@@ -55,6 +58,24 @@ const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
 } else {
     "this computer"
 };
+
+/// The name of this computer, as `hostname` has it without its domain; "the computer that has it" when it says none.
+fn own_name() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        let said = Command::new("hostname").stdin(Stdio::null()).output().ok();
+        let name = said.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+        let name = name
+            .as_deref()
+            .and_then(|name| name.trim().split('.').next())
+            .unwrap_or_default();
+        if name.is_empty() {
+            "the computer that has it".to_owned()
+        } else {
+            name.to_owned()
+        }
+    })
+}
 
 /// What the agent is asked about, and gets.
 #[derive(Clone, Copy)]
