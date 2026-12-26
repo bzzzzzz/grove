@@ -51,8 +51,6 @@ pub struct TestApp {
 pub struct TestResponse {
     pub status: StatusCode,
     pub body: Value,
-    pub session_cookie: Option<String>,
-    pub retry_after: Option<String>,
     pub headers: axum::http::HeaderMap,
     /// The body as it came, which is all there is of an image.
     pub raw: Vec<u8>,
@@ -280,19 +278,6 @@ impl TestApp {
     async fn dispatch(&self, request: Request<Body>) -> Result<TestResponse> {
         let response = self.router.clone().oneshot(request).await?;
         let status = response.status();
-        let session_cookie = response
-            .headers()
-            .get(header::SET_COOKIE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("heap_session="))
-            .and_then(|v| v.split(';').next())
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned);
-        let retry_after = response
-            .headers()
-            .get(header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
         let headers = response.headers().clone();
         let bytes = response.into_body().collect().await?.to_bytes();
         let is_raw = headers
@@ -307,8 +292,6 @@ impl TestApp {
         Ok(TestResponse {
             status,
             body,
-            session_cookie,
-            retry_after,
             headers,
             raw: bytes.to_vec(),
         })
@@ -551,18 +534,6 @@ impl TestApp {
             )
             .await?;
         Ok(format!("{}/items/{key}", self.heap_url(&heap_id).await?))
-    }
-
-    /// `/api/v1/teams/{team}/members/{username}` for `user_id` in the team with `team_id`.
-    pub async fn member_url(&self, team_id: impl AsRef<str>, user_id: impl AsRef<str>) -> Result<String> {
-        let id: uuid::Uuid = user_id.as_ref().parse()?;
-        let username = self
-            .query_text(
-                &format!("SELECT slug FROM teams WHERE personal_user_id = '{id}'"),
-                "slug",
-            )
-            .await?;
-        Ok(format!("{}/members/{username}", self.team_url(team_id).await?))
     }
 
     /// The one text value `column` of the first row `sql` returns.

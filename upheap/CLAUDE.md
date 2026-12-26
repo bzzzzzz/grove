@@ -15,7 +15,8 @@ the web app on a graph, for one person.
 - `crates/cli`: the `upheap` command-line client (lib + thin bin), over HTTP with `api-types`. Never depends on `api`,
   `service` or `store` outside its tests.
 - `crates/graph`: the database mirrored to a typed graph, read and written through the `grove` command, and rebuilt from
-  it. The CLI's tests run it after each test. Depends on `domain`, to split a document's text into blocks.
+  it. The CLI's tests run it after each test. Depends on `domain`, to split a document's text into blocks,
+  and on `../crates/core` for the model's rules for names and fields.
 - `crates/grove-upheap`: the `grove-upheap` binary, Grove's extension `grove upheap`: the server on a graph for one
   person (`serve`), its setup (`setup`), the web app's one-time link (`url`, `open`), how much waits (`status`), and the
   `openapi` subcommand. Embeds the web app. Depends on `api`, `service`, `store` and `graph`.
