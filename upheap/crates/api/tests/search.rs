@@ -19,13 +19,12 @@ async fn item(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<V
 /// `GET /me/search` for `q`, sent as it is.
 async fn search(app: &TestApp, session: &str, q: &str) -> Result<Value> {
     let response = app
-        .get(
+        .read(
             session,
             &format!("/api/v1/me/search?q={}", q.replace('%', "%25").replace(' ', "%20")),
         )
-        .await?
-        .ensure(StatusCode::OK, "search")?;
-    Ok(response.body)
+        .await?;
+    Ok(response)
 }
 
 /// The titles of the rows, in order.

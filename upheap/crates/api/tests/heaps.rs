@@ -11,8 +11,8 @@ use serde_json::json;
 /// Registers Ada and returns her session and personal team ID.
 async fn ada(app: &TestApp) -> Result<(String, String)> {
     let (session, _) = app.register("ada@example.test").await?;
-    let me = app.get(&session, "/api/v1/me").await?;
-    let team = me.body["teams"][0]["id"].as_str().context("no team")?.to_owned();
+    let me = app.me(&session).await?;
+    let team = me["teams"][0]["id"].as_str().context("no team")?.to_owned();
     Ok((session, team))
 }
 
@@ -38,7 +38,7 @@ async fn a_new_heap_is_listed_for_every_member_of_its_team() -> Result<()> {
 
     // Act
     let created = create_heap(&app, &session, &team, "Ops").await?;
-    let me = app.get(&session, "/api/v1/me").await?;
+    let me = app.me(&session).await?;
     let heap = created.body["id"].as_str().context("no id")?;
     let list = app
         .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
@@ -61,7 +61,7 @@ async fn a_new_heap_is_listed_for_every_member_of_its_team() -> Result<()> {
             "view_history"
         ]))
     );
-    let names: Vec<&str> = me.body["teams"][0]["heaps"]
+    let names: Vec<&str> = me["teams"][0]["heaps"]
         .as_array()
         .map(|heaps| heaps.iter().filter_map(|h| h["name"].as_str()).collect())
         .unwrap_or_default();
@@ -144,13 +144,13 @@ async fn renaming_a_heap_needs_its_current_version() -> Result<()> {
     let stale = app
         .patch(&session, &path, &created.body["version"], json!({ "name": "Ops 2" }))
         .await?;
-    let fetched = app.get(&session, &path).await?;
+    let fetched = app.read(&session, &path).await?;
 
     // Assert
     expect_that!(renamed.body["name"], eq(&json!("Infra")));
     expect_that!(stale.body["code"], eq(&json!("version_conflict")));
-    expect_that!(fetched.body["name"], eq(&json!("Infra")));
-    expect_that!(fetched.body["version"], eq(&renamed.body["version"]));
+    expect_that!(fetched["name"], eq(&json!("Infra")));
+    expect_that!(fetched["version"], eq(&renamed.body["version"]));
     Ok(())
 }
 
@@ -166,8 +166,8 @@ async fn shared(app: &TestApp) -> Result<Shared> {
     let (admin, _) = app.register("admin@example.test").await?;
     let (member, _) = app.register("member@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.get(&member, "/api/v1/me").await?;
-    let user = me.body["user"]["id"].as_str().context("no user")?;
+    let me = app.me(&member).await?;
+    let user = me["user"]["id"].as_str().context("no user")?;
     app.add_member(&team, user).await?;
     let path = app.heap_url(&heap).await?;
     Ok(Shared {
@@ -662,11 +662,11 @@ async fn a_field_the_heap_patch_does_not_have_is_refused_and_nothing_is_saved() 
             json!({ "name": "Infra", "colour": "red" }),
         )
         .await?;
-    let fetched = app.get(&session, &path).await?;
+    let fetched = app.read(&session, &path).await?;
 
     // Assert
     expect_that!(renamed.status, eq(StatusCode::BAD_REQUEST));
-    expect_that!(fetched.body["name"], eq(&json!("Ops")));
-    expect_that!(fetched.body["version"], eq(&created.body["version"]));
+    expect_that!(fetched["name"], eq(&json!("Ops")));
+    expect_that!(fetched["version"], eq(&created.body["version"]));
     Ok(())
 }

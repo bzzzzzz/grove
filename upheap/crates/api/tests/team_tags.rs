@@ -338,13 +338,13 @@ async fn filters_and_the_tag_order_take_a_team_tag() -> Result<()> {
             json!({ "tags": 40, "tag_order": [tag_id] }),
         )
         .await?;
-    let heap = w.app.get(&w.session, &heap_path).await?;
+    let heap = w.app.read(&w.session, &heap_path).await?;
     let saved = w
         .app
         .patch(
             &w.session,
             &format!("{heap_path}/weights"),
-            &heap.body["version"],
+            &heap["version"],
             json!({ "tags": 40, "tag_order": [tag_id] }),
         )
         .await?;
@@ -430,7 +430,7 @@ async fn a_team_tag_gets_a_colour_and_a_colour_edit_is_returned_and_audited() ->
     let in_heap = w.heap_tags(&w.first).await?;
     let log = w
         .app
-        .get(
+        .read(
             &w.session,
             &format!(
                 "{}/audit?entity_id={}",
@@ -455,7 +455,7 @@ async fn a_team_tag_gets_a_colour_and_a_colour_edit_is_returned_and_audited() ->
         some(eq(&json!("teal")))
     );
     expect_that!(
-        log.body["entries"][0]["changes"],
+        log["entries"][0]["changes"],
         eq(&json!([
             { "field": "color", "label": "Colour", "before": "Blue", "after": "Teal", "text_diff": null },
         ]))

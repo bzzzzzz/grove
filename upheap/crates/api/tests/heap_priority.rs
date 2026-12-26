@@ -141,8 +141,8 @@ async fn setting_the_same_value_twice_records_one_entry_in_the_personal_team() -
 async fn a_priority_change_in_the_personal_log_names_the_heap_of_another_team() -> Result<()> {
     // Arrange
     let s = two_people().await?;
-    let me = s.app.get(&s.member, "/api/v1/me").await?;
-    let username = me.body["user"]["username"].as_str().context("no username")?.to_owned();
+    let me = s.app.me(&s.member).await?;
+    let username = me["user"]["username"].as_str().context("no username")?.to_owned();
 
     // Act
     s.app.set_priority(&s.member, &s.heap, 4).await?;

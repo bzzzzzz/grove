@@ -139,15 +139,14 @@ async fn a_review_needs_a_done_run_on_a_task_with_a_link() -> Result<()> {
 async fn a_review_in_a_run_that_goes_to_defined_is_refused() -> Result<()> {
     // Arrange: a task that is not defined yet, so its turn goes to defined.
     let w = world().await?;
-    let task = w
+    let key = w
         .app
-        .new_item(
+        .new_item_key(
             &w.session,
             &w.heap,
             json!({ "title": "Not yet defined", "description": "Why" }),
         )
         .await?;
-    let key = task["key"].as_str().context("key")?.to_owned();
     let made = w.edit(&key, json!({ "kind": "task" })).await?;
     anyhow::ensure!(made.status == StatusCode::OK, "{}", made.body);
     w.send_turn(&key).await?;
@@ -169,11 +168,10 @@ async fn a_review_in_a_run_that_goes_to_defined_is_refused() -> Result<()> {
 async fn a_review_on_a_note_is_refused() -> Result<()> {
     // Arrange: a note with a turn, claimed.
     let w = world().await?;
-    let note = w
+    let key = w
         .app
-        .new_item(&w.session, &w.heap, json!({ "title": "A note", "description": "Why" }))
+        .new_item_key(&w.session, &w.heap, json!({ "title": "A note", "description": "Why" }))
         .await?;
-    let key = note["key"].as_str().context("key")?.to_owned();
     w.send_turn(&key).await?;
     let run = w.claimed().await?;
 
@@ -353,11 +351,10 @@ async fn two_reviews_one_approved_end_to_end() -> Result<()> {
     // Arrange: a defined task with two steps that blocks another item, and a done turn.
     let w = world().await?;
     let key = w.defined_task("Paint the fence", 2).await?;
-    let blocked = w
+    let blocked_key = w
         .app
-        .new_item(&w.session, &w.heap, json!({ "title": "Hang the gate" }))
+        .new_item_key(&w.session, &w.heap, json!({ "title": "Hang the gate" }))
         .await?;
-    let blocked_key = blocked["key"].as_str().context("key")?.to_owned();
     let task_id = w.get(&key).await?["id"].clone();
     w.edit(
         &blocked_key,
@@ -462,9 +459,9 @@ async fn not_yet_returns_the_task_to_the_agent_with_the_comment() -> Result<()> 
     );
     let next = w
         .app
-        .get(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
+        .read(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
         .await?;
-    expect_that!(next.body["item"]["key"], eq(&json!(key)));
+    expect_that!(next["item"]["key"], eq(&json!(key)));
     Ok(())
 }
 
@@ -478,12 +475,12 @@ async fn waiting_for_me_shows_a_review_with_its_link_and_round() -> Result<()> {
     w.finish(&run).await?;
 
     // Act
-    let waiting = w.app.get(&w.session, "/api/v1/me/waiting").await?;
+    let waiting = w.app.read(&w.session, "/api/v1/me/waiting").await?;
 
     // Assert
-    expect_that!(waiting.body["count"], eq(&json!(1)));
+    expect_that!(waiting["count"], eq(&json!(1)));
     expect_that!(
-        waiting.body["rows"][0]["question"]["review"],
+        waiting["rows"][0]["question"]["review"],
         eq(&json!({ "link": PR1, "piece": PR1, "round": 1 }))
     );
     Ok(())
@@ -491,15 +488,14 @@ async fn waiting_for_me_shows_a_review_with_its_link_and_round() -> Result<()> {
 
 /// A note with a context, sent to an agent, reached by a run. Returns its key.
 async fn reached_note(w: &World) -> Result<String> {
-    let note = w
+    let key = w
         .app
-        .new_item(
+        .new_item_key(
             &w.session,
             &w.heap,
             json!({ "title": "Rotate the certs", "description": "Why" }),
         )
         .await?;
-    let key = note["key"].as_str().context("key")?.to_owned();
     w.send_turn(&key).await?;
     let run = w.claimed().await?;
     w.app

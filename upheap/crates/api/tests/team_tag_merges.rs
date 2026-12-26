@@ -491,8 +491,8 @@ async fn a_member_reads_a_team_tags_history_with_its_merge_naming_the_heap_tags(
     let w = world().await?;
     let member_email = "grace@example.test";
     let (member, _) = w.app.register(member_email).await?;
-    let me = w.app.get(&member, "/api/v1/me").await?;
-    let member_id = me.body["user"]["id"].as_str().context("user has no id")?;
+    let me = w.app.me(&member).await?;
+    let member_id = me["user"]["id"].as_str().context("user has no id")?;
     w.app.add_member(&w.team, member_id).await?;
     let team_tag = w.make_team_tag(json!({ "name": "billing-ops" }), None).await?.body;
     let described = w

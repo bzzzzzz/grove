@@ -32,23 +32,21 @@ async fn items_carry_their_tags_by_name() -> Result<()> {
             json!({ "title": "Rotate keys", "tag_ids": [ops, backend, ops] }),
         )
         .await?;
-    let list = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
-        .await?;
+    let list = app.items(&session, &heap, "").await?;
     let tags = app
-        .get(&session, &format!("{}/tags", app.heap_url(&heap).await?))
+        .read(&session, &format!("{}/tags", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
     expect_that!(created.status, eq(StatusCode::CREATED));
     expect_that!(tag_names(&created.body), elements_are![eq(&"Backend"), eq(&"ops")]);
     expect_that!(
-        tag_names(&list.body["ranked"][0]["item"]),
+        tag_names(&list["ranked"][0]["item"]),
         elements_are![eq(&"Backend"), eq(&"ops")]
     );
-    expect_that!(tags.body["tags"].as_array().map(Vec::len), some(eq(2)));
-    expect_that!(tags.body["allowed_actions"], eq(&json!(["create"])));
-    expect_that!(tags.body["tags"][0]["allowed_actions"], eq(&json!(["edit"])));
+    expect_that!(tags["tags"].as_array().map(Vec::len), some(eq(2)));
+    expect_that!(tags["allowed_actions"], eq(&json!(["create"])));
+    expect_that!(tags["tags"][0]["allowed_actions"], eq(&json!(["edit"])));
     Ok(())
 }
 
@@ -110,7 +108,7 @@ async fn renaming_a_tag_renames_it_on_every_item() -> Result<()> {
         )
         .await?;
     let reloaded = app
-        .get(
+        .read(
             &session,
             &app.item_url(item.body["id"].as_str().unwrap_or_default()).await?,
         )
@@ -118,7 +116,7 @@ async fn renaming_a_tag_renames_it_on_every_item() -> Result<()> {
 
     // Assert
     expect_that!(renamed.body["description"], eq(&json!("Shared services")));
-    expect_that!(tag_names(&reloaded.body), elements_are![eq(&"platform")]);
+    expect_that!(tag_names(&reloaded), elements_are![eq(&"platform")]);
     Ok(())
 }
 
@@ -222,13 +220,13 @@ async fn closed_items_keep_their_tags_until_reopened() -> Result<()> {
         .patch(&session, &path, &done.body["version"], json!({ "tag_ids": [] }))
         .await?;
     let closed = app
-        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
+        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
     expect_that!(retag.status, eq(StatusCode::CONFLICT));
     expect_that!(retag.body["code"], eq(&json!("item_closed")));
-    expect_that!(tag_names(&closed.body["items"][0]), elements_are![eq(&"ops")]);
+    expect_that!(tag_names(&closed["items"][0]), elements_are![eq(&"ops")]);
     Ok(())
 }
 
@@ -387,12 +385,7 @@ async fn changing_a_colour_bumps_the_version_and_shows_in_the_history() -> Resul
             json!({ "color": "teal" }),
         )
         .await?;
-    let history = app
-        .get(
-            &session,
-            &format!("{}/audit?entity_id={tag_id}", app.heap_url(&heap).await?),
-        )
-        .await?;
+    let history = app.history(&session, &heap, tag_id).await?;
 
     // Assert
     expect_that!(same.body["version"], eq(&tag.body["version"]));
@@ -402,7 +395,7 @@ async fn changing_a_colour_bumps_the_version_and_shows_in_the_history() -> Resul
         some(gt(tag.body["version"].as_u64().unwrap_or_default()))
     );
     expect_that!(
-        history.body["entries"][0]["changes"],
+        history["entries"][0]["changes"],
         eq(&json!([
             { "field": "color", "label": "Colour", "before": "Rose", "after": "Teal", "text_diff": null },
         ]))
@@ -432,13 +425,13 @@ async fn a_field_the_tag_requests_do_not_have_is_refused_and_nothing_is_saved() 
             json!({ "name": "platform", "shade": "dark" }),
         )
         .await?;
-    let listed = app.get(&session, &tags).await?;
+    let listed = app.read(&session, &tags).await?;
 
     // Assert
     expect_that!(created.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(renamed.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(
-        listed.body["tags"]
+        listed["tags"]
             .as_array()
             .map(|tags| tags.iter().filter_map(|t| t["name"].as_str()).collect::<Vec<_>>()),
         some(elements_are![eq(&"infra")])

@@ -269,8 +269,8 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
     // Arrange
     let (app, session, heap, key) = note().await?;
     let path = documents_path(&app, &heap, &key).await?;
-    let item = app.get(&session, &path.replace("/documents", "")).await?;
-    let id = item.body["id"].as_str().context("no id")?.to_owned();
+    let item = app.read(&session, &path.replace("/documents", "")).await?;
+    let id = item["id"].as_str().context("no id")?.to_owned();
     app.clock.advance(domain::Duration::from_millis(1));
 
     // Act
@@ -278,12 +278,7 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
     app.clock.advance(domain::Duration::from_millis(1));
     publish(&app, &session, &format!("{path}/1/versions"), "Plan 2", "Two.\n").await?;
     let entries = app.audit_entries(&id).await?;
-    let history = app
-        .get(
-            &session,
-            &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-        )
-        .await?;
+    let history = app.history(&session, &heap, &id).await?;
 
     // Assert
     let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
@@ -303,11 +298,8 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
         entries[2].1,
         eq(&json!({ "document": 1, "document_version": 2, "title": "Plan 2" }))
     );
-    expect_that!(
-        history.body["entries"][0]["phrase"],
-        eq(&json!("published a document on"))
-    );
-    expect_that!(history.body["entries"][0]["changes"][0]["after"], eq(&json!("d1")));
+    expect_that!(history["entries"][0]["phrase"], eq(&json!("published a document on")));
+    expect_that!(history["entries"][0]["changes"][0]["after"], eq(&json!("d1")));
     Ok(())
 }
 
@@ -352,10 +344,9 @@ async fn send(app: &TestApp, session: &str, run: &str, path: &str, body: Value) 
 async fn a_run_publishes_on_its_own_item_only() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let other = app
-        .new_item(&session, &heap, json!({ "title": "Another item" }))
+    let other_key = app
+        .new_item_key(&session, &heap, json!({ "title": "Another item" }))
         .await?;
-    let other_key = other["key"].as_str().context("no key")?.to_owned();
     let run = claim_run(&app, &session, &heap, &key).await?;
     let path = documents_path(&app, &heap, &key).await?;
     // Act
@@ -695,10 +686,9 @@ async fn comments_since_a_version_are_the_threads_with_a_comment_made_since_it_w
 async fn a_run_comments_on_its_own_item_only() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let other = app
-        .new_item(&session, &heap, json!({ "title": "Another item" }))
+    let other_key = app
+        .new_item_key(&session, &heap, json!({ "title": "Another item" }))
         .await?;
-    let other_key = other["key"].as_str().context("no key")?.to_owned();
     let path = documents_path(&app, &heap, &key).await?;
     let other_path = documents_path(&app, &heap, &other_key).await?;
     publish(&app, &session, &path, "Plan", "One.\n").await?;
@@ -864,8 +854,7 @@ async fn an_image_is_served_with_its_headers_to_a_session_without_a_csrf_header(
 async fn an_image_of_one_item_is_not_found_on_another() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let other = app.new_item(&session, &heap, json!({ "title": "Another" })).await?;
-    let other_key = other["key"].as_str().context("no key")?;
+    let other_key = app.new_item_key(&session, &heap, json!({ "title": "Another" })).await?;
     let address = upload(&app, &session, &heap, &key, PNG).await?.body["address"]
         .as_str()
         .context("no address")?
@@ -928,8 +917,7 @@ async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte
 async fn a_run_uploads_an_image_on_its_own_item_only() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let other = app.new_item(&session, &heap, json!({ "title": "Another" })).await?;
-    let other_key = other["key"].as_str().context("no key")?.to_owned();
+    let other_key = app.new_item_key(&session, &heap, json!({ "title": "Another" })).await?;
     let run = claim_run(&app, &session, &heap, &key).await?;
     let to = |key: String| {
         let app = &app;

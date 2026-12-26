@@ -292,11 +292,10 @@ async fn a_task_added_in_a_prepare_heap_gets_a_turn_to_define_it() -> Result<()>
     app.set_prepare(&admin, &heap, true).await?;
 
     // Act
-    let created = app
-        .new_item(&admin, &heap, json!({ "title": "Rotate the certs", "kind": "task" }))
+    let key = app
+        .new_item_key(&admin, &heap, json!({ "title": "Rotate the certs", "kind": "task" }))
         .await?;
-    let key = created["key"].as_str().context("no key")?;
-    let prepared = app.get_item(&admin, &heap, key).await?;
+    let prepared = app.get_item(&admin, &heap, &key).await?;
 
     // Assert
     expect_that!(prepared["kind"], eq(&json!("task")));
@@ -308,12 +307,10 @@ async fn a_task_added_in_a_prepare_heap_gets_a_turn_to_define_it() -> Result<()>
 
 /// How many items the heap's list shows.
 async fn listed_count(app: &TestApp, session: &str, heap: &str) -> Result<usize> {
-    let list = app
-        .get(session, &format!("{}/items", app.heap_url(heap).await?))
-        .await?;
+    let list = app.items(session, heap, "").await?;
     Ok(["pinned", "ranked", "blocked"]
         .iter()
-        .filter_map(|group| list.body[group].as_array())
+        .filter_map(|group| list[group].as_array())
         .map(Vec::len)
         .sum())
 }
@@ -594,9 +591,9 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
     let waiting_row = app.listed_item(&session, &heap, &waiting).await?;
     let without_row = app.listed_item(&session, &heap, &without).await?;
     let closed_list = app
-        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
+        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
-    let waiting_list = app.get(&session, "/api/v1/me/waiting").await?;
+    let waiting_list = app.read(&session, "/api/v1/me/waiting").await?;
 
     // Assert
     expect_that!(with_row["with_agent"], eq(&json!(true)));
@@ -608,10 +605,10 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
     expect_that!(without_row["with_agent"], eq(&json!(false)));
     expect_that!(without_row["turn"], eq(&Value::Null));
     expect_that!(allowed_actions(&without_row), contains(eq(&"send_to_agent")));
-    let closed_rows = closed_list.body["items"].as_array().context("no closed items")?;
+    let closed_rows = closed_list["items"].as_array().context("no closed items")?;
     expect_that!(closed_rows[0]["turn"], eq(&Value::Null));
     expect_that!(closed_rows[0]["with_agent"], eq(&json!(false)));
-    let rows = waiting_list.body["rows"].as_array().context("no rows")?;
+    let rows = waiting_list["rows"].as_array().context("no rows")?;
     expect_that!(rows.len(), eq(1));
     expect_that!(rows[0]["item"]["with_agent"], eq(&json!(false)));
     expect_that!(rows[0]["item"]["turn"]["goal"], eq(&json!("with_context")));

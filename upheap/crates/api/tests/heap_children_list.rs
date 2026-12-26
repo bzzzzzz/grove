@@ -21,8 +21,8 @@ struct World {
 async fn world() -> Result<World> {
     let app = TestApp::start().await?;
     let (session, _) = app.register("ada@example.test").await?;
-    let me = app.get(&session, "/api/v1/me").await?;
-    let team = me.body["teams"][0]["id"].as_str().context("no team")?.to_owned();
+    let me = app.me(&session).await?;
+    let team = me["teams"][0]["id"].as_str().context("no team")?.to_owned();
     let mut world = World {
         app,
         session,
@@ -71,13 +71,12 @@ impl World {
     async fn list(&self, query: &str) -> Result<Value> {
         let list = self
             .app
-            .get(
+            .read(
                 &self.session,
                 &format!("{}/items?{query}", self.app.heap_url(&self.parent).await?),
             )
-            .await?
-            .ensure(StatusCode::OK, "list")?;
-        Ok(list.body)
+            .await?;
+        Ok(list)
     }
 
     /// Moves a new item to in progress.

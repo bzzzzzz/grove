@@ -83,17 +83,12 @@ async fn a_critical_item_ranks_above_an_idea_and_says_why() -> Result<()> {
     .await?;
 
     // Act
-    let list = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
-        .await?;
+    let list = app.items(&session, &heap, "").await?;
 
     // Assert
+    expect_that!(list["ranked"][0]["item"]["title"], eq(&json!("Renew the certificate")));
     expect_that!(
-        list.body["ranked"][0]["item"]["title"],
-        eq(&json!("Renew the certificate"))
-    );
-    expect_that!(
-        list.body["ranked"][0]["contributors"][0],
+        list["ranked"][0]["contributors"][0],
         eq(&json!({ "factor": "need", "label": "Need: Critical", "share_percent": 100 }))
     );
     Ok(())
@@ -115,14 +110,12 @@ async fn a_ranked_item_says_what_holds_it_back_and_the_first_one_says_nothing() 
         .await?;
 
     // Act
-    let list = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
-        .await?;
+    let list = app.items(&session, &heap, "").await?;
 
     // Assert
-    expect_that!(list.body["ranked"][0]["held_back_by"], eq(&json!([])));
+    expect_that!(list["ranked"][0]["held_back_by"], eq(&json!([])));
     expect_that!(
-        list.body["ranked"][1]["held_back_by"],
+        list["ranked"][1]["held_back_by"],
         eq(&json!([
             { "gap": "need", "label": "Need: Idea" },
             { "gap": "due", "label": "No due date" },
@@ -154,15 +147,13 @@ async fn the_first_item_listed_says_nothing_even_when_it_is_not_the_top_of_the_h
     }
 
     // Act
-    let list = app
-        .get(&session, &format!("{}/items?effort=m", app.heap_url(&heap).await?))
-        .await?;
+    let list = app.items(&session, &heap, "?effort=m").await?;
 
     // Assert
-    expect_that!(list.body["ranked"][0]["position"], eq(&json!(1)));
-    expect_that!(list.body["ranked"][0]["held_back_by"], eq(&json!([])));
+    expect_that!(list["ranked"][0]["position"], eq(&json!(1)));
+    expect_that!(list["ranked"][0]["held_back_by"], eq(&json!([])));
     expect_that!(
-        list.body["ranked"][1]["held_back_by"],
+        list["ranked"][1]["held_back_by"],
         eq(&json!([
             { "gap": "need", "label": "Need: Idea" },
             { "gap": "due", "label": "No due date" },
@@ -188,13 +179,11 @@ async fn under_another_sort_nothing_holds_an_item_back() -> Result<()> {
         .await?;
 
     // Act
-    let list = app
-        .get(&session, &format!("{}/items?sort=due", app.heap_url(&heap).await?))
-        .await?;
+    let list = app.items(&session, &heap, "?sort=due").await?;
 
     // Assert
-    expect_that!(list.body["ranked"].as_array().map(Vec::len), some(eq(2)));
-    expect_that!(list.body["ranked"][0]["held_back_by"], eq(&json!([])));
-    expect_that!(list.body["ranked"][1]["held_back_by"], eq(&json!([])));
+    expect_that!(list["ranked"].as_array().map(Vec::len), some(eq(2)));
+    expect_that!(list["ranked"][0]["held_back_by"], eq(&json!([])));
+    expect_that!(list["ranked"][1]["held_back_by"], eq(&json!([])));
     Ok(())
 }

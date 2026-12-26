@@ -252,8 +252,8 @@ async fn a_question_in_the_run_is_refused_while_a_comment_is_unshown_and_goes_th
             contains_substring("Check the CA first")
         );
         expect_that!(again.status, eq(StatusCode::CREATED), "{kind}: {}", again.body);
-        let item = s.app.get(&s.session, &s.path).await?;
-        expect_that!(item.body["questions"].as_array().map(Vec::len), some(eq(1)), "{kind}");
+        let item = s.app.read(&s.session, &s.path).await?;
+        expect_that!(item["questions"].as_array().map(Vec::len), some(eq(1)), "{kind}");
     }
     Ok(())
 }

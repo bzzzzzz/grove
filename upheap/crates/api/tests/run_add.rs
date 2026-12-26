@@ -84,9 +84,9 @@ async fn a_run_adds_a_note_with_a_context_to_its_own_heap_and_no_turn_opens() ->
     expect_that!(turns, eq(1));
     // The item reads the same later.
     let key = item["key"].as_str().context("key")?;
-    let fetched = s.app.get(&s.session, &s.app.item_path(&s.heap, key).await?).await?;
-    expect_that!(fetched.body["origin"]["key"], eq(&json!(s.held)));
-    expect_that!(fetched.body["added_in_run"], eq(&json!(true)));
+    let fetched = s.app.read(&s.session, &s.app.item_path(&s.heap, key).await?).await?;
+    expect_that!(fetched["origin"]["key"], eq(&json!(s.held)));
+    expect_that!(fetched["added_in_run"], eq(&json!(true)));
     Ok(())
 }
 
@@ -167,18 +167,18 @@ async fn a_run_is_refused_an_item_it_would_send_and_adds_nothing() -> Result<()>
     // Arrange
     let s = held().await?;
     let list = format!("{}/items", s.app.heap_url(&s.heap).await?);
-    let before = s.app.get(&s.session, &list).await?;
+    let before = s.app.read(&s.session, &list).await?;
 
     // Act
     let sent = s
         .add(json!({ "title": "Sent", "description": "Context", "send": { "reach": "one" } }))
         .await?;
-    let after = s.app.get(&s.session, &list).await?;
+    let after = s.app.read(&s.session, &list).await?;
 
     // Assert
     expect_that!(sent.status, eq(StatusCode::FORBIDDEN));
     expect_that!(code(&sent), some(eq("run_add_sent")));
-    expect_that!(after.body, eq(&before.body));
+    expect_that!(after, eq(&before));
     Ok(())
 }
 
@@ -393,32 +393,20 @@ async fn the_heap_audit_names_the_run_and_item_of_an_agents_change_and_not_of_a_
 
     // Act: the run sets the context, then the person edits the title.
     let by_run = s.patch(&path, json!({ "description": "Context from the run" })).await?;
-    let current = s.app.get(&s.session, &path).await?;
+    let current = s.app.read(&s.session, &path).await?;
     let by_person = s
         .app
-        .patch(
-            &s.session,
-            &path,
-            &current.body["version"],
-            json!({ "title": "Renamed" }),
-        )
+        .patch(&s.session, &path, &current["version"], json!({ "title": "Renamed" }))
         .await?;
     let audit = s
         .app
-        .get(
-            &s.session,
-            &format!(
-                "{}/audit?entity_id={}",
-                s.app.heap_url(&s.heap).await?,
-                current.body["id"].as_str().context("id")?
-            ),
-        )
+        .history(&s.session, &s.heap, current["id"].as_str().context("id")?)
         .await?;
 
     // Assert
     expect_that!(by_run.status, eq(StatusCode::OK));
     expect_that!(by_person.status, eq(StatusCode::OK));
-    let entries = audit.body["entries"].as_array().context("entries")?;
+    let entries = audit["entries"].as_array().context("entries")?;
     let runs: Vec<&Value> = entries.iter().map(|entry| &entry["run"]).collect();
     // Newest first: the person's edit, the run's edit, the creation.
     expect_that!(runs[0], eq(&Value::Null));

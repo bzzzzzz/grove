@@ -63,13 +63,8 @@ async fn edit(app: &TestApp, session: &str, item: &Value, body: Value) -> Result
 }
 
 async fn history(app: &TestApp, session: &str, heap: &str, entity: &str) -> Result<Value> {
-    let audit = app
-        .get(
-            session,
-            &format!("{}/audit?entity_id={entity}", app.heap_url(heap).await?),
-        )
-        .await?;
-    Ok(audit.body)
+    let audit = app.history(session, heap, entity).await?;
+    Ok(audit)
 }
 
 /// The changes of an audit entry.
@@ -263,13 +258,13 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
     let moved = w.moved().await?;
     let next = w
         .app
-        .get(&w.session, &format!("/api/v1/work/next?heaps={target_ref}"))
+        .read(&w.session, &format!("/api/v1/work/next?heaps={target_ref}"))
         .await?;
 
     // Assert
     expect_that!(moved.status, eq(StatusCode::OK));
     expect_that!(moved.body["turn"]["goal"], eq(&json!("with_context")));
-    expect_that!(next.body["item"]["key"], eq(&w.item["key"]));
+    expect_that!(next["item"]["key"], eq(&w.item["key"]));
     Ok(())
 }
 
@@ -354,9 +349,9 @@ async fn the_history_follows_the_item_to_the_new_heap() -> Result<()> {
     // The entry is recorded in the heap the item went to, and the old heap's own log doesn't have it.
     let old_heap_log = w
         .app
-        .get(&w.session, &format!("{}/audit", w.app.heap_url(&w.from).await?))
+        .read(&w.session, &format!("{}/audit", w.app.heap_url(&w.from).await?))
         .await?;
-    expect_that!(history_actions(&old_heap_log.body), not(contains(eq(&"item_moved"))));
+    expect_that!(history_actions(&old_heap_log), not(contains(eq(&"item_moved"))));
     Ok(())
 }
 

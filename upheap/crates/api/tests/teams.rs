@@ -30,7 +30,7 @@ async fn a_new_team_has_a_root_heap() -> Result<()> {
 
     // Act
     let team = create_team(&app, &session, "  Platform  ").await?;
-    let me = app.get(&session, "/api/v1/me").await?;
+    let me = app.me(&session).await?;
 
     // Assert
     expect_that!(team["name"], eq(&json!("Platform")));
@@ -54,7 +54,7 @@ async fn a_new_team_has_a_root_heap() -> Result<()> {
         team["allowed_actions"],
         eq(&json!(["rename", "change_slug", "create_heap"]))
     );
-    let names: Vec<&str> = me.body["teams"]
+    let names: Vec<&str> = me["teams"]
         .as_array()
         .map(|teams| teams.iter().filter_map(|t| t["name"].as_str()).collect())
         .unwrap_or_default();
@@ -246,7 +246,7 @@ async fn a_field_the_team_requests_do_not_have_is_refused() -> Result<()> {
         )
         .await?;
     let after = get_team(&app, &admin, &id).await?;
-    let me = app.get(&admin, "/api/v1/me").await?;
+    let me = app.me(&admin).await?;
 
     // Assert
     expect_that!(new_team.status, eq(StatusCode::BAD_REQUEST));
@@ -256,7 +256,7 @@ async fn a_field_the_team_requests_do_not_have_is_refused() -> Result<()> {
     // Only the team's root heap: the refused heap request made none.
     expect_that!(after.body["heaps"].as_array().map(Vec::len), some(eq(1)));
     // Her personal team and Platform: the refused request made no team.
-    expect_that!(me.body["teams"].as_array().map(Vec::len), some(eq(2)));
+    expect_that!(me["teams"].as_array().map(Vec::len), some(eq(2)));
     Ok(())
 }
 
@@ -278,11 +278,11 @@ async fn a_field_the_profile_patch_does_not_have_is_refused_and_nothing_is_saved
             json!({ "display_name": "Countess", "nickname": "Countess" }),
         )
         .await?;
-    let after = app.get(&ada, "/api/v1/me").await?;
+    let after = app.me(&ada).await?;
 
     // Assert
     expect_that!(changed.status, eq(StatusCode::BAD_REQUEST));
-    expect_that!(after.body["user"]["display_name"], eq(&json!("Ada")));
-    expect_that!(after.body["user"]["version"], eq(&version));
+    expect_that!(after["user"]["display_name"], eq(&json!("Ada")));
+    expect_that!(after["user"]["version"], eq(&version));
     Ok(())
 }

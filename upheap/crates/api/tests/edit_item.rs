@@ -52,22 +52,22 @@ async fn one_save_changes_every_field_in_one_version_and_one_audit_entry() -> Re
         }),
     )
     .await?;
-    let fetched = app.get(&session, &app.item_url(&item).await?).await?;
+    let fetched = app.read(&session, &app.item_url(&item).await?).await?;
     let audit = app.audit_entries(&item).await?;
 
     // Assert
     expect_that!(saved.status, eq(StatusCode::OK));
     expect_that!(saved.body["version"], eq(&json!(2)));
-    expect_that!(fetched.body, eq(&saved.body));
-    expect_that!(fetched.body["title"], eq(&json!("Migrate the reports")));
-    expect_that!(fetched.body["description"], eq(&json!("After the upgrade.")));
-    expect_that!(fetched.body["effort"], eq(&json!("l")));
-    expect_that!(fetched.body["impact"], eq(&json!("xl")));
-    expect_that!(fetched.body["due"]["date"], eq(&json!("2027-02-01")));
-    expect_that!(fetched.body["due"]["firm"], eq(&json!(true)));
-    expect_that!(fetched.body["tags"][0]["id"], eq(&json!(tag)));
-    expect_that!(fetched.body["state"], eq(&json!("blocked")));
-    expect_that!(fetched.body["blocked_by"]["id"], eq(&json!(blocker)));
+    expect_that!(fetched, eq(&saved.body));
+    expect_that!(fetched["title"], eq(&json!("Migrate the reports")));
+    expect_that!(fetched["description"], eq(&json!("After the upgrade.")));
+    expect_that!(fetched["effort"], eq(&json!("l")));
+    expect_that!(fetched["impact"], eq(&json!("xl")));
+    expect_that!(fetched["due"]["date"], eq(&json!("2027-02-01")));
+    expect_that!(fetched["due"]["firm"], eq(&json!(true)));
+    expect_that!(fetched["tags"][0]["id"], eq(&json!(tag)));
+    expect_that!(fetched["state"], eq(&json!("blocked")));
+    expect_that!(fetched["blocked_by"]["id"], eq(&json!(blocker)));
     let actions: Vec<&str> = audit.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(actions, elements_are![eq(&"item_created"), eq(&"item_updated")]);
     Ok(())
@@ -372,15 +372,13 @@ async fn an_unknown_kind_on_create_is_refused_and_adds_nothing() -> Result<()> {
     let refused = app
         .create_item(&session, &heap, json!({ "title": "Remind me", "kind": "habit" }))
         .await?;
-    let list = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
-        .await?;
+    let list = app.items(&session, &heap, "").await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(refused.body["code"], eq(&json!("value_unknown")));
-    expect_that!(list.body["ranked"], eq(&json!([])));
-    expect_that!(list.body["pinned"], eq(&json!([])));
+    expect_that!(list["ranked"], eq(&json!([])));
+    expect_that!(list["pinned"], eq(&json!([])));
     Ok(())
 }
 
@@ -401,11 +399,11 @@ async fn a_field_the_item_patch_does_not_have_is_refused_and_nothing_is_saved() 
         json!({ "title": "Renamed", "titel": "Renamed" }),
     )
     .await?;
-    let fetched = app.get(&session, &app.item_url(&item).await?).await?;
+    let fetched = app.read(&session, &app.item_url(&item).await?).await?;
 
     // Assert
     expect_that!(edited.status, eq(StatusCode::BAD_REQUEST));
-    expect_that!(fetched.body["title"], eq(&json!("A note")));
-    expect_that!(fetched.body["version"], eq(&json!(1)));
+    expect_that!(fetched["title"], eq(&json!("A note")));
+    expect_that!(fetched["version"], eq(&json!(1)));
     Ok(())
 }

@@ -201,11 +201,11 @@ async fn an_entry_without_a_name_reads_the_heaps_current_name() -> Result<()> {
     app.set_priority(&ada, &heap, 3).await?;
     app.strip_audit_names(&app.user_id(&ada).await?).await?;
     let heap_path = app.heap_url(&heap).await?;
-    let read = app.get(&ada, &heap_path).await?;
+    let read = app.read(&ada, &heap_path).await?;
 
     // Act
     let before_rename = history(&app, &ada, "").await?;
-    app.patch(&ada, &heap_path, &read.body["version"], json!({ "name": "Renamed" }))
+    app.patch(&ada, &heap_path, &read["version"], json!({ "name": "Renamed" }))
         .await?;
     let after_rename = history(&app, &ada, "").await?;
 
@@ -265,8 +265,8 @@ async fn a_default_heap_entry_without_names_reads_the_heaps_current_name() -> Re
     app.set_default(&ada, &heap).await?;
     app.strip_audit_names(&app.user_id(&ada).await?).await?;
     let heap_path = app.heap_url(&heap).await?;
-    let read = app.get(&ada, &heap_path).await?;
-    app.patch(&ada, &heap_path, &read.body["version"], json!({ "name": "Renamed" }))
+    let read = app.read(&ada, &heap_path).await?;
+    app.patch(&ada, &heap_path, &read["version"], json!({ "name": "Renamed" }))
         .await?;
 
     // Act

@@ -17,8 +17,7 @@ impl World {
         if let (Value::Object(body), Value::Object(fields)) = (&mut body, fields) {
             body.extend(fields);
         }
-        let item = self.app.new_item(&self.session, &self.heap, body).await?;
-        Ok(item["key"].as_str().context("no key")?.to_owned())
+        self.app.new_item_key(&self.session, &self.heap, body).await
     }
 
     /// Adds a note with a context and sends it to an agent. Returns its key.
@@ -255,8 +254,7 @@ async fn next_lists_the_waiting_items_by_heap() -> Result<()> {
     }
     for (heap, titles) in [(&heap_ids[0], vec!["One", "Two"]), (&heap_ids[1], vec!["Three"])] {
         for title in titles {
-            let item = w.app.new_item(&w.session, heap, json!({ "title": title })).await?;
-            let key = item["key"].as_str().context("key")?;
+            let key = w.app.new_item_key(&w.session, heap, json!({ "title": title })).await?;
             let questions = format!("{}/items/{key}/questions", w.app.heap_url(heap).await?);
             let count = if title == "Three" { 2 } else { 1 };
             for _ in 0..count {
@@ -486,15 +484,10 @@ async fn a_golden_turn_takes_a_note_to_with_context() -> Result<()> {
     // Arrange: a heap that prepares every new note.
     let w = world().await?;
     let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.get(&w.session, &path).await?;
+    let heap = w.app.read(&w.session, &path).await?;
     let set = w
         .app
-        .patch(
-            &w.session,
-            &path,
-            &heap.body["version"],
-            json!({ "agents_prepare": true }),
-        )
+        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
         .await?;
     expect_that!(set.status, eq(StatusCode::OK));
     let key = w.add("Rotate the certs", json!({})).await?;
@@ -1306,14 +1299,14 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
         )
         .await?,
     );
-    let heap = w.app.get(&w.session, &heap_path).await?;
+    let heap = w.app.read(&w.session, &heap_path).await?;
     refused(
         "heap patch",
         w.in_run_at(
             &run,
             Method::PATCH,
             &heap_path,
-            Some(&heap.body["version"]),
+            Some(&heap["version"]),
             Some(json!({ "name": "Renamed" })),
         )
         .await?,
@@ -1767,14 +1760,9 @@ async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -
     // Arrange: a heap that prepares every new item; a task is added, so a turn to defined opens.
     let w = world().await?;
     let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.get(&w.session, &path).await?;
+    let heap = w.app.read(&w.session, &path).await?;
     w.app
-        .patch(
-            &w.session,
-            &path,
-            &heap.body["version"],
-            json!({ "agents_prepare": true }),
-        )
+        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
         .await?;
     let key = w
         .add(
@@ -1800,14 +1788,7 @@ async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -
     let runs = w.app.audit_runs(item["id"].as_str().context("id")?).await?;
     let history = w
         .app
-        .get(
-            &w.session,
-            &format!(
-                "{}/audit?entity_id={}",
-                w.app.heap_url(&w.heap).await?,
-                item["id"].as_str().context("id")?
-            ),
-        )
+        .history(&w.session, &w.heap, item["id"].as_str().context("id")?)
         .await?;
 
     // Assert
@@ -1839,7 +1820,7 @@ async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -
     expect_that!(diff["how"], eq(&json!("stage_set")));
     // The person did it, outside any run.
     expect_that!(runs[4].1, none());
-    let latest = &history.body["entries"][0];
+    let latest = &history["entries"][0];
     expect_that!(latest["phrase"], eq(&json!("reached the goal of a turn on")));
     expect_that!(
         latest["changes"],
@@ -2322,9 +2303,8 @@ async fn a_run_belongs_to_the_user_who_claimed_it() -> Result<()> {
     let (admin, _) = app.register("ada@example.test").await?;
     let (member, member_heap) = app.register("bob@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.get(&member, "/api/v1/me").await?;
-    app.add_member(&team, me.body["user"]["id"].as_str().context("id")?)
-        .await?;
+    let me = app.me(&member).await?;
+    app.add_member(&team, me["user"]["id"].as_str().context("id")?).await?;
     let _ = member_heap;
     let heap_ref = app.heap_ref(&heap).await?;
     app.accept_heap(&admin, &heap).await?;
@@ -2431,7 +2411,7 @@ async fn archiving_the_heap_ends_live_runs_as_taken_back() -> Result<()> {
     let _key = w.add_sent("Rotate the certs").await?;
     let run = w.claimed().await?;
     let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.get(&w.session, &path).await?;
+    let heap = w.app.read(&w.session, &path).await?;
 
     // Act
     let archived = w
@@ -2441,7 +2421,7 @@ async fn archiving_the_heap_ends_live_runs_as_taken_back() -> Result<()> {
             &format!("{path}/archive"),
             Some(&w.session),
             None,
-            &[CSRF, ("if-match", &heap.body["version"].to_string())],
+            &[CSRF, ("if-match", &heap["version"].to_string())],
         )
         .await?;
     let beat = w.run_call(&run, "heartbeat", None).await?;
@@ -2678,10 +2658,7 @@ async fn an_item_read_lists_its_runs_newest_first_with_their_total_cost() -> Res
     // Act
     let item = w.get(&key).await?;
     let untouched = w.get(&free).await?;
-    let listed = w
-        .app
-        .get(&w.session, &format!("{}/items", w.app.heap_url(&w.heap).await?))
-        .await?;
+    let listed = w.app.items(&w.session, &w.heap, "").await?;
 
     // Assert
     let runs = &item["runs"];
@@ -2702,9 +2679,9 @@ async fn an_item_read_lists_its_runs_newest_first_with_their_total_cost() -> Res
     expect_that!(item["runs_cost_usd"], eq(&json!(0.3)));
     expect_that!(untouched["runs"], eq(&json!([])));
     expect_that!(untouched["runs_cost_usd"], eq(&Value::Null));
-    let rows = listed.body["items"]
+    let rows = listed["items"]
         .as_array()
-        .or_else(|| listed.body["ranked"].as_array())
+        .or_else(|| listed["ranked"].as_array())
         .context("no rows")?;
     expect_that!(rows.is_empty(), eq(false));
     for row in rows {
@@ -2766,13 +2743,13 @@ async fn a_heaps_priority_multiplies_its_scores_in_the_queue() -> Result<()> {
     let both = format!("/api/v1/work/next?heaps={},{garage_ref}", w.heap_ref);
 
     // Act
-    let before = w.app.get(&w.session, &both).await?;
+    let before = w.app.read(&w.session, &both).await?;
     w.app.set_priority(&w.session, &garage, 10).await?;
-    let after = w.app.get(&w.session, &both).await?;
+    let after = w.app.read(&w.session, &both).await?;
 
     // Assert
-    expect_that!(before.body["item"]["title"], eq(&json!("In personal")));
-    expect_that!(after.body["item"]["title"], eq(&json!("In garage")));
+    expect_that!(before["item"]["title"], eq(&json!("In personal")));
+    expect_that!(after["item"]["title"], eq(&json!("In garage")));
     Ok(())
 }
 
@@ -2788,17 +2765,14 @@ async fn started_work_comes_before_a_slightly_higher_scored_item() -> Result<()>
     w.fail_once().await?;
     let fresh = w.add("Tidy the logs", json!({ "impact": "l", "effort": "m" })).await?;
     w.send_turn(&fresh).await?;
-    let list = w
-        .app
-        .get(&w.session, &format!("{}/items", w.app.heap_url(&w.heap).await?))
-        .await?;
+    let list = w.app.items(&w.session, &w.heap, "").await?;
 
     // Act
     let next = w.next().await?;
     let claimed = w.claim().await?;
 
     // Assert
-    expect_that!(list.body["ranked"][0]["item"]["key"], eq(&json!(fresh)));
+    expect_that!(list["ranked"][0]["item"]["key"], eq(&json!(fresh)));
     expect_that!(next.body["item"]["key"], eq(&json!(started)));
     expect_that!(next.body["item"]["runs"], eq(&json!(1)));
     expect_that!(next.body["item"]["started"], eq(&json!(true)));
@@ -2971,10 +2945,10 @@ async fn queue_orders_heaps_by_the_persons_priority() -> Result<()> {
     w.app.set_priority(&w.session, &garage, 10).await?;
 
     // Act
-    let queue = w.app.get(&w.session, &both).await?;
+    let queue = w.app.read(&w.session, &both).await?;
 
     // Assert
-    let items = queue.body["items"].as_array().context("items")?;
+    let items = queue["items"].as_array().context("items")?;
     expect_that!(items.len(), eq(2));
     expect_that!(items[0]["item"]["title"], eq(&json!("In garage")));
     expect_that!(items[0]["heap_priority"], eq(&json!(10)));
@@ -3301,9 +3275,8 @@ async fn shared_pair() -> Result<(World, String)> {
     let (ada, _) = app.register("ada@example.test").await?;
     let (bob, _) = app.register("bob@example.test").await?;
     let (team, heap) = app.shared_heap(&ada).await?;
-    let me = app.get(&bob, "/api/v1/me").await?;
-    app.add_member(&team, me.body["user"]["id"].as_str().context("id")?)
-        .await?;
+    let me = app.me(&bob).await?;
+    app.add_member(&team, me["user"]["id"].as_str().context("id")?).await?;
     let heap_ref = app.heap_ref(&heap).await?;
     app.accept_heap(&ada, &heap).await?;
     app.accept_heap(&bob, &heap).await?;
@@ -3321,11 +3294,10 @@ async fn shared_pair() -> Result<(World, String)> {
 impl World {
     /// Adds a note as `session` and sends it to an agent. Returns its key.
     async fn add_sent_as(&self, session: &str, title: &str) -> Result<String> {
-        let item = self
+        let key = self
             .app
-            .new_item(session, &self.heap, json!({ "title": title, "description": "Why" }))
+            .new_item_key(session, &self.heap, json!({ "title": title, "description": "Why" }))
             .await?;
-        let key = item["key"].as_str().context("no key")?.to_owned();
         self.app
             .post(
                 session,
@@ -3430,11 +3402,10 @@ async fn no_heaps_named_is_all_the_agent_heaps() -> Result<()> {
     w.app.accept_heap(&w.session, &garage).await?;
     let mut sent = Vec::new();
     for (heap, title) in [(&w.heap, "Personal"), (&garage, "Garage"), (&apart, "Apart")] {
-        let item = w
+        let key = w
             .app
-            .new_item(&w.session, heap, json!({ "title": title, "description": "Why" }))
+            .new_item_key(&w.session, heap, json!({ "title": title, "description": "Why" }))
             .await?;
-        let key = item["key"].as_str().context("key")?.to_owned();
         let turn = format!("{}/items/{key}/turn", w.app.heap_url(heap).await?);
         w.app.post(&w.session, &turn, json!({ "reach": "one" })).await?;
         sent.push(key);

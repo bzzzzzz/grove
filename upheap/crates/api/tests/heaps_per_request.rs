@@ -83,8 +83,8 @@ impl World {
 }
 
 async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
-    let response = app.get(session, path).await?.ensure(StatusCode::OK, "get")?;
-    Ok(response.body)
+    let response = app.read(session, path).await?;
+    Ok(response)
 }
 
 /// The titles in `group` but those of the other heaps' items, sorted.

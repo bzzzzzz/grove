@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 
 /// The caller's first team and their user ID, from `/me`.
 async fn team_and_user(app: &TestApp, session: &str) -> Result<(String, String)> {
-    let me = app.get(session, "/api/v1/me").await?;
-    let team = me.body["teams"][0]["id"].as_str().context("no team")?.to_owned();
-    let user = me.body["user"]["id"].as_str().context("no user")?.to_owned();
+    let me = app.me(session).await?;
+    let team = me["teams"][0]["id"].as_str().context("no team")?.to_owned();
+    let user = me["user"]["id"].as_str().context("no user")?.to_owned();
     Ok((team, user))
 }
 
@@ -143,18 +143,18 @@ async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result
     let heap = app.child_heap(&session, &root, "Notes").await?;
     let (team, _) = team_and_user(&app, &session).await?;
     app.new_item(&session, &heap, json!({ "title": "Item" })).await?;
-    let current = app.get(&session, &app.heap_url(&heap).await?).await?;
+    let current = app.read(&session, &app.heap_url(&heap).await?).await?;
     app.patch(
         &session,
         &app.heap_url(&heap).await?,
-        &current.body["version"],
+        &current["version"],
         json!({ "name": "Work" }),
     )
     .await?;
 
     // Act
     let heap_history = app
-        .get(
+        .read(
             &session,
             &format!("{}/audit?entity_id={heap}", app.team_url(&team).await?),
         )
@@ -162,12 +162,12 @@ async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result
 
     // Assert
     expect_that!(
-        history_actions(&heap_history.body),
+        history_actions(&heap_history),
         elements_are![eq(&"heap_updated"), eq(&"heap_created")]
     );
-    expect_that!(heap_history.body["entries"][0]["entity"]["label"], eq(&json!("Work")));
+    expect_that!(heap_history["entries"][0]["entity"]["label"], eq(&json!("Work")));
     expect_that!(
-        heap_history.body["entries"][0]["changes"],
+        heap_history["entries"][0]["changes"],
         eq(&json!([{ "field": "name", "label": "Name", "before": "Notes", "after": "Work", "text_diff": null }]))
     );
     Ok(())
@@ -247,25 +247,20 @@ async fn an_items_history_names_kind_and_stage_changes_and_leaves_the_defaults_o
     .await?;
 
     // Act
-    let history = app
-        .get(
-            &session,
-            &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-        )
-        .await?;
+    let history = app.history(&session, &heap, id).await?;
 
     // Assert
     expect_that!(
-        history.body["entries"][0]["changes"],
+        history["entries"][0]["changes"],
         eq(
             &json!([{ "field": "stage", "label": "Stage", "before": "As written", "after": "With context", "text_diff": null }])
         )
     );
     expect_that!(
-        history.body["entries"][1]["changes"],
+        history["entries"][1]["changes"],
         eq(&json!([{ "field": "kind", "label": "Kind", "before": "Note", "after": "Task", "text_diff": null }]))
     );
-    let created: Vec<&str> = history.body["entries"][2]["changes"]
+    let created: Vec<&str> = history["entries"][2]["changes"]
         .as_array()
         .context("no changes")?
         .iter()
@@ -305,15 +300,10 @@ async fn an_items_history_names_the_steps_added_and_ticked() -> Result<()> {
     .await?;
 
     // Act
-    let history = app
-        .get(
-            &session,
-            &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-        )
-        .await?;
+    let history = app.history(&session, &heap, id).await?;
 
     // Assert
-    let ticked = &history.body["entries"][0];
+    let ticked = &history["entries"][0];
     expect_that!(ticked["phrase"], eq(&json!("changed a step of")));
     expect_that!(ticked["entity"]["label"], eq(&json!("Rotate keys")));
     expect_that!(
@@ -323,7 +313,7 @@ async fn an_items_history_names_the_steps_added_and_ticked() -> Result<()> {
             { "field": "step_state", "label": "Step state", "before": "Open", "after": "Ticked", "text_diff": null },
         ]))
     );
-    let added = &history.body["entries"][1];
+    let added = &history["entries"][1];
     expect_that!(added["phrase"], eq(&json!("added a step to")));
     expect_that!(
         added["changes"],
@@ -345,11 +335,11 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
     let (_, member_id) = team_and_user(&app, &member).await?;
     app.add_member(&team, &member_id).await?;
     let path = app.heap_url(&heap).await?;
-    let current = app.get(&admin, &path).await?;
+    let current = app.read(&admin, &path).await?;
     app.patch(
         &admin,
         &path,
-        &current.body["version"],
+        &current["version"],
         json!({ "context": "Docs in the wiki" }),
     )
     .await?;
@@ -364,12 +354,12 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
     .await?;
 
     // Act
-    let member_log = app.get(&member, &format!("{path}/audit")).await?;
-    let item_log = app.get(&admin, &format!("{path}/audit?entity_id={item_id}")).await?;
+    let member_log = app.read(&member, &format!("{path}/audit")).await?;
+    let item_log = app.read(&admin, &format!("{path}/audit?entity_id={item_id}")).await?;
 
     // Assert
-    expect_that!(history_actions(&member_log.body), contains(eq(&"heap_context_updated")));
-    let entry = member_log.body["entries"]
+    expect_that!(history_actions(&member_log), contains(eq(&"heap_context_updated")));
+    let entry = member_log["entries"]
         .as_array()
         .and_then(|entries| entries.iter().find(|e| e["action"] == "heap_context_updated"))
         .context("no entry")?;
@@ -381,7 +371,7 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
         )
     );
     expect_that!(
-        item_log.body["entries"][0]["changes"],
+        item_log["entries"][0]["changes"],
         eq(
             &json!([{ "field": "description", "label": "Context", "before": null, "after": "Why it matters", "text_diff": null }])
         )

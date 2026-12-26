@@ -21,17 +21,16 @@ impl World {
 
     /// Adds a note with a context, set at the stage "with context", and returns it.
     async fn add_note(&self, title: &str, need: &str) -> Result<Value> {
-        let note = self
+        let key = self
             .app
-            .new_item(
+            .new_item_key(
                 &self.session,
                 &self.heap,
                 json!({ "title": title, "need": need, "description": "Everything is a mess." }),
             )
             .await?;
-        let key = note["key"].as_str().context("key")?;
         let set = self
-            .edit(key, json!({ "stage": "with_context" }))
+            .edit(&key, json!({ "stage": "with_context" }))
             .await?
             .ensure(StatusCode::OK, "stage")?;
         Ok(set.body)
@@ -178,9 +177,9 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
     expect_that!(runs.iter().any(|(_, run)| run.is_some()), eq(true));
     let queue = w
         .app
-        .get(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
+        .read(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
         .await?;
-    expect_that!(queue.body["item"], eq(&Value::Null));
+    expect_that!(queue["item"], eq(&Value::Null));
 
     // Act: the person finishes A.
     let done = w.edit(key_of(&a.body), json!({ "state": "done" })).await?;
@@ -258,8 +257,8 @@ async fn a_note_sent_all_the_way_passes_its_turn_to_the_tasks_split_from_it() ->
     let b_now = w.get(key_of(&b)).await?;
     expect_that!(b_now["state"], eq(&json!("open")));
     expect_that!(b_now["turn"]["reach"], eq(&json!("all_the_way")));
-    let next = w.app.get(&w.session, &next_path).await?;
-    expect_that!(next.body["item"]["key"], eq(&b["key"]));
+    let next = w.app.read(&w.session, &next_path).await?;
+    expect_that!(next["item"]["key"], eq(&b["key"]));
     Ok(())
 }
 
@@ -451,17 +450,14 @@ async fn the_closed_list_carries_what_a_note_became() -> Result<()> {
     // Act
     let closed = w
         .app
-        .get(&w.session, &format!("{}/closed", w.items_path().await?))
+        .read(&w.session, &format!("{}/closed", w.items_path().await?))
         .await?;
 
     // Assert
-    expect_that!(closed.body["items"][0]["state"], eq(&json!("became")));
+    expect_that!(closed["items"][0]["state"], eq(&json!("became")));
+    expect_that!(closed["items"][0]["became"][0]["title"], eq(&json!("Rotate staging")));
     expect_that!(
-        closed.body["items"][0]["became"][0]["title"],
-        eq(&json!("Rotate staging"))
-    );
-    expect_that!(
-        closed.body["items"][0]["allowed_actions"].to_string(),
+        closed["items"][0]["allowed_actions"].to_string(),
         contains_substring("reopen")
     );
     Ok(())
@@ -715,14 +711,9 @@ async fn a_patch_cannot_close_a_note_as_became() -> Result<()> {
 
 async fn set_prepare(w: &World) -> Result<()> {
     let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.get(&w.session, &path).await?;
+    let heap = w.app.read(&w.session, &path).await?;
     w.app
-        .patch(
-            &w.session,
-            &path,
-            &heap.body["version"],
-            json!({ "agents_prepare": true }),
-        )
+        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
         .await?
         .ensure(StatusCode::OK, "prepare")?;
     Ok(())
@@ -1157,18 +1148,18 @@ async fn the_closed_list_and_the_step_carry_where_a_note_became_a_step() -> Resu
     // Act
     let closed = w
         .app
-        .get(&w.session, &format!("{}/closed", w.items_path().await?))
+        .read(&w.session, &format!("{}/closed", w.items_path().await?))
         .await?;
 
     // Assert
-    expect_that!(closed.body["items"][0]["became"], eq(&json!([])));
+    expect_that!(closed["items"][0]["became"], eq(&json!([])));
     expect_that!(
-        closed.body["items"][0]["became_steps"][0]["task"]["title"],
+        closed["items"][0]["became_steps"][0]["task"]["title"],
         eq(&json!("Rotate the certs"))
     );
     // A list row doesn't carry them.
-    let ranked = w.app.get(&w.session, &w.items_path().await?).await?;
-    expect_that!(ranked.body["items"][0]["became_steps"], eq(&Value::Null));
+    let ranked = w.app.read(&w.session, &w.items_path().await?).await?;
+    expect_that!(ranked["items"][0]["became_steps"], eq(&Value::Null));
     Ok(())
 }
 
@@ -1318,8 +1309,8 @@ impl World {
     }
 
     async fn get_heap(&self, heap: &Value) -> Result<Value> {
-        let read = self.app.get(&self.session, &self.made_path(heap).await?).await?;
-        Ok(read.body)
+        let read = self.app.read(&self.session, &self.made_path(heap).await?).await?;
+        Ok(read)
     }
 
     async fn get_in(&self, heap: &Value, key: &str) -> Result<Value> {
@@ -1447,7 +1438,7 @@ async fn a_person_closes_the_note_as_became_once_its_heap_has_items() -> Result<
     let became = w.became(key_of(&note)).await?;
     let closed = w
         .app
-        .get(&w.session, &format!("{}/closed", w.items_path().await?))
+        .read(&w.session, &format!("{}/closed", w.items_path().await?))
         .await?;
 
     // Assert: a heap with no items made nothing, then it counts.
@@ -1460,13 +1451,10 @@ async fn a_person_closes_the_note_as_became_once_its_heap_has_items() -> Result<
         became.body["became_heaps"][0]["team_slug"],
         eq(&json!(w.team_slug().await?))
     );
-    expect_that!(
-        closed.body["items"][0]["became_heaps"][0]["name"],
-        eq(&json!("Blog move"))
-    );
+    expect_that!(closed["items"][0]["became_heaps"][0]["name"], eq(&json!("Blog move")));
     // A list row doesn't carry them.
-    let ranked = w.app.get(&w.session, &w.items_path().await?).await?;
-    expect_that!(ranked.body["items"][0]["became_heaps"], eq(&Value::Null));
+    let ranked = w.app.read(&w.session, &w.items_path().await?).await?;
+    expect_that!(ranked["items"][0]["became_heaps"], eq(&Value::Null));
     Ok(())
 }
 
@@ -1660,7 +1648,7 @@ async fn the_queue_takes_items_from_a_heap_made_from_a_note_in_a_named_heap() ->
     // Act: only the note's heap is named.
     let next = w
         .app
-        .get(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
+        .read(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
         .await?;
     let claimed = w
         .app
@@ -1668,7 +1656,7 @@ async fn the_queue_takes_items_from_a_heap_made_from_a_note_in_a_named_heap() ->
         .await?;
 
     // Assert
-    expect_that!(next.body["item"]["key"], eq(&task.body["key"]));
+    expect_that!(next["item"]["key"], eq(&task.body["key"]));
     expect_that!(claimed.status, eq(StatusCode::CREATED));
     expect_that!(claimed.body["run"]["item"]["key"], eq(&task.body["key"]));
     expect_that!(claimed.body["run"]["item"]["heap"]["slug"], eq(&heap["slug"]));

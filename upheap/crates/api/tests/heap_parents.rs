@@ -19,8 +19,8 @@ struct Ada {
 async fn ada() -> Result<Ada> {
     let app = TestApp::start().await?;
     let (session, home) = app.register("ada@example.test").await?;
-    let me = app.get(&session, "/api/v1/me").await?;
-    let team = me.body["teams"][0]["id"].as_str().context("no team")?.to_owned();
+    let me = app.me(&session).await?;
+    let team = me["teams"][0]["id"].as_str().context("no team")?.to_owned();
     Ok(Ada {
         app,
         session,
@@ -88,8 +88,8 @@ impl Ada {
 
 /// The `parent_id` of the heap as `GET /me` lists it.
 async fn parent_in_me(ada: &Ada, heap: &str) -> Result<Value> {
-    let me = ada.app.get(&ada.session, "/api/v1/me").await?;
-    me.body["teams"][0]["heaps"]
+    let me = ada.app.me(&ada.session).await?;
+    me["teams"][0]["heaps"]
         .as_array()
         .context("no heaps")?
         .iter()

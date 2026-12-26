@@ -55,10 +55,8 @@ async fn move_items(
 }
 
 async fn ranked_ids(app: &TestApp, session: &str, heap: &str) -> Result<Vec<String>> {
-    let list = app
-        .get(session, &format!("{}/items", app.heap_url(heap).await?))
-        .await?;
-    Ok(list.body["ranked"]
+    let list = app.items(session, heap, "").await?;
+    Ok(list["ranked"]
         .as_array()
         .map(|entries| entries.iter().map(|e| id(&e["item"])).collect())
         .unwrap_or_default())

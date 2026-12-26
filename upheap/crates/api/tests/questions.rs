@@ -632,12 +632,7 @@ async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_
     )
     .await?;
     let item = app.get_item(&session, &heap, &key).await?;
-    let history = app
-        .get(
-            &session,
-            &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-        )
-        .await?;
+    let history = app.history(&session, &heap, &id).await?;
     let entries = app.audit_entries(&id).await?;
 
     // Assert
@@ -667,7 +662,7 @@ async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_
         }))
     );
     expect_that!(
-        history.body["entries"][0]["phrase"],
+        history["entries"][0]["phrase"],
         eq(&json!("changed the reply to a question on"))
     );
     Ok(())
@@ -874,7 +869,7 @@ async fn closing_withdraws_the_open_questions_and_leaves_the_answered_one_alone(
 
     // Act
     let closed = close(&app, &session, &heap, &key, &answered.body["version"]).await?;
-    let waiting = app.get(&session, "/api/v1/me/waiting").await?;
+    let waiting = app.read(&session, "/api/v1/me/waiting").await?;
     let entries = app.audit_entries(id).await?;
 
     // Assert
@@ -894,7 +889,7 @@ async fn closing_withdraws_the_open_questions_and_leaves_the_answered_one_alone(
     );
     expect_that!(closed.body["questions"][1]["version"], eq(&json!(2)));
     expect_that!(closed.body["waits_for_you"], eq(&json!(false)));
-    expect_that!(waiting.body["count"], eq(&json!(0)));
+    expect_that!(waiting["count"], eq(&json!(0)));
     let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
         actions,
@@ -1015,18 +1010,17 @@ async fn a_member_who_is_not_an_admin_can_ask_and_reply() -> Result<()> {
     let (admin, _) = app.register("admin@example.test").await?;
     let (member, _) = app.register("member@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.get(&member, "/api/v1/me").await?;
-    let member_id = me.body["user"]["id"].as_str().context("no user id")?.to_owned();
+    let me = app.me(&member).await?;
+    let member_id = me["user"]["id"].as_str().context("no user id")?.to_owned();
     app.add_member(&team, &member_id).await?;
-    let item = app.new_item(&admin, &heap, json!({ "title": "Item" })).await?;
-    let key = item["key"].as_str().context("no key")?;
+    let key = app.new_item_key(&admin, &heap, json!({ "title": "Item" })).await?;
 
     // Act
     let asked = ask(
         &app,
         &member,
         &heap,
-        key,
+        &key,
         json!({ "kind": "request", "text": "Please" }),
     )
     .await?;
@@ -1034,7 +1028,7 @@ async fn a_member_who_is_not_an_admin_can_ask_and_reply() -> Result<()> {
         &app,
         &member,
         &heap,
-        key,
+        &key,
         "1",
         &json!(1),
         json!({ "reply": { "picked": [0] } }),
@@ -1114,16 +1108,11 @@ async fn an_items_history_describes_the_questions_asked_and_answered() -> Result
     .await?;
 
     // Act
-    let history = app
-        .get(
-            &session,
-            &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-        )
-        .await?;
+    let history = app.history(&session, &heap, id).await?;
     let entries = app.audit_entries(id).await?;
 
     // Assert
-    let answered = &history.body["entries"][0];
+    let answered = &history["entries"][0];
     expect_that!(answered["phrase"], eq(&json!("answered a question on")));
     expect_that!(
         answered["changes"],
@@ -1134,7 +1123,7 @@ async fn an_items_history_describes_the_questions_asked_and_answered() -> Result
             { "field": "reply_comment", "label": "Comment", "before": null, "after": "Both", "text_diff": null },
         ]))
     );
-    let asked = &history.body["entries"][1];
+    let asked = &history["entries"][1];
     expect_that!(asked["phrase"], eq(&json!("asked a question on")));
     expect_that!(
         asked["changes"],

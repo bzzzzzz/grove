@@ -57,8 +57,8 @@ async fn edit(
 }
 
 async fn get(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
-    let fetched = app.get(session, &item_path(heap, key, app).await?).await?;
-    Ok(fetched.body)
+    let fetched = app.read(session, &item_path(heap, key, app).await?).await?;
+    Ok(fetched)
 }
 
 /// The numbers of the item's steps, in order.
@@ -725,13 +725,13 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
     )
     .await?;
     let closed = app
-        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
+        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
-    expect_that!(closed.body["items"][0]["steps"], eq(&Value::Null));
+    expect_that!(closed["items"][0]["steps"], eq(&Value::Null));
     expect_that!(
-        closed.body["items"][0]["step_progress"],
+        closed["items"][0]["step_progress"],
         eq(&json!({ "ticked": 1, "total": 1 }))
     );
 
@@ -828,14 +828,12 @@ async fn steps_on_a_note_are_refused_and_nothing_is_added() -> Result<()> {
             json!({ "title": "Rotate the certs", "steps": [{ "title": "Order the cert" }] }),
         )
         .await?;
-    let list = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
-        .await?;
+    let list = app.items(&session, &heap, "").await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
     expect_that!(refused.body["code"], eq(&json!("steps_need_task")));
-    expect_that!(list.body["ranked"], eq(&json!([])));
+    expect_that!(list["ranked"], eq(&json!([])));
     Ok(())
 }
 

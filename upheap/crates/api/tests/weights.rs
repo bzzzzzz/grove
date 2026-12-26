@@ -214,7 +214,7 @@ async fn the_history_and_activity_name_the_weights_that_changed() -> Result<()> 
     let heap_history = s.app.history(&s.admin, &s.heap, &s.heap).await?;
     let team_activity = s
         .app
-        .get(&s.admin, &format!("{}/audit", s.app.team_url(&s.team).await?))
+        .read(&s.admin, &format!("{}/audit", s.app.team_url(&s.team).await?))
         .await?;
 
     // Assert
@@ -226,7 +226,7 @@ async fn the_history_and_activity_name_the_weights_that_changed() -> Result<()> 
             &json!([{ "field": "need_weight", "label": "Need weight", "before": "10", "after": "30", "text_diff": null }])
         )
     );
-    expect_that!(history_actions(&team_activity.body), contains(eq(&"heap_updated")));
+    expect_that!(history_actions(&team_activity), contains(eq(&"heap_updated")));
     Ok(())
 }
 

@@ -17,11 +17,8 @@ async fn item(app: &TestApp, session: &str, heap: &str, title: &str, need: &str)
 
 /// `GET /me/items` with `query` (like `?need=critical`, or empty).
 async fn across(app: &TestApp, session: &str, query: &str) -> Result<Value> {
-    let response = app
-        .get(session, &format!("/api/v1/me/items{query}"))
-        .await?
-        .ensure(StatusCode::OK, "list")?;
-    Ok(response.body)
+    let response = app.read(session, &format!("/api/v1/me/items{query}")).await?;
+    Ok(response)
 }
 
 /// The titles of the rows of `group`, in order.
@@ -350,20 +347,18 @@ async fn a_row_matches_the_entry_its_heaps_own_list_gives() -> Result<()> {
     let (_, shared) = app.shared_heap(&session).await?;
     item(&app, &session, &shared, "Critical", "critical").await?;
     item(&app, &session, &shared, "Expected", "expected").await?;
-    let one_heap = app
-        .get(&session, &format!("{}/items", app.heap_url(&shared).await?))
-        .await?;
+    let one_heap = app.items(&session, &shared, "").await?;
 
     // Act
-    let list = across(&app, &session, &format!("?as_of={}", one_heap.body["as_of"])).await?;
+    let list = across(&app, &session, &format!("?as_of={}", one_heap["as_of"])).await?;
 
     // Assert
-    expect_that!(list["as_of"], eq(&one_heap.body["as_of"]));
+    expect_that!(list["as_of"], eq(&one_heap["as_of"]));
     for (row, own) in list["ranked"]
         .as_array()
         .context("rows")?
         .iter()
-        .zip(one_heap.body["ranked"].as_array().context("own rows")?)
+        .zip(one_heap["ranked"].as_array().context("own rows")?)
     {
         expect_that!(row["entry"], eq(own));
     }
@@ -494,12 +489,12 @@ async fn a_tag_that_isnt_the_teams_is_refused_with_a_team() -> Result<()> {
         (format!("?tag={}", w.tag), "invalid_query", None),
     ] {
         // Act
-        let response = w.app.get(&w.session, &format!("/api/v1/me/items{query}")).await?;
+        let response = w.app.read(&w.session, &format!("/api/v1/me/items{query}")).await?;
 
         // Assert
-        expect_that!(response.body["code"], eq(&json!(code)), "{query}");
+        expect_that!(response["code"], eq(&json!(code)), "{query}");
         if let Some(field) = field {
-            expect_that!(response.body["field"], eq(&json!(field)), "{query}");
+            expect_that!(response["field"], eq(&json!(field)), "{query}");
         }
     }
     Ok(())

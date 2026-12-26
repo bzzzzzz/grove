@@ -145,11 +145,11 @@ async fn me_reports_the_total_open_count_with_everything_below() -> Result<()> {
     }
 
     // Act
-    let me = app.get(&ada, "/api/v1/me").await?;
+    let me = app.me(&ada).await?;
 
     // Assert
     let counts = |heap: &str| {
-        me.body["teams"]
+        me["teams"]
             .as_array()
             .and_then(|teams| teams.iter().find(|t| t["id"] == team))
             .and_then(|t| t["heaps"].as_array())

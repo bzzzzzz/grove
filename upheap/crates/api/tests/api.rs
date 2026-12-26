@@ -113,14 +113,14 @@ async fn a_new_item_with_a_field_the_server_does_not_have_is_refused_and_not_cre
             ),
         )
         .await?;
-    let list = app.get(&session, &items).await?;
+    let list = app.read(&session, &items).await?;
 
     // Assert
     for refused in [&top, &due, &origin] {
         expect_that!(refused.status, eq(StatusCode::BAD_REQUEST));
         expect_that!(refused.body["code"], eq(&json!("invalid_body")));
     }
-    expect_that!(list.body["ranked"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(list["ranked"].as_array().map(Vec::len), some(eq(1)));
     Ok(())
 }
 
@@ -133,27 +133,25 @@ async fn items_say_who_added_them_and_how_long_ago() -> Result<()> {
     let created = app
         .new_item(&session, &heap, json!({ "title": "Write the docs" }))
         .await?;
-    let me = app.get(&session, "/api/v1/me").await?;
+    let me = app.me(&session).await?;
     app.clock.advance(Duration::from_days(4));
 
     // Act
     let item = app
-        .get(
+        .read(
             &session,
             &app.item_url(created["id"].as_str().unwrap_or_default()).await?,
         )
         .await?;
-    let list = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
-        .await?;
+    let list = app.items(&session, &heap, "").await?;
 
     // Assert
     expect_that!(created["created_label"], eq(&json!("today")));
     expect_that!(created["created_by"]["display_name"], eq(&json!("Ada")));
-    expect_that!(created["created_by"]["id"], eq(&me.body["user"]["id"]));
-    expect_that!(item.body["created_label"], eq(&json!("4 days ago")));
-    expect_that!(item.body["created_by"]["display_name"], eq(&json!("Ada")));
-    let listed = &list.body["ranked"][0]["item"];
+    expect_that!(created["created_by"]["id"], eq(&me["user"]["id"]));
+    expect_that!(item["created_label"], eq(&json!("4 days ago")));
+    expect_that!(item["created_by"]["display_name"], eq(&json!("Ada")));
+    let listed = &list["ranked"][0]["item"];
     expect_that!(listed["created_label"], eq(&json!("4 days ago")));
     expect_that!(listed["created_by"]["display_name"], eq(&json!("Ada")));
     Ok(())
@@ -258,7 +256,7 @@ async fn closed_items_reopen_only_within_a_week() -> Result<()> {
         )
         .await?;
     let closed = app
-        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
+        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -266,7 +264,7 @@ async fn closed_items_reopen_only_within_a_week() -> Result<()> {
     expect_that!(inside.body["state"], eq(&json!("open")));
     expect_that!(outside.status, eq(StatusCode::CONFLICT));
     expect_that!(outside.body["code"], eq(&json!("reopen_window_expired")));
-    expect_that!(closed.body["items"][0]["allowed_actions"], eq(&json!(["comment"])));
+    expect_that!(closed["items"][0]["allowed_actions"], eq(&json!(["comment"])));
     Ok(())
 }
 
@@ -293,9 +291,9 @@ async fn closed_items_say_who_closed_them_and_are_grouped_by_day() -> Result<()>
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
     let (sam, _) = app.register_as("sam@example.test", "Sam").await?;
-    let sam_me = app.get(&sam, "/api/v1/me").await?;
+    let sam_me = app.me(&sam).await?;
     let (team, heap) = app.shared_heap(&ada).await?;
-    app.add_member(&team, sam_me.body["user"]["id"].as_str().unwrap_or_default())
+    app.add_member(&team, sam_me["user"]["id"].as_str().unwrap_or_default())
         .await?;
     let mut created = Vec::new();
     for title in ["Old", "Mid", "New"] {
@@ -309,10 +307,10 @@ async fn closed_items_say_who_closed_them_and_are_grouped_by_day() -> Result<()>
 
     // Act
     let closed = app
-        .get(&ada, &format!("{}/items/closed", app.heap_url(&heap).await?))
+        .read(&ada, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
     let mid = app
-        .get(
+        .read(
             &ada,
             &app.item_url(created[1]["id"].as_str().unwrap_or_default()).await?,
         )
@@ -321,7 +319,7 @@ async fn closed_items_say_who_closed_them_and_are_grouped_by_day() -> Result<()>
     // Assert
     expect_that!(new["closed_by"]["display_name"], eq(&json!("Ada")));
     expect_that!(new["closed_group"], eq(&json!("today")));
-    let items = &closed.body["items"];
+    let items = &closed["items"];
     let summary = |i: usize| {
         (
             items[i]["title"].clone(),
@@ -332,9 +330,9 @@ async fn closed_items_say_who_closed_them_and_are_grouped_by_day() -> Result<()>
     expect_that!(summary(0), eq(&(json!("New"), json!("today"), json!("Ada"))));
     expect_that!(summary(1), eq(&(json!("Mid"), json!("this_week"), json!("Sam"))));
     expect_that!(summary(2), eq(&(json!("Old"), json!("earlier"), json!("Ada"))));
-    expect_that!(items[1]["closed_by"]["id"], eq(&sam_me.body["user"]["id"]));
-    expect_that!(mid.body["closed_by"]["display_name"], eq(&json!("Sam")));
-    expect_that!(mid.body["closed_group"], eq(&json!("this_week")));
+    expect_that!(items[1]["closed_by"]["id"], eq(&sam_me["user"]["id"]));
+    expect_that!(mid["closed_by"]["display_name"], eq(&json!("Sam")));
+    expect_that!(mid["closed_group"], eq(&json!("this_week")));
     Ok(())
 }
 
@@ -358,14 +356,12 @@ async fn reopening_clears_who_closed_an_item() -> Result<()> {
             &[common::CSRF, ("if-match", &closed["version"].to_string())],
         )
         .await?;
-    let item = app.get(&session, &url).await?;
-    let list = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
-        .await?;
+    let item = app.read(&session, &url).await?;
+    let list = app.items(&session, &heap, "").await?;
 
     // Assert
     expect_that!(reopened.status, eq(StatusCode::OK));
-    for body in [&reopened.body, &item.body, &list.body["ranked"][0]["item"]] {
+    for body in [&reopened.body, &item, &list["ranked"][0]["item"]] {
         expect_that!(body["closed_by"], eq(&json!(null)));
         expect_that!(body["closed_group"], eq(&json!(null)));
         expect_that!(body["closed_at"], eq(&json!(null)));
@@ -445,8 +441,8 @@ async fn sessions_expire_and_sign_out_ends_them() -> Result<()> {
 
 /// A second session of the user `session` is signed in as, which only a one-time code gives in the real server.
 async fn second_session(app: &TestApp, session: &str) -> Result<String> {
-    let me = app.get(session, "/api/v1/me").await?;
-    let id = me.body["user"]["id"].as_str().context("no user id")?.parse()?;
+    let me = app.me(session).await?;
+    let id = me["user"]["id"].as_str().context("no user id")?.parse()?;
     new_session(app, domain::UserId::from_uuid(id)).await
 }
 
@@ -512,8 +508,8 @@ async fn starting_a_session_sweeps_expired_sessions() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, _) = app.register("ada@example.test").await?;
-    let me = app.get(&session, "/api/v1/me").await?;
-    let id = domain::UserId::from_uuid(me.body["user"]["id"].as_str().context("no user id")?.parse()?);
+    let me = app.me(&session).await?;
+    let id = domain::UserId::from_uuid(me["user"]["id"].as_str().context("no user id")?.parse()?);
     app.clock.advance(Duration::from_days(31));
 
     // Act

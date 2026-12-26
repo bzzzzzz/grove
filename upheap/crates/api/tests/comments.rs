@@ -209,16 +209,11 @@ async fn an_items_history_says_who_commented_and_what() -> Result<()> {
     comment(&app, &session, &heap, &key, json!({ "body": "Use the internal CA." })).await?;
 
     // Act
-    let history = app
-        .get(
-            &session,
-            &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-        )
-        .await?;
+    let history = app.history(&session, &heap, id).await?;
     let entries = app.audit_entries(id).await?;
 
     // Assert
-    let entry = &history.body["entries"][0];
+    let entry = &history["entries"][0];
     expect_that!(entry["action"], eq(&json!("comment_added")));
     expect_that!(entry["phrase"], eq(&json!("commented on")));
     expect_that!(

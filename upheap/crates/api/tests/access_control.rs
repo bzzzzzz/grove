@@ -1095,7 +1095,7 @@ impl World {
         let (key, _) = self.create_item(false).await?;
         let note = self
             .app
-            .get(&self.owner.session, &format!("{}/items/{key}", self.heap_path()))
+            .read(&self.owner.session, &format!("{}/items/{key}", self.heap_path()))
             .await?;
         self.app
             .post(
@@ -1105,7 +1105,7 @@ impl World {
                     "title": "Made",
                     "need": "nice_to_have",
                     "kind": "task",
-                    "origin": { "item_id": note.body["id"], "age": "keep" },
+                    "origin": { "item_id": note["id"], "age": "keep" },
                 }),
             )
             .await?
@@ -1242,12 +1242,12 @@ impl World {
             .ensure(StatusCode::OK, "watch")?;
         let watches = self
             .app
-            .get(
+            .read(
                 sender,
                 &format!("/api/v1/work/watches?heaps={}/{}", self.team_slug, self.heap_slug),
             )
             .await?;
-        let found = watches.body["watches"]
+        let found = watches["watches"]
             .as_array()
             .into_iter()
             .flatten()
@@ -1324,9 +1324,9 @@ impl World {
         let (key, _) = self.create_item(false).await?;
         let found = self
             .app
-            .get(&self.owner.session, &format!("{}/items/{key}", self.heap_path()))
+            .read(&self.owner.session, &format!("{}/items/{key}", self.heap_path()))
             .await?;
-        Ok((key, found.body))
+        Ok((key, found))
     }
 
     async fn create_task(&self) -> Result<Value> {
@@ -1446,8 +1446,8 @@ impl World {
             }
             Target::Me => {
                 if let Some(session) = &session {
-                    let me = self.app.get(session, "/api/v1/me").await?;
-                    if_match = Some(me.body["user"]["version"].to_string());
+                    let me = self.app.me(session).await?;
+                    if_match = Some(me["user"]["version"].to_string());
                 }
             }
             Target::PersonalToken => {

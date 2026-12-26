@@ -40,15 +40,15 @@ async fn a_new_user_gets_a_personal_team_named_by_their_username_and_a_personal_
     let (session, _) = app.register_as("ada@example.test", "Ada").await?;
 
     // Act
-    let me = app.get(&session, "/api/v1/me").await?;
+    let me = app.me(&session).await?;
     let list = app.get(&session, "/api/v1/teams/ada/heaps/personal/items").await?;
 
     // Assert
-    expect_that!(me.body["user"]["username"], eq(&json!("ada")));
-    expect_that!(me.body["teams"][0]["slug"], eq(&json!("ada")));
-    expect_that!(me.body["teams"][0]["personal"], eq(&json!(true)));
-    expect_that!(me.body["teams"][0]["heaps"][0]["slug"], eq(&json!("personal")));
-    expect_that!(me.body["teams"][0]["heaps"][0]["name"], eq(&json!("Personal")));
+    expect_that!(me["user"]["username"], eq(&json!("ada")));
+    expect_that!(me["teams"][0]["slug"], eq(&json!("ada")));
+    expect_that!(me["teams"][0]["personal"], eq(&json!(true)));
+    expect_that!(me["teams"][0]["heaps"][0]["slug"], eq(&json!("personal")));
+    expect_that!(me["teams"][0]["heaps"][0]["name"], eq(&json!("Personal")));
     expect_that!(list.status, eq(StatusCode::OK));
     Ok(())
 }
@@ -216,8 +216,8 @@ async fn an_id_from_another_heap_of_the_team_is_not_found_under_this_one() -> Re
         tagged_item.body
     );
     expect_that!(tagged_item.body["code"], eq(&json!("tag_not_in_heap")));
-    let tags = app.get(&ada, &format!("{work}/tags")).await?;
-    expect_that!(tags.body["tags"][0]["name"], eq(&json!("ops")));
+    let tags = app.read(&ada, &format!("{work}/tags")).await?;
+    expect_that!(tags["tags"][0]["name"], eq(&json!("ops")));
     Ok(())
 }
 
@@ -257,7 +257,7 @@ async fn a_new_slug_moves_the_team_or_heap_to_a_new_path() -> Result<()> {
         )
         .await?;
     let old = app.get(&ada, "/api/v1/teams/platform/heaps/backlog").await?;
-    let new = app.get(&ada, "/api/v1/teams/infra/heaps/todo").await?;
+    let new = app.read(&ada, "/api/v1/teams/infra/heaps/todo").await?;
 
     // Assert
     expect_that!(renamed_team.body["slug"], eq(&json!("infra")));
@@ -267,7 +267,7 @@ async fn a_new_slug_moves_the_team_or_heap_to_a_new_path() -> Result<()> {
     expect_that!(clash.body["code"], eq(&json!("handle_taken")));
     expect_that!(clash.body["field"], eq(&json!("slug")));
     expect_that!(old.status, eq(StatusCode::NOT_FOUND));
-    expect_that!(new.body["id"], eq(&heap.body["id"]));
+    expect_that!(new["id"], eq(&heap.body["id"]));
     let id = heap.body["id"].as_str().context("no id")?;
     expect_that!(
         app.audit_entries(id).await?.last().map(|(_, diff)| diff.clone()),
@@ -316,7 +316,7 @@ async fn items_are_found_by_their_key_within_their_heap() -> Result<()> {
 
     // Act
     let found = app
-        .get(&ada, &format!("/api/v1/teams/ada/heaps/personal/items/{key}"))
+        .read(&ada, &format!("/api/v1/teams/ada/heaps/personal/items/{key}"))
         .await?;
     let elsewhere = app
         .get(&grace, &format!("/api/v1/teams/grace/heaps/personal/items/{key}"))
@@ -329,7 +329,7 @@ async fn items_are_found_by_their_key_within_their_heap() -> Result<()> {
     // Assert
     expect_that!(key.len(), eq(5));
     expect_that!(key.chars().any(|c| c.is_ascii_digit()), eq(true));
-    expect_that!(found.body["id"], eq(&item["id"]));
+    expect_that!(found["id"], eq(&item["id"]));
     for missing in [&elsewhere, &outsider, &malformed] {
         expect_that!(missing.status, eq(StatusCode::NOT_FOUND));
     }

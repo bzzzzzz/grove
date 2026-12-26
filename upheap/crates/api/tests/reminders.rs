@@ -30,13 +30,12 @@ impl World {
     async fn list(&self, query: &str) -> Result<Value> {
         let list = self
             .app
-            .get(
+            .read(
                 &self.session,
                 &format!("{}/items?{query}", self.app.heap_url(&self.heap).await?),
             )
-            .await?
-            .ensure(StatusCode::OK, "list")?;
-        Ok(list.body)
+            .await?;
+        Ok(list)
     }
 
     /// The row of the item with `key` among the ranked groups.
@@ -52,13 +51,13 @@ impl World {
 
     /// The heap's `open_count` as `/me` and the heap itself report it.
     async fn open_counts(&self) -> Result<[Value; 2]> {
-        let me = self.app.get(&self.session, "/api/v1/me").await?;
-        let in_me = me.body["teams"][0]["heaps"][0]["open_count"].clone();
+        let me = self.app.me(&self.session).await?;
+        let in_me = me["teams"][0]["heaps"][0]["open_count"].clone();
         let own = self
             .app
-            .get(&self.session, &self.app.heap_url(&self.heap).await?)
+            .read(&self.session, &self.app.heap_url(&self.heap).await?)
             .await?;
-        Ok([in_me, own.body["open_count"].clone()])
+        Ok([in_me, own["open_count"].clone()])
     }
 }
 
@@ -377,15 +376,10 @@ async fn a_heap_that_prepares_gives_a_new_reminder_no_turn_and_the_queue_skips_i
     // Arrange
     let w = world().await?;
     let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.get(&w.session, &path).await?;
+    let heap = w.app.read(&w.session, &path).await?;
     let on = w
         .app
-        .patch(
-            &w.session,
-            &path,
-            &heap.body["version"],
-            json!({ "agents_prepare": true }),
-        )
+        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
         .await?;
     expect_that!(on.status, eq(StatusCode::OK));
 

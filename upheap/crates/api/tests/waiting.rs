@@ -171,8 +171,8 @@ async fn a_member_sees_the_questions_of_their_teams_heaps() -> Result<()> {
     let (admin, _) = app.register("ada@example.test").await?;
     let (team, shared) = app.shared_heap(&admin).await?;
     let (member, _) = app.register("cy@example.test").await?;
-    let me = app.get(&member, "/api/v1/me").await?;
-    let member_id = me.body["user"]["id"].as_str().context("no id")?.to_owned();
+    let me = app.me(&member).await?;
+    let member_id = me["user"]["id"].as_str().context("no id")?.to_owned();
     app.add_member(&team, &member_id).await?;
     let key = item(&app, &admin, &shared, "Pick a CA", "expected").await?;
     ask_text(&app, &admin, &shared, &key, "Which one?").await?;
@@ -257,7 +257,7 @@ async fn an_item_waits_for_you_while_it_is_open_with_an_open_question_in_an_acti
         )
         .await?;
     let closed_list = app
-        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
+        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
     app.set_heap_archived(&heap, true).await?;
     let archived_read = app.get_item(&session, &heap, &quiet).await?;
@@ -272,7 +272,7 @@ async fn an_item_waits_for_you_while_it_is_open_with_an_open_question_in_an_acti
     expect_that!(waits_after_reply, eq(false));
     expect_that!(asked_again["waits_for_you"], eq(&json!(true)));
     expect_that!(closed.body["waits_for_you"], eq(&json!(false)));
-    let closed_rows = closed_list.body["items"].as_array().context("no closed items")?;
+    let closed_rows = closed_list["items"].as_array().context("no closed items")?;
     expect_that!(closed_rows.len(), eq(1));
     expect_that!(closed_rows[0]["waits_for_you"], eq(&json!(false)));
     expect_that!(archived_read["waits_for_you"], eq(&json!(false)));
