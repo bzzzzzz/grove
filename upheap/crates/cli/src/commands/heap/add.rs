@@ -7,7 +7,7 @@ use clap::Args;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
-use crate::commands::heap_api::{HeapApi, ensure_same_team, read_context, resolve_parent};
+use crate::commands::heap_api::{HeapApi, ensure_same_team, read_context_if_given, resolve_parent};
 use crate::commands::item::add::item_id_of;
 use crate::commands::item::common::locate_item;
 use crate::lookup::{HeapHandle, ItemName, find_personal_team, team_heaps};
@@ -49,10 +49,7 @@ pub struct AddArgs {
 /// heap. The default heap stays what it was.
 pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let from_name = args.from.as_deref().map(ItemName::parse).transpose()?;
-    let context = match &args.context_file {
-        Some(path) => Some(read_context(path, app).await?),
-        None => None,
-    };
+    let context = read_context_if_given(args.context_file.as_deref(), app).await?;
     let client = app.connect(&args.shared).await?;
     // The caller's heaps name the parent in the output, whichever the server picked.
     let me = client.get::<MeDto>(&["me"], NO_QUERY).await?;

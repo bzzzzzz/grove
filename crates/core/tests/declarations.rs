@@ -484,10 +484,7 @@ fn a_group_keeps_unknown_entries_with_a_problem_on_the_entry() {
         fields: fields(&[("g", decl)]),
         ..Default::default()
     };
-    let graph = Graph::load(vec![
-        root(with_types(&[("t", t)])),
-        typed(with_fields(record(0, "R"), &[("g", value)]), "t"),
-    ]);
+    let graph = graph_of_type(t, vec![typed(with_fields(record(0, "R"), &[("g", value)]), "t")]);
 
     let record = view(&graph, "R");
 
@@ -506,19 +503,26 @@ fn a_group_keeps_unknown_entries_with_a_problem_on_the_entry() {
     );
 }
 
+/// A graph whose root declares the type `t` and holds these records.
+fn graph_of_type(t: TypeDecl, records: Vec<RecordInput>) -> Graph {
+    let mut all = vec![root(with_types(&[("t", t)]))];
+    all.extend(records);
+    Graph::load(all)
+}
+
 #[gtest]
 fn unknown_fields_are_kept_and_declared_ones_come_first() {
     let t = TypeDecl {
         fields: fields(&[("b", field(FieldKind::Text)), ("a", field(FieldKind::Text))]),
         ..Default::default()
     };
-    let graph = Graph::load(vec![
-        root(with_types(&[("t", t)])),
-        typed(
+    let graph = graph_of_type(
+        t,
+        vec![typed(
             with_fields(record(0, "R"), &[("x", text("1")), ("a", text("2")), ("b", text("3"))]),
             "t",
-        ),
-    ]);
+        )],
+    );
 
     let record = view(&graph, "R");
 
@@ -574,13 +578,13 @@ fn defaults_fill_what_is_lacking_and_missing_lists_the_rest() {
         complete: vec!["d".into(), "m".into(), "bad".into(), "badd".into()],
         ..Default::default()
     };
-    let graph = Graph::load(vec![
-        root(with_types(&[("t", t)])),
-        typed(
+    let graph = graph_of_type(
+        t,
+        vec![typed(
             with_fields(record(0, "R"), &[("bad", text("x")), ("badd", text("y"))]),
             "t",
-        ),
-    ]);
+        )],
+    );
 
     let record = view(&graph, "R");
 
@@ -707,11 +711,7 @@ fn an_invalid_default_is_reported_once_where_it_is_declared() {
         fields: fields(&[("n", bad)]),
         ..Default::default()
     };
-    let graph = Graph::load(vec![
-        root(with_types(&[("t", t)])),
-        typed(record(0, "A"), "t"),
-        typed(record(0, "B"), "t"),
-    ]);
+    let graph = graph_of_type(t, vec![typed(record(0, "A"), "t"), typed(record(0, "B"), "t")]);
 
     expect_eq!(codes(&graph, ""), vec!["invalid_declaration"]);
     expect_eq!(codes(&graph, "A"), Vec::<String>::new());

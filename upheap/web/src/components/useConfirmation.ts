@@ -23,6 +23,21 @@ export function useReturnFocus<T extends HTMLElement>(away: boolean) {
   };
 }
 
+/** An editor that takes the place of the button that opens it, which gets focus back when the editor closes. */
+export function useEditing() {
+  const [editing, setEditing] = useState(false);
+  const { ref: editButton, returnFocus } = useReturnFocus<HTMLButtonElement>(editing);
+  return {
+    editing,
+    editButton,
+    edit: () => setEditing(true),
+    close: () => {
+      returnFocus();
+      setEditing(false);
+    },
+  };
+}
+
 /**
  * A two-step action: the button asks, then Confirm or Cancel replace it. Cancel puts focus back on the button, which
  * the confirmation had replaced, so keyboard users don't land at the top of the page.

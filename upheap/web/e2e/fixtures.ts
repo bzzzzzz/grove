@@ -521,6 +521,13 @@ export async function openByKey(page: Page, heapPath: string, key: string, title
   await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue(title);
 }
 
+/** Archives the heap through the API, and shows the page as it is then. */
+export async function archiveAndReload(page: Page, heapPath: string) {
+  const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers });
+  expect(archived.ok()).toBe(true);
+  await page.reload();
+}
+
 /** Makes the new note at `item` in the API a defined task. */
 export async function defineTask(page: Page, item: string, steps: string[] = []) {
   const { version } = await (await page.request.get(item)).json();
@@ -573,6 +580,14 @@ export async function noteWithQuestions(
 
 /** The navigation entry: "Waiting for me" on a wide screen, "Waiting" on a tablet and a phone, then its count. */
 export const waitingEntry = (page: Page) => page.getByRole("link", { name: /^Waiting( for me)?( \d+)?$/ });
+
+/** Opens Waiting for me, which has `count` rows, on what the server has now, and waits for its heading. */
+export async function openWaiting(page: Page, count: number) {
+  // From the heap's list: an item's sheet on a phone covers the navigation.
+  await page.goto(page.url().replace(/\/items\/.*$/, ""));
+  await waitingEntry(page).click();
+  await expect(page.getByRole("heading", { name: `Waiting for me · ${count}`, level: 1 })).toBeVisible();
+}
 
 /** The rows of the page. */
 export const mainRows = (page: Page) => page.getByRole("main").getByRole("listitem");

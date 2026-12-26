@@ -1,14 +1,12 @@
 //! What `grove-telegram --describe` prints is what `grove` reads.
 
 use googletest::prelude::*;
+use serde_json::json;
 
 #[gtest]
 fn grove_reads_what_it_says_of_itself() {
-    let says = grove_testing::describe("telegram");
+    // It has no `url` yet, and so no page.
+    let expected = json!({"scope": "person", "serves": true, "status": false, "page": false});
 
-    expect_eq!(says["scope"], "person");
-    expect_eq!(says["serves"], true);
-    expect_eq!(says["status"], false);
-    // It has no `url` yet.
-    expect_eq!(says["page"], false);
+    grove_testing::expect_says("telegram", &expected);
 }

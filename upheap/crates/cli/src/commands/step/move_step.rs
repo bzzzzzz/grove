@@ -6,9 +6,9 @@
 use api_types::steps::StepPatchDto;
 use clap::{ArgGroup, Args};
 
-use super::{ReadStep, step_name};
+use super::{ReadStep, parse_after, step_name};
 use crate::commands::HeapArgs;
-use crate::commands::item::common::{PartRef, locate_part};
+use crate::commands::item::common::locate_part;
 use crate::lookup::{PartKind, PartName};
 use crate::output::Output;
 use crate::{App, CliError};
@@ -32,11 +32,7 @@ pub struct MoveArgs {
 /// Moves the step. Human output says where it went; `--quiet` prints its name and `--json` the item.
 pub async fn run(args: MoveArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = PartName::parse(PartKind::Step, &args.step)?;
-    let after = args
-        .after
-        .as_deref()
-        .map(|raw| PartRef::parse(PartKind::Step, raw))
-        .transpose()?;
+    let after = parse_after(args.after.as_deref())?;
     let at = locate_part(&name, &args.heap, app)?;
     let after = after.map(|after| after.number_in(&name.item_typed, &at)).transpose()?;
     let read = ReadStep::read(&name, at, &args.heap.shared, app).await?;

@@ -5,7 +5,6 @@ use grove_testing::{Answer, answer, make_executable, read_request, run_with};
 use serde_json::{Value, json};
 use std::fs;
 use std::net::TcpListener;
-use std::ops::Deref;
 use std::os::unix::fs::symlink;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -14,13 +13,7 @@ use std::thread;
 /// A home with the graphs Life and Papers, and an agent that keeps what it was given in `seen`.
 struct Home(grove_testing::Home);
 
-impl Deref for Home {
-    type Target = grove_testing::Home;
-
-    fn deref(&self) -> &grove_testing::Home {
-        &self.0
-    }
-}
+grove_testing::is_a_home!(Home, 0);
 
 fn is_refused(answer: &Answer, exit: i32, code: &str) -> bool {
     answer.out.is_empty() && answer.refusal() == (Some(exit), code.to_owned())

@@ -6,10 +6,11 @@
 use api_types::steps::AddStepDto;
 use clap::Args;
 
+use super::parse_after;
 use crate::commands::HeapArgs;
-use crate::commands::heap_api::read_context;
-use crate::commands::item::common::{PartRef, locate_item};
-use crate::lookup::{ItemName, PartKind};
+use crate::commands::heap_api::read_context_if_given;
+use crate::commands::item::common::locate_item;
+use crate::lookup::ItemName;
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -34,17 +35,10 @@ pub struct AddArgs {
 /// Adds the step. Human output names it; `--quiet` prints its name and `--json` the item.
 pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = ItemName::parse(&args.item)?;
-    let after = args
-        .after
-        .as_deref()
-        .map(|raw| PartRef::parse(PartKind::Step, raw))
-        .transpose()?;
+    let after = parse_after(args.after.as_deref())?;
     let at = locate_item(&args.item, name, args.heap.name.as_deref(), app)?;
     let after = after.map(|after| after.number_in(&args.item, &at)).transpose()?;
-    let context = match &args.context_file {
-        Some(path) => Some(read_context(path, app).await?),
-        None => None,
-    };
+    let context = read_context_if_given(args.context_file.as_deref(), app).await?;
     let (api, key) = at.open(&args.heap.shared, app).await?;
     let body = AddStepDto {
         title: args.title,

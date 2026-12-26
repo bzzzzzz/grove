@@ -480,11 +480,7 @@ async fn finish_run(
     path: RunPath,
     ApiJson(body): ApiJson<FinishRequestDto>,
 ) -> Result<Json<RunDto>, ApiError> {
-    let cost = body
-        .cost_usd
-        .map(parse_cost_usd)
-        .transpose()
-        .map_err(ServiceError::from)?;
+    let cost = parse_cost(body.cost_usd)?;
     let tool_started_at = body.tool_started_at.map(parse_timestamp).transpose()?;
     let tool_ended_at = body.tool_ended_at.map(parse_timestamp).transpose()?;
     check_tool_times(tool_started_at, tool_ended_at).map_err(ServiceError::from)?;
@@ -550,11 +546,7 @@ async fn finish_review(
     path: RunPath,
     ApiJson(body): ApiJson<ReviewFinishRequestDto>,
 ) -> Result<Json<RunDto>, ApiError> {
-    let cost = body
-        .cost_usd
-        .map(parse_cost_usd)
-        .transpose()
-        .map_err(ServiceError::from)?;
+    let cost = parse_cost(body.cost_usd)?;
     let links = parse_review_links(&body.links)?;
     let model = body.model.as_deref().and_then(cut_tool_text);
     let failure = body.failure.as_deref().and_then(cut_failure);
@@ -581,4 +573,9 @@ fn parse_review_links(raw: &[String]) -> Result<Vec<RunLink>, ServiceError> {
             }
         })
         .collect()
+}
+
+/// A cost in micro-dollars, when one was sent.
+fn parse_cost(usd: Option<f64>) -> Result<Option<i64>, ServiceError> {
+    Ok(usd.map(parse_cost_usd).transpose()?)
 }

@@ -4,7 +4,6 @@ use googletest::prelude::*;
 use grove_testing::{Answer, Running, keep_secrets_in, make_executable, run_with, token_file, write_file};
 use serde_json::{Value, json};
 use std::fs;
-use std::ops::Deref;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -12,13 +11,7 @@ use std::time::{Duration, Instant};
 /// A home with the graphs Life and Papers, a copy of `grove` in `bin`, and a folder `path` that is on the PATH.
 struct Home(grove_testing::Home);
 
-impl Deref for Home {
-    type Target = grove_testing::Home;
-
-    fn deref(&self) -> &grove_testing::Home {
-        &self.0
-    }
-}
+grove_testing::is_a_home!(Home, 0);
 
 impl Home {
     fn new(config: &str) -> Home {

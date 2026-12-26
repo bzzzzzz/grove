@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use std::fs::{self};
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread::sleep;
@@ -28,13 +27,7 @@ fn free_port() -> u16 {
 
 struct Home(grove_testing::Home);
 
-impl Deref for Home {
-    type Target = grove_testing::Home;
-
-    fn deref(&self) -> &grove_testing::Home {
-        &self.0
-    }
-}
+grove_testing::is_a_home!(Home, 0);
 
 impl Home {
     fn new() -> Home {

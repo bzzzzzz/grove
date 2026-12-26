@@ -1,15 +1,12 @@
 //! What `grove-classify --describe` prints is what `grove` reads.
 
 use googletest::prelude::*;
+use serde_json::json;
 
 #[gtest]
 fn grove_reads_what_it_says_of_itself() {
-    let says = grove_testing::describe("classify");
+    // Its page does what the review in a terminal does, so it has no action for that.
+    let expected = json!({"scope": "graph", "serves": true, "status": true, "page": true, "actions": []});
 
-    expect_eq!(says["scope"], "graph");
-    expect_eq!(says["serves"], true);
-    expect_eq!(says["status"], true);
-    expect_eq!(says["page"], true);
-    // Its page does what the review in a terminal does.
-    expect_eq!(says["actions"], serde_json::json!([]));
+    grove_testing::expect_says("classify", &expected);
 }

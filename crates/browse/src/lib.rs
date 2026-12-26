@@ -78,10 +78,6 @@ fn url(page: &Page) -> Result<String, Failure> {
     Ok(signed_in.unwrap_or_else(|| format!("{base}{}", page.path)))
 }
 
-fn open(page: &Page) -> Result<(), Failure> {
-    Ok(own_link::open_page(&url(page)?, &page.path)?)
-}
-
 /// What `--describe` prints: what `grove` and its apps know of this extension.
 fn describe() -> serde_json::Value {
     serde_json::json!({
@@ -97,13 +93,10 @@ fn describe() -> serde_json::Value {
 
 /// Runs the command line and returns its exit code: 0 done, 1 anything that stopped it, 2 a wrong command line.
 pub async fn run() -> u8 {
-    if command::is_described(describe) {
-        return 0;
-    }
-    let done = match Cli::parse().command {
+    command::run("grove browse", describe, async || match Cli::parse().command {
         Command::Serve => serve::serve().await,
-        Command::Open(page) => open(&page),
+        Command::Open(page) => Ok(own_link::open_page(&url(&page)?, &page.path)?),
         Command::Url(page) => url(&page).map(|url| println!("{url}")),
-    };
-    command::end("grove browse", done)
+    })
+    .await
 }

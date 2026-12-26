@@ -4,20 +4,13 @@ use googletest::prelude::*;
 use grove_testing::run_with;
 use serde_json::{Value, json};
 use std::fs;
-use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 struct Home(grove_testing::Home);
 
-impl Deref for Home {
-    type Target = grove_testing::Home;
-
-    fn deref(&self) -> &grove_testing::Home {
-        &self.0
-    }
-}
+grove_testing::is_a_home!(Home, 0);
 
 impl Home {
     fn new() -> Home {

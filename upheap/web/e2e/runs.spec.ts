@@ -16,6 +16,7 @@ import {
   mainRows,
   openByKey,
   openHistory,
+  openWaiting,
   refOf,
   row,
   test,
@@ -44,13 +45,6 @@ async function seedStuck(page: Page, heapPath: string, title: string, failure = 
   const item = await seed(page, heapPath, title, need);
   for (let run = 0; run < 3; run++) await failOnce(page, heapPath, failure);
   return item;
-}
-
-/** Opens Waiting for me and waits for its heading. */
-async function openWaiting(page: Page, count: number) {
-  await page.reload();
-  await waitingEntry(page).click();
-  await expect(page.getByRole("heading", { name: `Waiting for me · ${count}`, level: 1 })).toBeVisible();
 }
 
 const waitsForYou = (page: Page): Locator => itemPane(page).getByRole("region", { name: "Waits for you", exact: true });

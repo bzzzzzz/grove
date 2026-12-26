@@ -185,6 +185,12 @@ fn an_agent_lists_nothing_for_a_rename_or_an_edit_that_changes_nothing() {
     }
 }
 
+/// The outcome of a person setting `signed` of `Doc` to the value it has.
+fn confirmed_by_person(records: Vec<RecordInput>) -> std::result::Result<Outcome, ApplyRefusal> {
+    let edits = json!([{"set": path("Doc"), "field": "signed", "value": "2026-01-01"}]);
+    run(records, edits, Some(Writer::Person))
+}
+
 #[gtest]
 fn a_person_takes_a_part_out_even_when_the_value_was_the_same_and_by_stays() -> Result<()> {
     let records = with_origin(
@@ -193,12 +199,7 @@ fn a_person_takes_a_part_out_even_when_the_value_was_the_same_and_by_stays() -> 
         origin(Some(Writer::Agent), &["signed", "tags", "title"]),
     );
 
-    let outcome = run(
-        records,
-        json!([{"set": path("Doc"), "field": "signed", "value": "2026-01-01"}]),
-        Some(Writer::Person),
-    )
-    .or_fail()?;
+    let outcome = confirmed_by_person(records).or_fail()?;
 
     expect_eq!(
         origin_of(&outcome, "Doc"),
@@ -212,12 +213,7 @@ fn a_person_takes_a_part_out_even_when_the_value_was_the_same_and_by_stays() -> 
 fn a_person_leaves_no_origin_when_nothing_is_left() -> Result<()> {
     let records = with_origin(graph(), "Doc", origin(None, &["signed"]));
 
-    let outcome = run(
-        records,
-        json!([{"set": path("Doc"), "field": "signed", "value": "2026-01-01"}]),
-        Some(Writer::Person),
-    )
-    .or_fail()?;
+    let outcome = confirmed_by_person(records).or_fail()?;
 
     expect_eq!(origin_of(&outcome, "Doc"), None);
     Ok(())

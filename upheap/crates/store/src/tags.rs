@@ -57,25 +57,25 @@ pub async fn find_tag_by_name(
     read_one(db, query, to_tag).await
 }
 
-/// The tags a heap's tag list holds: the heap's own and its team's. `None` if the heap doesn't exist.
-async fn of_heap(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<Option<Condition>, StoreError> {
+/// Those of `tags` that a heap's tag list holds, the heap's own and its team's, by name. None if the heap doesn't exist.
+async fn list_of_heap(
+    db: &impl ConnectionTrait,
+    heap_id: HeapId,
+    tags: Select<tags::Entity>,
+) -> Result<Vec<Tag>, StoreError> {
     let heap = id_to_db(heap_id);
     let Some(row) = heaps::Entity::find_by_id(heap.as_str()).one(db).await? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    Ok(Some(
-        Condition::any()
-            .add(tags::Column::HeapId.eq(heap.as_str()))
-            .add(tags::Column::TeamId.eq(row.team_id)),
-    ))
+    let of_heap = Condition::any()
+        .add(tags::Column::HeapId.eq(heap.as_str()))
+        .add(tags::Column::TeamId.eq(row.team_id));
+    list_by_name(db, tags.filter(of_heap)).await
 }
 
 /// Every tag of `heap_id`: its own and its team's, by name.
 pub async fn list_tags(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<Vec<Tag>, StoreError> {
-    let Some(of_heap) = of_heap(db, heap_id).await? else {
-        return Ok(Vec::new());
-    };
-    list_by_name(db, in_use().filter(of_heap)).await
+    list_of_heap(db, heap_id, in_use()).await
 }
 
 /// The tags among `ids` that are tags of `heap_id` (its own or its team's), by name. IDs of other heaps' or other
@@ -89,14 +89,8 @@ pub async fn list_tags_in_heap(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(of_heap) = of_heap(db, heap_id).await? else {
-        return Ok(Vec::new());
-    };
-    list_by_name(
-        db,
-        in_use().filter(of_heap).filter(tags::Column::Id.is_in(ids_to_db(&ids))),
-    )
-    .await
+    let among = in_use().filter(tags::Column::Id.is_in(ids_to_db(&ids)));
+    list_of_heap(db, heap_id, among).await
 }
 
 /// The team's tag called `name`, ignoring case.
@@ -133,10 +127,7 @@ pub async fn list_heap_tags_named(
 /// Every tag a heap's history may name: the heap's own, merged ones included, and its team's, by name. The only read
 /// that sees merged heap tags.
 pub async fn list_tags_for_history(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<Vec<Tag>, StoreError> {
-    let Some(of_heap) = of_heap(db, heap_id).await? else {
-        return Ok(Vec::new());
-    };
-    list_by_name(db, tags::Entity::find().filter(of_heap)).await
+    list_of_heap(db, heap_id, tags::Entity::find()).await
 }
 
 /// Marks the heap tags `ids` as merged into the team tag `into`, and bumps their versions.

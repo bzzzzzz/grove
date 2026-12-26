@@ -26,7 +26,7 @@ import { Switch } from "../components/Switch";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
 import { useToast } from "../components/UndoToast";
 import { pageTitleClass } from "../components/sectionHeading";
-import { useReturnFocus } from "../components/useConfirmation";
+import { useEditing, useReturnFocus } from "../components/useConfirmation";
 
 const cardTextClass = "mt-2 text-sm/normal text-ink-soft";
 /** What a card says while it has nothing to show. */
@@ -664,17 +664,15 @@ function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canE
 function HeapContextCard({ team, heap, canEdit }: { team: string; heap: Heap; canEdit: boolean }) {
   // Its own mutation, so resetting its error leaves the name forms' saves alone.
   const update = useUpdateHeap(team);
-  const [editing, setEditing] = useState(false);
+  const { editing, editButton, edit, close: closeEditor } = useEditing();
   const [draft, setDraft] = useState("");
   // The context when Edit was pressed, to tell whether a conflict changed the context or only the rest of the heap.
   const [startedFrom, setStartedFrom] = useState<string | null>(null);
   // Set when a save finds the heap changed meanwhile; the heap is refetched, so `heap.context` is the saved one.
   const [conflicted, setConflicted] = useState(false);
-  const { ref: editButton, returnFocus } = useReturnFocus<HTMLButtonElement>(editing);
 
   const close = () => {
-    returnFocus();
-    setEditing(false);
+    closeEditor();
     setConflicted(false);
     update.reset();
   };
@@ -752,7 +750,7 @@ function HeapContextCard({ team, heap, canEdit }: { team: string; heap: Heap; ca
                 update.reset();
                 setStartedFrom(heap.context ?? null);
                 setDraft(heap.context ?? "");
-                setEditing(true);
+                edit();
               }}
             />
           )}

@@ -4,20 +4,13 @@ use googletest::prelude::*;
 use grove_testing::Home;
 use serde_json::{Value, json};
 use std::fs;
-use std::ops::Deref;
 use std::os::unix::fs::symlink;
 use std::process::Output;
 
 /// A home folder with a graph, `Life`, and files beside it.
 struct Setup(Home);
 
-impl Deref for Setup {
-    type Target = Home;
-
-    fn deref(&self) -> &Home {
-        &self.0
-    }
-}
+grove_testing::is_a_home!(Setup, 0);
 
 impl Setup {
     fn new() -> Setup {

@@ -5,6 +5,7 @@ import {
   addHeaps,
   addItem,
   addNote,
+  archiveAndReload,
   changeState,
   closeField,
   closeItem,
@@ -1506,9 +1507,7 @@ test("a step's context renders as Markdown, and Edit opens its source in a field
 test("a reader sees a step's context rendered and no Edit", async ({ page }) => {
   const heapPath = await openChildHeap(page);
   const steps = await openTaskWithStep(page, heapPath, "Check **all** hosts");
-  const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers });
-  expect(archived.ok()).toBe(true);
-  await page.reload();
+  await archiveAndReload(page, heapPath);
   await steps.getByRole("button", { name: "Show context" }).click();
   await expect(steps.locator("strong")).toHaveText("all");
   await expect(steps.getByRole("button", { name: "Edit step context" })).toHaveCount(0);

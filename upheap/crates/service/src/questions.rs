@@ -51,10 +51,7 @@ impl Services {
         fields: NewQuestion,
     ) -> Result<ItemView, ServiceError> {
         let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
-        let run = self.check_run_write(&txn, principal, item_id, self.now()).await?;
-        if let Some(scope) = &run {
-            self.ensure_comments_shown(&txn, &scope.run).await?;
-        }
+        let run = self.check_run_last_write(&txn, principal, item_id, self.now()).await?;
         check_questions_editable(&item)?;
         let questions = store::questions::list_questions(&txn, item.id).await?;
         let steps = if fields.step.is_some() || fields.kind == QuestionKind::DoneProposal {

@@ -281,16 +281,21 @@ mod tests {
         expect_that!(diff[1].block.key.as_str(), eq("x2"));
     }
 
+    /// The diff of one block that changed too much, or of a kind that has no words to compare.
+    fn changed_without_words(old: &[BlockSide], new: &[BlockSide]) -> Vec<DiffBlock> {
+        let diff = diff_blocks(old, new);
+        expect_that!(changes(&diff), elements_are![eq(&Changed)]);
+        expect_that!(diff[0].words, none());
+        diff
+    }
+
     #[gtest]
     fn a_pair_with_a_mermaid_or_frame_side_has_no_word_diff() {
         for kind in [BlockKind::Mermaid, BlockKind::Frame] {
             let old = [side("a", kind, "graph TD; A-->B and more words")];
             let new = [side("b", kind, "graph TD; A-->C and more words")];
 
-            let diff = diff_blocks(&old, &new);
-
-            expect_that!(changes(&diff), elements_are![eq(&Changed)]);
-            expect_that!(diff[0].words, none());
+            let diff = changed_without_words(&old, &new);
             expect_that!(diff[0].old, some(anything()));
         }
     }
@@ -300,10 +305,7 @@ mod tests {
         let old = [para("a", "graph TD; A-->B and more words")];
         let new = [side("b", BlockKind::Mermaid, "graph TD; A-->C and more words")];
 
-        let diff = diff_blocks(&old, &new);
-
-        expect_that!(changes(&diff), elements_are![eq(&Changed)]);
-        expect_that!(diff[0].words, none());
+        changed_without_words(&old, &new);
     }
 
     #[gtest]
@@ -312,10 +314,7 @@ mod tests {
         let old = [para("a", &long)];
         let new = [para("b", &format!("{long} more"))];
 
-        let diff = diff_blocks(&old, &new);
-
-        expect_that!(changes(&diff), elements_are![eq(&Changed)]);
-        expect_that!(diff[0].words, none());
+        let diff = changed_without_words(&old, &new);
         expect_that!(diff[0].block.text.len(), gt(MAX_WORD_DIFF_CHARS));
     }
 
@@ -357,10 +356,7 @@ mod tests {
         let old = [para("a", "The quick brown fox jumps")];
         let new = [para("b", "Entirely different sentence appears")];
 
-        let diff = diff_blocks(&old, &new);
-
-        expect_that!(changes(&diff), elements_are![eq(&Changed)]);
-        expect_that!(diff[0].words, none());
+        changed_without_words(&old, &new);
     }
 
     fn distinct(prefix: &str, count: usize) -> Vec<BlockSide> {

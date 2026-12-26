@@ -6,7 +6,7 @@ use common::{blob, find, note, path, record, run, text, with_field};
 use googletest::prelude::*;
 use indexmap::IndexMap;
 use serde_json::json;
-use typed_graph_core::{Declarations, FieldDecl, FieldKind, FieldValue, RecordInput, TypeDecl};
+use typed_graph_core::{ApplyRefusal, Declarations, FieldDecl, FieldKind, FieldValue, Outcome, RecordInput, TypeDecl};
 
 fn link_decl(many: bool) -> FieldDecl {
     FieldDecl {
@@ -60,8 +60,13 @@ fn after_moving_sub(doc: &str) -> String {
         note(7, "Part", ""),
         record(0, "Archive"),
     ];
-    let outcome = run(records, json!([{"move": path("Docs/Sub"), "to": path("Archive")}])).expect("moved");
+    let outcome = moving_sub(records).expect("moved");
     find(&outcome, "Doc").text.clone().expect("a text")
+}
+
+/// The outcome of moving `Docs/Sub` to `Archive`.
+fn moving_sub(records: Vec<RecordInput>) -> std::result::Result<Outcome, ApplyRefusal> {
+    run(records, json!([{"move": path("Docs/Sub"), "to": path("Archive")}]))
 }
 
 #[gtest]
@@ -113,7 +118,7 @@ fn a_wikilink_by_path_is_rewritten_and_one_by_name_stays_when_the_name_does() ->
         with_wikilinks(6),
     ];
 
-    let outcome = run(records, json!([{"move": path("Docs/Sub"), "to": path("Archive")}])).or_fail()?;
+    let outcome = moving_sub(records).or_fail()?;
 
     expect_eq!(
         find(&outcome, "Doc").text.as_deref(),
@@ -428,7 +433,7 @@ fn text_around_the_links_is_not_changed_by_a_byte() -> Result<()> {
     let doc = "# T\r\n\r\n*a* [one](Sub/Target.md)\r\n\tcode `[x](Sub/Target.md)`\r\n\r\n    [y](Sub/Target.md)\r\n";
     let records = docs(doc);
 
-    let outcome = run(records, json!([{"move": path("Docs/Sub"), "to": path("Archive")}])).or_fail()?;
+    let outcome = moving_sub(records).or_fail()?;
 
     expect_eq!(
         find(&outcome, "Doc").text.as_deref(),
@@ -447,7 +452,7 @@ fn an_unchangeable_record_keeps_its_links_and_still_finds_them_by_the_alias() ->
     locked.fields.clear();
     records.push(locked);
 
-    let outcome = run(records, json!([{"move": path("Docs/Sub"), "to": path("Archive")}])).or_fail()?;
+    let outcome = moving_sub(records).or_fail()?;
 
     expect_eq!(find(&outcome, "Locked").text.as_deref(), Some("[a](Sub/Target.md)"));
     expect_eq!(outcome.applied.rewritten.len(), 0);

@@ -926,6 +926,22 @@ impl Services {
         self.check_run_item(txn, principal, item_id, None, now).await
     }
 
+    /// [`Self::check_run_write`] for a write that may be the run's last word on the item, so the run must have been shown
+    /// every comment first.
+    pub(crate) async fn check_run_last_write(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        item_id: ItemId,
+        now: Timestamp,
+    ) -> Result<Option<RunScope>, ServiceError> {
+        let scope = self.check_run_write(txn, principal, item_id, now).await?;
+        if let Some(scope) = &scope {
+            self.ensure_comments_shown(txn, &scope.run).await?;
+        }
+        Ok(scope)
+    }
+
     /// [`Self::check_run_write`] for adding a step to `item`: it may also be an item this run added
     /// (`created_run_id`), or one split from the run's item by anyone, so a run can finish a split a failed run or the
     /// person started: `became` in a run needs a step on each. That is the only write a run has on them besides what it

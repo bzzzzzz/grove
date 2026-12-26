@@ -60,10 +60,13 @@ async fn publish_document(
         .services
         .publish_document(path.principal, path.item_id, new)
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(to_version_dto(view, state.services.now(), &tz)),
-    ))
+    Ok(published(&state, view, &tz))
+}
+
+/// The answer to a version that was published.
+fn published(state: &AppState, view: DocumentVersionView, tz: &TimeZone) -> (StatusCode, Json<DocumentVersionDto>) {
+    let version = to_version_dto(view, state.services.now(), tz);
+    (StatusCode::CREATED, Json(version))
 }
 
 /// Publishes the next version of a document. `{document}` is the document's number.
@@ -87,10 +90,7 @@ async fn publish_document_version(
         .services
         .publish_document_version(path.principal, path.item_id, path.number, new)
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(to_version_dto(view, state.services.now(), &tz)),
-    ))
+    Ok(published(&state, view, &tz))
 }
 
 /// The item's documents in number order, each with a summary of every version.

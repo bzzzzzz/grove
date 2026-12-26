@@ -3,24 +3,18 @@
 // Each test file uses a part of it.
 #![allow(dead_code)]
 
+use googletest::prelude::*;
 use grove_testing::{Home, keep_secrets_in};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A graph with a capture in its inbox, and a home folder whose configuration names the agent.
 pub struct Setup(Home);
 
-impl Deref for Setup {
-    type Target = Home;
-
-    fn deref(&self) -> &Home {
-        &self.0
-    }
-}
+grove_testing::is_a_home!(Setup, 0);
 
 pub struct Output {
     pub code: Option<i32>,
@@ -178,4 +172,10 @@ pub fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 pub fn answer() -> Value {
     json!({"place": "Crafts/Bag Handles", "type": "template", "name": "Handle v4",
         "fields": {"material": "3 mm leather", "count": null}, "why": "It says so.", "sure": true})
+}
+
+/// The record is a template of 3 mm leather, as the agent's answer says, with nothing else in its fields.
+pub fn expect_template(record: &Value) {
+    expect_eq!(record["type"], json!("template"));
+    expect_eq!(record["fields"], json!({"material": "3 mm leather"}));
 }

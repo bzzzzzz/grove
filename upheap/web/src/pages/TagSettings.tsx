@@ -14,7 +14,7 @@ import { InlineError } from "../components/ErrorText";
 import { MenuEntry, MoreMenu } from "../components/Menu";
 import { tagChipColor, tagColors, tagDotColor } from "../components/tagColor";
 import { useToast } from "../components/UndoToast";
-import { useReturnFocus } from "../components/useConfirmation";
+import { useEditing } from "../components/useConfirmation";
 import { problemMessage } from "../components/ProblemText";
 import { carriedBy, madeTeamTag, MergeConfirm } from "./MergeConfirm";
 import { cardClass, cardTitleClass, inputClass } from "./settingsForm";
@@ -137,12 +137,7 @@ export function TagRow({ tag, settings, heap }: { tag: Tag; settings: TagSetting
     settings.scope.kind === "heap" ? { heap: settings.scope.heap } : { team: settings.scope.team };
   const showEntity = settings.scope.kind === "team";
   const canEdit = tag.allowed_actions.includes("edit");
-  const [editing, setEditing] = useState(false);
-  const { ref: editButton, returnFocus } = useReturnFocus<HTMLButtonElement>(editing);
-  const close = () => {
-    returnFocus();
-    setEditing(false);
-  };
+  const { editing, editButton, edit, close } = useEditing();
 
   if (editing && canEdit) {
     return (
@@ -170,7 +165,7 @@ export function TagRow({ tag, settings, heap }: { tag: Tag; settings: TagSetting
           <button
             ref={editButton}
             type="button"
-            onClick={() => setEditing(true)}
+            onClick={edit}
             aria-label={`Edit ${tag.name}`}
             className={compactButtonClass.icon}
           >
