@@ -142,6 +142,12 @@ fn problem_codes(refusal: &ApplyRefusal) -> Vec<&str> {
     refusal.problems.iter().map(|e| e.problem.code.as_str()).collect()
 }
 
+/// The codes of the problems that the edits left.
+fn codes(outcome: &Outcome) -> Vec<&str> {
+    let problems = outcome.applied.problems.iter();
+    problems.map(|p| p.problem.code.as_str()).collect()
+}
+
 #[gtest]
 fn create_under_a_container_gets_the_childs_type_and_what_it_lacks() -> Result<()> {
     let outcome = run(
@@ -344,13 +350,7 @@ fn a_source_of_an_undeclared_kind_is_written_and_reported() -> Result<()> {
     .or_fail()?;
 
     expect_eq!(find(&outcome, "Laptop").sources.as_ref().map(Vec::len), Some(1));
-    let codes: Vec<&str> = outcome
-        .applied
-        .problems
-        .iter()
-        .map(|p| p.problem.code.as_str())
-        .collect();
-    expect_eq!(codes, vec!["unknown_source_kind"]);
+    expect_eq!(codes(&outcome), vec!["unknown_source_kind"]);
     expect_eq!(outcome.applied.problems[0].record.path, "Purchases/Laptop");
     Ok(())
 }
@@ -364,13 +364,7 @@ fn an_unknown_type_is_written_and_reported() -> Result<()> {
     .or_fail()?;
 
     expect_eq!(find(&outcome, "Laptop").r#type.as_deref(), Some("nope"));
-    let codes: Vec<&str> = outcome
-        .applied
-        .problems
-        .iter()
-        .map(|p| p.problem.code.as_str())
-        .collect();
-    expect_eq!(codes, vec!["unknown_type"]);
+    expect_eq!(codes(&outcome), vec!["unknown_type"]);
     Ok(())
 }
 

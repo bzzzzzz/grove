@@ -1,19 +1,19 @@
 //! `grove search` over what files hold, and by meaning, with a small server in the place of Ollama.
 
 use googletest::prelude::*;
-use grove_testing::{Running, answer, make_executable, read_request, wait_until, write_file};
+use grove_testing::{Running, answer, read_request, wait_until};
 use serde_json::{Value, json};
 use std::fs;
 use std::net::TcpListener;
+use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::spawn;
-use tempfile::TempDir;
 
 struct Home {
-    folder: TempDir,
+    home: grove_testing::Home,
     /// Where Ollama is looked for. Nobody listens at 1.
     port: u16,
 }
@@ -21,48 +21,36 @@ struct Home {
 /// The paths found, each with a `~` when only by its meaning; the exit code; and what was said beside.
 type Answer = (Vec<String>, Option<i32>, String);
 
+impl Deref for Home {
+    type Target = grove_testing::Home;
+
+    fn deref(&self) -> &grove_testing::Home {
+        &self.home
+    }
+}
+
 impl Home {
     fn new(port: u16, search: &str) -> Home {
         let home = Home {
-            folder: TempDir::new().expect("a temp dir"),
+            home: grove_testing::Home::default(),
             port,
         };
-        home.write("notes/graph.toml", "format = \"0.1\"\n");
+        home.graph("notes");
         home.write("notes/Pancakes.md", "Flour and milk.\n");
         home.write(
             "notes/Mail/ticket.eml",
             "Subject: Trip\n\nThe train to Vienna leaves at nine.\n",
         );
-        home.write(
-            ".config/typed-graph/config.toml",
-            &format!("[[graphs]]\nroot = \"~/notes\"\nextensions = [\"probe\"]\n{search}"),
-        );
-        home.write(
-            "bin/grove-probe",
-            "#!/bin/sh\nif [ \"$1\" = --describe ]; then echo '{\"api\": 1, \"title\": \"P\", \"about\": \"x\", \"scope\": \"graph\"}'; fi\n",
-        );
-        make_executable(&home.path("bin/grove-probe"));
+        home.configure(&format!(
+            "[[graphs]]\nroot = \"~/notes\"\nextensions = [\"probe\"]\n{search}"
+        ));
+        home.extension("bin/grove-probe", r#""scope": "graph""#, "");
         home
     }
 
-    fn path(&self, path: &str) -> PathBuf {
-        self.folder.path().join(path)
-    }
-
-    fn write(&self, path: &str, content: &str) {
-        write_file(&self.path(path), content);
-    }
-
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(grove_testing::program("grove"));
-        let path = std::env::var("PATH").unwrap_or_default();
-        command
-            .args(args)
-            .env("HOME", self.folder.path())
-            .env("PATH", format!("{}:{path}", self.path("bin").display()))
-            .env("GROVE_OLLAMA_PORT", self.port.to_string())
-            .env_remove("GROVE_EXTENSION")
-            .stdin(Stdio::null());
+        let mut command = self.grove(args);
+        command.env("GROVE_OLLAMA_PORT", self.port.to_string());
         command
     }
 

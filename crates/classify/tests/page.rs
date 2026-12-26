@@ -69,7 +69,7 @@ impl Site {
     }
 
     fn program(&self, name: &str, body: &str) {
-        self.setup.program(name, &format!("#!/bin/sh\n{body}\n"));
+        self.setup.program(name, body);
     }
 
     fn say(&self, body: &str) {
@@ -80,8 +80,8 @@ impl Site {
         let mut command = Command::new(grove());
         command
             .args(args)
-            .current_dir(self.setup.dir.path())
-            .env("SEEN", self.setup.dir.path())
+            .current_dir(self.setup.folder())
+            .env("SEEN", self.setup.folder())
             .env_remove("GROVE_EXTENSION")
             .stdin(Stdio::null());
         keep_secrets_in(&self.setup.path("home"), &mut command);
@@ -670,7 +670,7 @@ fn of_two_graphs_with_one_folder_name_each_is_gone_over_by_its_own() {
         .arg(&other)
         .args(["classify", "run"])
         .env("HOME", site.setup.path("home"))
-        .env("SEEN", site.setup.dir.path())
+        .env("SEEN", site.setup.folder())
         .status();
     assert!(ran.expect("grove runs").success());
     site.configure(&format!("[[graphs]]\nroot = {other:?}\nextensions = [\"classify\"]\n"));

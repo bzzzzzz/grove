@@ -6,10 +6,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::{apply, edits, put};
 use googletest::prelude::*;
+use grove_testing::git;
 use grove_testing::make_executable;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 use typed_graph_core::ApplyOptions;
 use typed_graph_files::{Capture, Hashes, Written, capture};
@@ -22,21 +22,6 @@ fn repository() -> TempDir {
     git(dir.path(), &["config", "user.email", "committer@example.com"]);
     git(dir.path(), &["config", "commit.gpgsign", "false"]);
     dir
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("UTF-8")
 }
 
 /// The graph's files in `at` (`""` for the root), the settings turning `commit` on, committed once.

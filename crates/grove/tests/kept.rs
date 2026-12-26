@@ -1,62 +1,43 @@
 //! The graphs `grove serve` keeps: a command asked of it says what one that reads the folder itself says.
 
 use googletest::prelude::*;
-use grove_testing::{Running, make_executable, write_file};
+use grove_testing::Running;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
 
-struct Home(TempDir);
+struct Home(grove_testing::Home);
+
+impl Deref for Home {
+    type Target = grove_testing::Home;
+
+    fn deref(&self) -> &grove_testing::Home {
+        &self.0
+    }
+}
 
 impl Home {
     /// With a graph `notes` that the configuration names and lets only the extension `reader` use.
     fn new() -> Home {
-        let home = Home(TempDir::new().expect("a temp dir"));
-        home.write("notes/graph.toml", "format = \"0.1\"\n");
+        let home = Home(grove_testing::Home::default());
+        home.graph("notes");
         home.write("notes/Plan.md", "The plan, with [a scan](scan.pdf).\n");
         home.write("notes/scan.pdf", "%PDF");
         home.write("notes/Old/Plan.md", "The old plan.\n");
-        home.write(
-            ".config/typed-graph/config.toml",
-            "[[graphs]]\nroot = \"~/notes\"\nallow = [\"reader\"]\nextensions = [\"probe\"]\n",
-        );
-        home.write(
-            "bin/grove-probe",
-            "#!/bin/sh\nif [ \"$1\" = --describe ]; then echo '{\"api\": 1, \"title\": \"P\", \"about\": \"x\", \"scope\": \"graph\"}'; fi\n",
-        );
-        make_executable(&home.path("bin/grove-probe"));
+        home.configure("[[graphs]]\nroot = \"~/notes\"\nallow = [\"reader\"]\nextensions = [\"probe\"]\n");
+        home.extension("bin/grove-probe", r#""scope": "graph""#, "");
         home
-    }
-
-    fn path(&self, path: &str) -> PathBuf {
-        self.0.path().join(path)
-    }
-
-    fn write(&self, path: &str, content: &str) {
-        write_file(&self.path(path), content);
-    }
-
-    fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(grove_testing::program("grove"));
-        let path = std::env::var("PATH").unwrap_or_default();
-        command
-            .args(args)
-            .env("HOME", self.0.path())
-            .env("PATH", format!("{}:{path}", self.path("bin").display()))
-            .env_remove("GROVE_EXTENSION")
-            .stdin(Stdio::null());
-        command
     }
 
     fn run(&self, args: &[&str]) -> Output {
         let args = [&["--graph", "notes"], args].concat();
-        self.command(&args).output().expect("grove runs")
+        self.grove(&args).output().expect("grove runs")
     }
 
     fn socket(&self) -> PathBuf {
@@ -65,7 +46,7 @@ impl Home {
 
     fn serve(&self) -> Running {
         let running = Running(
-            self.command(&["serve"])
+            self.grove(&["serve"])
                 .stdout(Stdio::null())
                 .spawn()
                 .expect("grove runs"),
@@ -152,7 +133,7 @@ fn what_was_written_just_before_is_read() {
             contains_substring(format!("Plan {n}"))
         );
 
-        let mut apply = home.command(&["--graph", "notes", "apply"]);
+        let mut apply = home.grove(&["--graph", "notes", "apply"]);
         let mut apply = apply
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -179,7 +160,7 @@ fn an_extension_that_isnt_allowed_gets_nothing_from_the_service() {
     let home = Home::new();
     let _service = home.serve();
     let as_extension = |name: &str| {
-        let mut command = home.command(&["--graph", "notes", "get", "Plan"]);
+        let mut command = home.grove(&["--graph", "notes", "get", "Plan"]);
         command.env("GROVE_EXTENSION", name).output().expect("grove runs")
     };
 
@@ -211,7 +192,7 @@ fn only_the_person_can_ask_and_nothing_is_left_when_the_service_ends() {
 fn watch_says_that_the_graph_changed_and_no_more() {
     let home = Home::new();
     let mut watching = Running(
-        home.command(&["--graph", "notes", "watch"])
+        home.grove(&["--graph", "notes", "watch"])
             .stdout(Stdio::piped())
             .spawn()
             .expect("grove runs"),

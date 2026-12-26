@@ -14,14 +14,7 @@ use std::time::{Duration, Instant};
 #[gtest]
 fn an_agent_that_is_down_is_asked_once_for_a_drop() {
     let setup = Setup::new("echo asked >> \"$SEEN/asked\"; echo 'Not logged in'; exit 1");
-    setup.turn_on();
-    fs::remove_file(setup.path("graph/Inbox/scan0042.txt")).expect("the file is there");
-    let config = fs::read_to_string(setup.path("home/.config/typed-graph/config.toml")).expect("a configuration");
-    let root = setup.path("graph");
-    setup.configure(&format!(
-        "{config}port = {}\n[[graphs]]\nroot = {root:?}\nextensions = [\"classify\"]\n",
-        free_port()
-    ));
+    setup.serve_empty(&format!("port = {}\n", free_port()));
     let program = grove_testing::program("grove-classify");
     let programs = Path::new(&program).parent().expect("a folder");
     let path = std::env::var("PATH").unwrap_or_default();
@@ -35,7 +28,7 @@ fn an_agent_that_is_down_is_asked_once_for_a_drop() {
     command.env("PATH", format!("{}:{path}", programs.display()));
     let mut service = keep_secrets_in(&setup.path("home"), &mut command)
         .arg("serve")
-        .env("SEEN", setup.dir.path())
+        .env("SEEN", setup.folder())
         .stdout(out)
         .spawn()
         .expect("grove runs");

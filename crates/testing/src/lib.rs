@@ -5,14 +5,16 @@
 //! built between computers. So they are asked for when the test runs: `tools/bazel/cargo_test.sh` names them, and without
 //! it they are where Cargo has them.
 
+mod home;
 mod http;
 mod process;
 mod secrets;
 mod texts;
 
+pub use home::Home;
 pub use http::{Request, answer, read_request};
 pub use process::{
-    Answer, Killed, Running, describe, free_port, free_port_below, make_executable, run_with, wait_for, wait_until,
+    Answer, Killed, Running, describe, free_port, free_port_below, git, make_executable, run_with, wait_for, wait_until,
 };
 
 pub use secrets::{keep_secrets_in, stand_in_security, token_file};

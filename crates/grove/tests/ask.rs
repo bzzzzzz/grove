@@ -1,19 +1,26 @@
 //! `grove ask`: which agent a graph has, which models may read it, and what the agent gets.
 
 use googletest::prelude::*;
-use grove_testing::{Answer, answer, make_executable, read_request, run_with, write_file};
+use grove_testing::{Answer, answer, make_executable, read_request, run_with};
 use serde_json::{Value, json};
 use std::fs;
 use std::net::TcpListener;
+use std::ops::Deref;
 use std::os::unix::fs::symlink;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use tempfile::TempDir;
 
 /// A home with the graphs Life and Papers, and an agent that keeps what it was given in `seen`.
-struct Home(TempDir);
+struct Home(grove_testing::Home);
+
+impl Deref for Home {
+    type Target = grove_testing::Home;
+
+    fn deref(&self) -> &grove_testing::Home {
+        &self.0
+    }
+}
 
 fn is_refused(answer: &Answer, exit: i32, code: &str) -> bool {
     answer.out.is_empty() && answer.refusal() == (Some(exit), code.to_owned())
@@ -21,9 +28,9 @@ fn is_refused(answer: &Answer, exit: i32, code: &str) -> bool {
 
 impl Home {
     fn new() -> Home {
-        let home = Home(TempDir::new().expect("a temp dir"));
+        let home = Home(grove_testing::Home::default());
         for graph in ["Life", "Papers"] {
-            home.write(&format!("{graph}/graph.toml"), "format = \"0.1\"\n");
+            home.graph(graph);
             home.write(&format!("{graph}/Inbox/scan.txt"), "a deed");
             home.write(&format!("{graph}/Inbox/other.txt"), "another's");
         }
@@ -36,34 +43,24 @@ impl Home {
         home
     }
 
-    fn path(&self, path: &str) -> PathBuf {
-        self.0.path().join(path)
-    }
-
-    fn write(&self, path: &str, content: &str) {
-        write_file(&self.path(path), content);
-    }
-
     fn seen(&self, what: &str) -> String {
-        fs::read_to_string(self.path("seen").join(what)).unwrap_or_default()
+        self.read(&format!("seen/{what}"))
     }
 
     /// `AGENT` in it stands for the agent's command.
     fn configure(&self, config: &str) {
         let config = config.replace("AGENT", &format!("[{:?}, \"{{schema}}\"]", self.path("agent.sh")));
-        self.write(".config/typed-graph/config.toml", &config);
+        self.0.configure(&config);
     }
 
     fn command(&self, graph: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(grove_testing::program("grove"));
+        let mut command = self.grove(&[]);
         command
             .arg("--graph")
             .arg(self.path(graph))
             .arg("ask")
             .args(args)
-            .env("HOME", self.0.path())
-            .env("GROVE_OLLAMA_PORT", "1")
-            .env_remove("GROVE_EXTENSION");
+            .env("GROVE_OLLAMA_PORT", "1");
         command
     }
 

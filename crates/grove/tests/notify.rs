@@ -4,36 +4,33 @@ use googletest::prelude::*;
 use grove_testing::run_with;
 use serde_json::{Value, json};
 use std::fs;
+use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::{Duration, SystemTime};
-use tempfile::TempDir;
 
-struct Home(TempDir);
+struct Home(grove_testing::Home);
+
+impl Deref for Home {
+    type Target = grove_testing::Home;
+
+    fn deref(&self) -> &grove_testing::Home {
+        &self.0
+    }
+}
 
 impl Home {
     fn new() -> Home {
-        Home(TempDir::new().expect("a temp dir"))
+        Home(grove_testing::Home::default())
     }
 
-    fn folder(&self) -> PathBuf {
-        self.0.path().join(".local/state/typed-graph/notices")
-    }
-
-    fn configure(&self, config: &str) {
-        let folder = self.0.path().join(".config/typed-graph");
-        fs::create_dir_all(&folder).expect("a folder");
-        fs::write(folder.join("config.toml"), config).expect("a file");
+    fn notices(&self) -> PathBuf {
+        self.path(".local/state/typed-graph/notices")
     }
 
     /// The exit code and what it printed, on both outputs.
     fn notify(&self, chain: Option<&str>, input: &str) -> (Option<i32>, String) {
-        let mut command = Command::new(grove_testing::program("grove"));
-        command
-            .arg("notify")
-            .env("HOME", self.0.path())
-            .env_remove("GROVE_EXTENSION");
+        let mut command = self.grove(&["notify"]);
         if let Some(chain) = chain {
             command.env("GROVE_EXTENSION", chain);
         }
@@ -43,7 +40,7 @@ impl Home {
     }
 
     fn files(&self) -> Vec<PathBuf> {
-        let entries = fs::read_dir(self.folder()).into_iter().flatten().flatten();
+        let entries = fs::read_dir(self.notices()).into_iter().flatten().flatten();
         let mut files: Vec<_> = entries.map(|entry| entry.path()).collect();
         files.sort();
         files
@@ -72,7 +69,7 @@ fn a_notice_is_a_file_that_only_the_person_can_read() {
         })]
     );
     let mode = |path: PathBuf| fs::metadata(path).expect("it is there").permissions().mode() & 0o777;
-    expect_eq!(mode(home.folder()), 0o700);
+    expect_eq!(mode(home.notices()), 0o700);
     expect_eq!(home.files().into_iter().map(mode).collect::<Vec<_>>(), [0o600]);
 }
 
@@ -143,7 +140,7 @@ fn old_notices_go_and_the_oldest_of_too_many() {
     file.set_modified(SystemTime::now() - Duration::from_secs(25 * 3600))
         .expect("a time");
     for number in 0..150 {
-        fs::write(home.folder().join(format!("00{number:03}.json")), "{}").expect("a file");
+        fs::write(home.notices().join(format!("00{number:03}.json")), "{}").expect("a file");
     }
 
     notify("new");

@@ -3,17 +3,23 @@
 // Each test file uses a part of it.
 #![allow(dead_code)]
 
-use grove_testing::{keep_secrets_in, make_executable, write_file};
+use grove_testing::{Home, keep_secrets_in};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tempfile::TempDir;
 
 /// A graph with a capture in its inbox, and a home folder whose configuration names the agent.
-pub struct Setup {
-    pub dir: TempDir,
+pub struct Setup(Home);
+
+impl Deref for Setup {
+    type Target = Home;
+
+    fn deref(&self) -> &Home {
+        &self.0
+    }
 }
 
 pub struct Output {
@@ -25,10 +31,8 @@ pub struct Output {
 impl Setup {
     /// `agent` is the body of the script, run by `sh` in the capture's folder.
     pub fn new(agent: &str) -> Setup {
-        let setup = Setup {
-            dir: tempfile::tempdir().expect("a temporary folder"),
-        };
-        setup.write("graph/graph.toml", "format = \"0.1\"\n");
+        let setup = Setup(Home::default());
+        setup.graph("graph");
         setup.write(
             "graph/Crafts/.tree.toml",
             "[type.template]\ndescription = \"A pattern to cut from\"\n[type.template.fields]\n\
@@ -39,7 +43,7 @@ impl Setup {
         setup.write("graph/Books/Meyer.txt", "Meyer");
         setup.write("graph/Inbox/scan0042.txt", "Bag handle v4, 3 mm leather");
         setup.write("graph/Inbox/another.txt", "not for the agent");
-        setup.program("agent.sh", &format!("#!/bin/sh\n{agent}\n"));
+        setup.program("agent.sh", agent);
         let script = setup.path("agent.sh");
         setup.configure(&format!("[classify]\nagent = [{script:?}, \"{{schema}}\"]\n"));
         setup
@@ -48,20 +52,6 @@ impl Setup {
     /// An agent that gives this answer.
     pub fn answering(answer: &Value) -> Setup {
         Setup::new(&format!("cat <<'END'\n{answer}\nEND"))
-    }
-
-    pub fn path(&self, path: &str) -> PathBuf {
-        self.dir.path().join(path)
-    }
-
-    pub fn write(&self, path: &str, content: &str) {
-        write_file(&self.path(path), content);
-    }
-
-    /// Writes a script that can be run.
-    pub fn program(&self, path: &str, content: &str) {
-        self.write(path, content);
-        make_executable(&self.path(path));
     }
 
     pub fn configure(&self, config: &str) {
@@ -91,7 +81,7 @@ impl Setup {
             .env("GROVE_ROOT", self.path("graph"))
             .env("GROVE_BIN", grove())
             .envs(environment.iter().copied())
-            .env("SEEN", self.dir.path())
+            .env("SEEN", self.folder())
             .env_remove("VISUAL")
             .env("EDITOR", format!("sh {:?}", self.path("edit.sh")))
             .stdin(fs::File::open(self.path("typed")).expect("the file is there"))
@@ -112,6 +102,24 @@ impl Setup {
         let output = self.classify(&["on"]);
         assert_eq!(output.code, Some(0), "{}", output.err);
         fs::write(self.path("agent.sh"), agent).expect("a script");
+    }
+
+    /// Has the service run the classifier on the graph, whose inbox is empty. `more` goes in the classifier's table.
+    pub fn serve_empty(&self, more: &str) {
+        self.turn_on();
+        fs::remove_file(self.path("graph/Inbox/scan0042.txt")).expect("the file is there");
+        let config = self.read("home/.config/typed-graph/config.toml");
+        let root = self.path("graph");
+        self.configure(&format!(
+            "{config}{more}[[graphs]]\nroot = {root:?}\nextensions = [\"classify\"]\n"
+        ));
+    }
+
+    /// Goes over what there is with this typed.
+    pub fn review(&self, typed: &str) -> Output {
+        let output = self.classify_with(&["review"], typed);
+        assert_eq!((output.code, output.err.as_str()), (Some(0), ""), "{}", output.out);
+        output
     }
 
     /// Applies edits with `grove`.

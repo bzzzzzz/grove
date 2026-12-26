@@ -1,5 +1,5 @@
 use googletest::prelude::*;
-use grove_testing::{make_executable, run_with};
+use grove_testing::{git, make_executable, run_with};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -691,17 +691,6 @@ fn confirm_without_being_a_person_is_refused_and_an_edit_never_writes_origin() {
     expect_eq!(import.status.code(), Some(2));
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("git runs");
-    assert!(output.status.success(), "git {args:?}");
-    String::from_utf8(output.stdout).expect("UTF-8")
-}
-
 /// A folder with a graph whose settings turn `commit` on.
 fn committing_graph() -> TempDir {
     let dir = TempDir::new().expect("a temp dir");
@@ -919,6 +908,19 @@ fn an_unknown_command_exits_2() {
     );
 }
 
+/// What the extension `probe` prints when this `grove` runs it, with none on the PATH.
+fn probed_by(grove: &Path) -> String {
+    let graph = empty_graph();
+    let output = Command::new(grove)
+        .arg("--graph")
+        .arg(graph.path())
+        .arg("probe")
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .expect("grove runs");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
 /// A copy of `grove` in a folder of its own, with a `grove-probe` beside it that prints `beside`.
 fn grove_with_probe_beside() -> TempDir {
     let home = TempDir::new().expect("a temp dir");
@@ -934,17 +936,8 @@ fn grove_with_probe_beside() -> TempDir {
 #[gtest]
 fn an_extension_beside_grove_runs_without_the_path() {
     let home = grove_with_probe_beside();
-    let graph = empty_graph();
 
-    let output = Command::new(home.path().join("grove"))
-        .arg("--graph")
-        .arg(graph.path())
-        .arg("probe")
-        .env("PATH", "/usr/bin:/bin")
-        .output()
-        .expect("grove runs");
-
-    expect_eq!(String::from_utf8_lossy(&output.stdout), "beside\n");
+    expect_eq!(probed_by(&home.path().join("grove")), "beside\n");
 }
 
 #[gtest]
@@ -952,15 +945,6 @@ fn an_extension_is_found_beside_the_grove_a_link_points_to() {
     let home = grove_with_probe_beside();
     let links = TempDir::new().expect("a temp dir");
     std::os::unix::fs::symlink(home.path().join("grove"), links.path().join("grove")).expect("a link");
-    let graph = empty_graph();
 
-    let output = Command::new(links.path().join("grove"))
-        .arg("--graph")
-        .arg(graph.path())
-        .arg("probe")
-        .env("PATH", "/usr/bin:/bin")
-        .output()
-        .expect("grove runs");
-
-    expect_eq!(String::from_utf8_lossy(&output.stdout), "beside\n");
+    expect_eq!(probed_by(&links.path().join("grove")), "beside\n");
 }

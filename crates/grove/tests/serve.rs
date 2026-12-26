@@ -1,53 +1,47 @@
 //! `grove serve`: which extensions run, and when.
 
 use googletest::prelude::*;
-use grove_testing::{Running, make_executable, write_file};
+use grove_testing::{Home, Running, make_executable};
 use std::fs;
-use std::path::PathBuf;
+use std::ops::Deref;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
 
 /// Longer than a change waits for others.
 const LONG_ENOUGH: Duration = Duration::from_secs(3);
 
 /// A home folder with a configuration, a folder of programs and some graphs.
-struct Setup {
-    dir: TempDir,
+struct Setup(Home);
+
+impl Deref for Setup {
+    type Target = Home;
+
+    fn deref(&self) -> &Home {
+        &self.0
+    }
 }
 
 impl Setup {
     /// `probe` is the body of the extension `grove-probe` for a graph, run by `sh`. `$HOME/runs` is there for it to write to.
     fn new(graphs: &[&str], probe: &str) -> Setup {
-        let setup = Setup {
-            dir: TempDir::new().expect("a temp dir"),
-        };
+        let setup = Setup(Home::default());
         let mut config = "[classify]\nagent = [\"true\"]\n".to_owned();
         for graph in graphs {
-            setup.write(&format!("{graph}/graph.toml"), "format = \"0.1\"\n");
+            setup.graph(graph);
             config += &format!("[[graphs]]\nroot = \"~/{graph}\"\nextensions = [\"probe\"]\n");
         }
-        setup.write(".config/typed-graph/config.toml", &config);
-        setup.extension("probe", r#""scope": "graph""#, probe);
+        setup.configure(&config);
+        setup.extension("bin/grove-probe", r#""scope": "graph""#, probe);
         // For the table above, as the service names an extension that isn't there.
-        setup.extension("classify", r#""scope": "graph""#, "");
+        setup.extension("bin/grove-classify", r#""scope": "graph""#, "");
         setup
-    }
-
-    /// An extension that says this of itself, and else does what `body` says.
-    fn extension(&self, name: &str, says: &str, body: &str) {
-        let about = format!(r#"{{"api": 1, "title": "The {name}", "about": "x", {says}}}"#);
-        self.program(
-            &format!("grove-{name}"),
-            &format!("if [ \"$1\" = --describe ]; then echo '{about}'; exit; fi\n{body}"),
-        );
     }
 
     /// One that is kept running outside graphs: it writes `start` and `end` to `$HOME/<name>`, and runs until stopped.
     fn server(&self, name: &str) {
         self.extension(
-            name,
+            &format!("bin/grove-{name}"),
             r#""scope": "person", "serves": true"#,
             &format!(
                 "echo start >> \"$HOME/{name}\"\ntrap 'echo end >> \"$HOME/{name}\"; exit 0' TERM\n\
@@ -56,40 +50,12 @@ impl Setup {
         );
     }
 
-    fn configure(&self, config: &str) {
-        self.write(".config/typed-graph/config.toml", config);
-    }
-
     /// Waits until the service said this, or for long enough.
     fn wait_said(&self, line: &str) {
         let start = Instant::now();
         while !self.said().iter().any(|said| said.contains(line)) && start.elapsed() < Duration::from_secs(20) {
             sleep(Duration::from_millis(50));
         }
-    }
-
-    fn path(&self, path: &str) -> PathBuf {
-        self.dir.path().join(path)
-    }
-
-    fn write(&self, path: &str, content: &str) {
-        write_file(&self.path(path), content);
-    }
-
-    fn program(&self, name: &str, body: &str) {
-        let path = format!("bin/{name}");
-        self.write(&path, &format!("#!/bin/sh\n{body}\n"));
-        make_executable(&self.path(&path));
-    }
-
-    fn grove(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(grove_testing::program("grove"));
-        let path = std::env::var("PATH").unwrap_or_default();
-        command
-            .args(args)
-            .env("HOME", self.dir.path())
-            .env("PATH", format!("{}:{path}", self.path("bin").display()));
-        command
     }
 
     fn serve(&self) -> Running {
@@ -224,7 +190,7 @@ fn status_says_whether_the_service_runs_and_writes_nothing() {
     let setup = Setup::new(&["crafts"], "");
     // As launchd: `print` finds the service only while `$HOME/loaded` is there, and says what that holds.
     setup.program(
-        "launchctl",
+        "bin/launchctl",
         "test -e \"$HOME/loaded\" && printf 'grove.serve = {\\n\\tstate = %s\\n}\\n' \"$(cat \"$HOME/loaded\")\"",
     );
     let status = || {
@@ -251,7 +217,7 @@ fn it_is_turned_on_and_off_at_sign_in() {
     let setup = Setup::new(&["crafts"], "");
     // As launchd: `print` finds the service only while it is loaded.
     setup.program(
-        "launchctl",
+        "bin/launchctl",
         "echo \"$1\" >> \"$HOME/calls\"\ncase $1 in\nbootstrap) touch \"$HOME/loaded\";;\n\
          bootout) rm \"$HOME/loaded\";;\nprint) test -e \"$HOME/loaded\";;\nesac",
     );
@@ -305,16 +271,20 @@ fn an_extension_with_a_table_is_kept_running_with_no_graph_and_its_end_is_told()
     fs::copy(grove_testing::program("grove"), setup.path("bin/grove")).expect("a copy of grove");
     make_executable(&setup.path("bin/grove"));
     let says = r#""scope": "person", "serves": true"#;
-    setup.extension("bot", says, "echo \"$@\" >> \"$HOME/bot\"; echo captured a text");
+    setup.extension(
+        "bin/grove-bot",
+        says,
+        "echo \"$@\" >> \"$HOME/bot\"; echo captured a text",
+    );
     // Beside `grove`, and with no table.
-    setup.extension("other", says, "echo run >> \"$HOME/other\"");
+    setup.extension("bin/grove-other", says, "echo run >> \"$HOME/other\"");
     setup.configure("[bot]\nowner = 1\nsomething_new = true\n");
     let out = fs::File::create(setup.path("out")).expect("a file");
 
     let mut running = Running(
         Command::new(setup.path("bin/grove"))
             .arg("serve")
-            .env("HOME", setup.dir.path())
+            .env("HOME", setup.folder())
             .stdout(out)
             .spawn()
             .expect("grove runs"),
@@ -328,7 +298,7 @@ fn an_extension_with_a_table_is_kept_running_with_no_graph_and_its_end_is_told()
     expect_eq!(
         setup.said(),
         vec![
-            "bot  serving The bot",
+            "bot  serving T",
             "bot  captured a text",
             "bot  ended with exit status: 0",
             "bot  starting again in 1 minute"
@@ -394,9 +364,9 @@ fn a_service_that_is_stopped_leaves_nothing_running() {
     let setup = Setup::new(&["crafts"], "echo $$ >> \"$HOME/pids\"; exec sleep 60");
     let says = r#""scope": "person", "serves": true"#;
     // One that ends when asked, and one that doesn't.
-    setup.extension("one", says, "echo $$ >> \"$HOME/pids\"; exec sleep 60");
+    setup.extension("bin/grove-one", says, "echo $$ >> \"$HOME/pids\"; exec sleep 60");
     setup.extension(
-        "two",
+        "bin/grove-two",
         says,
         "trap '' TERM; echo $$ >> \"$HOME/pids\"; while :; do sleep 0.1; done",
     );
@@ -428,9 +398,9 @@ fn a_service_that_is_stopped_leaves_nothing_running() {
 #[gtest]
 fn what_cannot_be_run_is_said_and_stops_nothing_else() {
     let setup = Setup::new(&["crafts", "papers"], "echo \"$GROVE_ROOT\" >> \"$HOME/runs\"");
-    setup.program("grove-new", "echo '{\"api\": 2}'");
+    setup.program("bin/grove-new", "echo '{\"api\": 2}'");
     setup.extension(
-        "bot",
+        "bin/grove-bot",
         r#""scope": "person", "serves": true, "needs": [{"config": "owner", "title": "an owner"}], "setup": ["setup"]"#,
         "echo run >> \"$HOME/bot\"",
     );
@@ -496,7 +466,7 @@ fn what_runs_goes_on_when_it_cannot_say_what_it_is_or_the_configuration_is_gone(
 
     expect_eq!(while_it_failed, (vec!["start".to_owned()], 2));
     expect_eq!(setup.lines("one"), vec!["start", "end"]);
-    setup.program("grove-probe", "echo '{\"api\": 2}'");
+    setup.program("bin/grove-probe", "echo '{\"api\": 2}'");
     setup.configure(&config);
     setup.wait_said("crafts  probe: not run: it needs a newer grove");
     setup.wait_said("crafts  not served any more");
@@ -532,7 +502,7 @@ fn stop_keeps_the_service_set_to_start_and_start_needs_it_to_be() {
     let setup = Setup::new(&["crafts"], "");
     // As launchd: `print` finds the service only while it is loaded.
     setup.program(
-        "launchctl",
+        "bin/launchctl",
         "echo \"$1\" >> \"$HOME/calls\"\ncase $1 in\nbootstrap) touch \"$HOME/loaded\";;\n\
          bootout) rm -f \"$HOME/loaded\";;\nprint) test -e \"$HOME/loaded\";;\nesac",
     );

@@ -32,12 +32,6 @@ fn run(setup: &Setup, reference: &str) -> Output {
     output
 }
 
-fn review(setup: &Setup, typed: &str) -> Output {
-    let output = setup.classify_with(&["review"], typed);
-    assert_eq!((output.code, output.err.as_str()), (Some(0), ""), "{}", output.out);
-    output
-}
-
 fn seen(setup: &Setup, name: &str) -> String {
     fs::read_to_string(setup.path(name)).unwrap_or_default()
 }
@@ -141,7 +135,7 @@ fn accepting_confirms_a_description_where_it_is() {
     let setup = on(&described_as(&[]));
     run(&setup, HANDLE);
 
-    let output = review(&setup, "a\n");
+    let output = setup.review("a\n");
 
     expect_that!(output.out, contains_substring(format!("1 of 1   {HANDLE}\n")));
     expect_that!(output.out, contains_substring("[b]ack as it was"));
@@ -157,7 +151,7 @@ fn accepting_an_unsure_description_writes_it_and_moves_nothing() {
     run(&setup, HANDLE);
     let unsure = setup.get(HANDLE);
 
-    let output = review(&setup, "a\n");
+    let output = setup.review("a\n");
 
     expect_eq!(unsure.get("type"), None);
     expect_that!(output.out, contains_substring(format!("{HANDLE}  ->  not sure\n")));
@@ -174,14 +168,14 @@ fn back_leaves_it_as_it_was_with_what_the_person_wrote() {
     let graph = setup.path("graph");
     let untouched = files(&graph);
     run(&setup, HANDLE);
-    review(&setup, "b\n");
+    setup.review("b\n");
     let back = files(&graph);
 
     run(&setup, HANDLE);
     let metadata = graph.join(format!("{HANDLE}.pdf.toml"));
     let text = fs::read_to_string(&metadata).expect("the metadata is there");
     fs::write(&metadata, text.replace("\"leather\"", "\"felt\"")).expect("it is written");
-    review(&setup, "b\n");
+    setup.review("b\n");
 
     let record = setup.get(HANDLE);
     expect_eq!(record["path"], json!(HANDLE));
@@ -201,7 +195,7 @@ fn a_failed_description_can_be_corrected_where_it_is() {
         "cp \"$1\" \"$SEEN/opened\"; sed -i.bak 's/^type = .*/type = \"template\"/' \"$1\"\n",
     );
 
-    review(&setup, "c\n");
+    setup.review("c\n");
 
     expect_that!(
         seen(&setup, "opened"),
@@ -221,7 +215,7 @@ fn a_capture_the_person_moved_out_themselves_is_described_where_they_put_it() {
         fs::rename(inbox.join(file), crafts.join(file)).expect("it moves");
     }
 
-    review(&setup, "a\n");
+    setup.review("a\n");
 
     let record = setup.get("Crafts/scan0042");
     expect_eq!(record["path"], json!("Crafts/scan0042"));
@@ -241,7 +235,7 @@ fn what_another_agent_wrote_holds_and_stays_unconfirmed_when_put_back() {
 
     run(&setup, HANDLE);
     let described = setup.get(HANDLE);
-    review(&setup, "b\n");
+    setup.review("b\n");
 
     expect_eq!(described["fields"]["description"], json!("theirs"));
     expect_eq!(described["fields"]["material"], json!("leather"));

@@ -12,13 +12,7 @@ use std::time::{Duration, SystemTime};
 /// A graph that is set up and classified by itself, with an empty inbox.
 fn on(answer: &Value) -> Setup {
     let setup = Setup::answering(answer);
-    setup.turn_on();
-    fs::remove_file(setup.path("graph/Inbox/scan0042.txt")).expect("the file is there");
-    let config = fs::read_to_string(setup.path("home/.config/typed-graph/config.toml")).expect("a configuration");
-    let root = setup.path("graph");
-    setup.configure(&format!(
-        "{config}[[graphs]]\nroot = {root:?}\nextensions = [\"classify\"]\n"
-    ));
+    setup.serve_empty("");
     setup
 }
 

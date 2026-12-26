@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{blob, find, note, path, record, run, text};
+use common::{blob, find, note, path, record, run, text, with_field};
 use googletest::prelude::*;
 use indexmap::IndexMap;
 use serde_json::json;
@@ -110,15 +110,7 @@ fn a_wikilink_by_path_is_rewritten_and_one_by_name_stays_when_the_name_does() ->
         note(3, "Target", ""),
         record(0, "Archive"),
         record(0, ".service"),
-        RecordInput {
-            fields: [(
-                "links".to_owned(),
-                FieldValue::Many(vec![text("markdown"), text("wikilink")]),
-            )]
-            .into_iter()
-            .collect(),
-            ..record(6, "settings")
-        },
+        with_wikilinks(6),
     ];
 
     let outcome = run(records, json!([{"move": path("Docs/Sub"), "to": path("Archive")}])).or_fail()?;
@@ -128,6 +120,12 @@ fn a_wikilink_by_path_is_rewritten_and_one_by_name_stays_when_the_name_does() ->
         Some("[[Archive/Sub/Target#h|words]] [[Target]]")
     );
     Ok(())
+}
+
+/// The settings under the service record `home`, with wikilinks on.
+fn with_wikilinks(home: usize) -> RecordInput {
+    let forms = vec![text("markdown"), text("wikilink")];
+    with_field(record(home, "settings"), "links", FieldValue::Many(forms))
 }
 
 /// `Doc` with a stored link and the text, `Parts/clip.3mf`, `Parts/other.stl`, and the settings with wikilinks on.
@@ -141,15 +139,7 @@ fn parts(text_of_doc: &str) -> Vec<RecordInput> {
         blob(2, "clip", "3mf", "model/3mf", None),
         blob(2, "other", "stl", "model/stl", None),
         record(0, ".service"),
-        RecordInput {
-            fields: [(
-                "links".to_owned(),
-                FieldValue::Many(vec![text("markdown"), text("wikilink")]),
-            )]
-            .into_iter()
-            .collect(),
-            ..record(5, "settings")
-        },
+        with_wikilinks(5),
     ]
 }
 

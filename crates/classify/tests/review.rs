@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Output, Setup, answer, files, grove, with};
+use common::{Setup, answer, files, grove, with};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -22,12 +22,6 @@ fn unsure() -> Setup {
     answered(&with(&[("sure", json!(false))]))
 }
 
-fn review(setup: &Setup, typed: &str) -> Output {
-    let output = setup.classify_with(&["review"], typed);
-    assert_eq!((output.code, output.err.as_str()), (Some(0), ""), "{}", output.out);
-    output
-}
-
 /// `sed` commands as the editor.
 fn edit_by(setup: &Setup, commands: &str) {
     setup.write(
@@ -40,8 +34,8 @@ fn edit_by(setup: &Setup, commands: &str) {
 fn accepting_a_filing_confirms_it() {
     let setup = answered(&answer());
 
-    let output = review(&setup, "a\n");
-    let again = review(&setup, "");
+    let output = setup.review("a\n");
+    let again = setup.review("");
 
     expect_that!(
         output.out,
@@ -62,7 +56,7 @@ fn accepting_a_filing_confirms_it() {
 fn accepting_an_unsure_answer_files_it() {
     let setup = unsure();
 
-    review(&setup, "a\n");
+    setup.review("a\n");
 
     let record = setup.get(FILED);
     expect_eq!(record["type"], json!("template"));
@@ -74,7 +68,7 @@ fn accepting_an_unsure_answer_files_it() {
 fn sending_back_undoes_the_filing_and_keeps_the_answer() {
     let setup = answered(&answer());
 
-    review(&setup, "b\n");
+    setup.review("b\n");
 
     expect_eq!(setup.get(FILED)["path"], json!("Inbox/scan0042"));
     let text = fs::read_to_string(setup.path("graph/Inbox/scan0042.txt")).unwrap_or_default();
@@ -88,7 +82,7 @@ fn sending_back_undoes_the_filing_and_keeps_the_answer() {
     // It isn't filed again by itself, and can still be accepted.
     let run = setup.classify(&["run"]);
     expect_that!(run.out, starts_with("0 filed"));
-    review(&setup, "a\n");
+    setup.review("a\n");
     expect_eq!(setup.get(FILED)["type"], json!("template"));
 }
 
@@ -99,9 +93,9 @@ fn what_the_person_changed_by_hand_stays_theirs_when_sent_back_and_filed_again()
     let text = fs::read_to_string(&metadata).expect("the metadata is there");
     fs::write(&metadata, text.replace("material = \"leather\"", "material = \"felt\"")).expect("it is written");
 
-    let sent = review(&setup, "b\n");
+    let sent = setup.review("b\n");
     let back = setup.get("Inbox/scan0042");
-    review(&setup, "a\n");
+    setup.review("a\n");
 
     expect_that!(
         sent.out,
@@ -117,7 +111,7 @@ fn a_list_the_agent_wrote_is_taken_out_though_it_is_stored_in_another_order() {
     let setup = answered(&with(&[("fields", json!({"tags": ["leather", "felt"], "count": 2.0}))]));
     let filed = setup.get(FILED);
 
-    review(&setup, "b\n");
+    setup.review("b\n");
 
     expect_eq!(filed["fields"]["tags"], json!(["felt", "leather"]));
     let back = setup.get("Inbox/scan0042");
@@ -133,7 +127,7 @@ fn a_correction_writes_what_the_person_makes_of_it() {
         "-e 's/^place = .*/place = \"Crafts\"/' -e 's/^name = .*/name = \"Strap\"/' -e 's/leather/felt/' -e '/^count/d'",
     );
 
-    review(&setup, "c\n");
+    setup.review("c\n");
 
     let opened = fs::read_to_string(setup.path("opened")).unwrap_or_default();
     expect_that!(opened, contains_substring("place = \"Crafts/Bag Handles\"\n"));
@@ -152,7 +146,7 @@ fn a_correction_replaces_also_what_a_person_wrote_before() {
     setup.classify(&["run"]);
     edit_by(&setup, "-e 's/felt/wool/'");
 
-    review(&setup, "c\n");
+    setup.review("c\n");
 
     // A value whose field isn't declared in the inbox is shown as `grove` keeps it.
     expect_that!(
@@ -167,7 +161,7 @@ fn closing_the_editor_with_nothing_changed_writes_nothing() {
     edit_by(&setup, "-e ''");
     let before = files(&setup.path("graph"));
 
-    let output = review(&setup, "c\nq\n");
+    let output = setup.review("c\nq\n");
 
     expect_that!(output.out, contains_substring("Nothing was changed."));
     expect_that!(files(&setup.path("graph")), eq(&before));
@@ -182,7 +176,7 @@ fn a_correction_that_is_refused_can_be_gone_on_with() {
          else touch \"$SEEN/second\"; sed -i.bak 's/^place = .*/place = \"Nowhere\"/' \"$1\"; fi\n",
     );
 
-    let output = review(&setup, "c\nc\n");
+    let output = setup.review("c\nc\n");
 
     expect_that!(output.out, contains_substring("nothing is named \"Nowhere\""));
     let record = setup.get("Books/Handle v4");
@@ -201,7 +195,7 @@ fn a_correction_outlives_an_editor_that_fails() {
          *) cp \"$1\" \"$SEEN/opened\";; esac\n",
     );
 
-    let output = review(&setup, "c\nc\nc\nq\n");
+    let output = setup.review("c\nc\nc\nq\n");
 
     expect_that!(output.out, contains_substring("cannot run the editor"));
     let opened = fs::read_to_string(setup.path("opened")).unwrap_or_default();
@@ -216,8 +210,8 @@ fn a_failed_capture_can_be_corrected_or_tried_again() {
     retried.write("agent.sh", &format!("#!/bin/sh\ncat <<'END'\n{}\nEND\n", answer()));
 
     // Accepting isn't offered, so it is asked again.
-    review(&corrected, "a\nc\n");
-    let output = review(&retried, "r\n");
+    corrected.review("a\nc\n");
+    let output = retried.review("r\n");
 
     expect_eq!(corrected.get("Books/scan0042")["path"], json!("Books/scan0042"));
     expect_that!(
@@ -242,8 +236,8 @@ fn filings_come_first_and_skipping_or_ending_changes_nothing() {
     setup.write("graph/Inbox/new.txt", "not looked at");
     let before = files(&setup.path("graph"));
 
-    let skipped = review(&setup, "s\ns\n");
-    let ended = review(&setup, "");
+    let skipped = setup.review("s\ns\n");
+    let ended = setup.review("");
 
     let place = |text: &str| skipped.out.find(text).unwrap_or(usize::MAX);
     expect_that!(
@@ -267,7 +261,7 @@ fn a_filing_that_changed_while_the_editor_was_open_is_not_written_over() {
         &format!("sed -i.bak 's/3 mm leather/wool/' \"$1\"; sed -i.bak 's/^material.*/material = \"felt\"/' {metadata:?}; rm -f {metadata:?}.bak"),
     );
 
-    let output = review(&setup, "c\nq\n");
+    let output = setup.review("c\nq\n");
 
     expect_that!(output.out, contains_substring("has changed since"));
     expect_that!(output.out, contains_substring("This is what you had written:"));
@@ -280,7 +274,7 @@ fn a_filing_beside_a_file_of_its_name_is_still_found() {
     let setup = answered(&with(&[("name", json!("clip"))]));
     fs::write(setup.path("graph/Crafts/Bag Handles/clip.pdf"), "beside").expect("it is written");
 
-    review(&setup, "b\n");
+    setup.review("b\n");
 
     expect_eq!(setup.path("graph/Inbox/scan0042.txt").exists(), true);
     expect_eq!(setup.path("graph/Crafts/Bag Handles/clip.pdf").exists(), true);

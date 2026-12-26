@@ -4,22 +4,27 @@ use googletest::prelude::*;
 use grove_testing::{Answer, Running, keep_secrets_in, make_executable, run_with, token_file, write_file};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
+use std::ops::Deref;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
-
-const SAYS: &str = r#""api": 1, "title": "T", "about": "A""#;
 
 /// A home with the graphs Life and Papers, a copy of `grove` in `bin`, and a folder `path` that is on the PATH.
-struct Home(TempDir);
+struct Home(grove_testing::Home);
+
+impl Deref for Home {
+    type Target = grove_testing::Home;
+
+    fn deref(&self) -> &grove_testing::Home {
+        &self.0
+    }
+}
 
 impl Home {
     fn new(config: &str) -> Home {
-        let home = Home(TempDir::new().expect("a temp dir"));
+        let home = Home(grove_testing::Home::default());
         for graph in ["Life", "Papers"] {
-            home.write(&format!("{graph}/graph.toml"), "format = \"0.1\"\n");
+            home.graph(graph);
         }
         home.write("bin/x", "");
         home.write("path/x", "");
@@ -29,48 +34,15 @@ impl Home {
         home
     }
 
-    fn path(&self, path: &str) -> PathBuf {
-        self.0.path().join(path)
-    }
-
-    fn write(&self, path: &str, content: &str) {
-        write_file(&self.path(path), content);
-    }
-
-    fn read(&self, path: &str) -> String {
-        fs::read_to_string(self.path(path)).unwrap_or_default()
-    }
-
-    fn configure(&self, config: &str) {
-        self.write(".config/typed-graph/config.toml", config);
-    }
-
-    fn config(&self) -> String {
-        self.read(".config/typed-graph/config.toml")
-    }
-
-    fn program(&self, path: &str, body: &str) {
-        self.write(path, &format!("#!/bin/sh\n{body}\n"));
-        make_executable(&self.path(path));
-    }
-
-    /// An extension at `path`, which says this of itself and else does what `body` says.
-    fn extension(&self, path: &str, says: &str, body: &str) {
-        self.program(
-            path,
-            &format!("if [ \"$1\" = --describe ]; then echo '{{{SAYS}, {says}}}'; exit; fi\n{body}"),
-        );
-    }
-
     fn command(&self, args: &[&str], chain: Option<&str>) -> Command {
         let mut command = Command::new(self.path("bin/grove"));
         command
             .args(args)
-            .current_dir(self.0.path())
+            .current_dir(self.folder())
             .env("PATH", format!("{}:/usr/bin:/bin", self.path("path").display()))
             .env_remove("GROVE_EXTENSION")
             .stdin(Stdio::null());
-        keep_secrets_in(self.0.path(), &mut command);
+        keep_secrets_in(self.folder(), &mut command);
         if let Some(chain) = chain {
             command.env("GROVE_EXTENSION", chain);
         }

@@ -125,6 +125,13 @@ fn message(id: i64, from: i64, chat: &str, extra: Value) -> Value {
     json!({"update_id": 100 + id, "message": message})
 }
 
+/// A photo of the album `g1`.
+fn photo(id: i64, file: &str, mut extra: Value) -> Value {
+    extra["media_group_id"] = json!("g1");
+    extra["photo"] = json!([{"file_id": file}]);
+    message(id, OWNER, "private", extra)
+}
+
 fn press_on(message: i64, id: i64, from: i64, data: &str) -> Value {
     json!({"update_id": id, "callback_query": {
         "id": format!("q{id}"), "from": {"id": from, "first_name": "Ann"}, "data": data,
@@ -195,7 +202,7 @@ fn home_with_graph() -> (tempfile::TempDir, PathBuf) {
 
 /// Runs the bot until it has confirmed update `last`, and returns what it printed.
 fn run_until_confirmed(home: &Path, telegram: &Telegram, last: i64) -> String {
-    let mut bot = serve(home, telegram);
+    let bot = serve(home, telegram);
     let start = Instant::now();
     // The poll after the last message is the one that confirms it.
     while !telegram
@@ -206,15 +213,7 @@ fn run_until_confirmed(home: &Path, telegram: &Telegram, last: i64) -> String {
     {
         sleep(Duration::from_millis(50));
     }
-    bot.kill().expect("it runs");
-    let mut said = String::new();
-    bot.stdout
-        .take()
-        .expect("piped")
-        .read_to_string(&mut said)
-        .expect("output");
-    bot.wait().expect("it ends");
-    said
+    stop(bot)
 }
 
 fn sent(telegram: &Telegram) -> Vec<(Value, Value)> {
@@ -326,15 +325,9 @@ fn a_photo_with_a_caption_lands_with_the_caption_as_its_note() {
 #[gtest]
 fn the_items_of_an_album_each_get_the_caption_and_their_own_answer() {
     let (home, graph) = home_with_graph();
-    let item = |id: i64, file: &str, extra: Value| {
-        let mut extra = extra;
-        extra["media_group_id"] = json!("g1");
-        extra["photo"] = json!([{"file_id": file}]);
-        message(id, OWNER, "private", extra)
-    };
     let telegram = Telegram::new(json!([
-        item(1, "one", json!({"caption": "for the mask"})),
-        item(2, "two", json!({})),
+        photo(1, "one", json!({"caption": "for the mask"})),
+        photo(2, "two", json!({})),
     ]));
 
     run_until_confirmed(home.path(), &telegram, 102);
@@ -393,16 +386,10 @@ fn a_too_big_file_a_voice_message_and_a_sticker_are_refused_and_nothing_is_saved
 #[gtest]
 fn album_items_with_their_own_captions_keep_them_and_a_bare_one_takes_the_albums() {
     let (home, graph) = home_with_graph();
-    let item = |id: i64, file: &str, extra: Value| {
-        let mut extra = extra;
-        extra["media_group_id"] = json!("g1");
-        extra["photo"] = json!([{"file_id": file}]);
-        message(id, OWNER, "private", extra)
-    };
     let telegram = Telegram::new(json!([
-        item(1, "one", json!({"caption": "front"})),
-        item(2, "two", json!({"caption": "back"})),
-        item(3, "three", json!({})),
+        photo(1, "one", json!({"caption": "front"})),
+        photo(2, "two", json!({"caption": "back"})),
+        photo(3, "three", json!({})),
     ]));
 
     run_until_confirmed(home.path(), &telegram, 103);
@@ -426,51 +413,11 @@ fn album_items_with_their_own_captions_keep_them_and_a_bare_one_takes_the_albums
 #[gtest]
 fn a_capture_filed_by_the_classifier_gets_a_notice_that_answers_its_message() {
     let (home, graph) = home_with_graph();
-    fs::create_dir_all(graph.join("Crafts")).expect("a folder");
-    let telegram = Telegram::new(json!([message(
-        1,
-        OWNER,
-        "private",
-        json!({"text": "buy waxed thread"})
-    )]));
-    let mut bot = serve(home.path(), &telegram);
-    let wait_for = |count: usize| {
-        let start = Instant::now();
-        while sent(&telegram).len() < count && start.elapsed() < Duration::from_secs(30) {
-            sleep(Duration::from_millis(50));
-        }
-    };
+    let telegram = Telegram::new(json!([capture_update()]));
+    let bot = serve(home.path(), &telegram);
 
-    wait_for(1);
-    // Filed as the classifier files it: a move, which leaves the inbox's place as an alias.
-    let mut apply = Command::new(grove())
-        .arg("--graph")
-        .arg(&graph)
-        .arg("apply")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .expect("grove runs");
-    apply
-        .stdin
-        .take()
-        .expect("piped")
-        .write_all(
-            json!([{"move": {"path": "Inbox/buy waxed thread"}, "to": {"path": "Crafts"}}])
-                .to_string()
-                .as_bytes(),
-        )
-        .expect("edits");
-    assert!(apply.wait().expect("it ends").success());
-    wait_for(2);
-    bot.kill().expect("it runs");
-    let mut said = String::new();
-    bot.stdout
-        .take()
-        .expect("piped")
-        .read_to_string(&mut said)
-        .expect("output");
-    bot.wait().expect("it ends");
+    capture_and_file(&graph, &telegram);
+    let said = stop(bot);
 
     expect_eq!(
         sent(&telegram),

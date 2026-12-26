@@ -1,39 +1,31 @@
 //! `grove capture`: what comes to be in the inbox, and under which name.
 
 use googletest::prelude::*;
+use grove_testing::Home;
 use serde_json::{Value, json};
 use std::fs;
+use std::ops::Deref;
 use std::os::unix::fs::symlink;
-use std::path::PathBuf;
-use std::process::{Command, Output};
-use tempfile::TempDir;
+use std::process::Output;
 
 /// A home folder with a graph, `Life`, and files beside it.
-struct Setup {
-    dir: TempDir,
+struct Setup(Home);
+
+impl Deref for Setup {
+    type Target = Home;
+
+    fn deref(&self) -> &Home {
+        &self.0
+    }
 }
 
 impl Setup {
     fn new() -> Setup {
-        let setup = Setup {
-            dir: TempDir::new().expect("a temp dir"),
-        };
-        setup.write("Life/graph.toml", "format = \"0.1\"\n");
+        let setup = Setup(Home::default());
+        setup.graph("Life");
         setup.write("Life/.tree.toml", "[fields]\ndescription = { kind = \"text\" }\n");
         setup.write("scan.pdf", "a scan");
         setup
-    }
-
-    fn path(&self, path: &str) -> PathBuf {
-        self.dir.path().join(path)
-    }
-
-    fn write(&self, path: &str, content: &str) {
-        grove_testing::write_file(&self.path(path), content);
-    }
-
-    fn read(&self, path: &str) -> String {
-        fs::read_to_string(self.path(path)).unwrap_or_default()
     }
 
     /// The names in a folder, sorted.
@@ -48,11 +40,9 @@ impl Setup {
 
     /// Run in the home folder, which is no graph.
     fn capture(&self, args: &[&str]) -> Output {
-        Command::new(grove_testing::program("grove"))
-            .arg("capture")
+        self.grove(&["capture"])
             .args(args)
-            .env("HOME", self.dir.path())
-            .current_dir(self.dir.path())
+            .current_dir(self.folder())
             .output()
             .expect("grove runs")
     }
@@ -229,7 +219,7 @@ fn a_graph_is_found_by_the_name_of_its_folder() {
     expect_eq!(unclear.status.code(), Some(6));
     expect_eq!(setup.list("docs/Papers/Inbox"), vec!["one.md"]);
     // Nothing is made for a name that isn't known.
-    expect_eq!(setup.list(""), vec![".config", "Life", "docs", "scan.pdf"]);
+    expect_eq!(setup.list(""), vec![".config", "Life", "bin", "docs", "scan.pdf"]);
 }
 
 #[gtest]

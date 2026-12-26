@@ -3,23 +3,22 @@
 
 use googletest::prelude::*;
 use grove_remote::api;
-use grove_testing::{Answer, Running, free_port_below, keep_secrets_in, make_executable, run_with, wait_for};
+use grove_testing::{Answer, Running, free_port_below, keep_secrets_in, run_with, wait_for};
 use serde_json::{Value, json};
 use std::fs::{self};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
-use tempfile::TempDir;
 
-/// `grove`, beside the extensions.
-fn grove() -> PathBuf {
+/// Says which program isn't built, before `grove` finds no extension.
+fn have_extensions() {
     for name in ["grove-browse", "grove-classify"] {
         grove_testing::program(name);
     }
-    grove_testing::program("grove").into()
 }
 
 /// Below those that `grove remote` gives to pages.
@@ -27,56 +26,36 @@ fn free_port() -> u16 {
     free_port_below(20_000)
 }
 
-struct Home(TempDir);
+struct Home(grove_testing::Home);
+
+impl Deref for Home {
+    type Target = grove_testing::Home;
+
+    fn deref(&self) -> &grove_testing::Home {
+        &self.0
+    }
+}
 
 impl Home {
     fn new() -> Home {
-        Home(TempDir::new().expect("a folder"))
-    }
-
-    fn path(&self, path: &str) -> PathBuf {
-        self.0.path().join(path)
-    }
-
-    fn write(&self, path: &str, content: &str) {
-        let path = self.path(path);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
-        fs::write(path, content).expect("written");
+        Home(grove_testing::Home::default())
     }
 
     /// An extension on the PATH, on as the configuration has its table.
     fn extension(&self, name: &str, description: &str, script: &str) {
-        let path = format!("bin/grove-{name}");
-        let says = format!(r#"{{"api": 1, "title": "T", "about": "A", "scope": "person", {description}}}"#);
-        self.write(
-            &path,
-            &format!("#!/bin/sh\n[ \"$1\" = --describe ] && echo '{says}' && exit\n{script}\n"),
+        self.0.extension(
+            &format!("bin/grove-{name}"),
+            &format!(r#""scope": "person", {description}"#),
+            script,
         );
-        make_executable(&self.path(&path));
-        let config = self.read(".config/typed-graph/config.toml");
-        self.write(".config/typed-graph/config.toml", &format!("{config}[{name}]\n"));
-    }
-
-    fn read(&self, path: &str) -> String {
-        fs::read_to_string(self.path(path)).unwrap_or_default()
+        self.configure(&format!("{}[{name}]\n", self.config()));
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(grove());
-        command
-            .args(args)
-            .current_dir(self.0.path())
-            .env(
-                "PATH",
-                format!(
-                    "{}:{}",
-                    self.path("bin").display(),
-                    std::env::var("PATH").unwrap_or_default()
-                ),
-            )
-            .env_remove("GROVE_EXTENSION")
-            .stdin(Stdio::null());
-        keep_secrets_in(self.0.path(), &mut command);
+        have_extensions();
+        let mut command = self.grove(args);
+        command.current_dir(self.folder());
+        keep_secrets_in(self.folder(), &mut command);
         command
     }
 

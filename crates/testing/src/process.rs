@@ -60,6 +60,14 @@ pub fn run_with(command: &mut Command, input: &str) -> Output {
     child.wait_with_output().expect("the program ends")
 }
 
+/// Runs `git` in a folder, and returns what it printed.
+pub fn git(folder: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(folder).args(args).output();
+    let answer = Answer::from(output.expect("git runs"));
+    assert_eq!(answer.code, Some(0), "git {args:?}: {}", answer.err);
+    answer.out
+}
+
 /// How a program ended, and what it printed.
 pub struct Answer {
     pub code: Option<i32>,
