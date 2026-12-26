@@ -49,6 +49,19 @@ impl Held {
             .await
     }
 
+    /// Adds a step called "Do it" to the item at `path`, in the run.
+    async fn add_step_at(&self, path: &str) -> Result<TestResponse> {
+        self.post(&format!("{path}/steps"), json!({ "title": "Do it" })).await
+    }
+
+    /// [`Held::add_step_at`], which is checked to add it.
+    async fn expect_step_added_at(&self, path: &str) -> Result<()> {
+        let step = self.add_step_at(path).await?;
+        expect_that!(step.status, eq(StatusCode::CREATED));
+        expect_that!(step.body["steps"][0]["title"], eq(&json!("Do it")));
+        Ok(())
+    }
+
     async fn add(&self, body: Value) -> Result<TestResponse> {
         self.add_to(&self.heap, body).await
     }
@@ -59,10 +72,7 @@ impl Held {
 async fn a_run_adds_a_note_with_a_context_to_its_own_heap_and_no_turn_opens() -> Result<()> {
     // Arrange: the heap prepares what is added.
     let s = held().await?;
-    s.app
-        .set_prepare(&s.session, &s.heap, true)
-        .await?
-        .ensure(StatusCode::OK, "prepare")?;
+    s.prepare().await?;
 
     // Act
     let added = s
@@ -221,6 +231,14 @@ impl Held {
     }
 }
 
+/// A run that added a task to another heap than its own item's. Returns the run, that heap's ID and the task's path.
+async fn task_added_elsewhere() -> Result<(Held, String, String)> {
+    let s = held().await?;
+    let other_heap = s.other_heap().await?;
+    let path = s.added_task(&other_heap).await?;
+    Ok((s, other_heap, path))
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_run_adds_steps_to_what_it_added_and_nothing_else_there() -> Result<()> {
@@ -234,7 +252,7 @@ async fn a_run_adds_steps_to_what_it_added_and_nothing_else_there() -> Result<()
     let other_path = s.app.item_path(&s.heap, other["key"].as_str().context("key")?).await?;
 
     // Act
-    let step = s.post(&format!("{path}/steps"), json!({ "title": "Do it" })).await?;
+    s.expect_step_added_at(&path).await?;
     let patch = s.patch(&path, json!({ "description": "Rewritten" })).await?;
     let comment = s
         .post(&format!("{path}/comments"), json!({ "body": "A comment" }))
@@ -242,8 +260,6 @@ async fn a_run_adds_steps_to_what_it_added_and_nothing_else_there() -> Result<()
     let other_step = s.post(&format!("{other_path}/steps"), json!({ "title": "No" })).await?;
 
     // Assert
-    expect_that!(step.status, eq(StatusCode::CREATED));
-    expect_that!(step.body["steps"][0]["title"], eq(&json!("Do it")));
     expect_that!(patch.status, eq(StatusCode::FORBIDDEN));
     expect_that!(code(&patch), some(eq("run_wrong_item")));
     expect_that!(comment.status, eq(StatusCode::FORBIDDEN));
@@ -285,30 +301,21 @@ async fn a_later_run_on_the_same_item_cant_add_steps_to_what_an_earlier_run_adde
 #[tokio::test]
 async fn a_run_adds_a_step_to_a_task_it_added_in_another_heap() -> Result<()> {
     // Arrange
-    let s = held().await?;
-    let other_heap = s.other_heap().await?;
-    let path = s.added_task(&other_heap).await?;
+    let (s, _, path) = task_added_elsewhere().await?;
 
-    // Act
-    let step = s.post(&format!("{path}/steps"), json!({ "title": "Do it" })).await?;
-
-    // Assert
-    expect_that!(step.status, eq(StatusCode::CREATED));
-    expect_that!(step.body["steps"][0]["title"], eq(&json!("Do it")));
-    Ok(())
+    // Act and assert
+    s.expect_step_added_at(&path).await
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_step_on_an_item_it_added_in_an_archived_heap_is_refused_as_archived_not_as_run_over() -> Result<()> {
     // Arrange
-    let s = held().await?;
-    let other_heap = s.other_heap().await?;
-    let path = s.added_task(&other_heap).await?;
+    let (s, other_heap, path) = task_added_elsewhere().await?;
     s.app.archive_heap(&s.session, &other_heap).await?;
 
     // Act
-    let step = s.post(&format!("{path}/steps"), json!({ "title": "Do it" })).await?;
+    let step = s.add_step_at(&path).await?;
 
     // Assert
     expect_that!(code(&step), some(eq("heap_archived")));
@@ -345,10 +352,7 @@ async fn every_other_write_outside_the_runs_item_is_still_refused() -> Result<()
 async fn outside_a_run_an_item_is_as_written_with_no_origin_and_prepare_opens_a_turn() -> Result<()> {
     // Arrange
     let s = held().await?;
-    s.app
-        .set_prepare(&s.session, &s.heap, true)
-        .await?
-        .ensure(StatusCode::OK, "prepare")?;
+    s.prepare().await?;
 
     // Act
     let added = s

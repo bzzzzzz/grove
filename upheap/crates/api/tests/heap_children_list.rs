@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, id_of, registered, titles};
+use common::{TestApp, id_of, registered, texts, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -54,14 +54,7 @@ impl World {
     }
 
     async fn list(&self, query: &str) -> Result<Value> {
-        let list = self
-            .app
-            .read(
-                &self.session,
-                &format!("{}/items?{query}", self.app.heap_url(&self.parent).await?),
-            )
-            .await?;
-        Ok(list)
+        self.app.items(&self.session, &self.parent, &format!("?{query}")).await
     }
 
     /// Moves a new item to in progress.
@@ -99,13 +92,19 @@ fn child_ids(list: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// [`world`] with an item in the parent, "P1", and one in its child `a`, "A1".
+async fn world_with_items() -> Result<World> {
+    let w = world().await?;
+    w.item(&w.parent, json!({ "title": "P1" })).await?;
+    w.item(&w.a, json!({ "title": "A1" })).await?;
+    Ok(w)
+}
+
 #[gtest]
 #[tokio::test]
 async fn without_children_only_the_heaps_own_items_are_listed() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    w.item(&w.parent, json!({ "title": "P1" })).await?;
-    w.item(&w.a, json!({ "title": "A1" })).await?;
+    let w = world_with_items().await?;
 
     // Act
     let off = w.list("").await?;
@@ -149,9 +148,7 @@ async fn direct_lists_the_heap_and_its_active_direct_children_only() -> Result<(
 #[tokio::test]
 async fn the_callers_heap_priority_orders_the_merge() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    w.item(&w.parent, json!({ "title": "P1" })).await?;
-    w.item(&w.a, json!({ "title": "A1" })).await?;
+    let w = world_with_items().await?;
     let equal = w.list("children=direct").await?;
     w.app.set_priority(&w.session, &w.a, 10).await?;
 
@@ -240,13 +237,10 @@ async fn a_childs_reminder_to_come_is_listed_with_the_heaps_own() -> Result<()> 
     let hidden = w.list("children=direct").await?;
 
     // Assert
-    let reminders: Vec<&str> = shown["reminders"]
-        .as_array()
-        .context("reminders")?
-        .iter()
-        .filter_map(|item| item["title"].as_str())
-        .collect();
-    expect_that!(reminders, elements_are![eq(&"Sooner"), eq(&"Later")]);
+    expect_that!(
+        texts(&shown["reminders"], "/title"),
+        elements_are![eq(&"Sooner"), eq(&"Later")]
+    );
     expect_that!(hidden["reminders"], eq(&json!([])));
     Ok(())
 }

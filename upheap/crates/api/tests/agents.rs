@@ -94,6 +94,14 @@ impl World {
         self.app.get(&self.session, &format!("/api/v1/me/results{query}")).await
     }
 
+    /// The one result there is, which is checked to be the only one.
+    async fn only_result(&self) -> Result<Value> {
+        let results = self.results("").await?;
+        let rows = results.body["rows"].as_array().context("rows")?;
+        expect_that!(rows.len(), eq(1));
+        Ok(rows.first().context("no result")?.clone())
+    }
+
     /// A note with a context, split in a run into one task with a step, then became. Returns the note's key and the
     /// task.
     async fn became_note(&self, title: &str) -> Result<(String, Value)> {
@@ -357,16 +365,11 @@ async fn results_leave_out_heaps_the_caller_cannot_view_and_read_an_unrecorded_r
         )
         .await?;
     w.app.accept_heap(&bob_session, &bob_heap).await?;
-    w.send_turn_as(&bob_session, &bob_heap, key_of(&bobs)).await?;
-    let claimed = w
-        .app
-        .post(
-            &bob_session,
-            "/api/v1/work/runs",
-            json!({ "heaps": [w.app.heap_ref(&bob_heap).await?] }),
-        )
-        .await?;
-    let bobs_run = claimed.body["run"]["id"].as_str().context("run")?.to_owned();
+    w.app
+        .send_turn(&bob_session, &bob_heap, key_of(&bobs), json!({ "reach": "one" }))
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
+    let bobs_run = w.app.claimed(&bob_session, &bob_heap).await?;
     w.app
         .post(
             &bob_session,
@@ -378,28 +381,12 @@ async fn results_leave_out_heaps_the_caller_cannot_view_and_read_an_unrecorded_r
     w.app.clear_run_reached(&old).await?;
 
     // Act
-    let results = w.results("").await?;
+    let result = w.only_result().await?;
 
     // Assert
-    let rows = results.body["rows"].as_array().context("rows")?;
-    expect_that!(rows.len(), eq(1));
-    expect_that!(rows[0]["run_id"], eq(&json!(old)));
-    expect_that!(rows[0]["reached"], eq(&Value::Null));
+    expect_that!(result["run_id"], eq(&json!(old)));
+    expect_that!(result["reached"], eq(&Value::Null));
     Ok(())
-}
-
-impl World {
-    async fn send_turn_as(&self, session: &str, heap: &str, key: &str) -> Result<()> {
-        self.app
-            .post(
-                session,
-                &format!("{}/turn", self.item_path_in(heap, key).await?),
-                json!({ "reach": "one" }),
-            )
-            .await?
-            .ensure(StatusCode::CREATED, "send")?;
-        Ok(())
-    }
 }
 
 #[gtest]
@@ -410,13 +397,11 @@ async fn a_run_that_made_a_note_become_items_is_in_the_history_as_became() -> Re
     let (note, _task) = w.became_note("Certs are a mess").await?;
 
     // Act
-    let results = w.results("").await?;
+    let result = w.only_result().await?;
 
     // Assert
-    let rows = results.body["rows"].as_array().context("rows")?;
-    expect_that!(rows.len(), eq(1));
-    expect_that!(rows[0]["item"]["key"], eq(&json!(note)));
-    expect_that!(rows[0]["reached"], eq(&json!("became")));
-    expect_that!(rows[0]["reached_label"], eq(&json!("became")));
+    expect_that!(result["item"]["key"], eq(&json!(note)));
+    expect_that!(result["reached"], eq(&json!("became")));
+    expect_that!(result["reached_label"], eq(&json!("became")));
     Ok(())
 }

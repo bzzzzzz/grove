@@ -4,7 +4,10 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, allowed_actions, note, registered};
+use common::{
+    CSRF, TestApp, TestResponse, allowed_actions, expect_version_needed, field_refusal, id_of, key_of, note, refusal,
+    registered,
+};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -33,6 +36,17 @@ async fn task() -> Result<Task> {
     })
 }
 
+/// Ada's task with a step for each of `titles`, in their order.
+async fn task_with(titles: &[&str]) -> Result<Task> {
+    let t = task().await?;
+    for title in titles {
+        t.add(json!({ "title": title }))
+            .await?
+            .ensure(StatusCode::CREATED, "add step")?;
+    }
+    Ok(t)
+}
+
 impl Task {
     /// Adds a step from `body`.
     async fn add(&self, body: Value) -> Result<TestResponse> {
@@ -51,6 +65,23 @@ impl Task {
                 body,
             )
             .await
+    }
+
+    /// Ticks step 1 at `version` of it, checks that it is ticked, and returns the task.
+    async fn tick_first(&self, version: u64) -> Result<Value> {
+        let ticked = self.edit("1", version, json!({ "state": "ticked" })).await?;
+        expect_that!(ticked.status, eq(StatusCode::OK));
+        expect_that!(ticked.body["steps"][0]["state"], eq(&json!("ticked")));
+        Ok(ticked.body)
+    }
+
+    /// Checks that a step can be neither added nor ticked, both refused with `reason`.
+    async fn expect_read_only(&self, reason: &str) -> Result<()> {
+        let adding = self.add(json!({ "title": "Two" })).await?;
+        let editing = self.edit("1", 1, json!({ "state": "ticked" })).await?;
+        expect_that!(refusal(&adding), eq((StatusCode::CONFLICT, reason)), "adding");
+        expect_that!(refusal(&editing), eq((StatusCode::CONFLICT, reason)), "ticking");
+        Ok(())
     }
 
     async fn get(&self) -> Result<Value> {
@@ -107,9 +138,7 @@ async fn steps_are_numbered_in_the_order_they_were_added_and_leave_the_items_ver
 #[tokio::test]
 async fn a_step_added_after_another_goes_right_behind_it() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
-    t.add(json!({ "title": "Two" })).await?;
+    let t = task_with(&["One", "Two"]).await?;
 
     // Act
     let third = t.add(json!({ "title": "Three", "after": 1 })).await?;
@@ -128,15 +157,13 @@ async fn ticking_a_step_bumps_its_version_and_not_the_items() -> Result<()> {
     t.add(json!({ "title": "Two" })).await?;
 
     // Act
-    let ticked = t.edit("1", 1, json!({ "state": "ticked" })).await?;
+    let ticked = t.tick_first(1).await?;
 
     // Assert
-    expect_that!(ticked.status, eq(StatusCode::OK));
-    expect_that!(ticked.body["steps"][0]["state"], eq(&json!("ticked")));
-    expect_that!(ticked.body["steps"][0]["version"], eq(&json!(2)));
-    expect_that!(ticked.body["steps"][1]["version"], eq(&json!(1)));
-    expect_that!(ticked.body["step_progress"], eq(&json!({ "ticked": 1, "total": 2 })));
-    expect_that!(ticked.body["version"], eq(&added.body["version"]));
+    expect_that!(ticked["steps"][0]["version"], eq(&json!(2)));
+    expect_that!(ticked["steps"][1]["version"], eq(&json!(1)));
+    expect_that!(ticked["step_progress"], eq(&json!({ "ticked": 1, "total": 2 })));
+    expect_that!(ticked["version"], eq(&added.body["version"]));
     Ok(())
 }
 
@@ -170,9 +197,7 @@ async fn editing_the_item_after_ticking_a_step_does_not_conflict() -> Result<()>
 #[tokio::test]
 async fn a_dropped_step_stays_but_leaves_the_count_and_can_be_restored() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
-    t.add(json!({ "title": "Two" })).await?;
+    let t = task_with(&["One", "Two"]).await?;
     t.edit("1", 1, json!({ "state": "ticked" })).await?;
 
     // Act
@@ -191,8 +216,7 @@ async fn a_dropped_step_stays_but_leaves_the_count_and_can_be_restored() -> Resu
 #[tokio::test]
 async fn a_task_whose_steps_are_all_dropped_has_no_progress() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
 
     // Act
     let dropped = t.edit("1", 1, json!({ "state": "dropped" })).await?;
@@ -207,16 +231,11 @@ async fn a_task_whose_steps_are_all_dropped_has_no_progress() -> Result<()> {
 #[tokio::test]
 async fn a_step_dropped_can_go_straight_to_ticked() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
     t.edit("1", 1, json!({ "state": "dropped" })).await?;
 
-    // Act
-    let ticked = t.edit("1", 2, json!({ "state": "ticked" })).await?;
-
-    // Assert
-    expect_that!(ticked.status, eq(StatusCode::OK));
-    expect_that!(ticked.body["steps"][0]["state"], eq(&json!("ticked")));
+    // Act and assert
+    t.tick_first(2).await?;
     Ok(())
 }
 
@@ -224,8 +243,7 @@ async fn a_step_dropped_can_go_straight_to_ticked() -> Result<()> {
 #[tokio::test]
 async fn title_and_context_are_edited_and_null_clears_the_context() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
 
     // Act
     let edited = t
@@ -248,8 +266,7 @@ async fn title_and_context_are_edited_and_null_clears_the_context() -> Result<()
 #[tokio::test]
 async fn a_stale_step_version_conflicts_and_a_missing_one_is_required() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
     t.edit("1", 1, json!({ "state": "ticked" })).await?;
 
     // Act
@@ -265,10 +282,7 @@ async fn a_stale_step_version_conflicts_and_a_missing_one_is_required() -> Resul
         .await?;
 
     // Assert
-    expect_that!(stale.status, eq(StatusCode::CONFLICT));
-    expect_that!(stale.body["code"], eq(&json!("version_conflict")));
-    expect_that!(missing.status, eq(StatusCode::PRECONDITION_REQUIRED));
-    expect_that!(missing.body["code"], eq(&json!("version_required")));
+    expect_version_needed(&stale, &missing);
     Ok(())
 }
 
@@ -276,8 +290,7 @@ async fn a_stale_step_version_conflicts_and_a_missing_one_is_required() -> Resul
 #[tokio::test]
 async fn a_step_the_item_does_not_have_is_not_found() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
     let other = t
         .app
         .new_item(&t.session, &t.heap, json!({ "title": "Another" }))
@@ -323,8 +336,7 @@ async fn a_note_has_no_steps_and_does_not_offer_adding_one() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("steps_need_task")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "steps_need_task")));
     expect_that!(note["steps"], eq(&json!([])));
     expect_that!(note["step_progress"], eq(&Value::Null));
     expect_that!(allowed_actions(&note), not(contains(eq(&"add_step"))));
@@ -343,41 +355,35 @@ async fn a_closed_task_keeps_its_steps_read_only_until_it_is_reopened() -> Resul
         .await?;
 
     // Act
-    let adding = t.add(json!({ "title": "Two" })).await?;
-    let editing = t.edit("1", 1, json!({ "state": "ticked" })).await?;
+    t.expect_read_only("item_closed").await?;
     let reopened = t
         .app
         .patch(&t.session, &t.path, &closed.body["version"], json!({ "state": "open" }))
         .await?;
-    let edited_after = t.edit("1", 1, json!({ "state": "ticked" })).await?;
+    t.tick_first(1).await?;
 
     // Assert
     expect_that!(closed.body["steps"][0]["allowed_actions"], eq(&json!([])));
     expect_that!(allowed_actions(&closed.body), not(contains(eq(&"add_step"))));
-    expect_that!(adding.status, eq(StatusCode::CONFLICT));
-    expect_that!(adding.body["code"], eq(&json!("item_closed")));
-    expect_that!(editing.status, eq(StatusCode::CONFLICT));
-    expect_that!(editing.body["code"], eq(&json!("item_closed")));
     expect_that!(reopened.body["steps"][0]["allowed_actions"], eq(&json!(["edit"])));
-    expect_that!(edited_after.status, eq(StatusCode::OK));
     Ok(())
 }
+
+/// How a place after a step that the item doesn't have is refused.
+const NO_STEP_TO_FOLLOW: (StatusCode, &str, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "step_not_in_item", "after");
 
 #[gtest]
 #[tokio::test]
 async fn after_a_step_the_item_does_not_have_is_refused_naming_the_field() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
 
     // Act
     let unknown = t.add(json!({ "title": "Two", "after": 9 })).await?;
     let zero = t.add(json!({ "title": "Two", "after": 0 })).await?;
 
     // Assert
-    expect_that!(unknown.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(unknown.body["code"], eq(&json!("step_not_in_item")));
-    expect_that!(unknown.body["field"], eq(&json!("after")));
+    expect_that!(field_refusal(&unknown), eq(NO_STEP_TO_FOLLOW));
     expect_that!(zero.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(zero.body["field"], eq(&json!("after")));
     Ok(())
@@ -420,10 +426,7 @@ async fn a_step_moved_keeps_its_number_bumps_its_own_version_and_records_its_pla
 #[tokio::test]
 async fn a_place_can_come_with_other_fields_in_one_patch() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    for title in ["One", "Two"] {
-        t.add(json!({ "title": title })).await?;
-    }
+    let t = task_with(&["One", "Two"]).await?;
 
     // Act
     let patched = t.edit("2", 1, json!({ "after": null, "state": "ticked" })).await?;
@@ -438,9 +441,7 @@ async fn a_place_can_come_with_other_fields_in_one_patch() -> Result<()> {
 #[tokio::test]
 async fn moving_after_a_step_the_item_does_not_have_is_refused_naming_the_field() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
-    t.add(json!({ "title": "Two" })).await?;
+    let t = task_with(&["One", "Two"]).await?;
 
     // Act
     let unknown = t.edit("1", 1, json!({ "after": 9 })).await?;
@@ -448,9 +449,7 @@ async fn moving_after_a_step_the_item_does_not_have_is_refused_naming_the_field(
     let zero = t.edit("1", 1, json!({ "after": 0 })).await?;
 
     // Assert
-    expect_that!(unknown.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(unknown.body["code"], eq(&json!("step_not_in_item")));
-    expect_that!(unknown.body["field"], eq(&json!("after")));
+    expect_that!(field_refusal(&unknown), eq(NO_STEP_TO_FOLLOW));
     expect_that!(itself.body["code"], eq(&json!("step_not_in_item")));
     expect_that!(zero.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(zero.body["code"], eq(&json!("value_unknown")));
@@ -502,8 +501,7 @@ async fn a_patch_that_changes_nothing_succeeds_and_writes_no_audit_entry() -> Re
 #[tokio::test]
 async fn a_state_the_server_does_not_know_and_a_field_it_does_not_have_are_refused() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
 
     // Act
     let state = t.edit("1", 1, json!({ "state": "parked" })).await?;
@@ -526,8 +524,7 @@ async fn a_state_the_server_does_not_know_and_a_field_it_does_not_have_are_refus
 #[tokio::test]
 async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
     t.edit("1", 1, json!({ "state": "ticked" })).await?;
     let note = t
         .app
@@ -593,18 +590,14 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
 #[tokio::test]
 async fn an_archived_heap_refuses_step_writes() -> Result<()> {
     // Arrange
-    let t = task().await?;
-    t.add(json!({ "title": "One" })).await?;
+    let t = task_with(&["One"]).await?;
     t.app.set_heap_archived(&t.heap, true).await?;
 
     // Act
-    let adding = t.add(json!({ "title": "Two" })).await?;
-    let editing = t.edit("1", 1, json!({ "state": "ticked" })).await?;
+    t.expect_read_only("heap_archived").await?;
     let fetched = t.get().await?;
 
     // Assert
-    expect_that!(adding.body["code"], eq(&json!("heap_archived")));
-    expect_that!(editing.body["code"], eq(&json!("heap_archived")));
     expect_that!(fetched["steps"][0]["allowed_actions"], eq(&json!([])));
     expect_that!(allowed_actions(&fetched), not(contains(eq(&"add_step"))));
     Ok(())
@@ -628,10 +621,8 @@ async fn a_task_created_with_steps_has_them_in_order_and_one_entry_each() -> Res
             }),
         )
         .await?;
-    let read = app
-        .get_item(&session, &heap, created["key"].as_str().context("no key")?)
-        .await?;
-    let entries = app.audit_entries(created["id"].as_str().context("no id")?).await?;
+    let read = app.get_item(&session, &heap, key_of(&created)).await?;
+    let kinds = app.audit_actions(id_of(&created)).await?;
 
     // Assert
     expect_that!(numbers(&created), elements_are![eq(&1), eq(&2)]);
@@ -641,10 +632,9 @@ async fn a_task_created_with_steps_has_them_in_order_and_one_entry_each() -> Res
     expect_that!(created["steps"][1]["state"], eq(&json!("open")));
     expect_that!(created["step_progress"], eq(&json!({ "ticked": 0, "total": 2 })));
     expect_that!(read["steps"], eq(&created["steps"]));
-    let kinds: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
         kinds,
-        elements_are![eq(&"item_created"), eq(&"step_added"), eq(&"step_added")]
+        elements_are![eq("item_created"), eq("step_added"), eq("step_added")]
     );
     Ok(())
 }
@@ -656,18 +646,16 @@ async fn steps_on_a_note_are_refused_and_nothing_is_added() -> Result<()> {
     let (app, session, heap) = registered().await?;
 
     // Act
-    let refused = app
-        .create_item(
+    let (refused, list) = app
+        .create_and_list(
             &session,
             &heap,
             json!({ "title": "Rotate the certs", "steps": [{ "title": "Order the cert" }] }),
         )
         .await?;
-    let list = app.items(&session, &heap, "").await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("steps_need_task")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "steps_need_task")));
     expect_that!(list["ranked"], eq(&json!([])));
     Ok(())
 }

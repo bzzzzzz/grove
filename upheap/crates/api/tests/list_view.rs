@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestResponse, World, id_of, registered, titles, world};
+use common::{TestResponse, World, id_of, refusal, registered, titles, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -420,8 +420,11 @@ async fn malformed_list_values_are_bad_requests() -> Result<()> {
         let response = w.list(query).await?;
 
         // Assert
-        expect_that!(response.status, eq(StatusCode::BAD_REQUEST), "{query}");
-        expect_that!(response.body["code"], eq(&json!("invalid_query")), "{query}");
+        expect_that!(
+            refusal(&response),
+            eq((StatusCode::BAD_REQUEST, "invalid_query")),
+            "{query}"
+        );
     }
     Ok(())
 }

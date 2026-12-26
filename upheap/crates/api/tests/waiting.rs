@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, registered};
+use common::{TestApp, own_and_shared, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::waiting::MAX_WAITING_ROWS;
@@ -426,8 +426,7 @@ async fn a_question_on_a_reminder_to_come_waits_after_the_ranked_ones_soonest_da
 #[tokio::test]
 async fn a_heaps_priority_multiplies_its_scores_among_the_waiting_rows() -> Result<()> {
     // Arrange: heap A's question is on a higher scored item than heap B's.
-    let (app, session, a) = registered().await?;
-    let (_, b) = app.shared_heap(&session).await?;
+    let (app, session, a, b) = own_and_shared().await?;
     for (heap, title, need) in [(&a, "In A", "critical"), (&b, "In B", "expected")] {
         let key = item(&app, &session, heap, title, need).await?;
         ask_text(&app, &session, heap, &key, "Which?").await?;

@@ -4,22 +4,22 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
-use common::{TestApp, registered};
+use common::{TestApp, TestResponse, refusal, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::json;
 
 const EMAIL: &str = "ada@example.test";
 
-fn problem_code(response: &common::TestResponse) -> &str {
+fn problem_code(response: &TestResponse) -> &str {
     response.body["code"].as_str().unwrap_or_default()
 }
 
-fn secret_of(response: &common::TestResponse) -> Result<String> {
+fn secret_of(response: &TestResponse) -> Result<String> {
     Ok(response.body["secret"].as_str().context("no secret")?.to_owned())
 }
 
-fn id_of(response: &common::TestResponse) -> Result<String> {
+fn id_of(response: &TestResponse) -> Result<String> {
     Ok(response.body["token"]["id"].as_str().context("no id")?.to_owned())
 }
 
@@ -30,11 +30,11 @@ async fn with_a_token() -> Result<(TestApp, String, String)> {
     Ok((app, session, secret))
 }
 
-async fn list(app: &TestApp, session: &str) -> Result<common::TestResponse> {
+async fn list(app: &TestApp, session: &str) -> Result<TestResponse> {
     app.get(session, "/api/v1/me/personal-tokens").await
 }
 
-async fn revoke(app: &TestApp, session: &str, id: &str) -> Result<common::TestResponse> {
+async fn revoke(app: &TestApp, session: &str, id: &str) -> Result<TestResponse> {
     app.delete(session, &format!("/api/v1/me/personal-tokens/{id}")).await
 }
 
@@ -110,6 +110,18 @@ async fn last_used_is_written_at_most_once_a_minute() -> Result<()> {
     Ok(())
 }
 
+/// Checks that `response` refuses the token with `code`, and tells a client so in the header made for it.
+fn expect_token_refused(response: &TestResponse, code: &str) {
+    expect_that!(refusal(response), eq((StatusCode::UNAUTHORIZED, code)));
+    expect_that!(
+        response
+            .headers
+            .get(header::WWW_AUTHENTICATE)
+            .and_then(|v| v.to_str().ok()),
+        some(eq("Bearer error=\"invalid_token\""))
+    );
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_revoked_token_is_refused_and_gone_from_the_list() -> Result<()> {
@@ -127,13 +139,8 @@ async fn a_revoked_token_is_refused_and_gone_from_the_list() -> Result<()> {
 
     // Assert
     expect_that!(revoked.status, eq(StatusCode::NO_CONTENT));
-    expect_that!(used.status, eq(StatusCode::UNAUTHORIZED));
-    expect_that!(problem_code(&used), eq("token_revoked"));
+    expect_token_refused(&used, "token_revoked");
     expect_that!(used.body["title"], eq(&json!("The token was revoked")));
-    expect_that!(
-        used.headers.get(header::WWW_AUTHENTICATE).and_then(|v| v.to_str().ok()),
-        some(eq("Bearer error=\"invalid_token\""))
-    );
     expect_that!(again.status, eq(StatusCode::NO_CONTENT));
     expect_that!(listed.body["tokens"], eq(&json!([])));
     Ok(())
@@ -159,12 +166,7 @@ async fn an_expired_token_is_refused_and_not_listed() -> Result<()> {
     let revoked = revoke(&app, &session, &id).await?;
 
     // Assert
-    expect_that!(used.status, eq(StatusCode::UNAUTHORIZED));
-    expect_that!(problem_code(&used), eq("token_expired"));
-    expect_that!(
-        used.headers.get(header::WWW_AUTHENTICATE).and_then(|v| v.to_str().ok()),
-        some(eq("Bearer error=\"invalid_token\""))
-    );
+    expect_token_refused(&used, "token_expired");
     expect_that!(listed.body["tokens"], eq(&json!([])));
     expect_that!(revoked.status, eq(StatusCode::NO_CONTENT));
     Ok(())

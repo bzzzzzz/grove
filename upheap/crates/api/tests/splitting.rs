@@ -721,22 +721,12 @@ async fn a_patch_cannot_close_a_note_as_became() -> Result<()> {
     Ok(())
 }
 
-async fn set_prepare(w: &World) -> Result<()> {
-    let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.read(&w.session, &path).await?;
-    w.app
-        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
-        .await?
-        .ensure(StatusCode::OK, "prepare")?;
-    Ok(())
-}
-
 #[gtest]
 #[tokio::test]
 async fn in_a_prepare_heap_a_run_s_items_get_no_turn_and_a_persons_do() -> Result<()> {
     // Arrange: the note is prepared by an agent, which claims it.
     let w = world().await?;
-    set_prepare(&w).await?;
+    w.prepare().await?;
     let note = w
         .app
         .new_item(
@@ -878,7 +868,7 @@ async fn a_run_tried_again_adds_steps_to_the_tasks_the_failed_run_of_its_turn_sp
 /// Has the heap prepare new items, then makes a task from `note` as the person, which gets a prepare turn to defined.
 /// `run` adds its step.
 async fn split_into_a_prepared_task(w: &World, run: &str, note: &Value) -> Result<Value> {
-    set_prepare(w).await?;
+    w.prepare().await?;
     let task = w
         .split(note, "Rotate staging", json!({ "description": "Done when: it works." }))
         .await?

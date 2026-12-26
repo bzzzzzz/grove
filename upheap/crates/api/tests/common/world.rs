@@ -36,6 +36,20 @@ impl World {
         self.app.get_item(&self.session, &self.heap, key).await
     }
 
+    /// Adds an item from `body` to the heap.
+    pub async fn new_item(&self, body: Value) -> Result<Value> {
+        self.app.new_item(&self.session, &self.heap, body).await
+    }
+
+    /// Has the heap prepare what is added to it.
+    pub async fn prepare(&self) -> Result<()> {
+        self.app
+            .set_prepare(&self.session, &self.heap, true)
+            .await?
+            .ensure(StatusCode::OK, "prepare")?;
+        Ok(())
+    }
+
     /// Edits the item as the person, at its current version.
     pub async fn edit(&self, key: &str, body: Value) -> Result<TestResponse> {
         self.app.edit_item(&self.session, &self.heap, key, body).await

@@ -6,7 +6,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{START, TestResponse, World, code, world};
+use common::{START, TestResponse, World, code, field_refusal, texts, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -28,25 +28,12 @@ impl World {
 
     /// The heap's list with `query` (such as `reminders=shown`).
     async fn list(&self, query: &str) -> Result<Value> {
-        let list = self
-            .app
-            .read(
-                &self.session,
-                &format!("{}/items?{query}", self.app.heap_url(&self.heap).await?),
-            )
-            .await?;
-        Ok(list)
+        self.app.items(&self.session, &self.heap, &format!("?{query}")).await
     }
 
     /// The row of the item with `key` among the ranked groups.
     async fn ranked_row(&self, key: &str) -> Result<Option<Value>> {
-        let list = self.list("").await?;
-        Ok(["pinned", "ranked", "blocked"]
-            .iter()
-            .filter_map(|group| list[group].as_array())
-            .flatten()
-            .find(|row| row["item"]["key"] == json!(key))
-            .cloned())
+        self.app.listed_row(&self.session, &self.heap, key).await
     }
 
     /// The heap's `open_count` as `/me` and the heap itself report it.
@@ -59,13 +46,6 @@ impl World {
             .await?;
         Ok([in_me, own["open_count"].clone()])
     }
-}
-
-fn keys(items: &Value) -> Vec<&str> {
-    items
-        .as_array()
-        .map(|items| items.iter().filter_map(|item| item["key"].as_str()).collect())
-        .unwrap_or_default()
 }
 
 #[gtest]
@@ -94,16 +74,16 @@ async fn a_reminder_without_a_date_is_refused() -> Result<()> {
     let w = world().await?;
 
     // Act
-    let refused = w
+    let (refused, list) = w
         .app
-        .create_item(&w.session, &w.heap, json!({ "title": "Renew", "kind": "reminder" }))
+        .create_and_list(&w.session, &w.heap, json!({ "title": "Renew", "kind": "reminder" }))
         .await?;
-    let list = w.list("reminders=shown").await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&refused), some(eq("reminder_needs_date")));
-    expect_that!(refused.body["field"], eq(&json!("due")));
+    expect_that!(
+        field_refusal(&refused),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "reminder_needs_date", "due"))
+    );
     expect_that!(list["reminders"], eq(&json!([])));
     expect_that!(list["ranked"], eq(&json!([])));
     Ok(())
@@ -158,15 +138,12 @@ async fn the_list_shows_reminders_to_come_soonest_first_when_asked() -> Result<(
     let hidden = w.list("reminders=hidden").await?;
 
     // Assert
-    let titles: Vec<&str> = shown["reminders"]
-        .as_array()
-        .context("reminders")?
-        .iter()
-        .filter_map(|item| item["title"].as_str())
-        .collect();
-    expect_that!(titles, elements_are![eq(&"Sooner"), eq(&"Later"), eq(&"Tagged")]);
     expect_that!(
-        keys(&filtered["reminders"]),
+        texts(&shown["reminders"], "/title"),
+        elements_are![eq(&"Sooner"), eq(&"Later"), eq(&"Tagged")]
+    );
+    expect_that!(
+        texts(&filtered["reminders"], "/key"),
         elements_are![eq(&tagged["key"].as_str().context("key")?)]
     );
     expect_that!(hidden["reminders"], eq(&json!([])));
@@ -190,12 +167,7 @@ async fn a_reminder_is_ranked_as_due_that_day_once_its_date_comes() -> Result<()
     let counts = w.open_counts().await?;
 
     // Assert
-    let labels: Vec<&str> = row["contributors"]
-        .as_array()
-        .context("contributors")?
-        .iter()
-        .filter_map(|c| c["label"].as_str())
-        .collect();
+    let labels = texts(&row["contributors"], "/label");
     expect_that!(labels, contains(eq(&"Due within a day")));
     expect_that!(row["item"]["kind"], eq(&json!("reminder")));
     expect_that!(list["reminders"], eq(&json!([])));
@@ -246,12 +218,7 @@ async fn a_reminder_becomes_a_task_in_place_and_is_listed_at_once() -> Result<()
     // It ages from the change, not from the date it was set for, which is still ahead.
     w.app.clock.advance(Duration::from_days(21));
     let row = w.ranked_row(key).await?.context("listed")?;
-    let labels: Vec<&str> = row["contributors"]
-        .as_array()
-        .context("contributors")?
-        .iter()
-        .filter_map(|c| c["label"].as_str())
-        .collect();
+    let labels = texts(&row["contributors"], "/label");
     expect_that!(labels, contains(starts_with("Waiting 3 weeks")));
     Ok(())
 }
@@ -304,7 +271,7 @@ async fn a_reminders_date_moves_and_cannot_be_cleared() -> Result<()> {
     expect_that!(moved.body["arrives_at"], eq(&json!(JOINS_ON_THE_5TH)));
     expect_that!(w.ranked_row(key).await?, none());
     expect_that!(
-        keys(&w.list("reminders=shown").await?["reminders"]),
+        texts(&w.list("reminders=shown").await?["reminders"], "/key"),
         elements_are![eq(&key)]
     );
     Ok(())
@@ -315,14 +282,8 @@ async fn a_reminders_date_moves_and_cannot_be_cleared() -> Result<()> {
 async fn only_a_note_or_a_reminder_can_become_a_task() -> Result<()> {
     // Arrange
     let w = world().await?;
-    let note = w
-        .app
-        .new_item(&w.session, &w.heap, json!({ "title": "A note" }))
-        .await?;
-    let task = w
-        .app
-        .new_item(&w.session, &w.heap, json!({ "title": "A task", "kind": "task" }))
-        .await?;
+    let note = w.new_item(json!({ "title": "A note" })).await?;
+    let task = w.new_item(json!({ "title": "A task", "kind": "task" })).await?;
     let reminder = w.remind("A reminder", "2027-01-05").await?;
     let key = |item: &Value| item["key"].as_str().map(str::to_owned).context("key");
 

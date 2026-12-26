@@ -15,11 +15,26 @@ impl TwoHeaps {
         Ok(self.app.me(&self.session).await?["default_heap"].clone())
     }
 
+    /// The diff of making `first` the default when there was none.
+    fn first_set(&self) -> Value {
+        change(None, Some((&self.first, "Shared")))
+    }
+
     /// The `default_heap_changed` entries in the user's personal team, oldest first.
     async fn entries(&self) -> Result<Vec<Value>> {
         let user = self.app.user_id(&self.session).await?;
         self.app.audit_diffs(&user, "default_heap_changed").await
     }
+}
+
+/// The diff of a change of the default heap, with the ID and the name of each heap.
+fn change(before: Option<(&str, &str)>, after: Option<(&str, &str)>) -> Value {
+    let (before_id, before_name) = before.unzip();
+    let (after_id, after_name) = after.unzip();
+    json!({
+        "heap_id": { "before": before_id, "after": after_id },
+        "name": { "before": before_name, "after": after_name },
+    })
 }
 
 #[gtest]
@@ -38,12 +53,7 @@ async fn setting_a_default_shows_on_me_and_repeating_it_writes_no_second_entry()
     expect_that!(set.status, eq(StatusCode::NO_CONTENT));
     expect_that!(again.status, eq(StatusCode::NO_CONTENT));
     expect_that!(s.default().await?, eq(&json!(s.first)));
-    expect_that!(
-        s.entries().await?,
-        elements_are![eq(
-            &json!({ "heap_id": { "before": null, "after": s.first }, "name": { "before": null, "after": "Shared" } })
-        )]
-    );
+    expect_that!(s.entries().await?, elements_are![eq(&s.first_set())]);
     Ok(())
 }
 
@@ -63,12 +73,8 @@ async fn setting_another_heap_replaces_the_default_and_writes_a_second_entry() -
     expect_that!(
         s.entries().await?,
         elements_are![
-            eq(
-                &json!({ "heap_id": { "before": null, "after": s.first }, "name": { "before": null, "after": "Shared" } })
-            ),
-            eq(
-                &json!({ "heap_id": { "before": s.first, "after": s.second }, "name": { "before": "Shared", "after": "Second" } })
-            ),
+            eq(&s.first_set()),
+            eq(&change(Some((&s.first, "Shared")), Some((&s.second, "Second")))),
         ]
     );
     Ok(())
@@ -97,14 +103,7 @@ async fn clearing_the_default_empties_it_and_clearing_another_heap_changes_nothi
     expect_that!(s.default().await?, eq(&json!(null)));
     expect_that!(
         s.entries().await?,
-        elements_are![
-            eq(
-                &json!({ "heap_id": { "before": null, "after": s.first }, "name": { "before": null, "after": "Shared" } })
-            ),
-            eq(
-                &json!({ "heap_id": { "before": s.first, "after": null }, "name": { "before": "Shared", "after": null } })
-            ),
-        ]
+        elements_are![eq(&s.first_set()), eq(&change(Some((&s.first, "Shared")), None)),]
     );
     Ok(())
 }

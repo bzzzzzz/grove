@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse, registered};
+use common::{TestApp, TestResponse, refusal, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -108,8 +108,7 @@ async fn pages_continue_with_the_cursor_without_repeats() -> Result<()> {
         .collect();
     expect_that!(ids.len(), eq(101));
     expect_that!(third.body["next_cursor"], eq(&Value::Null));
-    expect_that!(bad.status, eq(StatusCode::BAD_REQUEST));
-    expect_that!(bad.body["code"], eq(&json!("invalid_cursor")));
+    expect_that!(refusal(&bad), eq((StatusCode::BAD_REQUEST, "invalid_cursor")));
     Ok(())
 }
 

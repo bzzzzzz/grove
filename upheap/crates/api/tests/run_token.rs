@@ -125,6 +125,13 @@ async fn the_token_with_another_runs_header_is_refused() -> Result<()> {
     Ok(())
 }
 
+/// Checks that the run's token no longer adds a comment.
+async fn expect_token_refused(s: &Held) -> Result<()> {
+    let added = s.comment(&[]).await?;
+    expect_that!(added.status, eq(StatusCode::UNAUTHORIZED));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_token_is_refused_once_the_run_has_ended() -> Result<()> {
@@ -132,12 +139,8 @@ async fn the_token_is_refused_once_the_run_has_ended() -> Result<()> {
     let s = held().await?;
     s.finish().await?;
 
-    // Act
-    let added = s.comment(&[]).await?;
-
-    // Assert
-    expect_that!(added.status, eq(StatusCode::UNAUTHORIZED));
-    Ok(())
+    // Act and assert
+    expect_token_refused(&s).await
 }
 
 #[gtest]
@@ -147,12 +150,8 @@ async fn the_token_of_a_lapsed_run_is_refused() -> Result<()> {
     let s = held().await?;
     s.app.clock.advance(Duration::from_minutes(31));
 
-    // Act
-    let added = s.comment(&[]).await?;
-
-    // Assert
-    expect_that!(added.status, eq(StatusCode::UNAUTHORIZED));
-    Ok(())
+    // Act and assert
+    expect_token_refused(&s).await
 }
 
 #[gtest]

@@ -98,13 +98,19 @@ async fn parent_in_me(ada: &Ada, heap: &str) -> Result<Value> {
         .context("heap not listed")
 }
 
+/// Ada with a heap called "Parent" and one called "Child", which isn't under it yet. Returns the two after her.
+async fn parent_and_child_to_be() -> Result<(Ada, String, String)> {
+    let ada = ada().await?;
+    let parent = ada.heap("Parent", None).await?;
+    let child = ada.heap("Child", None).await?;
+    Ok((ada, parent, child))
+}
+
 #[gtest]
 #[tokio::test]
 async fn an_admin_sets_and_clears_a_heap_parent() -> Result<()> {
     // Arrange
-    let ada = ada().await?;
-    let parent = ada.heap("Parent", None).await?;
-    let child = ada.heap("Child", None).await?;
+    let (ada, parent, child) = parent_and_child_to_be().await?;
     let before = ada.get(&child).await?;
 
     // Act
@@ -151,9 +157,7 @@ async fn an_admin_sets_and_clears_a_heap_parent() -> Result<()> {
 #[tokio::test]
 async fn a_patch_that_renames_and_moves_a_heap_moves_its_version_once() -> Result<()> {
     // Arrange
-    let ada = ada().await?;
-    let parent = ada.heap("Parent", None).await?;
-    let child = ada.heap("Child", None).await?;
+    let (ada, parent, child) = parent_and_child_to_be().await?;
     let version = ada.get(&child).await?["version"].as_u64().unwrap_or(0);
 
     // Act

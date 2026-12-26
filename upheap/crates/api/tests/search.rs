@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, registered};
+use common::{TestApp, expect_shared, own_and_shared, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -43,8 +43,7 @@ fn titles(found: &Value) -> Vec<String> {
 #[tokio::test]
 async fn finds_a_title_ignoring_case_in_every_heap_with_its_heap_and_team() -> Result<()> {
     // Arrange
-    let (app, session, personal) = registered().await?;
-    let (_, shared) = app.shared_heap(&session).await?;
+    let (app, session, personal, shared) = own_and_shared().await?;
     item(&app, &session, &personal, "Rotate the certs").await?;
     item(&app, &session, &shared, "ROTATE keys").await?;
     item(&app, &session, &shared, "Unrelated").await?;
@@ -62,9 +61,7 @@ async fn finds_a_title_ignoring_case_in_every_heap_with_its_heap_and_team() -> R
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["item"]["title"] == "ROTATE keys"))
         .context("row")?;
-    expect_that!(row["heap"]["id"], eq(&json!(shared)));
-    expect_that!(row["heap"]["team_slug"], eq(&json!("shared")));
-    expect_that!(row["heap"]["team_name"], eq(&json!("Shared")));
+    expect_shared(&row["heap"], &shared);
     expect_that!(row["item"]["state"], eq(&json!("open")));
     Ok(())
 }
@@ -96,8 +93,7 @@ async fn an_item_with_the_key_comes_first_and_is_not_repeated_by_its_title() -> 
 #[tokio::test]
 async fn leaves_out_other_teams_heaps_and_archived_heaps() -> Result<()> {
     // Arrange
-    let (app, session, personal) = registered().await?;
-    let (_, shared) = app.shared_heap(&session).await?;
+    let (app, session, personal, shared) = own_and_shared().await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
     item(&app, &session, &personal, "Cert mine").await?;
     item(&app, &session, &shared, "Cert archived").await?;

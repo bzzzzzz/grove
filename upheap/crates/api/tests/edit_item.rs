@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestResponse, World, id_of, world};
+use common::{TestResponse, World, id_of, refusal, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -13,8 +13,7 @@ use serde_json::{Value, json};
 impl World {
     /// Creates an item from `body` and returns its ID.
     async fn create(&self, body: Value) -> Result<String> {
-        let item = self.app.new_item(&self.session, &self.heap, body).await?;
-        Ok(id_of(&item).to_owned())
+        Ok(id_of(&self.new_item(body).await?).to_owned())
     }
 
     /// Adds an item called `title` and closes it as done.
@@ -204,14 +203,10 @@ async fn a_new_item_is_a_note_as_written_that_can_become_a_task() -> Result<()> 
 async fn a_note_becomes_a_task_in_place() -> Result<()> {
     // Arrange
     let w = world().await?;
-    let note = w
-        .app
-        .new_item(&w.session, &w.heap, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let id = note["id"].as_str().unwrap_or_default();
+    let note = w.new_item(json!({ "title": "Rotate the certs" })).await?;
 
     // Act
-    let task = w.patch(id, 1, json!({ "kind": "task" })).await?;
+    let task = w.patch(id_of(&note), 1, json!({ "kind": "task" })).await?;
 
     // Assert
     expect_that!(task.status, eq(StatusCode::OK));
@@ -358,15 +353,16 @@ async fn an_unknown_kind_on_create_is_refused_and_adds_nothing() -> Result<()> {
     let w = world().await?;
 
     // Act
-    let refused = w
+    let (refused, list) = w
         .app
-        .create_item(&w.session, &w.heap, json!({ "title": "Remind me", "kind": "habit" }))
+        .create_and_list(&w.session, &w.heap, json!({ "title": "Remind me", "kind": "habit" }))
         .await?;
-    let list = w.app.items(&w.session, &w.heap, "").await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(refused.body["code"], eq(&json!("value_unknown")));
+    expect_that!(
+        refusal(&refused),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "value_unknown"))
+    );
     expect_that!(list["ranked"], eq(&json!([])));
     expect_that!(list["pinned"], eq(&json!([])));
     Ok(())

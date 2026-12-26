@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, id_of, registered};
+use common::{TestApp, id_of, own_and_shared, refusal, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -24,51 +24,35 @@ async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> R
     Ok(saved.body)
 }
 
-/// `(heap name, item title)` of each closed row, in order.
-fn closed_rows(page: &Value) -> Vec<(String, String)> {
-    page["items"]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .map(|row| {
-                    (
-                        row["heap"]["name"].as_str().unwrap_or_default().to_owned(),
-                        row["item"]["title"].as_str().unwrap_or_default().to_owned(),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// The text at each of `pointers` in each of `rows`, in order, and nothing for a text that isn't there.
+fn cells<const N: usize>(rows: &Value, pointers: [&str; N]) -> Vec<[String; N]> {
+    let text = |row: &Value, pointer: &str| {
+        let found = row.pointer(pointer).and_then(Value::as_str);
+        found.unwrap_or_default().to_owned()
+    };
+    let rows = rows.as_array().into_iter().flatten();
+    rows.map(|row| pointers.map(|pointer| text(row, pointer))).collect()
 }
 
-/// `(heap name, action, entity label)` of each history row, in order.
-fn history_rows(page: &Value) -> Vec<(String, String, String)> {
-    page["entries"]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .map(|row| {
-                    (
-                        row["heap"]["name"].as_str().unwrap_or_default().to_owned(),
-                        row["entry"]["action"].as_str().unwrap_or_default().to_owned(),
-                        row["entry"]["entity"]["label"].as_str().unwrap_or_default().to_owned(),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// `[heap name, item title]` of each closed row, in order.
+fn closed_rows(page: &Value) -> Vec<[String; 2]> {
+    cells(&page["items"], ["/heap/name", "/item/title"])
 }
 
-fn row(heap: &str, title: &str) -> (String, String) {
-    (heap.to_owned(), title.to_owned())
+/// `[heap name, action, entity label]` of each history row, in order.
+fn history_rows(page: &Value) -> Vec<[String; 3]> {
+    cells(&page["entries"], ["/heap/name", "/entry/action", "/entry/entity/label"])
+}
+
+fn row(heap: &str, title: &str) -> [String; 2] {
+    [heap, title].map(str::to_owned)
 }
 
 #[gtest]
 #[tokio::test]
 async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_its_heap() -> Result<()> {
     // Arrange
-    let (app, session, personal) = registered().await?;
-    let (_, shared) = app.shared_heap(&session).await?;
+    let (app, session, personal, shared) = own_and_shared().await?;
     let personal_name = app.read(&session, &app.heap_url(&personal).await?).await?["name"]
         .as_str()
         .context("name")?
@@ -107,8 +91,7 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
 #[tokio::test]
 async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     // Arrange
-    let (app, session, personal) = registered().await?;
-    let (_, shared) = app.shared_heap(&session).await?;
+    let (app, session, personal, shared) = own_and_shared().await?;
     closed_item(&app, &session, &personal, "One").await?;
     let two = closed_item(&app, &session, &shared, "Two").await?;
     app.copy_item(&two, 48).await?;
@@ -123,14 +106,13 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     let bad = app.get(&session, "/api/v1/me/items/closed?cursor=nope").await?;
 
     // Assert
-    let titles = |page: &Value| -> Vec<String> { closed_rows(page).into_iter().map(|(_, title)| title).collect() };
+    let titles = |page: &Value| -> Vec<String> { closed_rows(page).into_iter().map(|[_, title]| title).collect() };
     expect_that!(titles(&first).len(), eq(50));
     expect_that!(titles(&first)[0].as_str(), eq("Three"));
     expect_that!(titles(&first)[1..], each(eq("Two")));
     expect_that!(titles(&second), elements_are![eq("One")]);
     expect_that!(second["next_cursor"], eq(&Value::Null));
-    expect_that!(bad.status, eq(StatusCode::BAD_REQUEST));
-    expect_that!(bad.body["code"], eq(&json!("invalid_cursor")));
+    expect_that!(refusal(&bad), eq((StatusCode::BAD_REQUEST, "invalid_cursor")));
     Ok(())
 }
 
@@ -138,8 +120,7 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
 #[tokio::test]
 async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_here() -> Result<()> {
     // Arrange
-    let (app, session, personal) = registered().await?;
-    let (_, shared) = app.shared_heap(&session).await?;
+    let (app, session, personal, shared) = own_and_shared().await?;
     let archived = app.child_heap(&session, &shared, "Old stuff").await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
     closed_item(&app, &session, &personal, "Mine").await?;
@@ -152,9 +133,9 @@ async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_
     let history = app.read(&session, "/api/v1/me/audit").await?;
 
     // Assert
-    let titles: Vec<String> = closed_rows(&closed).into_iter().map(|(_, title)| title).collect();
+    let titles: Vec<String> = closed_rows(&closed).into_iter().map(|[_, title]| title).collect();
     expect_that!(titles, elements_are![eq("Mine")]);
-    let about: Vec<String> = history_rows(&history).into_iter().map(|(_, _, label)| label).collect();
+    let about: Vec<String> = history_rows(&history).into_iter().map(|[_, _, label]| label).collect();
     expect_that!(about, contains(eq("Mine")));
     for unseen in ["In an archived heap", "Bob's", "Old stuff"] {
         expect_that!(about, not(contains(eq(unseen))));
@@ -187,8 +168,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> Result<()> {
     // Arrange
-    let (app, session, personal) = registered().await?;
-    let (_, shared) = app.shared_heap(&session).await?;
+    let (app, session, personal, shared) = own_and_shared().await?;
     for n in 0..50 {
         app.new_item(&session, &personal, json!({ "title": format!("Earlier {n}") }))
             .await?;
@@ -208,12 +188,12 @@ async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> 
         .await?;
 
     // Assert
-    let entry = |heap: &str, action: &str, label: &str| (heap.to_owned(), action.to_owned(), label.to_owned());
+    let entry = |heap: &str, action: &str, label: &str| [heap, action, label].map(str::to_owned);
     let first_page = history_rows(&all);
     expect_that!(first_page.len(), eq(50));
     expect_that!(first_page[0], eq(&entry("Shared", "item_updated", "Plan the launch")));
     expect_that!(first_page[1], eq(&entry("Shared", "item_created", "Plan the launch")));
-    expect_that!(first_page[2].2.as_str(), eq("Rotate the certs"));
+    expect_that!(first_page[2][2].as_str(), eq("Rotate the certs"));
     let ids = |page: &Value| -> Vec<Value> {
         let entries = page["entries"].as_array().into_iter().flatten();
         entries.map(|row| row["entry"]["id"].clone()).collect()

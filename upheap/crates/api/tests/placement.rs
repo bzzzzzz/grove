@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, START, TestApp, TestResponse, registered};
+use common::{CSRF, START, TestApp, TestResponse, refusal, registered, titles};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -60,14 +60,23 @@ impl World {
     }
 
     async fn place_at(&self, item: usize, version: &Value, side: &str, anchor: &str) -> Result<TestResponse> {
+        let body = json!({ "anchor": anchor, "side": side });
+        self.place_with(item, version, body, &[]).await
+    }
+
+    /// Places item `item` as `body` says, at `version` and with `headers` besides.
+    async fn place_with(
+        &self,
+        item: usize,
+        version: &Value,
+        body: Value,
+        headers: &[(&str, &str)],
+    ) -> Result<TestResponse> {
+        let version = version.to_string();
+        let path = format!("{}/place", self.url(item).await?);
+        let headers = [&[CSRF, ("if-match", &version)], headers].concat();
         self.app
-            .send_with(
-                Method::POST,
-                &format!("{}/place", self.url(item).await?),
-                Some(&self.session),
-                Some(json!({ "anchor": anchor, "side": side })),
-                &[CSRF, ("if-match", &version.to_string())],
-            )
+            .send_with(Method::POST, &path, Some(&self.session), Some(body), &headers)
             .await
     }
 
@@ -381,33 +390,16 @@ async fn placing_at_an_earlier_as_of_lands_next_to_the_anchor_in_the_list_of_tha
     let version = w.read(3).await?["version"].clone();
 
     // Act
-    let placed = w
-        .app
-        .send_with(
-            Method::POST,
-            &format!("{}/place", w.url(3).await?),
-            Some(&w.session),
-            Some(json!({ "anchor": id(&w.items[1]), "side": "above", "as_of": START })),
-            &[CSRF, ("if-match", &version.to_string())],
-        )
-        .await?;
-    let list = w
-        .app
-        .get(
-            &w.session,
-            &format!("{}/items?as_of={START}", w.app.heap_url(&w.heap).await?),
-        )
-        .await?;
+    let body = json!({ "anchor": id(&w.items[1]), "side": "above", "as_of": START });
+    let placed = w.place_with(3, &version, body, &[]).await?;
+    let list = w.app.items(&w.session, &w.heap, &format!("?as_of={START}")).await?;
 
     // Assert
     expect_that!(placed.status, eq(StatusCode::OK));
-    let titles: Vec<&str> = list.body["ranked"]
-        .as_array()
-        .context("no ranked list")?
-        .iter()
-        .map(|entry| entry["item"]["title"].as_str().unwrap_or_default())
-        .collect();
-    expect_that!(titles, elements_are![eq(&"a"), eq(&"d"), eq(&"b"), eq(&"c")]);
+    expect_that!(
+        titles(&list["ranked"]),
+        elements_are![eq("a"), eq("d"), eq("b"), eq("c")]
+    );
     Ok(())
 }
 
@@ -443,8 +435,7 @@ async fn a_stale_version_is_a_conflict() -> Result<()> {
     let stale = w.place_at(3, &json!(7), "above", &id(&w.items[1])).await?;
 
     // Assert
-    expect_that!(stale.status, eq(StatusCode::CONFLICT));
-    expect_that!(stale.body["code"], eq(&json!("version_conflict")));
+    expect_that!(refusal(&stale), eq((StatusCode::CONFLICT, "version_conflict")));
     Ok(())
 }
 
@@ -481,20 +472,9 @@ async fn a_run_may_not_place_an_item() -> Result<()> {
     let w = world().await?;
 
     // Act
-    let refused = w
-        .app
-        .send_with(
-            Method::POST,
-            &format!("{}/place", w.url(3).await?),
-            Some(&w.session),
-            Some(json!({ "anchor": id(&w.items[1]), "side": "above" })),
-            &[
-                CSRF,
-                ("upheap-run", "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40"),
-                ("if-match", "1"),
-            ],
-        )
-        .await?;
+    let body = json!({ "anchor": id(&w.items[1]), "side": "above" });
+    let run = ("upheap-run", "7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40");
+    let refused = w.place_with(3, &json!(1), body, &[run]).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::FORBIDDEN));

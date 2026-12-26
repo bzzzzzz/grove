@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, code, registered};
+use common::{TestApp, TestResponse, id_of, refusal, registered};
 use domain::item::MAX_HEAP_OPEN_ITEMS;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -20,10 +20,6 @@ async fn world() -> Result<World> {
     let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
     Ok(World { app, session, heap })
-}
-
-fn id(body: &Value) -> &str {
-    body["id"].as_str().unwrap_or_default()
 }
 
 impl World {
@@ -51,46 +47,27 @@ impl World {
     }
 
     async fn close(&self, item: &Value) -> Result<()> {
-        let url = self.app.item_url(id(item)).await?;
         self.app
-            .send_with(
-                Method::PATCH,
-                &url,
-                Some(&self.session),
-                Some(json!({ "state": "done" })),
-                &[CSRF, ("if-match", &item["version"].to_string())],
-            )
-            .await?
-            .ensure(StatusCode::OK, "close")?;
+            .change_item(&self.session, item, json!({ "state": "done" }))
+            .await?;
         Ok(())
     }
 
-    async fn reopen(&self, item: &Value) -> Result<TestResponse> {
-        let url = self.app.item_url(id(item)).await?;
-        let current = self.app.read(&self.session, &url).await?;
+    /// `POST …/{action}` on the item, at the version it has now.
+    async fn act(&self, item: &Value, action: &str, body: Option<Value>) -> Result<TestResponse> {
+        let url = self.app.item_url(id_of(item)).await?;
+        let version = self.app.read(&self.session, &url).await?["version"].clone();
         self.app
-            .send_with(
-                Method::POST,
-                &format!("{url}/reopen"),
-                Some(&self.session),
-                None,
-                &[CSRF, ("if-match", &current["version"].to_string())],
-            )
+            .send_at(Method::POST, &self.session, &format!("{url}/{action}"), &version, body)
             .await
     }
 
+    async fn reopen(&self, item: &Value) -> Result<TestResponse> {
+        self.act(item, "reopen", None).await
+    }
+
     async fn move_to(&self, item: &Value, heap: &str) -> Result<TestResponse> {
-        let url = self.app.item_url(id(item)).await?;
-        let current = self.app.read(&self.session, &url).await?;
-        self.app
-            .send_with(
-                Method::POST,
-                &format!("{url}/move"),
-                Some(&self.session),
-                Some(json!({ "heap_id": heap })),
-                &[CSRF, ("if-match", &current["version"].to_string())],
-            )
-            .await
+        self.act(item, "move", Some(json!({ "heap_id": heap }))).await
     }
 }
 
@@ -107,8 +84,7 @@ async fn adding_to_a_full_heap_is_refused_until_an_item_closes() -> Result<()> {
     let allowed = w.add(&w.heap, "Four").await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_full")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_full")));
     expect_that!(allowed.status, eq(StatusCode::CREATED));
     Ok(())
 }
@@ -126,8 +102,7 @@ async fn reopening_into_a_full_heap_is_refused() -> Result<()> {
     let refused = w.reopen(&closed).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_full")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_full")));
     Ok(())
 }
 
@@ -142,11 +117,10 @@ async fn moving_into_a_full_heap_is_refused_and_the_item_stays() -> Result<()> {
 
     // Act
     let refused = w.move_to(&item, &target).await?;
-    let read = w.app.read(&w.session, &w.app.item_url(id(&item)).await?).await?;
+    let read = w.app.read(&w.session, &w.app.item_url(id_of(&item)).await?).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_full")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_full")));
     expect_that!(read["heap_id"], eq(&json!(w.heap)));
     Ok(())
 }
@@ -164,12 +138,11 @@ async fn splitting_a_note_in_a_full_heap_is_refused() -> Result<()> {
         .create_item(
             &w.session,
             &w.heap,
-            json!({ "title": "Part", "kind": "task", "origin": { "item_id": id(&note), "age": "keep" } }),
+            json!({ "title": "Part", "kind": "task", "origin": { "item_id": id_of(&note), "age": "keep" } }),
         )
         .await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("heap_full")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_full")));
     Ok(())
 }

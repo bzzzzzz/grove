@@ -99,24 +99,32 @@ fn titles(list: &Value, group: &str, title_of: impl Fn(&Value) -> &Value) -> Vec
     titles
 }
 
+/// The list across heaps when each has an item and there is one heap too many, the three with `priorities`.
+async fn list_with_one_heap_too_many(priorities: [i64; 3]) -> Result<Value> {
+    let w = world(priorities).await?;
+    w.add_others(&w.personal).await?;
+    w.add_one_to_each_heap().await?;
+    w.app.read(&w.session, "/api/v1/me/items").await
+}
+
+/// Checks that one heap is left out of the list across heaps, and which items of the three heaps are in it.
+fn expect_one_left_out(list: &Value, listed: [&str; 2]) {
+    expect_that!(
+        titles(list, "ranked", |row| &row["entry"]["item"]["title"]),
+        eq(&listed)
+    );
+    expect_that!(list["heaps_left_out"], eq(&json!(1)));
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_list_across_heaps_leaves_out_the_heap_with_the_lowest_priority() -> Result<()> {
-    // Arrange
-    let w = world([3, 1, 2]).await?;
-    w.add_others(&w.personal).await?;
-    w.add_one_to_each_heap().await?;
-
     // Act
-    let list = w.app.read(&w.session, "/api/v1/me/items").await?;
+    let list = list_with_one_heap_too_many([3, 1, 2]).await?;
 
     // Assert
-    expect_that!(
-        titles(&list, "ranked", |row| &row["entry"]["item"]["title"]),
-        elements_are![eq("In Aaa"), eq("In Ccc")]
-    );
+    expect_one_left_out(&list, ["In Aaa", "In Ccc"]);
     expect_that!(list["count"], eq(&json!(MAX_HEAPS_PER_REQUEST)));
-    expect_that!(list["heaps_left_out"], eq(&json!(1)));
     Ok(())
 }
 
@@ -142,20 +150,11 @@ async fn the_list_across_heaps_leaves_nothing_out_under_the_cap() -> Result<()> 
 #[gtest]
 #[tokio::test]
 async fn equal_priorities_keep_the_earlier_heap() -> Result<()> {
-    // Arrange
-    let w = world([1, 1, 1]).await?;
-    w.add_others(&w.personal).await?;
-    w.add_one_to_each_heap().await?;
-
     // Act
-    let list = w.app.read(&w.session, "/api/v1/me/items").await?;
+    let list = list_with_one_heap_too_many([1, 1, 1]).await?;
 
     // Assert
-    expect_that!(
-        titles(&list, "ranked", |row| &row["entry"]["item"]["title"]),
-        elements_are![eq("In Aaa"), eq("In Bbb")]
-    );
-    expect_that!(list["heaps_left_out"], eq(&json!(1)));
+    expect_one_left_out(&list, ["In Aaa", "In Bbb"]);
     Ok(())
 }
 

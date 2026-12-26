@@ -174,23 +174,8 @@ async fn list_rows_carry_no_comments() -> Result<()> {
     let note = own_note().await?;
     note.comment(json!({ "body": "Hello" })).await?;
 
-    // Act
-    let listed = note
-        .app
-        .get(
-            &note.session,
-            &format!("{}/items", note.app.heap_url(&note.heap).await?),
-        )
-        .await?;
-
-    // Assert
-    expect_that!(listed.status, eq(StatusCode::OK));
-    let rows = listed.body["ranked"].as_array().context("no rows")?;
-    expect_that!(rows.is_empty(), eq(false));
-    for row in rows {
-        expect_that!(row["item"]["comments"], eq(&Value::Null));
-    }
-    Ok(())
+    // Act and assert
+    note.expect_rows_without("comments").await
 }
 
 #[gtest]

@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{OwnNote, TestApp, actions, allowed_actions, own_note, registered};
+use common::{OwnNote, TestApp, World, actions, allowed_actions, key_of, own_note, registered, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -283,80 +283,61 @@ async fn listed_count(app: &TestApp, session: &str, heap: &str) -> Result<usize>
         .sum())
 }
 
+/// An item made from `body` in a heap that Ada's agents take work from, as the request that added it returned it.
+async fn added(body: Value) -> Result<(World, Value)> {
+    let w = world().await?;
+    let created = w.new_item(body).await?;
+    Ok((w, created))
+}
+
+/// Checks the goal and the reach of the item's turn.
+fn expect_turn(item: &Value, goal: &str, reach: &str) {
+    expect_that!(item["turn"]["goal"], eq(&json!(goal)));
+    expect_that!(item["turn"]["reach"], eq(&json!(reach)));
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_note_added_with_a_send_has_its_turn_in_the_same_request() -> Result<()> {
-    // Arrange
-    let (app, session, heap) = registered().await?;
-    app.accept_heap(&session, &heap).await?;
-
     // Act
-    let created = app
-        .new_item(
-            &session,
-            &heap,
-            json!({ "title": "Rotate the certs", "send": { "reach": "one", "line": "  Use the new CA.  " } }),
-        )
-        .await?;
-    let read = app
-        .get_item(&session, &heap, created["key"].as_str().context("no key")?)
-        .await?;
-    let entries = audit_actions(&app, &created).await?;
+    let (w, created) =
+        added(json!({ "title": "Rotate the certs", "send": { "reach": "one", "line": "  Use the new CA.  " } }))
+            .await?;
+    let read = w.get(key_of(&created)).await?;
+    let entries = audit_actions(&w.app, &created).await?;
 
     // Assert
     expect_that!(created["turn"]["source"], eq(&json!("go_ahead")));
-    expect_that!(created["turn"]["reach"], eq(&json!("one")));
-    expect_that!(created["turn"]["goal"], eq(&json!("with_context")));
+    expect_turn(&created, "with_context", "one");
     expect_that!(created["turn"]["line"], eq(&json!("Use the new CA.")));
     expect_that!(created["turn"]["opened_by"]["display_name"], eq(&json!("Tester")));
     expect_that!(created["with_agent"], eq(&json!(true)));
     expect_that!(allowed_actions(&created), contains(eq(&"take_back")));
     expect_that!(read["turn"], eq(&created["turn"]));
-    expect_that!(entries, eq(&vec!["item_created".to_owned(), "turn_opened".to_owned()]));
+    expect_that!(entries, elements_are![eq("item_created"), eq("turn_opened")]);
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_note_added_with_a_send_to_defined_goes_to_defined() -> Result<()> {
-    // Arrange
-    let (app, session, heap) = registered().await?;
-    app.accept_heap(&session, &heap).await?;
-
     // Act
-    let created = app
-        .new_item(
-            &session,
-            &heap,
-            json!({ "title": "Rotate the certs", "send": { "reach": "one", "goal": "defined" } }),
-        )
-        .await?;
+    let (_, created) =
+        added(json!({ "title": "Rotate the certs", "send": { "reach": "one", "goal": "defined" } })).await?;
 
     // Assert
-    expect_that!(created["turn"]["goal"], eq(&json!("defined")));
-    expect_that!(created["turn"]["reach"], eq(&json!("one")));
+    expect_turn(&created, "defined", "one");
     Ok(())
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_note_added_with_a_send_all_the_way_opens_at_defined_and_goes_on_to_done() -> Result<()> {
-    // Arrange
-    let (app, session, heap) = registered().await?;
-    app.accept_heap(&session, &heap).await?;
-
     // Act
-    let created = app
-        .new_item(
-            &session,
-            &heap,
-            json!({ "title": "Rotate the certs", "send": { "reach": "all_the_way" } }),
-        )
-        .await?;
+    let (_, created) = added(json!({ "title": "Rotate the certs", "send": { "reach": "all_the_way" } })).await?;
 
     // Assert
-    expect_that!(created["turn"]["goal"], eq(&json!("defined")));
-    expect_that!(created["turn"]["reach"], eq(&json!("all_the_way")));
+    expect_turn(&created, "defined", "all_the_way");
     expect_that!(created["turn"]["going_to"], eq(&json!("done")));
     Ok(())
 }
@@ -365,21 +346,16 @@ async fn a_note_added_with_a_send_all_the_way_opens_at_defined_and_goes_on_to_do
 #[tokio::test]
 async fn a_send_at_add_replaces_the_prepare_turn_and_no_send_keeps_it() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    app.accept_heap(&session, &heap).await?;
-    app.set_prepare(&session, &heap, true).await?;
+    let w = world().await?;
+    w.prepare().await?;
 
     // Act
-    let sent = app
-        .new_item(
-            &session,
-            &heap,
-            json!({ "title": "Sent", "send": { "reach": "all_the_way", "line": "Go." } }),
-        )
+    let sent = w
+        .new_item(json!({ "title": "Sent", "send": { "reach": "all_the_way", "line": "Go." } }))
         .await?;
-    let plain = app.new_item(&session, &heap, json!({ "title": "Plain" })).await?;
-    let sent_entries = audit_actions(&app, &sent).await?;
-    let turns = app.audit_entries(sent["id"].as_str().context("no id")?).await?;
+    let plain = w.new_item(json!({ "title": "Plain" })).await?;
+    let sent_entries = audit_actions(&w.app, &sent).await?;
+    let turns = w.app.audit_entries(sent["id"].as_str().context("no id")?).await?;
 
     // Assert
     expect_that!(sent["turn"]["source"], eq(&json!("go_ahead")));
@@ -685,21 +661,15 @@ async fn a_blocked_item_is_sent_and_its_turn_waits_until_it_is_unblocked() -> Re
 #[tokio::test]
 async fn an_item_added_blocked_and_sent_waits_until_it_is_unblocked() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    app.accept_heap(&session, &heap).await?;
-    let blocker = app.new_item(&session, &heap, json!({ "title": "Pick a host" })).await?;
+    let (w, blocker) = added(json!({ "title": "Pick a host" })).await?;
 
     // Act
-    let created = app
-        .new_item(
-            &session,
-            &heap,
-            json!({
-                "title": "Ship the feed",
-                "blocked_by": blocker["id"],
-                "send": { "reach": "one" },
-            }),
-        )
+    let created = w
+        .new_item(json!({
+            "title": "Ship the feed",
+            "blocked_by": blocker["id"],
+            "send": { "reach": "one" },
+        }))
         .await?;
 
     // Assert
@@ -816,10 +786,8 @@ async fn one_turn_on_a_note_as_written_with_no_goal_opens_at_with_context() -> R
     Ok(())
 }
 
-#[gtest]
-#[tokio::test]
-async fn the_default_goal_may_be_sent_with_either_reach() -> Result<()> {
-    // Arrange
+/// Ada's note as written, and the key of another in the same heap that has its context.
+async fn note_and_one_with_context() -> Result<(OwnNote, String)> {
     let note = note().await?;
     let with_context = add(&note.app, &note.session, &note.heap, "With context").await?;
     note.app
@@ -829,7 +797,16 @@ async fn the_default_goal_may_be_sent_with_either_reach() -> Result<()> {
             &with_context,
             json!({ "stage": "with_context" }),
         )
-        .await?;
+        .await?
+        .ensure(StatusCode::OK, "stage")?;
+    Ok((note, with_context))
+}
+
+#[gtest]
+#[tokio::test]
+async fn the_default_goal_may_be_sent_with_either_reach() -> Result<()> {
+    // Arrange
+    let (note, with_context) = note_and_one_with_context().await?;
 
     // Act
     let one = note
@@ -857,16 +834,7 @@ async fn the_default_goal_may_be_sent_with_either_reach() -> Result<()> {
 #[tokio::test]
 async fn a_goal_the_item_cannot_go_to_is_refused_and_an_unknown_one_is_unknown() -> Result<()> {
     // Arrange
-    let note = note().await?;
-    let with_context = add(&note.app, &note.session, &note.heap, "With context").await?;
-    note.app
-        .edit_item(
-            &note.session,
-            &note.heap,
-            &with_context,
-            json!({ "stage": "with_context" }),
-        )
-        .await?;
+    let (note, with_context) = note_and_one_with_context().await?;
     let task = add_task(&note.app, &note.session, &note.heap, "A task").await?;
 
     // Act
@@ -903,73 +871,48 @@ async fn a_goal_the_item_cannot_go_to_is_refused_and_an_unknown_one_is_unknown()
     Ok(())
 }
 
+/// Checks that the new task has a turn from `source` and `steps` steps, and that the steps were added before the turn
+/// opened.
+async fn expect_steps_then_turn(w: &World, created: &Value, source: &str, steps: usize) -> Result<()> {
+    let entries = audit_actions(&w.app, created).await?;
+    let mut expected = vec!["item_created"];
+    expected.extend(vec!["step_added"; steps]);
+    expected.push("turn_opened");
+
+    expect_that!(created["turn"]["source"], eq(&json!(source)));
+    expect_that!(created["steps"].as_array().map(Vec::len), some(eq(steps)));
+    expect_that!(entries, eq(&expected));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_task_added_with_a_send_and_steps_has_the_steps_before_the_turn() -> Result<()> {
-    // Arrange
-    let (app, session, heap) = registered().await?;
-    app.accept_heap(&session, &heap).await?;
-
     // Act
-    let created = app
-        .new_item(
-            &session,
-            &heap,
-            json!({
-                "title": "Rotate the certs",
-                "kind": "task",
-                "steps": [{ "title": "Order the cert" }, { "title": "Install it" }],
-                "send": { "reach": "one" },
-            }),
-        )
-        .await?;
-    let entries = audit_actions(&app, &created).await?;
+    let (w, created) = added(json!({
+        "title": "Rotate the certs",
+        "kind": "task",
+        "steps": [{ "title": "Order the cert" }, { "title": "Install it" }],
+        "send": { "reach": "one" },
+    }))
+    .await?;
 
     // Assert
-    expect_that!(created["turn"]["source"], eq(&json!("go_ahead")));
-    expect_that!(created["steps"].as_array().map(Vec::len), some(eq(2)));
-    expect_that!(
-        entries,
-        eq(&vec![
-            "item_created".to_owned(),
-            "step_added".to_owned(),
-            "step_added".to_owned(),
-            "turn_opened".to_owned()
-        ])
-    );
-    Ok(())
+    expect_steps_then_turn(&w, &created, "go_ahead", 2).await
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_task_added_with_steps_in_a_preparing_heap_has_the_prepare_turn_and_the_steps() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    app.accept_heap(&session, &heap).await?;
-    app.set_prepare(&session, &heap, true)
-        .await?
-        .ensure(StatusCode::OK, "prepare")?;
+    let w = world().await?;
+    w.prepare().await?;
 
     // Act
-    let created = app
-        .new_item(
-            &session,
-            &heap,
-            json!({ "title": "Rotate the certs", "kind": "task", "steps": [{ "title": "Order the cert" }] }),
-        )
+    let created = w
+        .new_item(json!({ "title": "Rotate the certs", "kind": "task", "steps": [{ "title": "Order the cert" }] }))
         .await?;
-    let entries = audit_actions(&app, &created).await?;
 
     // Assert
-    expect_that!(created["turn"]["source"], eq(&json!("prepare")));
-    expect_that!(created["steps"].as_array().map(Vec::len), some(eq(1)));
-    expect_that!(
-        entries,
-        eq(&vec![
-            "item_created".to_owned(),
-            "step_added".to_owned(),
-            "turn_opened".to_owned()
-        ])
-    );
-    Ok(())
+    expect_steps_then_turn(&w, &created, "prepare", 1).await
 }

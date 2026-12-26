@@ -9,39 +9,52 @@ use domain::text::Context as HeapContext;
 use domain::weight::Weight;
 use domain::{TagId, Version};
 use googletest::prelude::*;
-use store::{ConnectionTrait, StoreError};
+use store::{ConnectionTrait, DatabaseConnection, StoreError};
 use uuid::Uuid;
+
+/// A new database with one heap in it, which `change` made from a plain one.
+async fn stored(change: impl FnOnce(&mut Heap) -> Result<()>) -> Result<(DatabaseConnection, Heap)> {
+    let db = store::open().await?;
+    let team = insert_team(&db, "team").await?;
+    let mut heap = new_heap(team, "heap")?;
+    change(&mut heap)?;
+    let heap = insert_heap(&db, heap).await?;
+    Ok((db, heap))
+}
+
+/// Sets a column of the heap's row as `set` says in SQL, past the checks of the store, and checks that the heap then
+/// reads as a corrupt row.
+async fn expect_corrupt_after(db: &DatabaseConnection, heap: &Heap, set: &str) -> Result<()> {
+    let id = heap.id.as_uuid().hyphenated();
+    db.execute_unprepared(&format!("UPDATE heaps SET {set} WHERE id = '{id}'"))
+        .await?;
+    let corrupt = store::heaps::find_heap(db, heap.id).await;
+    expect_that!(corrupt, err(matches_pattern!(StoreError::CorruptRow { .. })), "{set}");
+    Ok(())
+}
 
 #[gtest]
 #[tokio::test]
 async fn weights_round_trip_and_a_stored_weight_over_100_is_a_corrupt_row() -> Result<()> {
     // Arrange
-    let db = store::open().await?;
-    let team = insert_team(&db, "team").await?;
-    let heap = Heap {
-        policy: HeapPolicy {
+    let (db, heap) = stored(|heap| {
+        heap.policy = HeapPolicy {
             need_weight: Weight::parse(100)?,
             age_weight: Weight::parse(0)?,
             tags_weight: Weight::parse(40)?,
             ..HeapPolicy::default()
-        },
-        tag_order: vec![TagId::from_uuid(Uuid::now_v7()), TagId::from_uuid(Uuid::now_v7())],
-        ..new_heap(team, "heap")?
-    };
-    let heap = insert_heap(&db, heap).await?;
+        };
+        heap.tag_order = vec![TagId::from_uuid(Uuid::now_v7()), TagId::from_uuid(Uuid::now_v7())];
+        Ok(())
+    })
+    .await?;
 
     // Act
     let read = store::heaps::find_heap(&db, heap.id).await?;
-    db.execute_unprepared(&format!(
-        "UPDATE heaps SET need_weight = 101 WHERE id = '{}'",
-        heap.id.as_uuid().hyphenated()
-    ))
-    .await?;
-    let corrupt = store::heaps::find_heap(&db, heap.id).await;
+    expect_corrupt_after(&db, &heap, "need_weight = 101").await?;
 
     // Assert
     expect_that!(read, some(eq(&heap)));
-    expect_that!(corrupt, err(matches_pattern!(StoreError::CorruptRow { .. })));
     Ok(())
 }
 
@@ -49,13 +62,11 @@ async fn weights_round_trip_and_a_stored_weight_over_100_is_a_corrupt_row() -> R
 #[tokio::test]
 async fn an_empty_tag_order_is_stored_as_null_and_a_malformed_one_is_a_corrupt_row() -> Result<()> {
     // Arrange
-    let db = store::open().await?;
-    let team = insert_team(&db, "team").await?;
-    let heap = Heap {
-        tag_order: vec![TagId::from_uuid(Uuid::now_v7())],
-        ..new_heap(team, "heap")?
-    };
-    let heap = insert_heap(&db, heap).await?;
+    let (db, heap) = stored(|heap| {
+        heap.tag_order = vec![TagId::from_uuid(Uuid::now_v7())];
+        Ok(())
+    })
+    .await?;
     let cleared = Heap {
         tag_order: Vec::new(),
         ..heap.clone()
@@ -75,18 +86,12 @@ async fn an_empty_tag_order_is_stored_as_null_and_a_malformed_one_is_a_corrupt_r
         .await?
         .context("a row")?
         .try_get::<i64>("", "n")?;
-    db.execute_unprepared(&format!(
-        "UPDATE heaps SET tag_order = 'not json' WHERE id = '{}'",
-        heap.id.as_uuid().hyphenated()
-    ))
-    .await?;
-    let corrupt = store::heaps::find_heap(&db, heap.id).await;
+    expect_corrupt_after(&db, &heap, "tag_order = 'not json'").await?;
 
     // Assert
     expect_that!(saved.map(|h| h.tag_order), some(is_empty()));
     expect_that!(read.map(|h| h.tag_order), some(is_empty()));
     expect_that!(stored_null, eq(1));
-    expect_that!(corrupt, err(matches_pattern!(StoreError::CorruptRow { .. })));
     Ok(())
 }
 
@@ -94,13 +99,11 @@ async fn an_empty_tag_order_is_stored_as_null_and_a_malformed_one_is_a_corrupt_r
 #[tokio::test]
 async fn a_context_round_trips_through_insert_and_update() -> Result<()> {
     // Arrange
-    let db = store::open().await?;
-    let team = insert_team(&db, "team").await?;
-    let heap = Heap {
-        context: HeapContext::parse("Line one\n\tline two")?,
-        ..new_heap(team, "heap")?
-    };
-    let heap = insert_heap(&db, heap).await?;
+    let (db, heap) = stored(|heap| {
+        heap.context = HeapContext::parse("Line one\n\tline two")?;
+        Ok(())
+    })
+    .await?;
 
     // Act
     let inserted = store::heaps::find_heap(&db, heap.id).await?;

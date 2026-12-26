@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, history_actions, registered};
+use common::{TestApp, history_actions, own_item, registered, two_people};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -271,31 +271,22 @@ async fn an_items_history_names_kind_and_stage_changes_and_leaves_the_defaults_o
 #[tokio::test]
 async fn an_items_history_names_the_steps_added_and_ticked() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let item = app.new_item(&session, &heap, json!({ "title": "Rotate keys" })).await?;
-    let id = item["id"].as_str().context("no id")?;
-    let item_url = app.item_url(&id).await?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    app.patch(&session, &item_url, &item["version"], json!({ "kind": "task" }))
+    let item = own_item(json!({ "title": "Rotate keys" })).await?;
+    let steps = format!("{}/steps", item.app.item_url(&item.id).await?);
+    item.app.clock.advance(domain::Duration::from_millis(1));
+    item.edit(json!({ "kind": "task" })).await?;
+    item.app.clock.advance(domain::Duration::from_millis(1));
+    item.app
+        .post(&item.session, &steps, json!({ "title": "Run in staging" }))
         .await?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    app.post(
-        &session,
-        &format!("{item_url}/steps"),
-        json!({ "title": "Run in staging" }),
-    )
-    .await?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    app.patch(
-        &session,
-        &format!("{item_url}/steps/1"),
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    item.app.clock.advance(domain::Duration::from_millis(1));
+    let first = format!("{steps}/1");
+    item.app
+        .patch(&item.session, &first, &json!(1), json!({ "state": "ticked" }))
+        .await?;
 
     // Act
-    let history = app.history(&session, &heap, id).await?;
+    let history = item.history().await?;
 
     // Assert
     let ticked = &history["entries"][0];
@@ -323,34 +314,34 @@ async fn an_items_history_names_the_steps_added_and_ticked() -> Result<()> {
 #[tokio::test]
 async fn a_context_change_is_visible_to_members_and_described_as_context() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (admin, _) = app.register("admin@example.test").await?;
-    let (member, _) = app.register("member@example.test").await?;
-    let (team, heap) = app.shared_heap(&admin).await?;
-    let (_, member_id) = team_and_user(&app, &member).await?;
-    app.add_member(&team, &member_id).await?;
-    let path = app.heap_url(&heap).await?;
-    let current = app.read(&admin, &path).await?;
-    app.patch(
-        &admin,
-        &path,
-        &current["version"],
-        json!({ "context": "Docs in the wiki" }),
-    )
-    .await?;
-    let item = app.new_item(&admin, &heap, json!({ "title": "Item" })).await?;
+    let p = two_people().await?;
+    let path = p.app.heap_url(&p.heap).await?;
+    let current = p.app.read(&p.admin, &path).await?;
+    p.app
+        .patch(
+            &p.admin,
+            &path,
+            &current["version"],
+            json!({ "context": "Docs in the wiki" }),
+        )
+        .await?;
+    let item = p.app.new_item(&p.admin, &p.heap, json!({ "title": "Item" })).await?;
     let item_id = item["id"].as_str().context("no id")?;
-    app.patch(
-        &admin,
-        &app.item_url(item_id).await?,
-        &item["version"],
-        json!({ "description": "Why it matters" }),
-    )
-    .await?;
+    p.app
+        .patch(
+            &p.admin,
+            &p.app.item_url(item_id).await?,
+            &item["version"],
+            json!({ "description": "Why it matters" }),
+        )
+        .await?;
 
     // Act
-    let member_log = app.read(&member, &format!("{path}/audit")).await?;
-    let item_log = app.read(&admin, &format!("{path}/audit?entity_id={item_id}")).await?;
+    let member_log = p.app.read(&p.member, &format!("{path}/audit")).await?;
+    let item_log = p
+        .app
+        .read(&p.admin, &format!("{path}/audit?entity_id={item_id}"))
+        .await?;
 
     // Assert
     expect_that!(history_actions(&member_log), contains(eq(&"heap_context_updated")));

@@ -1,7 +1,9 @@
-//! What several test files start from: a person with two heaps, and two people with one.
+//! What several test files start from: a person with two heaps, in one team or in two, and two people with
+//! one.
 
 use anyhow::Result;
-use serde_json::json;
+use googletest::prelude::*;
+use serde_json::{Value, json};
 
 use super::{TestApp, registered};
 
@@ -48,4 +50,18 @@ pub async fn two_people() -> Result<TwoPeople> {
         team,
         heap,
     })
+}
+
+/// Ada with her personal heap, and a team's heap called "Shared". Returns the app, her session and the two heaps' IDs.
+pub async fn own_and_shared() -> Result<(TestApp, String, String, String)> {
+    let (app, session, personal) = registered().await?;
+    let (_, shared) = app.shared_heap(&session).await?;
+    Ok((app, session, personal, shared))
+}
+
+/// Checks that `heap`, as a row names it, is the one with ID `shared` that [`own_and_shared`] made.
+pub fn expect_shared(heap: &Value, shared: &str) {
+    expect_that!(heap["id"], eq(&json!(shared)));
+    expect_that!(heap["team_slug"], eq(&json!("shared")));
+    expect_that!(heap["team_name"], eq(&json!("Shared")));
 }

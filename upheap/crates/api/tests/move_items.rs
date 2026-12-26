@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse, id_of, registered, texts};
+use common::{TestApp, TestResponse, id_of, refusal, registered, texts};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -204,6 +204,18 @@ async fn items_from_two_heaps_move_to_a_third() -> Result<()> {
     Ok(())
 }
 
+/// Checks that moving the three items to `target`, a heap that isn't in their team, is refused and moves none.
+async fn expect_none_moves_to(w: &World, target: &str) -> Result<()> {
+    let moved = w.move_to(target, &w.items.iter().collect::<Vec<_>>()).await?;
+
+    expect_that!(
+        refusal(&moved),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "heap_not_in_team"))
+    );
+    expect_that!(ranked_ids(&w.app, &w.session, &w.from).await?.len(), eq(3));
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_target_in_another_team_of_the_caller_moves_nothing() -> Result<()> {
@@ -211,14 +223,8 @@ async fn a_target_in_another_team_of_the_caller_moves_nothing() -> Result<()> {
     let w = world().await?;
     let (_, other) = w.app.shared_heap(&w.session).await?;
 
-    // Act
-    let moved = w.move_to(&other, &w.items.iter().collect::<Vec<_>>()).await?;
-
-    // Assert
-    expect_that!(moved.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(moved.body["code"], eq(&json!("heap_not_in_team")));
-    expect_that!(ranked_ids(&w.app, &w.session, &w.from).await?.len(), eq(3));
-    Ok(())
+    // Act and assert
+    expect_none_moves_to(&w, &other).await
 }
 
 #[gtest]
@@ -246,12 +252,6 @@ async fn a_target_the_caller_cant_see_is_not_in_the_team() -> Result<()> {
     let w = world().await?;
     let unknown = uuid::Uuid::new_v4().to_string();
 
-    // Act
-    let moved = w.move_to(&unknown, &w.items.iter().collect::<Vec<_>>()).await?;
-
-    // Assert
-    expect_that!(moved.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(moved.body["code"], eq(&json!("heap_not_in_team")));
-    expect_that!(ranked_ids(&w.app, &w.session, &w.from).await?.len(), eq(3));
-    Ok(())
+    // Act and assert
+    expect_none_moves_to(&w, &unknown).await
 }

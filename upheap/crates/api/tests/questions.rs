@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, actions, allowed_actions, own_note};
+use common::{OwnNote, actions, allowed_actions, own_note, refusal, two_people};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -63,26 +63,8 @@ async fn list_rows_carry_no_questions() -> Result<()> {
     let note = own_note().await?;
     note.ask_why().await?;
 
-    // Act
-    let listed = note
-        .app
-        .get(
-            &note.session,
-            &format!("{}/items", note.app.heap_url(&note.heap).await?),
-        )
-        .await?;
-
-    // Assert
-    expect_that!(listed.status, eq(StatusCode::OK));
-    let rows = listed.body["items"]
-        .as_array()
-        .or_else(|| listed.body["ranked"].as_array())
-        .context("no rows")?;
-    expect_that!(rows.is_empty(), eq(false));
-    for row in rows {
-        expect_that!(row["item"]["questions"], eq(&Value::Null));
-    }
-    Ok(())
+    // Act and assert
+    note.expect_rows_without("questions").await
 }
 
 #[gtest]
@@ -373,13 +355,10 @@ async fn a_stale_version_is_refused_and_so_is_a_reply_after_someone_elses() -> R
         .await?;
 
     // Assert
-    expect_that!(stale.status, eq(StatusCode::CONFLICT));
-    expect_that!(stale.body["code"], eq(&json!("version_conflict")));
+    expect_that!(refusal(&stale), eq((StatusCode::CONFLICT, "version_conflict")));
     expect_that!(first.status, eq(StatusCode::OK));
-    expect_that!(late.status, eq(StatusCode::CONFLICT));
-    expect_that!(late.body["code"], eq(&json!("question_answered")));
-    expect_that!(missing.status, eq(StatusCode::NOT_FOUND));
-    expect_that!(missing.body["code"], eq(&json!("not_found")));
+    expect_that!(refusal(&late), eq((StatusCode::CONFLICT, "question_answered")));
+    expect_that!(refusal(&missing), eq((StatusCode::NOT_FOUND, "not_found")));
     expect_that!(nonsense.status, eq(StatusCode::NOT_FOUND));
     Ok(())
 }
@@ -508,6 +487,19 @@ async fn a_reply_is_not_changed_on_a_closed_item_and_the_change_must_fit_the_que
     Ok(())
 }
 
+/// Checks that the note takes neither another question nor a reply to question 1, which is at `version`, both refused
+/// with `reason`.
+async fn expect_no_question_writes(note: &OwnNote, version: u64, reason: &str) -> Result<()> {
+    let asking = note.ask(json!({ "kind": "question", "text": "And?" })).await?;
+    let replying = note
+        .reply("1", &json!(version), json!({ "reply": { "comment": "x" } }))
+        .await?;
+
+    expect_that!(refusal(&asking), eq((StatusCode::CONFLICT, reason)), "asking");
+    expect_that!(refusal(&replying), eq((StatusCode::CONFLICT, reason)), "replying");
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_closed_item_takes_no_questions_and_reopening_does_not_bring_withdrawn_ones_back() -> Result<()> {
@@ -517,10 +509,7 @@ async fn a_closed_item_takes_no_questions_and_reopening_does_not_bring_withdrawn
     let closed = note.patch(&asked.body["version"], json!({ "state": "done" })).await?;
 
     // Act
-    let asking = note.ask(json!({ "kind": "question", "text": "And?" })).await?;
-    let replying = note
-        .reply("1", &json!(2), json!({ "reply": { "comment": "x" } }))
-        .await?;
+    expect_no_question_writes(&note, 2, "item_closed").await?;
     let reopened = note
         .app
         .patch(
@@ -543,10 +532,6 @@ async fn a_closed_item_takes_no_questions_and_reopening_does_not_bring_withdrawn
     expect_that!(withdrawn["withdrawn_at"].is_i64(), eq(true));
     expect_that!(withdrawn["allowed_actions"], eq(&json!([])));
     expect_that!(allowed_actions(&closed.body), not(contains(eq(&"ask_question"))));
-    expect_that!(asking.status, eq(StatusCode::CONFLICT));
-    expect_that!(asking.body["code"], eq(&json!("item_closed")));
-    expect_that!(replying.status, eq(StatusCode::CONFLICT));
-    expect_that!(replying.body["code"], eq(&json!("item_closed")));
     expect_that!(reopened.body["questions"][0]["state"], eq(&json!("withdrawn")));
     expect_that!(reopened.body["questions"][0]["allowed_actions"], eq(&json!([])));
     expect_that!(reopened.body["waits_for_you"], eq(&json!(false)));
@@ -627,17 +612,10 @@ async fn an_archived_heap_refuses_question_writes_and_offers_nothing() -> Result
     note.app.set_heap_archived(&note.heap, true).await?;
 
     // Act
-    let asking = note.ask(json!({ "kind": "question", "text": "And?" })).await?;
-    let replying = note
-        .reply("1", &json!(1), json!({ "reply": { "comment": "x" } }))
-        .await?;
+    expect_no_question_writes(&note, 1, "heap_archived").await?;
     let read = note.get().await?;
 
     // Assert
-    expect_that!(asking.status, eq(StatusCode::CONFLICT));
-    expect_that!(asking.body["code"], eq(&json!("heap_archived")));
-    expect_that!(replying.status, eq(StatusCode::CONFLICT));
-    expect_that!(replying.body["code"], eq(&json!("heap_archived")));
     expect_that!(read["questions"][0]["allowed_actions"], eq(&json!([])));
     expect_that!(allowed_actions(&read), not(contains(eq(&"ask_question"))));
     Ok(())
@@ -683,23 +661,22 @@ async fn someone_outside_the_team_finds_nothing() -> Result<()> {
 #[tokio::test]
 async fn a_member_who_is_not_an_admin_can_ask_and_reply() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (admin, _) = app.register("admin@example.test").await?;
-    let (member, _) = app.register("member@example.test").await?;
-    let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.me(&member).await?;
-    let member_id = me["user"]["id"].as_str().context("no user id")?.to_owned();
-    app.add_member(&team, &member_id).await?;
-    let key = app.new_item_key(&admin, &heap, json!({ "title": "Item" })).await?;
+    let p = two_people().await?;
+    let key = p
+        .app
+        .new_item_key(&p.admin, &p.heap, json!({ "title": "Item" }))
+        .await?;
 
     // Act
-    let asked = app
-        .ask(&member, &heap, &key, json!({ "kind": "request", "text": "Please" }))
+    let asked = p
+        .app
+        .ask(&p.member, &p.heap, &key, json!({ "kind": "request", "text": "Please" }))
         .await?;
-    let replied = app
+    let replied = p
+        .app
         .reply(
-            &member,
-            &heap,
+            &p.member,
+            &p.heap,
             &key,
             "1",
             &json!(1),

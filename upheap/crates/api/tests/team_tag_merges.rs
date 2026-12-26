@@ -391,6 +391,22 @@ async fn the_first_of_two_writes_for_one_name_wins() -> Result<()> {
     Ok(())
 }
 
+/// Merges the heap tags called "billing", confirmed by `token`, while the edit `body` changes `item`. Returns the
+/// responses to the merge and to the edit.
+async fn merge_during_an_edit(
+    w: &World,
+    token: &str,
+    item: &Value,
+    body: Value,
+) -> Result<(TestResponse, TestResponse)> {
+    let item_url = w.app.item_url(id_of(item)).await?;
+    let (merged, edited) = tokio::join!(
+        w.make_team_tag(json!({ "name": "billing" }), Some(token)),
+        w.app.patch(&w.session, &item_url, &item["version"], body),
+    );
+    Ok((merged?, edited?))
+}
+
 #[gtest]
 #[tokio::test]
 async fn an_item_edit_and_a_merge_in_the_same_heap_both_finish() -> Result<()> {
@@ -398,16 +414,10 @@ async fn an_item_edit_and_a_merge_in_the_same_heap_both_finish() -> Result<()> {
     let w = world().await?;
     let tag = w.heap_tag(&w.a, "billing").await?;
     let item = w.item(&w.a, "Invoice", &[&tag]).await?;
-    let item_url = w.app.item_url(id_of(&item)).await?;
     let token = w.merge_token("billing").await?;
 
     // Act
-    let (merged, edited) = tokio::join!(
-        w.make_team_tag(json!({ "name": "billing" }), Some(&token)),
-        w.app
-            .patch(&w.session, &item_url, &item["version"], json!({ "title": "Invoices" })),
-    );
-    let (merged, edited) = (merged?, edited?);
+    let (merged, edited) = merge_during_an_edit(&w, &token, &item, json!({ "title": "Invoices" })).await?;
 
     // Assert
     expect_that!(merged.status, eq(StatusCode::CREATED));
@@ -425,18 +435,11 @@ async fn an_item_edit_adding_the_tag_being_merged_never_keeps_a_merged_tag() -> 
     let w = world().await?;
     let tag = w.heap_tag(&w.a, "billing").await?;
     let item = w.item(&w.a, "Invoice", &[]).await?;
-    let item_url = w.app.item_url(id_of(&item)).await?;
-    let refused = w.make_team_tag(json!({ "name": "billing" }), None).await?;
-    let token = reach_token(&refused);
+    let token = w.merge_token("billing").await?;
 
     // Act
-    let (merged, edited) = tokio::join!(
-        w.make_team_tag(json!({ "name": "billing" }), Some(&token)),
-        w.app
-            .patch(&w.session, &item_url, &item["version"], json!({ "tag_ids": [tag] })),
-    );
-    let (merged, edited) = (merged?, edited?);
-    let read = w.get(&item_url).await?;
+    let (merged, edited) = merge_during_an_edit(&w, &token, &item, json!({ "tag_ids": [tag] })).await?;
+    let read = w.get(&w.app.item_url(id_of(&item)).await?).await?;
 
     // Assert: whichever comes first, the item stays readable and never keeps a merged tag. If the edit comes first,
     // the reach changed under the token (one item more), so the merge is refused and the heap tag stays in use.

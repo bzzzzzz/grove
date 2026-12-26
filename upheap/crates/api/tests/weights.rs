@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{HEAP_ACTIONS, TestResponse, TwoPeople, history_actions, titles, two_people};
+use common::{HEAP_ACTIONS, TestResponse, TwoPeople, expect_version_needed, history_actions, titles, two_people};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -167,10 +167,7 @@ async fn a_stale_heap_version_conflicts() -> Result<()> {
     let conflict = s.save_at(&s.admin, &stale, json!({ "need": 0 })).await?;
 
     // Assert
-    expect_that!(conflict.status, eq(StatusCode::CONFLICT));
-    expect_that!(conflict.body["code"], eq(&json!("version_conflict")));
-    expect_that!(missing.status, eq(StatusCode::PRECONDITION_REQUIRED));
-    expect_that!(missing.body["code"], eq(&json!("version_required")));
+    expect_version_needed(&conflict, &missing);
     Ok(())
 }
 
@@ -235,14 +232,27 @@ async fn preview_items(s: &TwoPeople) -> Result<()> {
     Ok(())
 }
 
-#[gtest]
-#[tokio::test]
-async fn a_preview_without_a_draft_is_the_current_top_of_the_list() -> Result<()> {
-    // Arrange
+/// A heap with the [`preview_items`], as it is before a preview.
+struct Previewed {
+    s: TwoPeople,
+    version: Value,
+    /// The titles of the ranked list.
+    list: Vec<String>,
+}
+
+async fn previewed() -> Result<Previewed> {
     let s = two_people().await?;
     preview_items(&s).await?;
     let version = s.heap_version().await?;
     let list = titles(&s.list().await?["ranked"]);
+    Ok(Previewed { s, version, list })
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_preview_without_a_draft_is_the_current_top_of_the_list() -> Result<()> {
+    // Arrange
+    let Previewed { s, version, list } = previewed().await?;
 
     // Act
     let preview = s.preview(&s.member, json!({})).await?;
@@ -262,10 +272,7 @@ async fn a_preview_without_a_draft_is_the_current_top_of_the_list() -> Result<()
 #[tokio::test]
 async fn a_draft_ranks_by_the_new_weights_and_saves_nothing() -> Result<()> {
     // Arrange
-    let s = two_people().await?;
-    preview_items(&s).await?;
-    let version = s.heap_version().await?;
-    let list = titles(&s.list().await?["ranked"]);
+    let Previewed { s, version, list } = previewed().await?;
     let soon_now = list.iter().position(|t| t == "Soon").context("Soon")? + 1;
 
     // Act

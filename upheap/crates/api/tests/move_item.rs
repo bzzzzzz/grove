@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, allowed_actions, history_actions, id_of, registered, texts};
+use common::{
+    CSRF, TestApp, TestResponse, allowed_actions, expect_version_needed, history_actions, id_of, registered, texts,
+};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -708,10 +710,7 @@ async fn the_version_unknown_fields_and_the_header_are_checked() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(stale.status, eq(StatusCode::CONFLICT));
-    expect_that!(stale.body["code"], eq(&json!("version_conflict")));
-    expect_that!(missing.status, eq(StatusCode::PRECONDITION_REQUIRED));
-    expect_that!(missing.body["code"], eq(&json!("version_required")));
+    expect_version_needed(&stale, &missing);
     expect_that!(unknown.status, eq(StatusCode::BAD_REQUEST));
     Ok(())
 }

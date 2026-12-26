@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestResponse, World, code, question, world};
+use common::{TestResponse, World, question, refusal, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -41,13 +41,19 @@ impl World {
     }
 }
 
+/// A task in a done run, with a document of `versions` versions. Returns the world, the task's key and the run.
+async fn task_with_a_document(versions: usize) -> Result<(World, String, String)> {
+    let w = world().await?;
+    let (key, run) = w.task_in_a_done_run(1).await?;
+    w.publish(&key, versions).await?;
+    Ok((w, key, run))
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_document_review_is_of_the_latest_version_with_the_documents_name_as_its_piece() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (key, run) = w.task_in_a_done_run(1).await?;
-    w.publish(&key, 2).await?;
+    let (w, key, run) = task_with_a_document(2).await?;
 
     // Act
     let asked = w.doc_review(&run, &key, 1).await?;
@@ -71,53 +77,36 @@ async fn a_document_review_is_of_the_latest_version_with_the_documents_name_as_i
 #[tokio::test]
 async fn a_document_review_is_refused_by_hand_for_an_unknown_document_and_with_a_piece_or_link() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (key, run) = w.task_in_a_done_run(1).await?;
-    w.publish(&key, 1).await?;
+    let (w, key, run) = task_with_a_document(1).await?;
     let by_hand = w
         .app
-        .post(
+        .ask(
             &w.session,
-            &format!("{}/questions", w.item_path(&key).await?),
+            &w.heap,
+            &key,
             json!({ "kind": "document_review", "text": "x", "document": 1 }),
         )
         .await?;
 
     // Act
     let unknown = w.doc_review(&run, &key, 7).await?;
-    let no_document = w
-        .ask_in_run(&run, &key, json!({ "kind": "document_review", "text": "x" }))
-        .await?;
-    let with_piece = w
-        .ask_in_run(
-            &run,
-            &key,
-            json!({ "kind": "document_review", "text": "x", "document": 1, "piece": "p" }),
-        )
-        .await?;
-    let with_link = w
-        .ask_in_run(
-            &run,
-            &key,
-            json!({ "kind": "document_review", "text": "x", "document": 1, "link": "https://example.com/d1" }),
-        )
-        .await?;
-    let with_choices = w
-        .ask_in_run(
-            &run,
-            &key,
-            json!({ "kind": "document_review", "text": "x", "document": 1, "choices": ["a", "b"] }),
-        )
-        .await?;
 
     // Assert
-    expect_that!(by_hand.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&by_hand), some(eq("question_needs_do_turn")));
+    expect_that!(refusal(&by_hand), eq((StatusCode::CONFLICT, "question_needs_do_turn")));
     expect_that!(unknown.status, eq(StatusCode::NOT_FOUND));
-    expect_that!(no_document.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(with_piece.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(with_link.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(with_choices.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    for fields in [
+        json!({}),
+        json!({ "document": 1, "piece": "p" }),
+        json!({ "document": 1, "link": "https://example.com/d1" }),
+        json!({ "document": 1, "choices": ["a", "b"] }),
+    ] {
+        let mut body = json!({ "kind": "document_review", "text": "x" });
+        for (name, value) in fields.as_object().into_iter().flatten() {
+            body[name] = value.clone();
+        }
+        let refused = w.ask_in_run(&run, &key, body).await?;
+        expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY), "{fields}");
+    }
     Ok(())
 }
 
@@ -125,9 +114,7 @@ async fn a_document_review_is_refused_by_hand_for_an_unknown_document_and_with_a
 #[tokio::test]
 async fn a_second_document_review_waits_for_the_first_and_is_the_next_round_once_answered() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (key, run) = w.task_in_a_done_run(1).await?;
-    w.publish(&key, 1).await?;
+    let (w, key, run) = task_with_a_document(1).await?;
     w.doc_review(&run, &key, 1).await?;
 
     // Act
@@ -136,8 +123,7 @@ async fn a_second_document_review_waits_for_the_first_and_is_the_next_round_once
     let again = w.doc_review(&run, &key, 1).await?;
 
     // Assert
-    expect_that!(while_open.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&while_open), some(eq("review_open")));
+    expect_that!(refusal(&while_open), eq((StatusCode::CONFLICT, "review_open")));
     expect_that!(changes.status, eq(StatusCode::OK));
     expect_that!(question(&changes.body, 1)["reply"]["picked"], eq(&json!([1])));
     expect_that!(

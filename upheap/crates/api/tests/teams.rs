@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, id_of, names, registered};
+use common::{CSRF, TestApp, TestResponse, id_of, names, refusal, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -64,29 +64,53 @@ async fn heaps_of(app: &TestApp, session: &str, team: &str) -> Result<Vec<Value>
     Ok(team.body["heaps"].as_array().context("no heaps")?.clone())
 }
 
-#[gtest]
-#[tokio::test]
-async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() -> Result<()> {
-    // Arrange
+/// Ada, and a team called "Platform" that she made.
+struct Platform {
+    app: TestApp,
+    ada: String,
+    /// The team as the request that made it returned it.
+    team: Value,
+    id: String,
+    /// The team's URL.
+    path: String,
+}
+
+async fn platform() -> Result<Platform> {
     let (app, ada, _) = registered().await?;
     let team = create_team(&app, &ada, "Platform").await?;
     let id = id_of(&team).to_owned();
     let path = app.team_url(&id).await?;
-    let root = heaps_of(&app, &ada, &id).await?[0]["id"]
+    Ok(Platform {
+        app,
+        ada,
+        team,
+        id,
+        path,
+    })
+}
+
+#[gtest]
+#[tokio::test]
+async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() -> Result<()> {
+    // Arrange
+    let p = platform().await?;
+    let root = heaps_of(&p.app, &p.ada, &p.id).await?[0]["id"]
         .as_str()
         .context("no root")?
         .to_owned();
-    app.new_heap(&ada, &id, json!({ "name": "Infra" })).await?;
+    p.app.new_heap(&p.ada, &p.id, json!({ "name": "Infra" })).await?;
 
     // Act
-    let renamed = app
-        .patch(&ada, &path, &team["version"], json!({ "name": "Ops" }))
+    let renamed = p
+        .app
+        .patch(&p.ada, &p.path, &p.team["version"], json!({ "name": "Ops" }))
         .await?;
-    let reslugged = app
-        .patch(&ada, &path, &renamed.body["version"], json!({ "slug": "infra" }))
+    let reslugged = p
+        .app
+        .patch(&p.ada, &p.path, &renamed.body["version"], json!({ "slug": "infra" }))
         .await?;
-    let heaps = heaps_of(&app, &ada, &id).await?;
-    let entries = app.audit_entries(&root).await?;
+    let heaps = heaps_of(&p.app, &p.ada, &p.id).await?;
+    let entries = p.app.audit_entries(&root).await?;
 
     // Assert
     expect_that!(renamed.status, eq(StatusCode::OK));
@@ -119,31 +143,30 @@ async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() 
 #[tokio::test]
 async fn renaming_a_team_needs_its_current_version() -> Result<()> {
     // Arrange
-    let (app, ada, _) = registered().await?;
-    let team = create_team(&app, &ada, "Platform").await?;
-    let id = id_of(&team).to_owned();
-    let path = app.team_url(&id).await?;
+    let p = platform().await?;
 
     // Act
-    let renamed = app
-        .patch(&ada, &path, &team["version"], json!({ "name": "Infra" }))
+    let renamed = p
+        .app
+        .patch(&p.ada, &p.path, &p.team["version"], json!({ "name": "Infra" }))
         .await?;
-    let stale = app
-        .patch(&ada, &path, &team["version"], json!({ "name": "Ops" }))
+    let stale = p
+        .app
+        .patch(&p.ada, &p.path, &p.team["version"], json!({ "name": "Ops" }))
         .await?;
-    let empty = app
-        .patch(&ada, &path, &renamed.body["version"], json!({ "name": "  " }))
+    let empty = p
+        .app
+        .patch(&p.ada, &p.path, &renamed.body["version"], json!({ "name": "  " }))
         .await?;
 
     // Assert
     expect_that!(renamed.status, eq(StatusCode::OK));
     expect_that!(renamed.body["name"], eq(&json!("Infra")));
-    expect_that!(stale.status, eq(StatusCode::CONFLICT));
-    expect_that!(stale.body["code"], eq(&json!("version_conflict")));
+    expect_that!(refusal(&stale), eq((StatusCode::CONFLICT, "version_conflict")));
     expect_that!(empty.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(empty.body["field"], eq(&json!("name")));
     expect_that!(
-        app.audit_entries(&id).await?.last(),
+        p.app.audit_entries(&p.id).await?.last(),
         some(eq(&(
             "team_updated".to_owned(),
             json!({ "name": { "before": "Platform", "after": "Infra" } })

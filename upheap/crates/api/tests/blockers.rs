@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestResponse, World, world};
+use common::{TestResponse, World, refusal, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -14,9 +14,7 @@ fn id(item: &Value) -> Result<&str> {
 
 impl World {
     async fn titled(&self, title: &str) -> Result<Value> {
-        self.app
-            .new_item(&self.session, &self.heap, json!({ "title": title }))
-            .await
+        self.new_item(json!({ "title": title })).await
     }
 
     /// `item` as it is now.
@@ -47,10 +45,28 @@ impl World {
         Ok(self.patch(item, blocked).await?.ensure(StatusCode::OK, "block")?.body)
     }
 
+    /// Adds an item called `title` that waits for `blocker`.
+    async fn waiting_for(&self, title: &str, blocker: &Value) -> Result<Value> {
+        self.block(&self.titled(title).await?, blocker).await
+    }
+
+    /// Closes `item` as won't do.
+    async fn give_up(&self, item: &Value) -> Result<TestResponse> {
+        self.patch(item, json!({ "state": "wont_do" })).await
+    }
+
     /// The list with blocked items shown, which are hidden by default.
     async fn ranked(&self) -> Result<Value> {
         self.app.items(&self.session, &self.heap, "?blocked=shown").await
     }
+}
+
+/// Ada with an item called `blocker` and one called `item` that waits for it. Returns the two after the world.
+async fn blocked(blocker: &str, item: &str) -> Result<(World, Value, Value)> {
+    let w = world().await?;
+    let blocker = w.titled(blocker).await?;
+    let item = w.waiting_for(item, &blocker).await?;
+    Ok((w, blocker, item))
 }
 
 #[gtest]
@@ -198,8 +214,10 @@ async fn only_a_blocked_item_can_have_a_blocker() -> Result<()> {
     let refused_itself = w.patch(&item, json!({ "blocked_by_item_id": id(&item)? })).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(refused.body["code"], eq(&json!("item_not_blocked")));
+    expect_that!(
+        refusal(&refused),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "item_not_blocked"))
+    );
     expect_that!(refused_closed.body["code"], eq(&json!("item_not_blocked")));
     expect_that!(refused_itself.body["code"], eq(&json!("item_not_blocked")));
     Ok(())
@@ -209,14 +227,11 @@ async fn only_a_blocked_item_can_have_a_blocker() -> Result<()> {
 #[tokio::test]
 async fn unblocking_drops_the_blocker_and_is_audited() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let blocker = w.titled("First").await?;
-    let item = w.titled("Second").await?;
-    let blocked = w.block(&item, &blocker).await?;
+    let (w, blocker, blocked) = blocked("First", "Second").await?;
 
     // Act
     let unblocked = w.patch(&blocked, json!({ "state": "in_progress" })).await?;
-    let entries = w.app.audit_entries(id(&item)?).await?;
+    let entries = w.app.audit_entries(id(&blocked)?).await?;
 
     // Assert
     expect_that!(unblocked.status, eq(StatusCode::OK));
@@ -241,10 +256,7 @@ async fn unblocking_drops_the_blocker_and_is_audited() -> Result<()> {
 #[tokio::test]
 async fn sending_null_clears_the_blocker_and_keeps_the_item_blocked() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let blocker = w.titled("First").await?;
-    let item = w.titled("Second").await?;
-    let blocked = w.block(&item, &blocker).await?;
+    let (w, _, blocked) = blocked("First", "Second").await?;
 
     // Act
     let cleared = w.patch(&blocked, json!({ "blocked_by_item_id": null })).await?;
@@ -310,13 +322,10 @@ async fn closing_a_blocker_as_done_frees_what_it_blocks() -> Result<()> {
 #[tokio::test]
 async fn closing_a_blocker_as_wont_do_makes_what_it_blocks_wait_for_the_person() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let blocker = w.titled("Pick a host").await?;
-    let item = w.titled("Ship the feed").await?;
-    let item = w.block(&item, &blocker).await?;
+    let (w, blocker, item) = blocked("Pick a host", "Ship the feed").await?;
 
     // Act
-    let closed = w.patch(&blocker, json!({ "state": "wont_do" })).await?;
+    let closed = w.give_up(&blocker).await?;
     let after = w.now(&item).await?;
     let list = w.ranked().await?;
     let waiting = w.waiting().await?;
@@ -368,19 +377,15 @@ async fn a_reminder_to_come_whose_blocker_is_gone_waits_after_the_ranked_rows() 
     let w = world().await?;
     let blocker = w.titled("Pick a host").await?;
     let reminder = w
-        .app
         .new_item(
-            &w.session,
-            &w.heap,
             json!({ "title": "Renew the domain", "kind": "reminder", "due": { "date": "2099-01-20", "firm": false } }),
         )
         .await?;
     let reminder = w.block(&reminder, &blocker).await?;
-    let item = w.titled("Ship the feed").await?;
-    let item = w.block(&item, &blocker).await?;
+    let item = w.waiting_for("Ship the feed", &blocker).await?;
 
     // Act
-    let closed = w.patch(&blocker, json!({ "state": "wont_do" })).await?;
+    let closed = w.give_up(&blocker).await?;
     let waiting = w.waiting().await?;
 
     // Assert: both wait, the reminder after the ranked item, and both count.
@@ -397,11 +402,8 @@ async fn a_reminder_to_come_whose_blocker_is_gone_waits_after_the_ranked_rows() 
 #[tokio::test]
 async fn unblocking_an_item_whose_blocker_is_gone_stops_it_waiting() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let blocker = w.titled("Pick a host").await?;
-    let item = w.titled("Ship the feed").await?;
-    w.block(&item, &blocker).await?;
-    w.patch(&blocker, json!({ "state": "wont_do" })).await?;
+    let (w, blocker, item) = blocked("Pick a host", "Ship the feed").await?;
+    w.give_up(&blocker).await?;
     let current = w.now(&item).await?;
 
     // Act

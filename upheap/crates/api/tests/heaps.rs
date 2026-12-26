@@ -18,6 +18,19 @@ struct Ops {
     created: Value,
 }
 
+impl Ops {
+    /// `PATCH` on the heap at the version it was made with.
+    async fn patch_new(&self, body: Value) -> Result<TestResponse> {
+        self.app
+            .patch(&self.session, &self.path, &self.created["version"], body)
+            .await
+    }
+
+    async fn read(&self) -> Result<Value> {
+        self.app.read(&self.session, &self.path).await
+    }
+}
+
 async fn ops() -> Result<Ops> {
     let (app, session, _) = registered().await?;
     let team = app.personal_team_id(&session).await?;
@@ -129,15 +142,9 @@ async fn renaming_a_heap_needs_its_current_version() -> Result<()> {
     let s = ops().await?;
 
     // Act
-    let renamed = s
-        .app
-        .patch(&s.session, &s.path, &s.created["version"], json!({ "name": "Infra" }))
-        .await?;
-    let stale = s
-        .app
-        .patch(&s.session, &s.path, &s.created["version"], json!({ "name": "Ops 2" }))
-        .await?;
-    let fetched = s.app.read(&s.session, &s.path).await?;
+    let renamed = s.patch_new(json!({ "name": "Infra" })).await?;
+    let stale = s.patch_new(json!({ "name": "Ops 2" })).await?;
+    let fetched = s.read().await?;
 
     // Assert
     expect_that!(renamed.body["name"], eq(&json!("Infra")));
@@ -145,6 +152,11 @@ async fn renaming_a_heap_needs_its_current_version() -> Result<()> {
     expect_that!(fetched["name"], eq(&json!("Infra")));
     expect_that!(fetched["version"], eq(&renamed.body["version"]));
     Ok(())
+}
+
+/// The version of `heap` after one more change.
+fn version_after(heap: &Value) -> Result<Value> {
+    Ok(json!(heap["version"].as_u64().context("version")? + 1))
 }
 
 impl TwoPeople {
@@ -191,10 +203,7 @@ async fn an_admin_sets_and_clears_the_heaps_context() -> Result<()> {
         set.body["context"],
         eq(&json!("Docs are in the wiki.\n\n\tReview on GitHub."))
     );
-    expect_that!(
-        set.body["version"],
-        eq(&json!(before["version"].as_u64().context("version")? + 1))
-    );
+    expect_that!(set.body["version"], eq(&version_after(&before)?));
     expect_that!(cleared.body["context"], eq(&json!(null)));
     expect_that!(blanked.body["context"], eq(&json!(null)));
     Ok(())
@@ -227,27 +236,27 @@ async fn the_same_context_again_changes_nothing() -> Result<()> {
     Ok(())
 }
 
+/// Two people with a heap that the admin changed with `body`, which is checked to make one version. Returns the heap as
+/// saved after them.
+async fn saved_in_one_version(body: Value) -> Result<(TwoPeople, Value)> {
+    let w = two_people().await?;
+    let before = w.read(&w.admin).await?;
+    let saved = w.patch(&before["version"], body).await?.body;
+    expect_that!(saved["version"], eq(&version_after(&before)?));
+    Ok((w, saved))
+}
+
 #[gtest]
 #[tokio::test]
 async fn an_admin_saves_the_name_and_context_in_one_version_with_two_entries() -> Result<()> {
-    // Arrange
-    let w = two_people().await?;
-    let before = w.read(&w.admin).await?;
-
     // Act
-    let saved = w
-        .patch(&before["version"], json!({ "name": "Renamed", "context": "About it" }))
-        .await?;
+    let (w, saved) = saved_in_one_version(json!({ "name": "Renamed", "context": "About it" })).await?;
 
     // Assert
     let entries = w.app.audit_entries(&w.heap).await?;
     let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
-    expect_that!(saved.body["name"], eq(&json!("Renamed")));
-    expect_that!(saved.body["context"], eq(&json!("About it")));
-    expect_that!(
-        saved.body["version"],
-        eq(&json!(before["version"].as_u64().context("version")? + 1))
-    );
+    expect_that!(saved["name"], eq(&json!("Renamed")));
+    expect_that!(saved["context"], eq(&json!("About it")));
     expect_that!(
         actions,
         elements_are![eq(&"heap_created"), eq(&"heap_updated"), eq(&"heap_context_updated")]
@@ -256,7 +265,7 @@ async fn an_admin_saves_the_name_and_context_in_one_version_with_two_entries() -
         entries.last().map(|(_, diff)| diff),
         some(eq(&json!({ "context": { "before": null, "after": "About it" } })))
     );
-    expect_that!(saved.body["allowed_actions"], eq(&json!(HEAP_ACTIONS)));
+    expect_that!(saved["allowed_actions"], eq(&json!(HEAP_ACTIONS)));
     Ok(())
 }
 
@@ -323,10 +332,7 @@ async fn an_admin_saves_the_heaps_links_in_order_and_the_same_list_changes_nothi
             { "name": "Docs", "url": "http://docs.example.com/a?b=c" },
         ]))
     );
-    expect_that!(
-        set.body["version"],
-        eq(&json!(before["version"].as_u64().context("version")? + 1))
-    );
+    expect_that!(set.body["version"], eq(&version_after(&before)?));
     expect_that!(same.body["version"], eq(&set.body["version"]));
     expect_that!(entries_after_same, eq(entries_after_set.len()));
     expect_that!(omitted.body["links"], eq(&set.body["links"]));
@@ -348,24 +354,14 @@ async fn an_admin_saves_the_heaps_links_in_order_and_the_same_list_changes_nothi
 #[gtest]
 #[tokio::test]
 async fn the_context_and_the_links_changed_together_share_one_entry_and_one_version() -> Result<()> {
-    // Arrange
-    let w = two_people().await?;
-    let before = w.read(&w.admin).await?;
-
     // Act
-    let saved = w
-        .patch(
-            &before["version"],
-            json!({ "context": "About it", "links": [{ "name": "Repo", "url": "https://example.com" }] }),
-        )
-        .await?;
+    let (w, _) = saved_in_one_version(
+        json!({ "context": "About it", "links": [{ "name": "Repo", "url": "https://example.com" }] }),
+    )
+    .await?;
 
     // Assert
     let entries = w.app.audit_entries(&w.heap).await?;
-    expect_that!(
-        saved.body["version"],
-        eq(&json!(before["version"].as_u64().context("version")? + 1))
-    );
     expect_that!(entries, len(eq(2)));
     expect_that!(
         entries.last().map(|(_, diff)| diff),
@@ -377,13 +373,19 @@ async fn the_context_and_the_links_changed_together_share_one_entry_and_one_vers
     Ok(())
 }
 
+/// Two people with a heap, the session of someone outside their team, and the heap as it is.
+async fn heap_and_an_outsider() -> Result<(TwoPeople, String, Value)> {
+    let w = two_people().await?;
+    let (outsider, _) = w.app.register("outsider@example.test").await?;
+    let before = w.read(&w.admin).await?;
+    Ok((w, outsider, before))
+}
+
 #[gtest]
 #[tokio::test]
 async fn bad_links_are_refused_whole_and_so_are_links_on_an_archived_heap_or_for_outsiders() -> Result<()> {
     // Arrange
-    let w = two_people().await?;
-    let (outsider, _) = w.app.register("outsider@example.test").await?;
-    let before = w.read(&w.admin).await?;
+    let (w, outsider, before) = heap_and_an_outsider().await?;
     let version = &before["version"];
     let good = json!({ "name": "Repo", "url": "https://example.com" });
 
@@ -434,9 +436,7 @@ async fn bad_links_are_refused_whole_and_so_are_links_on_an_archived_heap_or_for
 #[tokio::test]
 async fn the_context_is_on_the_heap_and_in_the_teams_heap_list_and_outsiders_get_not_found() -> Result<()> {
     // Arrange
-    let w = two_people().await?;
-    let (outsider, _) = w.app.register("outsider@example.test").await?;
-    let before = w.read(&w.admin).await?;
+    let (w, outsider, before) = heap_and_an_outsider().await?;
     w.patch(&before["version"], json!({ "context": "About it" })).await?;
 
     // Act
@@ -465,16 +465,8 @@ async fn a_field_the_heap_patch_does_not_have_is_refused_and_nothing_is_saved() 
     let s = ops().await?;
 
     // Act
-    let renamed = s
-        .app
-        .patch(
-            &s.session,
-            &s.path,
-            &s.created["version"],
-            json!({ "name": "Infra", "colour": "red" }),
-        )
-        .await?;
-    let fetched = s.app.read(&s.session, &s.path).await?;
+    let renamed = s.patch_new(json!({ "name": "Infra", "colour": "red" })).await?;
+    let fetched = s.read().await?;
 
     // Assert
     expect_that!(renamed.status, eq(StatusCode::BAD_REQUEST));

@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, World, actions, allowed_actions, code, id_of, question, world};
+use common::{TestResponse, World, actions, allowed_actions, code, id_of, key_of, question, refusal, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -53,6 +53,28 @@ impl World {
         }
         Ok(())
     }
+}
+
+/// A task in a done run that asked for a review of [`PR1`]. Returns the world, the task's key and the run.
+async fn task_with_a_review() -> Result<(World, String, String)> {
+    let w = world().await?;
+    let (key, run) = w.task_in_a_done_run(1).await?;
+    w.review(&run, &key, PR1, None).await?;
+    Ok((w, key, run))
+}
+
+/// Sends the item to an agent, and checks that its run may neither ask for a review nor propose that it is done, both
+/// refused with `reason`.
+async fn expect_no_review_or_proposal(w: &World, key: &str, reason: &str) -> Result<()> {
+    w.send_turn(key).await?;
+    let run = w.claimed().await?;
+
+    let review = w.review(&run, key, PR1, None).await?;
+    let proposal = w.propose_done(&run, key).await?;
+
+    expect_that!(refusal(&review), eq((StatusCode::CONFLICT, reason)));
+    expect_that!(code(&proposal), some(eq(reason)));
+    Ok(())
 }
 
 #[gtest]
@@ -112,12 +134,15 @@ async fn a_review_needs_a_done_run_on_a_task_with_a_link() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(by_hand.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&by_hand), some(eq("question_needs_do_turn")));
-    expect_that!(no_link.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(bad_link.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(link_on_request.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(with_step.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
+    expect_that!(refusal(&by_hand), eq((StatusCode::CONFLICT, "question_needs_do_turn")));
+    for (what, refused) in [
+        ("no link", no_link),
+        ("a bad link", bad_link),
+        ("a link on a request", link_on_request),
+        ("a step", with_step),
+    ] {
+        expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY), "{what}");
+    }
     Ok(())
 }
 
@@ -126,68 +151,40 @@ async fn a_review_needs_a_done_run_on_a_task_with_a_link() -> Result<()> {
 async fn a_review_in_a_run_that_goes_to_defined_is_refused() -> Result<()> {
     // Arrange: a task that is not defined yet, so its turn goes to defined.
     let w = world().await?;
-    let key = w
-        .app
-        .new_item_key(
-            &w.session,
-            &w.heap,
-            json!({ "title": "Not yet defined", "description": "Why" }),
-        )
+    let note = w
+        .new_item(json!({ "title": "Not yet defined", "description": "Why" }))
         .await?;
-    let made = w.edit(&key, json!({ "kind": "task" })).await?;
-    anyhow::ensure!(made.status == StatusCode::OK, "{}", made.body);
-    w.send_turn(&key).await?;
-    let run = w.claimed().await?;
+    w.edit(key_of(&note), json!({ "kind": "task" }))
+        .await?
+        .ensure(StatusCode::OK, "to task")?;
 
-    // Act
-    let review = w.review(&run, &key, PR1, None).await?;
-    let proposal = w.propose_done(&run, &key).await?;
-
-    // Assert
-    expect_that!(review.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&review), some(eq("question_needs_do_turn")));
-    expect_that!(code(&proposal), some(eq("question_needs_do_turn")));
-    Ok(())
+    // Act and assert
+    expect_no_review_or_proposal(&w, key_of(&note), "question_needs_do_turn").await
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_review_on_a_note_is_refused() -> Result<()> {
-    // Arrange: a note with a turn, claimed.
+    // Arrange
     let w = world().await?;
-    let key = w
-        .app
-        .new_item_key(&w.session, &w.heap, json!({ "title": "A note", "description": "Why" }))
-        .await?;
-    w.send_turn(&key).await?;
-    let run = w.claimed().await?;
+    let note = w.new_item(json!({ "title": "A note", "description": "Why" })).await?;
 
-    // Act
-    let review = w.review(&run, &key, PR1, None).await?;
-    let proposal = w.propose_done(&run, &key).await?;
-
-    // Assert
-    expect_that!(review.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&review), some(eq("question_needs_task")));
-    expect_that!(code(&proposal), some(eq("question_needs_task")));
-    Ok(())
+    // Act and assert
+    expect_no_review_or_proposal(&w, key_of(&note), "question_needs_task").await
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_second_review_of_a_piece_waits_but_another_piece_may_be_open() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (key, run) = w.task_in_a_done_run(1).await?;
-    w.review(&run, &key, PR1, None).await?;
+    let (w, key, run) = task_with_a_review().await?;
 
     // Act
     let same = w.review(&run, &key, PR1, None).await?;
     let other = w.review(&run, &key, PR2, None).await?;
 
     // Assert
-    expect_that!(same.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&same), some(eq("review_open")));
+    expect_that!(refusal(&same), eq((StatusCode::CONFLICT, "review_open")));
     expect_that!(other.status, eq(StatusCode::CREATED));
     Ok(())
 }
@@ -196,9 +193,7 @@ async fn a_second_review_of_a_piece_waits_but_another_piece_may_be_open() -> Res
 #[tokio::test]
 async fn asking_again_after_changes_asked_is_the_next_round() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (key, run) = w.task_in_a_done_run(1).await?;
-    w.review(&run, &key, PR1, None).await?;
+    let (w, key, run) = task_with_a_review().await?;
     w.finish(&run).await?;
     let changes = w.reply(&key, 1, 1, Some("The corner is missed.")).await?;
     let again = w.claimed().await?;
@@ -219,9 +214,7 @@ async fn asking_again_after_changes_asked_is_the_next_round() -> Result<()> {
 #[tokio::test]
 async fn a_taken_back_review_does_not_count_toward_the_round() -> Result<()> {
     // Arrange: a review asked, then the turn taken back, which withdraws it.
-    let w = world().await?;
-    let (key, run) = w.task_in_a_done_run(1).await?;
-    w.review(&run, &key, PR1, None).await?;
+    let (w, key, _) = task_with_a_review().await?;
     let back = w.app.take_back(&w.session, &w.heap, &key).await?;
     w.send_turn(&key).await?;
     let again = w.claimed().await?;
@@ -452,9 +445,7 @@ async fn not_yet_returns_the_task_to_the_agent_with_the_comment() -> Result<()> 
 #[tokio::test]
 async fn waiting_for_me_shows_a_review_with_its_link_and_round() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (key, run) = w.task_in_a_done_run(1).await?;
-    w.review(&run, &key, PR1, None).await?;
+    let (w, _, run) = task_with_a_review().await?;
     w.finish(&run).await?;
 
     // Act

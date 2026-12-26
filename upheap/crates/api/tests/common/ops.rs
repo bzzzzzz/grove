@@ -118,16 +118,28 @@ impl TestApp {
             .await
     }
 
-    /// The item with `key` as the heap's list shows it.
-    pub async fn listed_item(&self, session: &str, heap_id: &str, key: &str) -> Result<Value> {
+    /// Creates an item from `body`, whatever the outcome, and returns the heap's list after it too.
+    pub async fn create_and_list(&self, session: &str, heap_id: &str, body: Value) -> Result<(TestResponse, Value)> {
+        let response = self.create_item(session, heap_id, body).await?;
+        let list = self.items(session, heap_id, "?reminders=shown").await?;
+        Ok((response, list))
+    }
+
+    /// The row of the item with `key` in the heap's list, unless it isn't listed.
+    pub async fn listed_row(&self, session: &str, heap_id: &str, key: &str) -> Result<Option<Value>> {
         let list = self.items(session, heap_id, "").await?;
-        ["pinned", "ranked", "blocked"]
+        Ok(["pinned", "ranked", "blocked"]
             .iter()
             .filter_map(|group| list[group].as_array())
             .flatten()
             .find(|row| row["item"]["key"] == json!(key))
-            .map(|row| row["item"].clone())
-            .context("the item isn't listed")
+            .cloned())
+    }
+
+    /// The item with `key` as the heap's list shows it.
+    pub async fn listed_item(&self, session: &str, heap_id: &str, key: &str) -> Result<Value> {
+        let row = self.listed_row(session, heap_id, key).await?;
+        Ok(row.context("the item isn't listed")?["item"].clone())
     }
 
     /// The history of the heap, item or tag with ID `entity` in the heap, newest first.

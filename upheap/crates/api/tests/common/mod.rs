@@ -15,9 +15,10 @@ use anyhow::{Context, Result};
 use api::AppState;
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header, request};
 use domain::team::Membership;
 use domain::{TeamId, UserId};
+use googletest::prelude::*;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use service::auth::NewAccount;
@@ -30,8 +31,8 @@ use upheap_testing::{ManualClock, ScriptedKeys, TestServices};
 pub use {
     held::{Held, held},
     ops::{HEAP_ACTIONS, actions, diff_of, id_of, question, texts},
-    own_note::{OwnNote, own_note},
-    people::{TwoHeaps, TwoPeople, two_heaps, two_people},
+    own_note::{OwnNote, own_item, own_note},
+    people::{TwoHeaps, TwoPeople, expect_shared, own_and_shared, two_heaps, two_people},
     upheap_testing::START,
     world::{World, world},
 };
@@ -133,14 +134,19 @@ impl TestApp {
 
     /// What the run `run_id` reached, as stored.
     pub async fn run_reached(&self, run_id: &str) -> Result<Option<String>> {
+        self.run_text(run_id, "reached").await
+    }
+
+    /// The text in `column` of the run `run_id`.
+    async fn run_text(&self, run_id: &str, column: &str) -> Result<Option<String>> {
         let id: uuid::Uuid = run_id.parse()?;
-        let sql = format!("SELECT reached FROM item_runs WHERE id = '{id}'");
+        let sql = format!("SELECT {column} FROM item_runs WHERE id = '{id}'");
         let row = self
             .db
             .query_one_raw(Statement::from_string(self.db.get_database_backend(), sql))
             .await?
             .context("no run row")?;
-        Ok(row.try_get("", "reached")?)
+        Ok(row.try_get("", column)?)
     }
 
     /// When the one personal token there is was last used, as stored.
@@ -156,14 +162,7 @@ impl TestApp {
 
     /// The agent the run `run_id` was claimed by, as stored.
     pub async fn run_agent_id(&self, run_id: &str) -> Result<Option<String>> {
-        let id: uuid::Uuid = run_id.parse()?;
-        let sql = format!("SELECT agent_id FROM item_runs WHERE id = '{id}'");
-        let row = self
-            .db
-            .query_one_raw(Statement::from_string(self.db.get_database_backend(), sql))
-            .await?
-            .context("no run row")?;
-        Ok(row.try_get("", "agent_id")?)
+        self.run_text(run_id, "agent_id").await
     }
 
     /// Moves the end of the run `run_id` to `ended_at` (UTC milliseconds), so a test can put it long ago.
@@ -233,16 +232,10 @@ impl TestApp {
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Result<TestResponse> {
-        let mut request = Request::builder().method(method).uri(path);
+        let mut request = request_with(method, path, session, headers);
         // Berlin, unless the test sends a time zone of its own.
         if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("time-zone")) {
             request = request.header("time-zone", "Europe/Berlin");
-        }
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
-        if let Some(session) = session {
-            request = request.header(header::COOKIE, format!("heap_session={session}"));
         }
         let request = match body {
             Some(body) => request
@@ -262,17 +255,10 @@ impl TestApp {
         bytes: Vec<u8>,
         headers: &[(&str, &str)],
     ) -> Result<TestResponse> {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::CONTENT_TYPE, "application/octet-stream");
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
-        if let Some(session) = session {
-            request = request.header(header::COOKIE, format!("heap_session={session}"));
-        }
-        self.dispatch(request.body(Body::from(bytes))?).await
+        let request = request_with(method, path, session, headers)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(bytes))?;
+        self.dispatch(request).await
     }
 
     async fn dispatch(&self, request: Request<Body>) -> Result<TestResponse> {
@@ -580,28 +566,25 @@ impl TestApp {
 
     /// The heap each audit entry about `entity_id` is stamped with, oldest first, as `(action, heap ID)`.
     pub async fn audit_heaps(&self, entity_id: &str) -> Result<Vec<(String, Option<String>)>> {
+        self.audit_texts(entity_id, "heap_id").await
+    }
+
+    /// The text in `column` of each audit entry about `entity_id`, oldest first, after the entry's action.
+    async fn audit_texts(&self, entity_id: &str, column: &str) -> Result<Vec<(String, Option<String>)>> {
         let id: uuid::Uuid = entity_id.parse()?;
-        let sql = format!("SELECT action, heap_id FROM audit_log WHERE entity_id = '{id}' ORDER BY created_at, id");
+        let sql = format!("SELECT action, {column} FROM audit_log WHERE entity_id = '{id}' ORDER BY created_at, id");
         let rows = self
             .db
             .query_all_raw(Statement::from_string(self.db.get_database_backend(), sql))
             .await?;
         rows.into_iter()
-            .map(|row| Ok((row.try_get("", "action")?, row.try_get("", "heap_id")?)))
+            .map(|row| Ok((row.try_get("", "action")?, row.try_get("", column)?)))
             .collect()
     }
 
     /// The run each audit entry about `entity_id` was made in, oldest first, as `(action, run ID)`.
     pub async fn audit_runs(&self, entity_id: &str) -> Result<Vec<(String, Option<String>)>> {
-        let id: uuid::Uuid = entity_id.parse()?;
-        let sql = format!("SELECT action, run_id FROM audit_log WHERE entity_id = '{id}' ORDER BY created_at, id");
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_string(self.db.get_database_backend(), sql))
-            .await?;
-        rows.into_iter()
-            .map(|row| Ok((row.try_get("", "action")?, row.try_get("", "run_id")?)))
-            .collect()
+        self.audit_texts(entity_id, "run_id").await
     }
 
     /// How many rows `table` holds. Read straight from the database, like [`TestApp::audit_entries`], so it sees rows
@@ -686,6 +669,18 @@ impl TestApp {
     }
 }
 
+/// A request as the user of `session`, when there is one, still without a body.
+fn request_with(method: Method, path: &str, session: Option<&str>, headers: &[(&str, &str)]) -> request::Builder {
+    let mut request = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    if let Some(session) = session {
+        request = request.header(header::COOKIE, format!("heap_session={session}"));
+    }
+    request
+}
+
 /// The username tests register with `email` under: its local part, lowercased, with anything but letters and digits
 /// made a dash.
 pub fn username_for(email: &str) -> String {
@@ -705,6 +700,24 @@ pub fn username_for(email: &str) -> String {
 /// The code of a refusal.
 pub fn code(response: &TestResponse) -> Option<&str> {
     response.body["code"].as_str()
+}
+
+/// The status and the code of a refusal, to compare both at once.
+pub fn refusal(response: &TestResponse) -> (StatusCode, &str) {
+    (response.status, code(response).unwrap_or_default())
+}
+
+/// The status, the code and the field of a refusal that names a field.
+pub fn field_refusal(response: &TestResponse) -> (StatusCode, &str, &str) {
+    let (status, code) = refusal(response);
+    (status, code, response.body["field"].as_str().unwrap_or_default())
+}
+
+/// Checks how a write is refused that names an old version, and one that names none.
+pub fn expect_version_needed(stale: &TestResponse, missing: &TestResponse) {
+    expect_that!(refusal(stale), eq((StatusCode::CONFLICT, "version_conflict")));
+    let required = (StatusCode::PRECONDITION_REQUIRED, "version_required");
+    expect_that!(refusal(missing), eq(required));
 }
 
 /// What the caller may do with an item, a step, a comment or a question.

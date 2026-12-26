@@ -1,9 +1,10 @@
 //! A person's own open note, and what they do with it.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use googletest::prelude::*;
 use serde_json::{Value, json};
 
-use super::{TestApp, TestResponse, id_of, note};
+use super::{TestApp, TestResponse, id_of, key_of, registered};
 
 pub struct OwnNote {
     pub app: TestApp,
@@ -14,8 +15,14 @@ pub struct OwnNote {
 }
 
 pub async fn own_note() -> Result<OwnNote> {
-    let (app, session, heap, key) = note().await?;
-    let id = id_of(&app.get_item(&session, &heap, &key).await?).to_owned();
+    own_item(json!({ "title": "Rotate the certs" })).await
+}
+
+/// [`own_note`] made from `body`.
+pub async fn own_item(body: Value) -> Result<OwnNote> {
+    let (app, session, heap) = registered().await?;
+    let item = app.new_item(&session, &heap, body).await?;
+    let (key, id) = (key_of(&item).to_owned(), id_of(&item).to_owned());
     Ok(OwnNote {
         app,
         session,
@@ -68,6 +75,17 @@ impl OwnNote {
 
     pub async fn take_back(&self) -> Result<TestResponse> {
         self.app.take_back(&self.session, &self.heap, &self.key).await
+    }
+
+    /// Checks that the rows of the heap's list leave `field` of their items out.
+    pub async fn expect_rows_without(&self, field: &str) -> Result<()> {
+        let list = self.app.items(&self.session, &self.heap, "").await?;
+        let rows = list["ranked"].as_array().context("no rows")?;
+        expect_that!(rows.is_empty(), eq(false));
+        for row in rows {
+            expect_that!(row["item"][field], eq(&Value::Null), "{field}");
+        }
+        Ok(())
     }
 
     /// The note's history, newest first.
