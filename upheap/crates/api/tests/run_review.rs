@@ -2,9 +2,9 @@
 
 mod common;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{CSRF, Held, TestResponse, code, held};
+use common::{CSRF, Held, TestResponse, code, held, id_of};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -85,7 +85,7 @@ async fn a_run_that_ended_is_reviewed_an_item_is_added_in_its_name_and_the_revie
     expect_that!(added.body["added_in_run"], eq(&json!(true)));
     expect_that!(added.body["origin"]["key"], eq(&json!(s.held)));
     expect_that!(added.body["turn"], eq(&Value::Null));
-    let id = added.body["id"].as_str().context("id")?;
+    let id = id_of(&added.body);
     let runs = s.app.audit_runs(id).await?;
     expect_that!(runs, eq(&vec![("item_created".to_owned(), Some(s.run.clone()))]));
     expect_that!(finished.status, eq(StatusCode::OK));

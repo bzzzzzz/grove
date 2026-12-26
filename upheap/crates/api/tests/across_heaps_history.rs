@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, registered};
+use common::{TestApp, id_of, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> R
     let saved = app
         .patch(
             session,
-            &app.item_url(item["id"].as_str().context("id")?).await?,
+            &app.item_url(id_of(&item)).await?,
             &item["version"],
             json!({ "state": "done" }),
         )

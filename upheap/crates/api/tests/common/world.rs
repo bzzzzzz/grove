@@ -126,6 +126,31 @@ impl World {
         .await
     }
 
+    /// Makes the item a task in `run`, at the version it has now.
+    pub async fn make_task_in_run(&self, run: &str, key: &str) -> Result<TestResponse> {
+        let version = self.get(key).await?["version"].clone();
+        let path = self.item_path(key).await?;
+        self.in_run_at(
+            run,
+            Method::PATCH,
+            &path,
+            Some(&version),
+            Some(json!({ "kind": "task" })),
+        )
+        .await
+    }
+
+    pub async fn add_step_in_run(&self, run: &str, key: &str) -> Result<TestResponse> {
+        let path = format!("{}/steps", self.item_path(key).await?);
+        self.in_run(run, Method::POST, &path, Some(json!({ "title": "Order the certs" })))
+            .await
+    }
+
+    /// Another heap in the team of the person's own. Returns its ID.
+    pub async fn new_heap(&self, name: &str) -> Result<String> {
+        self.app.child_heap(&self.session, &self.heap, name).await
+    }
+
     /// The person's reply to question `number`, picking `pick`.
     pub async fn reply(&self, key: &str, number: u64, pick: u32, comment: Option<&str>) -> Result<TestResponse> {
         let item = self.get(key).await?;

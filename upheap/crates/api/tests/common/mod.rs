@@ -28,7 +28,7 @@ use upheap_testing::{ManualClock, ScriptedKeys};
 #[allow(unused_imports)]
 pub use {
     held::{Held, held},
-    ops::{HEAP_ACTIONS, id_of, question, texts},
+    ops::{HEAP_ACTIONS, actions, diff_of, id_of, question, texts},
     people::{TwoHeaps, TwoPeople, two_heaps, two_people},
     world::{World, world},
 };

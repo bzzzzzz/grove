@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse, allowed_actions, note};
+use common::{TestApp, TestResponse, actions, allowed_actions, note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -643,9 +643,8 @@ async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_
     expect_that!(question["allowed_actions"], eq(&json!(["reply"])));
     expect_that!(changed.body["version"], eq(&first.body["version"]));
     expect_that!(item["questions"][0]["reply"]["picked"], eq(&json!([1])));
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        actions,
+        actions(&entries),
         elements_are![
             eq(&"item_created"),
             eq(&"question_asked"),
@@ -890,9 +889,8 @@ async fn closing_withdraws_the_open_questions_and_leaves_the_answered_one_alone(
     expect_that!(closed.body["questions"][1]["version"], eq(&json!(2)));
     expect_that!(closed.body["waits_for_you"], eq(&json!(false)));
     expect_that!(waiting["count"], eq(&json!(0)));
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        actions,
+        actions(&entries),
         elements_are![
             eq(&"item_created"),
             eq(&"question_asked"),
@@ -1135,9 +1133,8 @@ async fn an_items_history_describes_the_questions_asked_and_answered() -> Result
             { "field": "question_many", "label": "Pick any", "before": null, "after": "yes", "text_diff": null },
         ]))
     );
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        actions,
+        actions(&entries),
         elements_are![eq(&"item_created"), eq(&"question_asked"), eq(&"question_answered")]
     );
     expect_that!(entries[2].1["reply"], eq(&json!("Internal, Let's Encrypt")));

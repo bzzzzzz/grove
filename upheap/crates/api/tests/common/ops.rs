@@ -199,6 +199,20 @@ pub fn texts<'a>(list: &'a Value, pointer: &str) -> Vec<&'a str> {
         .unwrap_or_default()
 }
 
+/// The actions of audit `entries`, in order.
+pub fn actions(entries: &[(String, Value)]) -> Vec<&str> {
+    entries.iter().map(|(action, _)| action.as_str()).collect()
+}
+
+/// The diff of the first of audit `entries` with `action`.
+pub fn diff_of<'a>(entries: &'a [(String, Value)], action: &str) -> Result<&'a Value> {
+    entries
+        .iter()
+        .find(|(got, _)| got == action)
+        .map(|(_, diff)| diff)
+        .with_context(|| format!("no {action} entry"))
+}
+
 /// The ID of what the API returned, or nothing.
 pub fn id_of(body: &Value) -> &str {
     body["id"].as_str().unwrap_or_default()

@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, World, code, world};
+use common::{TestResponse, World, actions, code, id_of, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -406,11 +406,10 @@ async fn two_reviews_one_approved_end_to_end() -> Result<()> {
     expect_that!(closed.body["turn"], eq(&Value::Null));
     expect_that!(closed.body["with_agent"], eq(false));
     expect_that!(closed.body["closed_by"]["display_name"].is_string(), eq(true));
-    let id = closed.body["id"].as_str().context("id")?;
+    let id = id_of(&closed.body);
     let entries = w.app.audit_entries(id).await?;
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
-    expect_that!(actions, contains(eq(&"turn_reached")));
-    expect_that!(actions, not(contains(eq(&"turn_taken_back"))));
+    expect_that!(actions(&entries), contains(eq(&"turn_reached")));
+    expect_that!(actions(&entries), not(contains(eq(&"turn_taken_back"))));
     let freed = w.get(&blocked_key).await?;
     expect_that!(freed["state"], eq(&json!("open")));
     Ok(())
@@ -539,7 +538,7 @@ async fn asking_for_changes_reopens_a_turn_to_the_same_goal_at_the_earlier_stage
     expect_that!(redone.body["turn"]["line"], eq(&json!("Use the new CA.")));
     expect_that!(redone.body["turn"]["source"], eq(&json!("go_ahead")));
     expect_that!(offered(&redone.body), not(contains(eq(&"redo_turn"))));
-    let id = redone.body["id"].as_str().context("id")?;
+    let id = id_of(&redone.body);
     let entries = w.app.audit_entries(id).await?;
     let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     let tail = &actions[actions.len().saturating_sub(3)..];

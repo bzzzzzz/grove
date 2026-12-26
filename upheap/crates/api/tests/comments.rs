@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, allowed_actions, note};
+use common::{CSRF, TestApp, TestResponse, actions, allowed_actions, note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -223,8 +223,10 @@ async fn an_items_history_says_who_commented_and_what() -> Result<()> {
             { "field": "comment_text", "label": "Comment text", "before": null, "after": "Use the internal CA.", "text_diff": null },
         ]))
     );
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
-    expect_that!(actions, elements_are![eq(&"item_created"), eq(&"comment_added")]);
+    expect_that!(
+        actions(&entries),
+        elements_are![eq(&"item_created"), eq(&"comment_added")]
+    );
     expect_that!(
         entries[1].1,
         eq(&json!({ "comment": 1, "comment_text": "Use the internal CA." }))

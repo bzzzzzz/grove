@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, registered};
+use common::{TestApp, id_of, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::across_heaps::MAX_ACROSS_HEAPS_ROWS;
@@ -250,7 +250,7 @@ async fn the_agent_filter_applies_to_every_heap() -> Result<()> {
     item(&app, &session, &personal, "Unsent", "expected").await?;
     app.post(
         &session,
-        &format!("{}/turn", app.item_url(sent["id"].as_str().context("id")?).await?),
+        &format!("{}/turn", app.item_url(id_of(&sent)).await?),
         json!({ "reach": "one" }),
     )
     .await?

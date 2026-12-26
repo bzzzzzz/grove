@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, note};
+use common::{CSRF, TestApp, TestResponse, actions, note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::IMAGE_MAX_BYTES;
@@ -20,8 +20,50 @@ async fn publish(app: &TestApp, session: &str, path: &str, title: &str, source: 
         .await
 }
 
-async fn get(app: &TestApp, session: &str, path: &str) -> Result<TestResponse> {
-    app.get(session, path).await
+/// An open note, and what a person does with its documents.
+struct Documents {
+    app: TestApp,
+    session: String,
+    heap: String,
+    key: String,
+    /// `…/items/{key}/documents`.
+    path: String,
+}
+
+async fn documents() -> Result<Documents> {
+    let (app, session, heap, key) = note().await?;
+    let path = documents_path(&app, &heap, &key).await?;
+    Ok(Documents {
+        app,
+        session,
+        heap,
+        key,
+        path,
+    })
+}
+
+impl Documents {
+    /// Publishes a new document.
+    async fn publish(&self, title: &str, source: &str) -> Result<TestResponse> {
+        publish(&self.app, &self.session, &self.path, title, source).await
+    }
+
+    /// Publishes a new version of document 1.
+    async fn revise(&self, title: &str, source: &str) -> Result<TestResponse> {
+        publish(
+            &self.app,
+            &self.session,
+            &format!("{}/1/versions", self.path),
+            title,
+            source,
+        )
+        .await
+    }
+
+    /// Reads the documents' path with `rest` after it.
+    async fn get(&self, rest: &str) -> Result<TestResponse> {
+        self.app.get(&self.session, &format!("{}{rest}", self.path)).await
+    }
 }
 
 fn keys(version: &Value) -> Vec<String> {
@@ -40,12 +82,11 @@ fn keys(version: &Value) -> Vec<String> {
 #[tokio::test]
 async fn a_document_is_published_as_version_one_with_its_blocks() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
+    let d = documents().await?;
 
     // Act
-    let first = publish(&app, &session, &path, "  The plan ", FIRST).await?;
-    let second = publish(&app, &session, &path, "Another", "Just text.\n").await?;
+    let first = d.publish("  The plan ", FIRST).await?;
+    let second = d.publish("Another", "Just text.\n").await?;
 
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));
@@ -78,29 +119,14 @@ async fn a_document_is_published_as_version_one_with_its_blocks() -> Result<()> 
 #[tokio::test]
 async fn unchanged_blocks_keep_their_key_across_versions() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let v1 = publish(&app, &session, &path, "Plan", "One.\n\nTwo.\n\nThree.\n").await?;
+    let d = documents().await?;
+    let v1 = d.publish("Plan", "One.\n\nTwo.\n\nThree.\n").await?;
 
     // Act
-    let v2 = publish(
-        &app,
-        &session,
-        &format!("{path}/1/versions"),
-        "Plan",
-        "One.\n\nTwo, edited.\n\nThree.\n",
-    )
-    .await?;
-    let v3 = publish(
-        &app,
-        &session,
-        &format!("{path}/1/versions"),
-        "Plan v3",
-        "One.\n\nTwo, edited.\n\nThree.\n\nFour.\n",
-    )
-    .await?;
-    let latest = get(&app, &session, &format!("{path}/1")).await?;
-    let first = get(&app, &session, &format!("{path}/1?version=1")).await?;
+    let v2 = d.revise("Plan", "One.\n\nTwo, edited.\n\nThree.\n").await?;
+    let v3 = d.revise("Plan v3", "One.\n\nTwo, edited.\n\nThree.\n\nFour.\n").await?;
+    let latest = d.get("/1").await?;
+    let first = d.get("/1?version=1").await?;
 
     // Assert
     expect_that!(v2.status, eq(StatusCode::CREATED));
@@ -132,22 +158,14 @@ async fn unchanged_blocks_keep_their_key_across_versions() -> Result<()> {
 #[tokio::test]
 async fn the_list_has_every_document_with_its_version_summaries() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let empty = get(&app, &session, &path).await?;
-    publish(&app, &session, &path, "First", "One.\n").await?;
-    publish(&app, &session, &path, "Second", "Two.\n").await?;
-    publish(
-        &app,
-        &session,
-        &format!("{path}/1/versions"),
-        "First again",
-        "One, again.\n",
-    )
-    .await?;
+    let d = documents().await?;
+    let empty = d.get("").await?;
+    d.publish("First", "One.\n").await?;
+    d.publish("Second", "Two.\n").await?;
+    d.revise("First again", "One, again.\n").await?;
 
     // Act
-    let listed = get(&app, &session, &path).await?;
+    let listed = d.get("").await?;
 
     // Assert
     expect_that!(empty.body, eq(&json!({ "documents": [] })));
@@ -171,24 +189,19 @@ async fn the_list_has_every_document_with_its_version_summaries() -> Result<()> 
 #[tokio::test]
 async fn the_item_carries_its_documents_and_the_list_rows_do_not() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let item_path = format!("{}/items/{key}", app.heap_url(&heap).await?);
-    let fresh = get(&app, &session, &item_path).await?;
-    publish(&app, &session, &path, "First", "One.\n").await?;
-    publish(&app, &session, &path, "Second", "Two.\n").await?;
-    publish(
-        &app,
-        &session,
-        &format!("{path}/1/versions"),
-        "First again",
-        "One, again.\n",
-    )
-    .await?;
+    let d = documents().await?;
+    let item_path = d.app.item_path(&d.heap, &d.key).await?;
+    let fresh = d.app.get(&d.session, &item_path).await?;
+    d.publish("First", "One.\n").await?;
+    d.publish("Second", "Two.\n").await?;
+    d.revise("First again", "One, again.\n").await?;
 
     // Act
-    let item = get(&app, &session, &item_path).await?;
-    let listed = get(&app, &session, &format!("{}/items", app.heap_url(&heap).await?)).await?;
+    let item = d.app.get(&d.session, &item_path).await?;
+    let listed = d
+        .app
+        .get(&d.session, &format!("{}/items", d.app.heap_url(&d.heap).await?))
+        .await?;
 
     // Assert
     expect_that!(fresh.body["documents"], eq(&json!([])));
@@ -210,22 +223,27 @@ async fn the_item_carries_its_documents_and_the_list_rows_do_not() -> Result<()>
 #[tokio::test]
 async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    publish(&app, &session, &path, "Plan", "One.\n").await?;
+    let d = documents().await?;
+    let path = &d.path;
+    d.publish("Plan", "One.\n").await?;
 
     // Act
-    let blank = publish(&app, &session, &path, "Plan", " \n").await?;
-    let untitled = publish(&app, &session, &path, " ", "One.\n").await?;
-    let unknown_field = app
-        .post(&session, &path, json!({ "title": "T", "source": "One.\n", "extra": 1 }))
+    let blank = d.publish("Plan", " \n").await?;
+    let untitled = d.publish(" ", "One.\n").await?;
+    let unknown_field = d
+        .app
+        .post(
+            &d.session,
+            &d.path,
+            json!({ "title": "T", "source": "One.\n", "extra": 1 }),
+        )
         .await?;
-    let no_document = get(&app, &session, &format!("{path}/9")).await?;
-    let too_big = get(&app, &session, &format!("{path}/3000000000")).await?;
-    let not_a_number = get(&app, &session, &format!("{path}/abc")).await?;
-    let no_version = get(&app, &session, &format!("{path}/1?version=9")).await?;
-    let zero_version = get(&app, &session, &format!("{path}/1?version=0")).await?;
-    let publish_on_none = publish(&app, &session, &format!("{path}/9/versions"), "T", "One.\n").await?;
+    let no_document = d.get("/9").await?;
+    let too_big = d.get("/3000000000").await?;
+    let not_a_number = d.get("/abc").await?;
+    let no_version = d.get("/1?version=9").await?;
+    let zero_version = d.get("/1?version=0").await?;
+    let publish_on_none = publish(&d.app, &d.session, &format!("{path}/9/versions"), "T", "One.\n").await?;
 
     // Assert
     expect_that!(blank.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -247,14 +265,13 @@ async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
 #[tokio::test]
 async fn publishing_in_an_archived_heap_is_refused_and_reading_still_works() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    publish(&app, &session, &path, "Plan", "One.\n").await?;
-    app.set_heap_archived(&heap, true).await?;
+    let d = documents().await?;
+    d.publish("Plan", "One.\n").await?;
+    d.app.set_heap_archived(&d.heap, true).await?;
 
     // Act
-    let refused = publish(&app, &session, &path, "Plan", "Two.\n").await?;
-    let read = get(&app, &session, &format!("{path}/1")).await?;
+    let refused = d.publish("Plan", "Two.\n").await?;
+    let read = d.get("/1").await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
@@ -267,23 +284,21 @@ async fn publishing_in_an_archived_heap_is_refused_and_reading_still_works() -> 
 #[tokio::test]
 async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let item = app.read(&session, &path.replace("/documents", "")).await?;
+    let d = documents().await?;
+    let item = d.app.read(&d.session, &d.path.replace("/documents", "")).await?;
     let id = item["id"].as_str().context("no id")?.to_owned();
-    app.clock.advance(domain::Duration::from_millis(1));
+    d.app.clock.advance(domain::Duration::from_millis(1));
 
     // Act
-    publish(&app, &session, &path, "Plan", "One.\n").await?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan 2", "Two.\n").await?;
-    let entries = app.audit_entries(&id).await?;
-    let history = app.history(&session, &heap, &id).await?;
+    d.publish("Plan", "One.\n").await?;
+    d.app.clock.advance(domain::Duration::from_millis(1));
+    d.revise("Plan 2", "Two.\n").await?;
+    let entries = d.app.audit_entries(&id).await?;
+    let history = d.app.history(&d.session, &d.heap, &id).await?;
 
     // Assert
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        actions,
+        actions(&entries),
         elements_are![
             eq(&"item_created"),
             eq(&"document_published"),
@@ -306,37 +321,10 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
 /// Sends the note to an agent and claims it in a run. Returns the run's ID.
 async fn claim_run(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<String> {
     app.accept_heap(session, heap).await?;
-    let sent = app
-        .post(
-            session,
-            &format!("{}/items/{key}/turn", app.heap_url(heap).await?),
-            json!({ "reach": "one" }),
-        )
-        .await?;
-    assert_that!(sent.status, eq(StatusCode::CREATED));
-    let heap_ref = app
-        .heap_url(heap)
+    app.send_turn(session, heap, key, json!({ "reach": "one" }))
         .await?
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/");
-    let claimed = app
-        .post(session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
-        .await?;
-    assert_that!(claimed.status, eq(StatusCode::CREATED));
-    Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
-}
-
-/// Publishes in `run`, as the CLI does.
-async fn send(app: &TestApp, session: &str, run: &str, path: &str, body: Value) -> Result<TestResponse> {
-    app.send_with(
-        Method::POST,
-        path,
-        Some(session),
-        Some(body),
-        &[CSRF, ("upheap-run", run)],
-    )
-    .await
+        .ensure(StatusCode::CREATED, "send")?;
+    app.claimed(session, heap).await
 }
 
 #[gtest]
@@ -350,31 +338,34 @@ async fn a_run_publishes_on_its_own_item_only() -> Result<()> {
     let run = claim_run(&app, &session, &heap, &key).await?;
     let path = documents_path(&app, &heap, &key).await?;
     // Act
-    let own = send(
-        &app,
-        &session,
-        &run,
-        &path,
-        json!({ "title": "Plan", "source": "One.\n" }),
-    )
-    .await?;
-    let own_version = send(
-        &app,
-        &session,
-        &run,
-        &format!("{path}/1/versions"),
-        json!({ "title": "Plan", "source": "Two.\n" }),
-    )
-    .await?;
-    let elsewhere = send(
-        &app,
-        &session,
-        &run,
-        &documents_path(&app, &heap, &other_key).await?,
-        json!({ "title": "Plan", "source": "One.\n" }),
-    )
-    .await?;
-    let read = get(&app, &session, &format!("{path}/1?version=1")).await?;
+    let own = app
+        .send_in_run(
+            &session,
+            &run,
+            Method::POST,
+            &path,
+            Some(json!({ "title": "Plan", "source": "One.\n" })),
+        )
+        .await?;
+    let own_version = app
+        .send_in_run(
+            &session,
+            &run,
+            Method::POST,
+            &format!("{path}/1/versions"),
+            Some(json!({ "title": "Plan", "source": "Two.\n" })),
+        )
+        .await?;
+    let elsewhere = app
+        .send_in_run(
+            &session,
+            &run,
+            Method::POST,
+            &documents_path(&app, &heap, &other_key).await?,
+            Some(json!({ "title": "Plan", "source": "One.\n" })),
+        )
+        .await?;
+    let read = app.get(&session, &format!("{path}/1?version=1")).await?;
     let by_person = publish(&app, &session, &format!("{path}/1/versions"), "Plan", "Three.\n").await?;
 
     // Assert
@@ -391,38 +382,35 @@ async fn a_run_publishes_on_its_own_item_only() -> Result<()> {
 const BLOCKS_V1: &str = "Block A.\n\nBlock B.\n";
 const BLOCKS_V2: &str = "Block A.\n\nBlock B, edited.\n";
 
-async fn post(app: &TestApp, session: &str, path: &str, body: Value) -> Result<TestResponse> {
-    app.post(session, path, body).await
-}
-
 #[gtest]
 #[tokio::test]
 async fn comments_make_threads_and_a_reply_to_a_reply_joins_the_root_thread() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let v1 = publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let d = documents().await?;
+    let path = &d.path;
+    let v1 = d.publish("Plan", BLOCKS_V1).await?;
     let block_a = keys(&v1.body)[0].clone();
     let comments = format!("{path}/1/comments");
 
     // Act
-    let on_block = post(&app, &session, &comments, json!({ "body": " On A ", "block": block_a })).await?;
-    let on_document = post(&app, &session, &comments, json!({ "body": "Overall" })).await?;
-    let reply = post(
-        &app,
-        &session,
-        &format!("{comments}/1/replies"),
-        json!({ "body": "Agreed" }),
-    )
-    .await?;
-    let reply_to_reply = post(
-        &app,
-        &session,
-        &format!("{comments}/3/replies"),
-        json!({ "body": "Done" }),
-    )
-    .await?;
-    let listed = get(&app, &session, &comments).await?;
+    let on_block = d
+        .app
+        .post(&d.session, &comments, json!({ "body": " On A ", "block": block_a }))
+        .await?;
+    let on_document = d.app.post(&d.session, &comments, json!({ "body": "Overall" })).await?;
+    let reply = d
+        .app
+        .post(
+            &d.session,
+            &format!("{comments}/1/replies"),
+            json!({ "body": "Agreed" }),
+        )
+        .await?;
+    let reply_to_reply = d
+        .app
+        .post(&d.session, &format!("{comments}/3/replies"), json!({ "body": "Done" }))
+        .await?;
+    let listed = d.app.get(&d.session, &comments).await?;
 
     // Assert
     expect_that!(on_block.status, eq(StatusCode::CREATED));
@@ -459,35 +447,34 @@ async fn comments_make_threads_and_a_reply_to_a_reply_joins_the_root_thread() ->
 #[tokio::test]
 async fn a_comment_stays_on_its_version_and_its_block_key_is_on_the_next_when_unchanged() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let v1 = publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
-    let v2 = publish(&app, &session, &format!("{path}/1/versions"), "Plan", BLOCKS_V2).await?;
+    let d = documents().await?;
+    let path = &d.path;
+    let v1 = d.publish("Plan", BLOCKS_V1).await?;
+    let v2 = d.revise("Plan", BLOCKS_V2).await?;
     let (v1_keys, v2_keys) = (keys(&v1.body), keys(&v2.body));
     let comments = format!("{path}/1/comments");
 
     // Act
-    let on_a = post(
-        &app,
-        &session,
-        &comments,
-        json!({ "body": "On A", "version": 1, "block": v1_keys[0] }),
-    )
-    .await?;
-    let on_b = post(
-        &app,
-        &session,
-        &comments,
-        json!({ "body": "On B", "version": 1, "block": v1_keys[1] }),
-    )
-    .await?;
-    let on_latest = post(
-        &app,
-        &session,
-        &comments,
-        json!({ "body": "Latest", "block": v2_keys[1] }),
-    )
-    .await?;
+    let on_a = d
+        .app
+        .post(
+            &d.session,
+            &comments,
+            json!({ "body": "On A", "version": 1, "block": v1_keys[0] }),
+        )
+        .await?;
+    let on_b = d
+        .app
+        .post(
+            &d.session,
+            &comments,
+            json!({ "body": "On B", "version": 1, "block": v1_keys[1] }),
+        )
+        .await?;
+    let on_latest = d
+        .app
+        .post(&d.session, &comments, json!({ "body": "Latest", "block": v2_keys[1] }))
+        .await?;
 
     // Assert
     expect_that!(on_a.status, eq(StatusCode::CREATED));
@@ -507,32 +494,35 @@ async fn a_comment_stays_on_its_version_and_its_block_key_is_on_the_next_when_un
 #[tokio::test]
 async fn bad_comments_are_refused_and_unknown_things_are_not_found() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let v1 = publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let d = documents().await?;
+    let path = &d.path;
+    let v1 = d.publish("Plan", BLOCKS_V1).await?;
     let comments = format!("{path}/1/comments");
-    post(&app, &session, &comments, json!({ "body": "First" })).await?;
+    d.app.post(&d.session, &comments, json!({ "body": "First" })).await?;
 
     // Act
-    let unknown_version = post(&app, &session, &comments, json!({ "body": "x", "version": 5 })).await?;
-    let unknown_block = post(&app, &session, &comments, json!({ "body": "x", "block": "nope" })).await?;
-    let block_of_nothing = post(
-        &app,
-        &session,
-        &comments,
-        json!({ "body": "x", "version": 1, "block": "" }),
-    )
-    .await?;
-    let blank = post(&app, &session, &comments, json!({ "body": "  " })).await?;
-    let no_comment = post(
-        &app,
-        &session,
-        &format!("{comments}/99/replies"),
-        json!({ "body": "x" }),
-    )
-    .await?;
-    let no_document = post(&app, &session, &format!("{path}/7/comments"), json!({ "body": "x" })).await?;
-    let list_no_document = get(&app, &session, &format!("{path}/7/comments")).await?;
+    let unknown_version = d
+        .app
+        .post(&d.session, &comments, json!({ "body": "x", "version": 5 }))
+        .await?;
+    let unknown_block = d
+        .app
+        .post(&d.session, &comments, json!({ "body": "x", "block": "nope" }))
+        .await?;
+    let block_of_nothing = d
+        .app
+        .post(&d.session, &comments, json!({ "body": "x", "version": 1, "block": "" }))
+        .await?;
+    let blank = d.app.post(&d.session, &comments, json!({ "body": "  " })).await?;
+    let no_comment = d
+        .app
+        .post(&d.session, &format!("{comments}/99/replies"), json!({ "body": "x" }))
+        .await?;
+    let no_document = d
+        .app
+        .post(&d.session, &format!("{path}/7/comments"), json!({ "body": "x" }))
+        .await?;
+    let list_no_document = d.get("/7/comments").await?;
 
     // Assert
     expect_that!(unknown_version.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -555,30 +545,26 @@ async fn bad_comments_are_refused_and_unknown_things_are_not_found() -> Result<(
 #[tokio::test]
 async fn a_document_counts_its_comments_and_those_since_its_latest_version() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let item_path = format!("{}/items/{key}", app.heap_url(&heap).await?);
-    publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
-    app.clock.advance(domain::Duration::from_millis(1));
+    let d = documents().await?;
+    let path = &d.path;
+    let item_path = d.app.item_path(&d.heap, &d.key).await?;
+    d.publish("Plan", BLOCKS_V1).await?;
+    d.app.clock.advance(domain::Duration::from_millis(1));
     let comments = format!("{path}/1/comments");
-    post(&app, &session, &comments, json!({ "body": "One" })).await?;
-    post(
-        &app,
-        &session,
-        &format!("{comments}/1/replies"),
-        json!({ "body": "Two" }),
-    )
-    .await?;
-    let before = get(&app, &session, &item_path).await?;
-    app.clock.advance(domain::Duration::from_millis(1));
+    d.app.post(&d.session, &comments, json!({ "body": "One" })).await?;
+    d.app
+        .post(&d.session, &format!("{comments}/1/replies"), json!({ "body": "Two" }))
+        .await?;
+    let before = d.app.get(&d.session, &item_path).await?;
+    d.app.clock.advance(domain::Duration::from_millis(1));
 
     // Act
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan", BLOCKS_V2).await?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    post(&app, &session, &comments, json!({ "body": "Three" })).await?;
-    let after = get(&app, &session, &item_path).await?;
-    let version = get(&app, &session, &format!("{path}/1?version=1")).await?;
-    let listed = get(&app, &session, &path).await?;
+    d.revise("Plan", BLOCKS_V2).await?;
+    d.app.clock.advance(domain::Duration::from_millis(1));
+    d.app.post(&d.session, &comments, json!({ "body": "Three" })).await?;
+    let after = d.app.get(&d.session, &item_path).await?;
+    let version = d.get("/1?version=1").await?;
+    let listed = d.get("").await?;
 
     // Assert
     expect_that!(before.body["documents"][0]["comments"], eq(&json!(2)));
@@ -595,26 +581,28 @@ async fn a_document_counts_its_comments_and_those_since_its_latest_version() -> 
 #[tokio::test]
 async fn a_run_comments_on_its_own_item_and_each_comment_writes_an_audit_entry() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let v1 = publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let d = documents().await?;
+    let path = &d.path;
+    let v1 = d.publish("Plan", BLOCKS_V1).await?;
     let block = keys(&v1.body)[0].clone();
-    let item = get(&app, &session, &path.replace("/documents", "")).await?;
+    let item = d.app.get(&d.session, &d.path.replace("/documents", "")).await?;
     let id = item.body["id"].as_str().context("no id")?.to_owned();
-    let run = claim_run(&app, &session, &heap, &key).await?;
+    let run = claim_run(&d.app, &d.session, &d.heap, &d.key).await?;
     let comments = format!("{path}/1/comments");
 
     // Act
-    let by_run = send(
-        &app,
-        &session,
-        &run,
-        &comments,
-        json!({ "body": "Agent", "block": block }),
-    )
-    .await?;
-    let by_person = post(&app, &session, &comments, json!({ "body": "Person" })).await?;
-    let entries = app.audit_entries(&id).await?;
+    let by_run = d
+        .app
+        .send_in_run(
+            &d.session,
+            &run,
+            Method::POST,
+            &comments,
+            Some(json!({ "body": "Agent", "block": block })),
+        )
+        .await?;
+    let by_person = d.app.post(&d.session, &comments, json!({ "body": "Person" })).await?;
+    let entries = d.app.audit_entries(&id).await?;
 
     // Assert
     expect_that!(by_run.status, eq(StatusCode::CREATED));
@@ -641,30 +629,32 @@ async fn a_run_comments_on_its_own_item_and_each_comment_writes_an_audit_entry()
 #[tokio::test]
 async fn comments_since_a_version_are_the_threads_with_a_comment_made_since_it_was_published() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    publish(&app, &session, &path, "Plan", BLOCKS_V1).await?;
+    let d = documents().await?;
+    let path = &d.path;
+    d.publish("Plan", BLOCKS_V1).await?;
     let comments = format!("{path}/1/comments");
-    post(&app, &session, &comments, json!({ "body": "Before v2" })).await?;
-    post(&app, &session, &comments, json!({ "body": "Old thread" })).await?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan", BLOCKS_V2).await?;
-    app.clock.advance(domain::Duration::from_millis(1));
+    d.app
+        .post(&d.session, &comments, json!({ "body": "Before v2" }))
+        .await?;
+    d.app
+        .post(&d.session, &comments, json!({ "body": "Old thread" }))
+        .await?;
+    d.app.clock.advance(domain::Duration::from_millis(1));
+    d.revise("Plan", BLOCKS_V2).await?;
+    d.app.clock.advance(domain::Duration::from_millis(1));
     // A reply makes its whole thread new, and a comment on the stale v1 is new too.
-    post(
-        &app,
-        &session,
-        &format!("{comments}/2/replies"),
-        json!({ "body": "Reply" }),
-    )
-    .await?;
-    post(&app, &session, &comments, json!({ "body": "Stale page", "version": 1 })).await?;
+    d.app
+        .post(&d.session, &format!("{comments}/2/replies"), json!({ "body": "Reply" }))
+        .await?;
+    d.app
+        .post(&d.session, &comments, json!({ "body": "Stale page", "version": 1 }))
+        .await?;
 
     // Act
-    let since_2 = get(&app, &session, &format!("{comments}?since_version=2")).await?;
-    let since_1 = get(&app, &session, &format!("{comments}?since_version=1")).await?;
-    let unknown = get(&app, &session, &format!("{comments}?since_version=3")).await?;
-    let zero = get(&app, &session, &format!("{comments}?since_version=0")).await?;
+    let since_2 = d.app.get(&d.session, &format!("{comments}?since_version=2")).await?;
+    let since_1 = d.app.get(&d.session, &format!("{comments}?since_version=1")).await?;
+    let unknown = d.app.get(&d.session, &format!("{comments}?since_version=3")).await?;
+    let zero = d.app.get(&d.session, &format!("{comments}?since_version=0")).await?;
 
     // Assert
     expect_that!(since_2.status, eq(StatusCode::OK));
@@ -694,27 +684,37 @@ async fn a_run_comments_on_its_own_item_only() -> Result<()> {
     publish(&app, &session, &path, "Plan", "One.\n").await?;
     publish(&app, &session, &other_path, "Plan", "One.\n").await?;
     let other_comments = format!("{other_path}/1/comments");
-    post(&app, &session, &other_comments, json!({ "body": "First" })).await?;
+    app.post(&session, &other_comments, json!({ "body": "First" })).await?;
     let run = claim_run(&app, &session, &heap, &key).await?;
 
     // Act
-    let own = send(
-        &app,
-        &session,
-        &run,
-        &format!("{path}/1/comments"),
-        json!({ "body": "Mine" }),
-    )
-    .await?;
-    let comment = send(&app, &session, &run, &other_comments, json!({ "body": "Theirs" })).await?;
-    let reply = send(
-        &app,
-        &session,
-        &run,
-        &format!("{other_comments}/1/replies"),
-        json!({ "body": "Theirs" }),
-    )
-    .await?;
+    let own = app
+        .send_in_run(
+            &session,
+            &run,
+            Method::POST,
+            &format!("{path}/1/comments"),
+            Some(json!({ "body": "Mine" })),
+        )
+        .await?;
+    let comment = app
+        .send_in_run(
+            &session,
+            &run,
+            Method::POST,
+            &other_comments,
+            Some(json!({ "body": "Theirs" })),
+        )
+        .await?;
+    let reply = app
+        .send_in_run(
+            &session,
+            &run,
+            Method::POST,
+            &format!("{other_comments}/1/replies"),
+            Some(json!({ "body": "Theirs" })),
+        )
+        .await?;
 
     // Assert
     expect_that!(own.status, eq(StatusCode::CREATED));
@@ -817,18 +817,18 @@ async fn an_image_is_served_with_its_headers_to_a_session_without_a_csrf_header(
 
     // Act
     let read = app.send_with(Method::GET, &path, Some(&session), None, &[]).await?;
-    let unknown = get(
-        &app,
-        &session,
-        &format!("{}/items/{key}/images/{}", app.heap_url(&heap).await?, "0".repeat(64)),
-    )
-    .await?;
-    let malformed = get(
-        &app,
-        &session,
-        &format!("{}/items/{key}/images/nope", app.heap_url(&heap).await?),
-    )
-    .await?;
+    let unknown = app
+        .get(
+            &session,
+            &format!("{}/items/{key}/images/{}", app.heap_url(&heap).await?, "0".repeat(64)),
+        )
+        .await?;
+    let malformed = app
+        .get(
+            &session,
+            &format!("{}/items/{key}/images/nope", app.heap_url(&heap).await?),
+        )
+        .await?;
 
     // Assert
     expect_that!(read.status, eq(StatusCode::OK));
@@ -861,16 +861,16 @@ async fn an_image_of_one_item_is_not_found_on_another() -> Result<()> {
         .to_owned();
 
     // Act
-    let read = get(
-        &app,
-        &session,
-        &format!(
-            "{}/items/{other_key}/images/{}",
-            app.heap_url(&heap).await?,
-            address.strip_prefix("image:").context("scheme")?
-        ),
-    )
-    .await?;
+    let read = app
+        .get(
+            &session,
+            &format!(
+                "{}/items/{other_key}/images/{}",
+                app.heap_url(&heap).await?,
+                address.strip_prefix("image:").context("scheme")?
+            ),
+        )
+        .await?;
 
     // Assert
     expect_that!(read.status, eq(StatusCode::NOT_FOUND));
@@ -881,11 +881,10 @@ async fn an_image_of_one_item_is_not_found_on_another() -> Result<()> {
 #[tokio::test]
 async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
+    let d = documents().await?;
     let mut addresses = Vec::new();
     for n in 0..=20 {
-        let uploaded = upload(&app, &session, &heap, &key, &png_with(n)).await?;
+        let uploaded = upload(&d.app, &d.session, &d.heap, &d.key, &png_with(n)).await?;
         addresses.push(format!(
             "![a]({})",
             uploaded.body["address"].as_str().context("no address")?
@@ -897,9 +896,9 @@ async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte
     let huge = "a".repeat(1_048_577);
 
     // Act
-    let within = publish(&app, &session, &path, "Plan", &most).await?;
-    let over = publish(&app, &session, &path, "Plan", &more).await?;
-    let too_long = publish(&app, &session, &path, "Plan", &huge).await?;
+    let within = d.publish("Plan", &most).await?;
+    let over = d.publish("Plan", &more).await?;
+    let too_long = d.publish("Plan", &huge).await?;
 
     // Assert
     expect_that!(within.status, eq(StatusCode::CREATED));
@@ -950,36 +949,43 @@ async fn a_run_uploads_an_image_on_its_own_item_only() -> Result<()> {
 #[tokio::test]
 async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
+    let d = documents().await?;
+    let path = &d.path;
     let source = "```rust\nlet x = 1;\n```\n\n```html\n<title>T</title><b>Hi</b>\n```\n";
 
     // Act
-    let published = publish(&app, &session, &path, "Mockup", source).await?;
+    let published = d.publish("Mockup", source).await?;
     let blocks = &published.body["blocks"];
     let code_key = blocks[0]["key"].as_str().context("code key")?;
     let frame_key = blocks[1]["key"].as_str().context("frame key")?;
     let block_path = |version: u32, key: &str| format!("{path}/1/versions/{version}/blocks/{key}");
     let in_frame = |key: &str, version: u32| {
         let path = block_path(version, key);
-        let app = &app;
-        let session = &session;
+        let d = &d;
         async move {
-            app.send_with(Method::GET, &path, Some(session), None, &[("sec-fetch-dest", "iframe")])
+            d.app
+                .send_with(
+                    Method::GET,
+                    &path,
+                    Some(&d.session),
+                    None,
+                    &[("sec-fetch-dest", "iframe")],
+                )
                 .await
         }
     };
     let served = in_frame(frame_key, 1).await?;
-    let in_tab = app
+    let in_tab = d
+        .app
         .send_with(
             Method::GET,
             &block_path(1, frame_key),
-            Some(&session),
+            Some(&d.session),
             None,
             &[("sec-fetch-dest", "document")],
         )
         .await?;
-    let no_dest = get(&app, &session, &block_path(1, frame_key)).await?;
+    let no_dest = d.app.get(&d.session, &block_path(1, frame_key)).await?;
     let code = in_frame(code_key, 1).await?;
     let unknown_key = in_frame("000000000000", 1).await?;
     let unknown_version = in_frame(frame_key, 2).await?;
@@ -1021,18 +1027,19 @@ async fn an_html_block_is_served_as_a_sandboxed_page_and_nothing_else_is() -> Re
 #[tokio::test]
 async fn an_html_block_left_open_at_its_end_is_closed_before_the_height_script() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
+    let d = documents().await?;
+    let path = &d.path;
     let source = "```html\n<p>Notes</p><textarea>draft\n```\n";
-    let published = publish(&app, &session, &path, "Mockup", source).await?;
+    let published = d.publish("Mockup", source).await?;
     let frame_key = published.body["blocks"][0]["key"].as_str().context("frame key")?;
 
     // Act
-    let served = app
+    let served = d
+        .app
         .send_with(
             Method::GET,
             &format!("{path}/1/versions/1/blocks/{frame_key}"),
-            Some(&session),
+            Some(&d.session),
             None,
             &[("sec-fetch-dest", "iframe")],
         )
@@ -1049,12 +1056,11 @@ async fn an_html_block_left_open_at_its_end_is_closed_before_the_height_script()
 #[tokio::test]
 async fn an_html_block_over_256_kb_is_refused_with_its_line() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
+    let d = documents().await?;
     let source = format!("Text.\n\n```html\n{}\n```\n", "x".repeat(262_144));
 
     // Act
-    let refused = publish(&app, &session, &path, "Big", &source).await?;
+    let refused = d.publish("Big", &source).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -1082,14 +1088,13 @@ fn changes(diff: &Value) -> Vec<&str> {
 #[tokio::test]
 async fn a_diff_defaults_to_the_latest_version_against_the_one_before() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    publish(&app, &session, &path, "Plan", DIFF_V1).await?;
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V2).await?;
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V3).await?;
+    let d = documents().await?;
+    d.publish("Plan", DIFF_V1).await?;
+    d.revise("Plan", DIFF_V2).await?;
+    d.revise("Plan", DIFF_V3).await?;
 
     // Act
-    let response = get(&app, &session, &format!("{path}/1/diff")).await?;
+    let response = d.get("/1/diff").await?;
 
     // Assert
     expect_that!(response.status, eq(StatusCode::OK));
@@ -1112,14 +1117,13 @@ async fn a_diff_defaults_to_the_latest_version_against_the_one_before() -> Resul
 #[tokio::test]
 async fn a_diff_of_an_explicit_pair_has_a_word_diff_in_a_changed_paragraph() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    publish(&app, &session, &path, "Plan", DIFF_V1).await?;
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V2).await?;
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V3).await?;
+    let d = documents().await?;
+    d.publish("Plan", DIFF_V1).await?;
+    d.revise("Plan", DIFF_V2).await?;
+    d.revise("Plan", DIFF_V3).await?;
 
     // Act
-    let response = get(&app, &session, &format!("{path}/1/diff?from=1&to=3")).await?;
+    let response = d.get("/1/diff?from=1&to=3").await?;
 
     // Assert
     expect_that!(response.status, eq(StatusCode::OK));
@@ -1139,14 +1143,13 @@ async fn a_diff_of_an_explicit_pair_has_a_word_diff_in_a_changed_paragraph() -> 
 #[tokio::test]
 async fn a_diff_of_an_unknown_document_or_version_is_not_found() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    publish(&app, &session, &path, "Plan", DIFF_V1).await?;
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V2).await?;
+    let d = documents().await?;
+    d.publish("Plan", DIFF_V1).await?;
+    d.revise("Plan", DIFF_V2).await?;
 
     // Act
-    let no_document = get(&app, &session, &format!("{path}/9/diff")).await?;
-    let no_to = get(&app, &session, &format!("{path}/1/diff?to=9")).await?;
+    let no_document = d.get("/9/diff").await?;
+    let no_to = d.get("/1/diff?to=9").await?;
 
     // Assert
     expect_that!(no_document.status, eq(StatusCode::NOT_FOUND));
@@ -1158,15 +1161,14 @@ async fn a_diff_of_an_unknown_document_or_version_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn a_diff_whose_from_is_not_older_than_to_is_refused_on_from() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    publish(&app, &session, &path, "Plan", DIFF_V1).await?;
+    let d = documents().await?;
+    d.publish("Plan", DIFF_V1).await?;
 
     // Act
-    let no_params = get(&app, &session, &format!("{path}/1/diff")).await?;
-    publish(&app, &session, &format!("{path}/1/versions"), "Plan", DIFF_V2).await?;
-    let equal = get(&app, &session, &format!("{path}/1/diff?from=2&to=2")).await?;
-    let reversed = get(&app, &session, &format!("{path}/1/diff?from=2&to=1")).await?;
+    let no_params = d.get("/1/diff").await?;
+    d.revise("Plan", DIFF_V2).await?;
+    let equal = d.get("/1/diff?from=2&to=2").await?;
+    let reversed = d.get("/1/diff?from=2&to=1").await?;
 
     // Assert
     for response in [no_params, equal, reversed] {
@@ -1233,16 +1235,15 @@ async fn an_item_takes_no_new_image_past_its_bytes_but_takes_one_it_has() -> Res
 #[tokio::test]
 async fn an_item_has_at_most_fifty_documents() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
+    let d = documents().await?;
     for n in 0..50 {
-        let published = publish(&app, &session, &path, "Doc", &format!("Text {n}.\n")).await?;
+        let published = d.publish("Doc", &format!("Text {n}.\n")).await?;
         expect_that!(published.status, eq(StatusCode::CREATED));
     }
 
     // Act
-    let one_more = publish(&app, &session, &path, "Doc", "One more.\n").await?;
-    let new_version = publish(&app, &session, &format!("{path}/1/versions"), "Doc", "Edited.\n").await?;
+    let one_more = d.publish("Doc", "One more.\n").await?;
+    let new_version = d.revise("Doc", "Edited.\n").await?;
 
     // Assert
     expect_that!(one_more.status, eq(StatusCode::CONFLICT));
@@ -1255,17 +1256,17 @@ async fn an_item_has_at_most_fifty_documents() -> Result<()> {
 #[tokio::test]
 async fn a_document_has_at_most_five_hundred_versions() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    publish(&app, &session, &path, "Doc", "Version 1.\n").await?;
+    let d = documents().await?;
+    let path = &d.path;
+    d.publish("Doc", "Version 1.\n").await?;
     let versions = format!("{path}/1/versions");
     for n in 2..=500 {
-        let published = publish(&app, &session, &versions, "Doc", &format!("Version {n}.\n")).await?;
+        let published = publish(&d.app, &d.session, &versions, "Doc", &format!("Version {n}.\n")).await?;
         expect_that!(published.status, eq(StatusCode::CREATED));
     }
 
     // Act
-    let one_more = publish(&app, &session, &versions, "Doc", "Version 501.\n").await?;
+    let one_more = publish(&d.app, &d.session, &versions, "Doc", "Version 501.\n").await?;
 
     // Assert
     expect_that!(one_more.status, eq(StatusCode::CONFLICT));
@@ -1277,22 +1278,22 @@ async fn a_document_has_at_most_five_hundred_versions() -> Result<()> {
 #[tokio::test]
 async fn a_version_naming_an_image_the_item_lacks_is_refused_and_nothing_is_written() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let path = documents_path(&app, &heap, &key).await?;
-    let uploaded = upload(&app, &session, &heap, &key, PNG).await?;
+    let d = documents().await?;
+    let path = &d.path;
+    let uploaded = upload(&d.app, &d.session, &d.heap, &d.key, PNG).await?;
     let have = uploaded.body["address"].as_str().context("no address")?.to_owned();
     let lacked = format!("image:{}", "a".repeat(64));
     let source = format!(
         "![a]({have})\n\n![b]({lacked})\n\n![c](image:nope)\n\n`![d](image:{})`\n",
         "b".repeat(64)
     );
-    let first = publish(&app, &session, &path, "Plan", &format!("![a]({have})\n")).await?;
+    let first = d.publish("Plan", &format!("![a]({have})\n")).await?;
     let versions = format!("{path}/1/versions");
 
     // Act
-    let new_document = publish(&app, &session, &path, "Plan", &source).await?;
-    let new_version = publish(&app, &session, &versions, "Plan", &source).await?;
-    let listed = get(&app, &session, &path).await?;
+    let new_document = d.publish("Plan", &source).await?;
+    let new_version = publish(&d.app, &d.session, &versions, "Plan", &source).await?;
+    let listed = d.get("").await?;
 
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));

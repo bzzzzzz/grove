@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestResponse, World, allowed_actions, code, registered, world};
+use common::{CSRF, TestResponse, World, actions, allowed_actions, code, diff_of, id_of, registered, texts, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -174,9 +174,10 @@ async fn only_open_unblocked_items_with_a_turn_and_no_question_are_in_the_queue(
     let asked = w.add_sent("Has a question").await?;
     let question = w
         .app
-        .post(
+        .ask(
             &w.session,
-            &format!("{}/questions", w.item_path(&asked).await?),
+            &w.heap,
+            &asked,
             json!({ "kind": "question", "text": "Which CA?" }),
         )
         .await?;
@@ -204,11 +205,7 @@ async fn next_with_nothing_to_do_says_how_many_wait_for_the_person() -> Result<(
     for text in ["Which CA?", "Which host?"] {
         let asked = w
             .app
-            .post(
-                &w.session,
-                &format!("{}/questions", w.item_path(&key).await?),
-                json!({ "kind": "question", "text": text }),
-            )
+            .ask(&w.session, &w.heap, &key, json!({ "kind": "question", "text": text }))
             .await?;
         expect_that!(asked.status, eq(StatusCode::CREATED));
     }
@@ -290,11 +287,8 @@ async fn next_lists_the_waiting_items_by_heap() -> Result<()> {
     Ok(())
 }
 
-#[gtest]
-#[tokio::test]
-async fn an_item_whose_blocker_was_refused_counts_as_waiting_for_the_person() -> Result<()> {
-    // Arrange: "Ship the feed" waits for "Pick a host", which is closed as won't do.
-    let w = world().await?;
+/// "Ship the feed", which waits for "Pick a host". Returns the blocker's key and its own.
+async fn blocked_on_another(w: &World) -> Result<(String, String)> {
     let blocker = w.add("Pick a host", json!({})).await?;
     let blocked = w.add("Ship the feed", json!({})).await?;
     let blocker_id = w.get(&blocker).await?["id"].clone();
@@ -304,6 +298,15 @@ async fn an_item_whose_blocker_was_refused_counts_as_waiting_for_the_person() ->
     )
     .await?
     .ensure(StatusCode::OK, "block")?;
+    Ok((blocker, blocked))
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_item_whose_blocker_was_refused_counts_as_waiting_for_the_person() -> Result<()> {
+    // Arrange: "Ship the feed" waits for "Pick a host", which is closed as won't do.
+    let w = world().await?;
+    let (blocker, _) = blocked_on_another(&w).await?;
     w.edit(&blocker, json!({ "state": "wont_do" }))
         .await?
         .ensure(StatusCode::OK, "close")?;
@@ -323,14 +326,7 @@ async fn an_item_whose_blocker_was_refused_counts_as_waiting_for_the_person() ->
 async fn a_sent_blocked_item_joins_the_queue_when_its_blocker_is_done() -> Result<()> {
     // Arrange
     let w = world().await?;
-    let blocker = w.add("Pick a host", json!({})).await?;
-    let blocked = w.add("Ship the feed", json!({})).await?;
-    let blocker_id = w.get(&blocker).await?["id"].clone();
-    w.edit(
-        &blocked,
-        json!({ "state": "blocked", "blocked_by_item_id": blocker_id }),
-    )
-    .await?;
+    let (blocker, blocked) = blocked_on_another(&w).await?;
     w.send_turn(&blocked).await?;
     let before = w.next().await?;
 
@@ -350,14 +346,7 @@ async fn a_sent_blocked_item_joins_the_queue_when_its_blocker_is_done() -> Resul
 async fn a_sent_item_whose_blocker_is_refused_keeps_its_turn_and_waits_for_the_person() -> Result<()> {
     // Arrange
     let w = world().await?;
-    let blocker = w.add("Pick a host", json!({})).await?;
-    let blocked = w.add("Ship the feed", json!({})).await?;
-    let blocker_id = w.get(&blocker).await?["id"].clone();
-    w.edit(
-        &blocked,
-        json!({ "state": "blocked", "blocked_by_item_id": blocker_id }),
-    )
-    .await?;
+    let (blocker, blocked) = blocked_on_another(&w).await?;
     w.send_turn(&blocked).await?;
 
     // Act
@@ -397,7 +386,7 @@ async fn the_heaps_list_is_validated() -> Result<()> {
         )
         .await?;
     let archived_ref = format!("{team_slug}/{}", made.body["slug"].as_str().context("slug")?);
-    let archived_id = made.body["id"].as_str().context("id")?.to_owned();
+    let archived_id = id_of(&made.body).to_owned();
     w.app.set_heap_archived(&archived_id, true).await?;
     let get = |heaps: String| {
         let app = &w.app;
@@ -470,7 +459,7 @@ async fn a_claim_starts_a_run_and_the_queue_moves_on() -> Result<()> {
     // A claim is not audited.
     expect_that!(w.app.count_rows("item_runs").await?, eq(2));
     let item = w.get(&first).await?;
-    let entries = w.app.audit_entries(item["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_entries(id_of(&item)).await?;
     expect_that!(
         entries.iter().map(|(action, _)| action.as_str()).collect::<Vec<_>>(),
         elements_are![eq(&"item_created"), eq(&"turn_opened")]
@@ -500,7 +489,7 @@ async fn a_golden_turn_takes_a_note_to_with_context() -> Result<()> {
     let item = w.get(&key).await?;
     let finished = w.finish(&run, json!({ "cost_usd": 0.31 })).await?;
     let again = w.finish(&run, json!({ "cost_usd": 0.31 })).await?;
-    let entries = w.app.audit_runs(item["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_runs(id_of(&item)).await?;
 
     // Assert
     expect_that!(queued.body["item"]["key"], eq(&json!(key)));
@@ -534,14 +523,7 @@ async fn a_golden_turn_takes_a_note_to_with_context() -> Result<()> {
         ]
     );
     // The stage change is bundled with the end of the turn.
-    let reached_diff = w
-        .app
-        .audit_entries(item["id"].as_str().context("id")?)
-        .await?
-        .into_iter()
-        .find(|(action, _)| action == "turn_reached")
-        .context("no turn_reached entry")?
-        .1;
+    let reached_diff = w.app.audit_diffs(id_of(&item), "turn_reached").await?.remove(0);
     expect_that!(reached_diff["goal"], eq(&json!("with_context")));
     expect_that!(reached_diff["stage"]["before"], eq(&json!("as_written")));
     expect_that!(reached_diff["stage"]["after"], eq(&json!("with_context")));
@@ -563,8 +545,8 @@ async fn a_note_as_written_sent_all_the_way_reaches_defined_in_one_run_and_opens
     let reached = w.reached(&run).await?;
     let item = w.get(&key).await?;
     let queued = w.next().await?;
-    let entries = w.app.audit_entries(item["id"].as_str().context("id")?).await?;
-    let runs = w.app.audit_runs(item["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_entries(id_of(&item)).await?;
+    let runs = w.app.audit_runs(id_of(&item)).await?;
     let finished = w.finish(&run, json!({ "cost_usd": 0.31 })).await?;
 
     // Assert
@@ -581,9 +563,8 @@ async fn a_note_as_written_sent_all_the_way_reaches_defined_in_one_run_and_opens
     expect_that!(queued.body["item"]["key"], eq(&json!(key)));
     expect_that!(finished.status, eq(StatusCode::OK));
     expect_that!(finished.body["end"], eq(&json!("reached")));
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        actions,
+        actions(&entries),
         elements_are![
             eq(&"item_created"),
             eq(&"turn_opened"),
@@ -614,25 +595,8 @@ async fn a_turn_sent_all_the_way_goes_on_to_defined_and_then_to_done() -> Result
     w.edit(&key, json!({ "stage": "with_context" })).await?;
     w.send_all_the_way(&key).await?;
     let run = w.claimed().await?;
-    let version = w.get(&key).await?["version"].clone();
-    let made_task = w
-        .in_run_at(
-            &run,
-            Method::PATCH,
-            &w.item_path(&key).await?,
-            Some(&version),
-            Some(json!({ "kind": "task" })),
-        )
-        .await?;
-    let step = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{}/steps", w.item_path(&key).await?),
-            None,
-            Some(json!({ "title": "Order the certs" })),
-        )
-        .await?;
+    let made_task = w.make_task_in_run(&run, &key).await?;
+    let step = w.add_step_in_run(&run, &key).await?;
 
     // Act
     let reached = w.reached(&run).await?;
@@ -665,26 +629,9 @@ async fn a_note_sent_straight_to_defined_becomes_a_defined_task_and_goes_back_to
     w.send_turn_with(&key, json!({ "reach": "one", "goal": "defined" }))
         .await?;
     let run = w.claimed().await?;
-    let path = w.item_path(&key).await?;
     let written = w.write_context(&run, &key, "Why and how").await?;
-    let made_task = w
-        .in_run_at(
-            &run,
-            Method::PATCH,
-            &path,
-            Some(&w.get(&key).await?["version"]),
-            Some(json!({ "kind": "task" })),
-        )
-        .await?;
-    let step = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{path}/steps"),
-            None,
-            Some(json!({ "title": "Order the certs" })),
-        )
-        .await?;
+    let made_task = w.make_task_in_run(&run, &key).await?;
+    let step = w.add_step_in_run(&run, &key).await?;
 
     // Act
     let reached = w.reached(&run).await?;
@@ -775,7 +722,7 @@ async fn the_next_turn_goes_to_done_after_the_person_defined_the_task_while_the_
     let defined = w.edit(&key, json!({ "stage": "defined" })).await?;
     let reached = w.reached(&run).await?;
     let item = w.get(&key).await?;
-    let entries = w.app.audit_entries(item["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_entries(id_of(&item)).await?;
 
     // Assert: the edit ended the turn that went to defined, and the one to done opened from the item as it is.
     expect_that!(described.status, eq(StatusCode::OK));
@@ -786,9 +733,8 @@ async fn the_next_turn_goes_to_done_after_the_person_defined_the_task_while_the_
     expect_that!(item["stage"], eq(&json!("defined")));
     expect_that!(item["turn"]["goal"], eq(&json!("done")));
     expect_that!(item["turn"]["reach"], eq(&json!("all_the_way")));
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        actions,
+        actions(&entries),
         elements_are![
             eq(&"item_created"),
             eq(&"turn_opened"),
@@ -814,13 +760,7 @@ async fn a_miss_names_the_first_condition_and_leaves_the_run_live() -> Result<()
     let still_live = w.next().await?;
     let _ = w.write_context(&run, &key, "Why and how").await?;
     let asked = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{}/questions", w.item_path(&key).await?),
-            None,
-            Some(json!({ "kind": "question", "text": "Which CA?" })),
-        )
+        .ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
         .await?;
     let open_question = w.reached(&run).await?;
 
@@ -853,26 +793,9 @@ async fn defined_needs_a_task_with_context_and_a_step() -> Result<()> {
 
     // Act
     let note = w.reached(&run).await?;
-    let version = w.get(&key).await?["version"].clone();
-    let made_task = w
-        .in_run_at(
-            &run,
-            Method::PATCH,
-            &w.item_path(&key).await?,
-            Some(&version),
-            Some(json!({ "kind": "task" })),
-        )
-        .await?;
+    let made_task = w.make_task_in_run(&run, &key).await?;
     let no_steps = w.reached(&run).await?;
-    let step = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{}/steps", w.item_path(&key).await?),
-            None,
-            Some(json!({ "title": "Order the certs" })),
-        )
-        .await?;
+    let step = w.add_step_in_run(&run, &key).await?;
     let reached = w.reached(&run).await?;
     let item = w.get(&key).await?;
 
@@ -906,37 +829,13 @@ async fn a_turn_to_with_context_may_report_defined_for_a_task_with_a_step() -> R
     // Arrange
     let w = world().await?;
     let (key, run) = note_in_a_turn_to_with_context(&w).await?;
-    let path = w.item_path(&key).await?;
-    let made_task = w
-        .in_run_at(
-            &run,
-            Method::PATCH,
-            &path,
-            Some(&w.get(&key).await?["version"]),
-            Some(json!({ "kind": "task" })),
-        )
-        .await?;
-    let step = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{path}/steps"),
-            None,
-            Some(json!({ "title": "Order the certs" })),
-        )
-        .await?;
+    let made_task = w.make_task_in_run(&run, &key).await?;
+    let step = w.add_step_in_run(&run, &key).await?;
 
     // Act
     let reached = w.reached_at(&run, "defined").await?;
     let item = w.get(&key).await?;
-    let diff = w
-        .app
-        .audit_entries(item["id"].as_str().context("id")?)
-        .await?
-        .into_iter()
-        .find(|(action, _)| action == "turn_reached")
-        .context("no turn_reached entry")?
-        .1;
+    let diff = w.app.audit_diffs(id_of(&item), "turn_reached").await?.remove(0);
 
     // Assert
     expect_that!(made_task.status, eq(StatusCode::OK));
@@ -1113,24 +1012,8 @@ async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else(
 
     // Act
     let context = w.write_context(&run, &key, "Why and how").await?;
-    let to_task = w
-        .in_run_at(
-            &run,
-            Method::PATCH,
-            &path,
-            Some(&version().await?),
-            Some(json!({ "kind": "task" })),
-        )
-        .await?;
-    let step = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{path}/steps"),
-            None,
-            Some(json!({ "title": "Order the certs" })),
-        )
-        .await?;
+    let to_task = w.make_task_in_run(&run, &key).await?;
+    let step = w.add_step_in_run(&run, &key).await?;
     let step_version = step.body["steps"][0]["version"].clone();
     let ticked = w
         .in_run_at(
@@ -1151,13 +1034,7 @@ async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else(
         )
         .await?;
     let asked = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{path}/questions"),
-            None,
-            Some(json!({ "kind": "question", "text": "Which CA?" })),
-        )
+        .ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
         .await?;
     let started = w
         .in_run_at(
@@ -1196,13 +1073,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     let path = w.item_path(&key).await?;
     let run = w.claimed().await?;
     let asked = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{path}/questions"),
-            None,
-            Some(json!({ "kind": "question", "text": "Which CA?" })),
-        )
+        .ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
         .await?;
     let question_version = asked.body["questions"][0]["version"].clone();
     let version = w.get(&key).await?["version"].clone();
@@ -1328,15 +1199,21 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     Ok(())
 }
 
+/// Two items, the more important one held by a run. Returns its key, the other's key and the run.
+async fn one_of_two_in_a_run(w: &World) -> Result<(String, String, String)> {
+    let mine = w.add("Mine", json!({ "need": "critical" })).await?;
+    w.send_turn(&mine).await?;
+    let other = w.add("Other", json!({})).await?;
+    let run = w.claimed().await?;
+    Ok((mine, other, run))
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_run_writes_only_to_its_own_item_and_only_while_it_lasts() -> Result<()> {
     // Arrange: two items; the run holds the more important one.
     let w = world().await?;
-    let mine = w.add("Mine", json!({ "need": "critical" })).await?;
-    w.send_turn(&mine).await?;
-    let other = w.add("Other", json!({})).await?;
-    let run = w.claimed().await?;
+    let (mine, other, run) = one_of_two_in_a_run(&w).await?;
 
     // Act
     let wrong_item = w.write_context(&run, &other, "Not mine").await?;
@@ -1378,9 +1255,10 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
     let path = w.item_path(&key).await?;
     let own = w
         .app
-        .post(
+        .ask(
             &w.session,
-            &format!("{path}/questions"),
+            &w.heap,
+            &key,
             json!({ "kind": "question", "text": "My own question" }),
         )
         .await?;
@@ -1399,9 +1277,10 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
     expect_that!(answered.status, eq(StatusCode::OK));
     let own2 = w
         .app
-        .post(
+        .ask(
             &w.session,
-            &format!("{path}/questions"),
+            &w.heap,
+            &key,
             json!({ "kind": "question", "text": "Still open" }),
         )
         .await?;
@@ -1420,15 +1299,7 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
         )
         .await?;
     let run = w.claimed().await?;
-    let step = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{path}/steps"),
-            None,
-            Some(json!({ "title": "Order the certs" })),
-        )
-        .await?;
+    let step = w.add_step_in_run(&run, &key).await?;
     w.in_run_at(
         &run,
         Method::PATCH,
@@ -1438,20 +1309,15 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
     )
     .await?;
     let agent = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{path}/questions"),
-            None,
-            Some(json!({ "kind": "question", "text": "Which CA?" })),
-        )
+        .ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
         .await?;
     expect_that!(agent.status, eq(StatusCode::CREATED));
     let person = w
         .app
-        .post(
+        .ask(
             &w.session,
-            &format!("{path}/questions"),
+            &w.heap,
+            &key,
             json!({ "kind": "question", "text": "A question from the person" }),
         )
         .await?;
@@ -1467,17 +1333,7 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
     let item = &taken.body;
     expect_that!(item["turn"], eq(&Value::Null));
     expect_that!(item["steps"][0]["state"], eq(&json!("ticked")));
-    let states: Vec<(&str, &str)> = item["questions"]
-        .as_array()
-        .context("questions")?
-        .iter()
-        .map(|q| {
-            (
-                q["text"].as_str().unwrap_or_default(),
-                q["state"].as_str().unwrap_or_default(),
-            )
-        })
-        .collect();
+    let states = question_states(item);
     expect_that!(states, contains(eq(&("Which CA?", "withdrawn"))));
     expect_that!(states, contains(eq(&("A question from the person", "open"))));
     expect_that!(next_write.status, eq(StatusCode::CONFLICT));
@@ -1488,7 +1344,7 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
     // Taking back is no failure: nothing counts toward stuck.
     let withdrawn_entries = w
         .app
-        .audit_entries(item["id"].as_str().context("id")?)
+        .audit_entries(id_of(item))
         .await?
         .into_iter()
         .filter(|(action, _)| action == "question_withdrawn")
@@ -1537,13 +1393,7 @@ async fn a_run_that_asked_ends_as_asked_and_forgives_earlier_failures() -> Resul
     w.fail_once().await?;
     let run = w.claimed().await?;
     let asked = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{}/questions", w.item_path(&key).await?),
-            None,
-            Some(json!({ "kind": "question", "text": "Which CA?" })),
-        )
+        .ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
         .await?;
     expect_that!(asked.status, eq(StatusCode::CREATED));
 
@@ -1624,27 +1474,25 @@ async fn a_limited_run_is_no_failure_and_leaves_the_failed_runs_as_they_are() ->
     Ok(())
 }
 
+/// Sends a modest item whose run hits the usage limit, and then a better one. Returns both keys.
+async fn limited_and_better(w: &World) -> Result<(String, String)> {
+    let modest = json!({ "need": "nice_to_have", "impact": "m", "effort": "m" });
+    let limited = w.add("Polish the footer", modest).await?;
+    w.send_turn(&limited).await?;
+    let run = w.claimed().await?;
+    w.finish(&run, json!({ "limited": true })).await?;
+    let urgent = json!({ "need": "critical", "impact": "m", "effort": "m" });
+    let better = w.add("Servers are down", urgent).await?;
+    w.send_turn(&better).await?;
+    Ok((limited, better))
+}
+
 #[gtest]
 #[tokio::test]
 async fn an_item_whose_latest_run_was_limited_comes_first_until_a_later_run_ends_otherwise() -> Result<()> {
     // Arrange: a modest item has a run that hits the limit, then a better item is sent.
     let w = world().await?;
-    let limited = w
-        .add(
-            "Polish the footer",
-            json!({ "need": "nice_to_have", "impact": "m", "effort": "m" }),
-        )
-        .await?;
-    w.send_turn(&limited).await?;
-    let run = w.claimed().await?;
-    w.finish(&run, json!({ "limited": true })).await?;
-    let better = w
-        .add(
-            "Servers are down",
-            json!({ "need": "critical", "impact": "m", "effort": "m" }),
-        )
-        .await?;
-    w.send_turn(&better).await?;
+    let (limited, better) = limited_and_better(&w).await?;
 
     // Act
     let first = w.next().await?;
@@ -1732,7 +1580,7 @@ async fn going_past_the_goal_by_hand_ends_the_turn_and_a_late_reached_is_run_ove
     let reached = w.reached(&run).await?;
     let finished = w.finish(&run, json!({ "cost_usd": 0.1 })).await?;
     let item = w.get(&key).await?;
-    let entries = w.app.audit_entries(item["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_entries(id_of(&item)).await?;
 
     // Assert
     expect_that!(described.status, eq(StatusCode::OK));
@@ -1742,11 +1590,7 @@ async fn going_past_the_goal_by_hand_ends_the_turn_and_a_late_reached_is_run_ove
     expect_that!(finished.body["end"], eq(&json!("taken_back")));
     expect_that!(item["stage"], eq(&json!("defined")));
     expect_that!(item["turn"], eq(&Value::Null));
-    let reached_diff = &entries
-        .iter()
-        .find(|(action, _)| action == "turn_reached")
-        .context("no turn_reached entry")?
-        .1;
+    let reached_diff = diff_of(&entries, "turn_reached")?;
     expect_that!(reached_diff["goal"], eq(&json!("with_context")));
     expect_that!(reached_diff["stage"]["before"], eq(&json!("as_written")));
     expect_that!(reached_diff["stage"]["after"], eq(&json!("defined")));
@@ -1784,12 +1628,9 @@ async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -
     let defined = w.edit(&key, json!({ "stage": "defined" })).await?;
     let item = w.get(&key).await?;
     let claim = w.claim().await?;
-    let entries = w.app.audit_entries(item["id"].as_str().context("id")?).await?;
-    let runs = w.app.audit_runs(item["id"].as_str().context("id")?).await?;
-    let history = w
-        .app
-        .history(&w.session, &w.heap, item["id"].as_str().context("id")?)
-        .await?;
+    let entries = w.app.audit_entries(id_of(&item)).await?;
+    let runs = w.app.audit_runs(id_of(&item)).await?;
+    let history = w.app.history(&w.session, &w.heap, id_of(&item)).await?;
 
     // Assert
     expect_that!(opened["turn"]["goal"], eq(&json!("defined")));
@@ -1800,9 +1641,8 @@ async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -
     expect_that!(claim.status, eq(StatusCode::OK));
     expect_that!(claim.body["run"], eq(&Value::Null));
     expect_that!(w.app.count_rows("item_runs").await?, eq(0));
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        actions,
+        actions(&entries),
         elements_are![
             eq(&"item_created"),
             eq(&"turn_opened"),
@@ -1844,7 +1684,7 @@ async fn a_turn_sent_all_the_way_to_defined_opens_the_one_to_done_when_set_by_ha
     // Act
     let defined = w.edit(&key, json!({ "stage": "defined" })).await?;
     let item = w.get(&key).await?;
-    let entries = w.app.audit_entries(item["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_entries(id_of(&item)).await?;
     let claim = w.claim().await?;
 
     // Assert
@@ -1852,9 +1692,8 @@ async fn a_turn_sent_all_the_way_to_defined_opens_the_one_to_done_when_set_by_ha
     expect_that!(item["turn"]["goal"], eq(&json!("done")));
     expect_that!(item["turn"]["line"], eq(&json!("Use the new CA.")));
     expect_that!(item["with_agent"], eq(true));
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        actions,
+        actions(&entries),
         elements_are![
             eq(&"item_created"),
             eq(&"turn_opened"),
@@ -1868,28 +1707,31 @@ async fn a_turn_sent_all_the_way_to_defined_opens_the_one_to_done_when_set_by_ha
     Ok(())
 }
 
+/// The text and the state of each question of the item.
+fn question_states(item: &Value) -> Vec<(&str, &str)> {
+    let questions = &item["questions"];
+    texts(questions, "/text")
+        .into_iter()
+        .zip(texts(questions, "/state"))
+        .collect()
+}
+
 #[gtest]
 #[tokio::test]
 async fn setting_the_stage_to_the_goal_mid_run_takes_the_run_back_and_withdraws_its_questions() -> Result<()> {
     // Arrange: the agent asks a question; the person has an open question of their own.
     let w = world().await?;
     let key = w.add_sent("Rotate the certs").await?;
-    let path = w.item_path(&key).await?;
     let run = w.claimed().await?;
     let agent = w
-        .in_run_at(
-            &run,
-            Method::POST,
-            &format!("{path}/questions"),
-            None,
-            Some(json!({ "kind": "question", "text": "Which CA?" })),
-        )
+        .ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
         .await?;
     let person = w
         .app
-        .post(
+        .ask(
             &w.session,
-            &format!("{path}/questions"),
+            &w.heap,
+            &key,
             json!({ "kind": "question", "text": "My own question" }),
         )
         .await?;
@@ -1899,7 +1741,7 @@ async fn setting_the_stage_to_the_goal_mid_run_takes_the_run_back_and_withdraws_
     let reached = w.reached(&run).await?;
     let finished = w.finish(&run, json!({})).await?;
     let item = w.get(&key).await?;
-    let entries = w.app.audit_entries(item["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_entries(id_of(&item)).await?;
 
     // Assert
     expect_that!(agent.status, eq(StatusCode::CREATED));
@@ -1909,17 +1751,7 @@ async fn setting_the_stage_to_the_goal_mid_run_takes_the_run_back_and_withdraws_
     expect_that!(code(&reached), some(eq("run_over")));
     expect_that!(finished.body["end"], eq(&json!("taken_back")));
     expect_that!(item["turn"], eq(&Value::Null));
-    let states: Vec<(&str, &str)> = item["questions"]
-        .as_array()
-        .context("questions")?
-        .iter()
-        .map(|q| {
-            (
-                q["text"].as_str().unwrap_or_default(),
-                q["state"].as_str().unwrap_or_default(),
-            )
-        })
-        .collect();
+    let states = question_states(&item);
     expect_that!(states, contains(eq(&("Which CA?", "withdrawn"))));
     expect_that!(states, contains(eq(&("My own question", "open"))));
     let withdrawn: Vec<&Value> = entries
@@ -1977,13 +1809,10 @@ async fn a_claim_ends_a_turn_already_at_its_goal_and_takes_the_next_item() -> Re
     expect_that!(claimed.body["run"]["item"]["key"], eq(&json!(other)));
     expect_that!(w.app.count_rows("item_runs").await?, eq(1));
     expect_that!(item["turn"], eq(&Value::Null));
-    let reached = entries
-        .iter()
-        .find(|(action, _)| action == "turn_reached")
-        .context("no turn_reached entry")?;
-    expect_that!(reached.1["how"], eq(&json!("already_met")));
+    let reached = diff_of(&entries, "turn_reached")?;
+    expect_that!(reached["how"], eq(&json!("already_met")));
     // The stage didn't change, so the entry doesn't say it did.
-    expect_that!(reached.1.get("stage"), none());
+    expect_that!(reached.get("stage"), none());
     Ok(())
 }
 
@@ -2079,12 +1908,9 @@ async fn a_run_hands_the_turn_back_and_it_is_no_failure() -> Result<()> {
     expect_that!(finished.status, eq(StatusCode::OK));
     expect_that!(finished.body["end"], eq(&json!("handed_back")));
     expect_that!(finished.body["cost_usd"], eq(&json!(0.2)));
-    let entry = entries
-        .iter()
-        .find(|(action, _)| action == "turn_handed_back")
-        .context("no turn_handed_back entry")?;
+    let entry = diff_of(&entries, "turn_handed_back")?;
     expect_that!(
-        entry.1,
+        entry,
         eq(&json!({ "goal": "with_context", "reason": "Already has its context" }))
     );
     let made_in: Vec<Option<&str>> = runs
@@ -2219,7 +2045,7 @@ async fn three_lapsed_runs_make_the_turn_stuck_and_a_retry_puts_it_back() -> Res
         .app
         .post_empty(&w.session, &format!("{}/turn/retry", w.item_path(&key).await?))
         .await?;
-    let entries = w.app.audit_entries(item["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_entries(id_of(&item)).await?;
 
     // Assert
     expect_that!(offered.body["item"]["key"], eq(&json!(key)));
@@ -2486,10 +2312,7 @@ async fn a_stuck_item_leaves_waiting_when_it_is_closed() -> Result<()> {
 async fn a_run_comments_on_its_own_item_and_not_on_another() -> Result<()> {
     // Arrange: two items; the run holds the more important one.
     let w = world().await?;
-    let mine = w.add("Mine", json!({ "need": "critical" })).await?;
-    w.send_turn(&mine).await?;
-    let other = w.add("Other", json!({})).await?;
-    let run = w.claimed().await?;
+    let (mine, other, run) = one_of_two_in_a_run(&w).await?;
 
     // Act
     let own = w
@@ -2710,35 +2533,41 @@ async fn a_run_in_progress_is_listed_with_no_end_and_no_cost() -> Result<()> {
     Ok(())
 }
 
+/// Sends a critical note in the personal heap, and an expected one in a new agent heap, "Garage". Returns the garage's
+/// ID and its reference.
+async fn sent_in_two_heaps(w: &World) -> Result<(String, String)> {
+    let garage = w.new_heap("Garage").await?;
+    w.app.accept_heap(&w.session, &garage).await?;
+    let in_personal = w.add("In personal", json!({ "need": "critical" })).await?;
+    w.send_turn(&in_personal).await?;
+    let note = json!({ "title": "In garage", "need": "expected" });
+    let in_garage = w.app.new_item_key(&w.session, &garage, note).await?;
+    w.app
+        .send_turn(&w.session, &garage, &in_garage, json!({ "reach": "one" }))
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
+    let garage_ref = w.app.heap_ref(&garage).await?;
+    Ok((garage, garage_ref))
+}
+
+/// Sends an item an agent then has a go at, and another that scores a little above it. Returns both keys.
+async fn started_and_fresh(w: &World) -> Result<(String, String)> {
+    let started = w
+        .add("Rotate the certs", json!({ "impact": "m", "effort": "m" }))
+        .await?;
+    w.send_turn(&started).await?;
+    w.fail_once().await?;
+    let fresh = w.add("Tidy the logs", json!({ "impact": "l", "effort": "m" })).await?;
+    w.send_turn(&fresh).await?;
+    Ok((started, fresh))
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_heaps_priority_multiplies_its_scores_in_the_queue() -> Result<()> {
     // Arrange: the personal heap's note outscores the garage's.
     let w = world().await?;
-    let url = w.app.heap_url(&w.heap).await?;
-    let team = url.split("/heaps/").next().context("heap url")?;
-    let created = w
-        .app
-        .post(&w.session, &format!("{team}/heaps"), json!({ "name": "Garage" }))
-        .await?;
-    let garage = created.body["id"].as_str().context("heap id")?.to_owned();
-    let garage_ref = w.app.heap_ref(&garage).await?;
-    w.app.accept_heap(&w.session, &garage).await?;
-    let in_personal = w.add("In personal", json!({ "need": "critical" })).await?;
-    w.send_turn(&in_personal).await?;
-    let note = w
-        .app
-        .new_item(&w.session, &garage, json!({ "title": "In garage", "need": "expected" }))
-        .await?;
-    let garage_path = format!(
-        "{}/items/{}/turn",
-        w.app.heap_url(&garage).await?,
-        note["key"].as_str().context("key")?
-    );
-    w.app
-        .post(&w.session, &garage_path, json!({ "reach": "one" }))
-        .await?
-        .ensure(StatusCode::CREATED, "send")?;
+    let (garage, garage_ref) = sent_in_two_heaps(&w).await?;
     let both = format!("/api/v1/work/next?heaps={},{garage_ref}", w.heap_ref);
 
     // Act
@@ -2757,13 +2586,7 @@ async fn a_heaps_priority_multiplies_its_scores_in_the_queue() -> Result<()> {
 async fn started_work_comes_before_a_slightly_higher_scored_item() -> Result<()> {
     // Arrange: an agent has had a go at the first item; the second scores a little above it.
     let w = world().await?;
-    let started = w
-        .add("Rotate the certs", json!({ "impact": "m", "effort": "m" }))
-        .await?;
-    w.send_turn(&started).await?;
-    w.fail_once().await?;
-    let fresh = w.add("Tidy the logs", json!({ "impact": "l", "effort": "m" })).await?;
-    w.send_turn(&fresh).await?;
+    let (started, fresh) = started_and_fresh(&w).await?;
     let list = w.app.items(&w.session, &w.heap, "").await?;
 
     // Act
@@ -2856,9 +2679,10 @@ async fn queue_lists_every_candidate_in_the_order_next_takes_them() -> Result<()
     let asked = w.add_sent("Has a question").await?;
     let question = w
         .app
-        .post(
+        .ask(
             &w.session,
-            &format!("{}/questions", w.item_path(&asked).await?),
+            &w.heap,
+            &asked,
             json!({ "kind": "question", "text": "Which CA?" }),
         )
         .await?;
@@ -2888,13 +2712,7 @@ async fn queue_lists_every_candidate_in_the_order_next_takes_them() -> Result<()
 async fn queue_puts_started_work_first_and_says_so() -> Result<()> {
     // Arrange: an agent has had a go at the first item; the second scores a little above it.
     let w = world().await?;
-    let started = w
-        .add("Rotate the certs", json!({ "impact": "m", "effort": "m" }))
-        .await?;
-    w.send_turn(&started).await?;
-    w.fail_once().await?;
-    let fresh = w.add("Tidy the logs", json!({ "impact": "l", "effort": "m" })).await?;
-    w.send_turn(&fresh).await?;
+    let (started, fresh) = started_and_fresh(&w).await?;
 
     // Act
     let queue = w.queue().await?;
@@ -2916,30 +2734,7 @@ async fn queue_puts_started_work_first_and_says_so() -> Result<()> {
 async fn queue_orders_heaps_by_the_persons_priority() -> Result<()> {
     // Arrange: the personal heap's note outscores the garage's.
     let w = world().await?;
-    let url = w.app.heap_url(&w.heap).await?;
-    let team = url.split("/heaps/").next().context("heap url")?;
-    let created = w
-        .app
-        .post(&w.session, &format!("{team}/heaps"), json!({ "name": "Garage" }))
-        .await?;
-    let garage = created.body["id"].as_str().context("heap id")?.to_owned();
-    let garage_ref = w.app.heap_ref(&garage).await?;
-    w.app.accept_heap(&w.session, &garage).await?;
-    let in_personal = w.add("In personal", json!({ "need": "critical" })).await?;
-    w.send_turn(&in_personal).await?;
-    let note = w
-        .app
-        .new_item(&w.session, &garage, json!({ "title": "In garage", "need": "expected" }))
-        .await?;
-    let garage_path = format!(
-        "{}/items/{}/turn",
-        w.app.heap_url(&garage).await?,
-        note["key"].as_str().context("key")?
-    );
-    w.app
-        .post(&w.session, &garage_path, json!({ "reach": "one" }))
-        .await?
-        .ensure(StatusCode::CREATED, "send")?;
+    let (garage, garage_ref) = sent_in_two_heaps(&w).await?;
     let both = format!("/api/v1/work/queue?heaps={},{garage_ref}", w.heap_ref);
     w.app.set_priority(&w.session, &garage, 10).await?;
 
@@ -2993,22 +2788,7 @@ async fn queue_gives_the_position_the_heaps_list_shows() -> Result<()> {
 async fn queue_puts_an_item_the_usage_limit_cut_off_first_and_says_so() -> Result<()> {
     // Arrange: a modest item has a run that hits the limit, then a better item is sent.
     let w = world().await?;
-    let limited = w
-        .add(
-            "Polish the footer",
-            json!({ "need": "nice_to_have", "impact": "m", "effort": "m" }),
-        )
-        .await?;
-    w.send_turn(&limited).await?;
-    let run = w.claimed().await?;
-    w.finish(&run, json!({ "limited": true })).await?;
-    let better = w
-        .add(
-            "Servers are down",
-            json!({ "need": "critical", "impact": "m", "effort": "m" }),
-        )
-        .await?;
-    w.send_turn(&better).await?;
+    let (limited, better) = limited_and_better(&w).await?;
 
     // Act
     let queue = w.queue().await?;
@@ -3030,6 +2810,12 @@ impl World {
         self.app
             .get(&self.session, &format!("/api/v1/work/watches?heaps={}", self.heap_ref))
             .await
+    }
+
+    /// The turn of the only watch.
+    async fn watched_turn(&self) -> Result<String> {
+        let watches = self.watches().await?.body;
+        Ok(watches["watches"][0]["turn_id"].as_str().context("turn")?.to_owned())
     }
 
     async fn fire(&self, turn: &str, what: &str) -> Result<TestResponse> {
@@ -3087,11 +2873,8 @@ async fn a_run_ends_by_watching_and_its_item_leaves_the_queue() -> Result<()> {
     expect_that!(waiting.to_string(), not(contains_substring(key.as_str())));
     expect_that!(finished.body["end"], eq(&json!("watching")));
     expect_that!(finished.body["cost_usd"], eq(&json!(0.2)));
-    let entry = entries
-        .iter()
-        .find(|(action, _)| action == "turn_watching")
-        .context("no turn_watching entry")?;
-    expect_that!(entry.1, eq(&json!({ "goal": "with_context", "url": PR })));
+    let entry = diff_of(&entries, "turn_watching")?;
+    expect_that!(entry, eq(&json!({ "goal": "with_context", "url": PR })));
     Ok(())
 }
 
@@ -3130,15 +2913,9 @@ async fn a_run_that_asked_cannot_also_watch_and_nothing_is_written() -> Result<(
     let w = world().await?;
     let key = w.add_sent("Rotate the certs").await?;
     let run = w.claimed().await?;
-    w.in_run_at(
-        &run,
-        Method::POST,
-        &format!("{}/questions", w.item_path(&key).await?),
-        None,
-        Some(json!({ "kind": "question", "text": "Which CA?" })),
-    )
-    .await?
-    .ensure(StatusCode::CREATED, "ask")?;
+    w.ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
+        .await?
+        .ensure(StatusCode::CREATED, "ask")?;
     let audit_before = w.app.count_rows("audit_log").await?;
 
     // Act
@@ -3222,10 +2999,7 @@ async fn a_watch_ends_with_its_turn_and_firing_it_then_writes_nothing() -> Resul
     let w = world().await?;
     let key = w.add_sent("Rotate the certs").await?;
     w.watching().await?;
-    let turn = w.watches().await?.body["watches"][0]["turn_id"]
-        .as_str()
-        .context("turn")?
-        .to_owned();
+    let turn = w.watched_turn().await?;
     let taken = w
         .app
         .delete(&w.session, &format!("{}/turn", w.item_path(&key).await?))
@@ -3252,10 +3026,7 @@ async fn firing_needs_what_came() -> Result<()> {
     let w = world().await?;
     w.add_sent("Rotate the certs").await?;
     w.watching().await?;
-    let turn = w.watches().await?.body["watches"][0]["turn_id"]
-        .as_str()
-        .context("turn")?
-        .to_owned();
+    let turn = w.watched_turn().await?;
 
     // Act
     let empty = w.fire(&turn, "  ").await?;
@@ -3385,18 +3156,8 @@ async fn a_heap_outside_the_agent_heaps_gives_no_work() -> Result<()> {
 async fn no_heaps_named_is_all_the_agent_heaps() -> Result<()> {
     // Arrange: a send in each of two agent heaps, and one in a heap that isn't.
     let w = world().await?;
-    let url = w.app.heap_url(&w.heap).await?;
-    let team = url.split("/heaps/").next().context("heap url")?;
-    let made = w
-        .app
-        .post(&w.session, &format!("{team}/heaps"), json!({ "name": "Garage" }))
-        .await?;
-    let garage = made.body["id"].as_str().context("heap id")?.to_owned();
-    let apart = w
-        .app
-        .post(&w.session, &format!("{team}/heaps"), json!({ "name": "Apart" }))
-        .await?;
-    let apart = apart.body["id"].as_str().context("heap id")?.to_owned();
+    let garage = w.new_heap("Garage").await?;
+    let apart = w.new_heap("Apart").await?;
     w.app.accept_heap(&w.session, &garage).await?;
     let mut sent = Vec::new();
     for (heap, title) in [(&w.heap, "Personal"), (&garage, "Garage"), (&apart, "Apart")] {
@@ -3427,10 +3188,7 @@ async fn a_loop_checks_only_the_watches_of_its_own_person() -> Result<()> {
     // Arrange: Bob's run watches a pull request on his send.
     let (w, bob) = shared_pair().await?;
     w.add_sent_as(&bob, "Bob's").await?;
-    let run = w.claim_as(&bob).await?.body["run"]["id"]
-        .as_str()
-        .context("no run")?
-        .to_owned();
+    let run = w.app.claimed(&bob, &w.heap).await?;
     w.app
         .post(&bob, &format!("/api/v1/work/runs/{run}/watch"), json!({ "url": PR }))
         .await?
@@ -3453,10 +3211,7 @@ async fn the_results_are_the_runs_on_turns_the_person_opened() -> Result<()> {
     // Arrange: a run reached on Bob's send.
     let (w, bob) = shared_pair().await?;
     w.add_sent_as(&bob, "Bob's").await?;
-    let run = w.claim_as(&bob).await?.body["run"]["id"]
-        .as_str()
-        .context("no run")?
-        .to_owned();
+    let run = w.app.claimed(&bob, &w.heap).await?;
     w.app
         .post(
             &bob,

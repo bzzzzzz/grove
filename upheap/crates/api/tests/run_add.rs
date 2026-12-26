@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, Held, TestResponse, code, held};
+use common::{CSRF, Held, TestResponse, code, held, id_of};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -378,7 +378,7 @@ async fn the_audit_entry_of_an_item_a_run_added_carries_the_run() -> Result<()> 
     let added = s.add(json!({ "title": "Follow up", "description": "Context" })).await?;
 
     // Assert
-    let id = added.body["id"].as_str().context("id")?;
+    let id = id_of(&added.body);
     let runs = s.app.audit_runs(id).await?;
     expect_that!(runs, eq(&vec![("item_created".to_owned(), Some(s.run.clone()))]));
     Ok(())
@@ -398,10 +398,7 @@ async fn the_heap_audit_names_the_run_and_item_of_an_agents_change_and_not_of_a_
         .app
         .patch(&s.session, &path, &current["version"], json!({ "title": "Renamed" }))
         .await?;
-    let audit = s
-        .app
-        .history(&s.session, &s.heap, current["id"].as_str().context("id")?)
-        .await?;
+    let audit = s.app.history(&s.session, &s.heap, id_of(&current)).await?;
 
     // Assert
     expect_that!(by_run.status, eq(StatusCode::OK));

@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, registered, titles};
+use common::{TestApp, id_of, registered, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -221,7 +221,7 @@ async fn the_counts_are_sums_over_the_heap_and_its_children() -> Result<()> {
     w.app
         .patch(
             &w.session,
-            &w.app.item_url(blocked["id"].as_str().context("id")?).await?,
+            &w.app.item_url(id_of(&blocked)).await?,
             &json!(1),
             json!({ "state": "blocked" }),
         )

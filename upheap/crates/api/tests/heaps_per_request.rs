@@ -6,7 +6,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, registered};
+use common::{TestApp, id_of, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::across_heaps::MAX_HEAPS_PER_REQUEST;
@@ -51,7 +51,7 @@ impl World {
             .post(&self.session, &format!("{team}/heaps"), heap)
             .await?
             .ensure(StatusCode::CREATED, "heap")?;
-        let child = made.body["id"].as_str().context("id")?;
+        let child = id_of(&made.body);
         self.app
             .set_priority(&self.session, child, priority)
             .await?
@@ -71,7 +71,7 @@ impl World {
     }
 
     async fn ask(&self, item: &Value) -> Result<()> {
-        let path = self.app.item_url(item["id"].as_str().context("id")?).await?;
+        let path = self.app.item_url(id_of(item)).await?;
         let question = json!({ "kind": "question", "text": "Which one?" });
         self.app
             .post(&self.session, &format!("{path}/questions"), question)

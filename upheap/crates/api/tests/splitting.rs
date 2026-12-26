@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, World, code, key_of, world};
+use common::{TestResponse, World, code, diff_of, id_of, key_of, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -84,14 +84,37 @@ impl World {
             .await
     }
 
-    async fn add_step_in_run(&self, run: &str, key: &str) -> Result<TestResponse> {
-        self.in_run(
-            run,
-            Method::POST,
-            &format!("{}/steps", self.item_path(key).await?),
-            Some(json!({ "title": "Do it" })),
-        )
-        .await
+    /// The task "Rotate staging", which `run` makes from `note` with a step.
+    async fn staging_task_in_run(&self, run: &str, note: &Value) -> Result<Value> {
+        let task = self
+            .split_in_run(run, note, "Rotate staging", json!({}))
+            .await?
+            .ensure(StatusCode::CREATED, "split")?
+            .body;
+        self.add_step_in_run(run, key_of(&task))
+            .await?
+            .ensure(StatusCode::CREATED, "step")?;
+        Ok(task)
+    }
+
+    /// A run on the turn of a note that made the task "Rotate staging" from it and failed, and the run that tries the
+    /// turn again. Returns the note, the task and the second run.
+    async fn split_by_a_failed_run(&self) -> Result<(Value, Value, String)> {
+        let (note, first) = self.note_in_a_run("expected").await?;
+        let made = self
+            .split_in_run(&first, &note, "Rotate staging", json!({}))
+            .await?
+            .body;
+        self.app
+            .post(
+                &self.session,
+                &format!("/api/v1/work/runs/{first}/finish"),
+                json!({ "failure": "The tool crashed" }),
+            )
+            .await?
+            .ensure(StatusCode::OK, "finish")?;
+        let second = self.claimed().await?;
+        Ok((note, made, second))
     }
 
     async fn became(&self, key: &str) -> Result<TestResponse> {
@@ -156,7 +179,7 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
     expect_that!(became.body["turn"], eq(&Value::Null));
     expect_that!(became.body["became"].as_array().map(Vec::len), some(eq(2)));
     // The age counts from the note's creation: its stored arrival is the note's `created_at`.
-    let a_id = a.body["id"].as_str().context("id")?;
+    let a_id = id_of(&a.body);
     expect_that!(
         w.app.item_arrives_at(a_id).await?,
         some(eq(note["created_at"].as_i64().context("created_at")?))
@@ -173,7 +196,7 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
     expect_that!(note_now["became"][1]["state"], eq(&json!("blocked")));
     expect_that!(note_now["became"][1]["kind"], eq(&json!("task")));
     expect_that!(note_now["became"][0]["heap"]["id"], eq(&json!(w.heap.as_str())));
-    let runs = w.app.audit_runs(note["id"].as_str().context("id")?).await?;
+    let runs = w.app.audit_runs(id_of(&note)).await?;
     expect_that!(runs.iter().any(|(_, run)| run.is_some()), eq(true));
     let queue = w
         .app
@@ -195,14 +218,13 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
 async fn split_and_became(reach: &str) -> Result<(World, Value, Value, Value, Value)> {
     let w = world().await?;
     let (note, run) = w.note_in_a_run_reaching("critical", reach).await?;
-    let a = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
-    w.add_step_in_run(&run, key_of(&a.body)).await?;
+    let a = w.staging_task_in_run(&run, &note).await?;
     let b = w
         .split_in_run(
             &run,
             &note,
             "Rotate production",
-            json!({ "blocked_by": id(&a.body), "need": "critical" }),
+            json!({ "blocked_by": id(&a), "need": "critical" }),
         )
         .await?;
     w.add_step_in_run(&run, key_of(&b.body)).await?;
@@ -224,7 +246,7 @@ async fn split_and_became(reach: &str) -> Result<(World, Value, Value, Value, Va
     w.became_in_run(&run, key_of(&note))
         .await?
         .ensure(StatusCode::OK, "became")?;
-    Ok((w, note, a.body, b.body, c.body))
+    Ok((w, note, a, b.body, c.body))
 }
 
 #[gtest]
@@ -268,23 +290,19 @@ async fn became_ends_the_turn_the_person_sent_on_a_split_task_and_passes_none_on
     // Arrange: a note sent all the way; its run makes task A, and the person sends A on, one state, before it became.
     let w = world().await?;
     let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    let a = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
-    w.add_step_in_run(&run, key_of(&a.body)).await?;
-    w.send_turn(key_of(&a.body)).await?;
+    let a = w.staging_task_in_run(&run, &note).await?;
+    w.send_turn(key_of(&a)).await?;
 
     // Act
     let became = w.became_in_run(&run, key_of(&note)).await?;
 
     // Assert: defined meets A's turn, so it ended as reached, and A gets no turn from the note.
     expect_that!(became.status, eq(StatusCode::OK));
-    expect_that!(w.get(key_of(&a.body)).await?["turn"], eq(&Value::Null));
-    let entries = w.app.audit_entries(a.body["id"].as_str().context("id")?).await?;
-    let reached = entries
-        .iter()
-        .find(|(action, _)| action == "turn_reached")
-        .context("no turn_reached entry")?;
-    expect_that!(reached.1["how"], eq(&json!("became")));
-    expect_that!(reached.1["goal"], eq(&json!("defined")));
+    expect_that!(w.get(key_of(&a)).await?["turn"], eq(&Value::Null));
+    let entries = w.app.audit_entries(id_of(&a)).await?;
+    let reached = diff_of(&entries, "turn_reached")?;
+    expect_that!(reached["how"], eq(&json!("became")));
+    expect_that!(reached["goal"], eq(&json!("defined")));
     expect_that!(
         entries.iter().filter(|(action, _)| action == "turn_opened").count(),
         eq(1)
@@ -299,13 +317,12 @@ async fn a_split_task_s_turn_to_done_stays_open_through_became() -> Result<()> {
     // sets back to with context, so became defines it again.
     let w = world().await?;
     let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    let a = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
-    w.add_step_in_run(&run, key_of(&a.body)).await?;
-    w.edit(key_of(&a.body), json!({ "stage": "defined" }))
+    let a = w.staging_task_in_run(&run, &note).await?;
+    w.edit(key_of(&a), json!({ "stage": "defined" }))
         .await?
         .ensure(StatusCode::OK, "stage")?;
-    w.send_turn(key_of(&a.body)).await?;
-    w.edit(key_of(&a.body), json!({ "stage": "with_context" }))
+    w.send_turn(key_of(&a)).await?;
+    w.edit(key_of(&a), json!({ "stage": "with_context" }))
         .await?
         .ensure(StatusCode::OK, "stage")?;
 
@@ -314,7 +331,7 @@ async fn a_split_task_s_turn_to_done_stays_open_through_became() -> Result<()> {
 
     // Assert
     expect_that!(became.status, eq(StatusCode::OK));
-    let turn = &w.get(key_of(&a.body)).await?["turn"];
+    let turn = &w.get(key_of(&a)).await?["turn"];
     expect_that!(turn["reach"], eq(&json!("one")));
     expect_that!(turn["goal"], eq(&json!("done")));
     Ok(())
@@ -326,9 +343,8 @@ async fn a_split_task_the_person_started_gets_no_turn() -> Result<()> {
     // Arrange: a note sent all the way; its run makes task A, and the person starts A before it became.
     let w = world().await?;
     let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    let a = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
-    w.add_step_in_run(&run, key_of(&a.body)).await?;
-    w.edit(key_of(&a.body), json!({ "state": "in_progress" }))
+    let a = w.staging_task_in_run(&run, &note).await?;
+    w.edit(key_of(&a), json!({ "state": "in_progress" }))
         .await?
         .ensure(StatusCode::OK, "start")?;
 
@@ -337,7 +353,7 @@ async fn a_split_task_the_person_started_gets_no_turn() -> Result<()> {
 
     // Assert
     expect_that!(became.status, eq(StatusCode::OK));
-    expect_that!(w.get(key_of(&a.body)).await?["turn"], eq(&Value::Null));
+    expect_that!(w.get(key_of(&a)).await?["turn"], eq(&Value::Null));
     Ok(())
 }
 
@@ -589,8 +605,7 @@ async fn reached_after_became_is_nothing_to_do_and_a_second_became_is_run_over()
     // Arrange
     let w = world().await?;
     let (note, run) = w.note_in_a_run("expected").await?;
-    let task = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
-    w.add_step_in_run(&run, key_of(&task.body)).await?;
+    w.staging_task_in_run(&run, &note).await?;
     w.became_in_run(&run, key_of(&note)).await?;
 
     // Act
@@ -658,10 +673,7 @@ async fn a_person_splits_only_an_open_note_of_the_same_heap() -> Result<()> {
     expect_that!(stranger.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(code(&stranger), some(eq("origin_not_in_heap")));
     expect_that!(fresh.status, eq(StatusCode::CREATED));
-    expect_that!(
-        w.app.item_arrives_at(fresh.body["id"].as_str().context("id")?).await?,
-        none()
-    );
+    expect_that!(w.app.item_arrives_at(id_of(&fresh.body)).await?, none());
     Ok(())
 }
 
@@ -804,17 +816,7 @@ async fn a_run_adds_steps_to_the_tasks_split_from_its_note_and_writes_nothing_el
 async fn a_run_tried_again_blocks_on_a_task_the_failed_run_of_its_turn_made() -> Result<()> {
     // Arrange: the first run makes a task and fails; the turn is claimed again.
     let w = world().await?;
-    let (note, first) = w.note_in_a_run("expected").await?;
-    let made = w.split_in_run(&first, &note, "Rotate staging", json!({})).await?.body;
-    w.app
-        .post(
-            &w.session,
-            &format!("/api/v1/work/runs/{first}/finish"),
-            json!({ "failure": "The tool crashed" }),
-        )
-        .await?
-        .ensure(StatusCode::OK, "finish")?;
-    let second = w.claimed().await?;
+    let (note, made, second) = w.split_by_a_failed_run().await?;
 
     // Act
     let chained = w
@@ -860,17 +862,7 @@ async fn a_follow_up_a_run_adds_without_from_is_not_what_the_note_became() -> Re
 async fn a_run_tried_again_adds_steps_to_the_tasks_the_failed_run_of_its_turn_split() -> Result<()> {
     // Arrange: the first run makes a task without its step and fails.
     let w = world().await?;
-    let (note, first) = w.note_in_a_run("expected").await?;
-    let made = w.split_in_run(&first, &note, "Rotate staging", json!({})).await?.body;
-    w.app
-        .post(
-            &w.session,
-            &format!("/api/v1/work/runs/{first}/finish"),
-            json!({ "failure": "The tool crashed" }),
-        )
-        .await?
-        .ensure(StatusCode::OK, "finish")?;
-    let second = w.claimed().await?;
+    let (note, made, second) = w.split_by_a_failed_run().await?;
 
     // Act
     let stepped = w.add_step_in_run(&second, key_of(&made)).await?;
@@ -907,13 +899,10 @@ async fn became_ends_the_prepare_turn_of_a_task_the_person_split_and_passes_the_
 
     // Assert: the prepare turn ended as reached, and the task has the note's turn, all the way to done.
     expect_that!(became.status, eq(StatusCode::OK));
-    let entries = w.app.audit_entries(task.body["id"].as_str().context("id")?).await?;
-    let reached = entries
-        .iter()
-        .find(|(action, _)| action == "turn_reached")
-        .context("no turn_reached entry")?;
-    expect_that!(reached.1["how"], eq(&json!("became")));
-    expect_that!(reached.1["goal"], eq(&json!("defined")));
+    let entries = w.app.audit_entries(id_of(&task.body)).await?;
+    let reached = diff_of(&entries, "turn_reached")?;
+    expect_that!(reached["how"], eq(&json!("became")));
+    expect_that!(reached["goal"], eq(&json!("defined")));
     let turn = &w.get(key_of(&task.body)).await?["turn"];
     expect_that!(turn["reach"], eq(&json!("all_the_way")));
     expect_that!(turn["goal"], eq(&json!("done")));
@@ -942,7 +931,7 @@ async fn became_ends_the_prepare_turn_of_a_task_the_person_split_from_a_note_sen
 
     // Assert: the prepare turn ended as reached, and no turn is left on the task.
     expect_that!(became.status, eq(StatusCode::OK));
-    let entries = w.app.audit_entries(task.body["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_entries(id_of(&task.body)).await?;
     expect_that!(
         entries
             .iter()
@@ -959,10 +948,9 @@ async fn a_split_task_the_person_sent_all_the_way_goes_on_with_its_own_turn() ->
     // Arrange: a note sent all the way; its run makes task A, and the person sends A all the way too.
     let w = world().await?;
     let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    let a = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
-    w.add_step_in_run(&run, key_of(&a.body)).await?;
-    w.send_turn_reaching(key_of(&a.body), "all_the_way").await?;
-    let sent = w.get(key_of(&a.body)).await?["turn"].clone();
+    let a = w.staging_task_in_run(&run, &note).await?;
+    w.send_turn_reaching(key_of(&a), "all_the_way").await?;
+    let sent = w.get(key_of(&a)).await?["turn"].clone();
 
     // Act
     let became = w.became_in_run(&run, key_of(&note)).await?;
@@ -970,8 +958,8 @@ async fn a_split_task_the_person_sent_all_the_way_goes_on_with_its_own_turn() ->
     // Assert: A's turn to defined ended as reached and its own follow-on goes to done; the note passes none on.
     expect_that!(became.status, eq(StatusCode::OK));
     expect_that!(sent["goal"], eq(&json!("defined")));
-    expect_that!(w.get(key_of(&a.body)).await?["turn"]["goal"], eq(&json!("done")));
-    let entries = w.app.audit_entries(a.body["id"].as_str().context("id")?).await?;
+    expect_that!(w.get(key_of(&a)).await?["turn"]["goal"], eq(&json!("done")));
+    let entries = w.app.audit_entries(id_of(&a)).await?;
     expect_that!(
         entries.iter().filter(|(action, _)| action == "turn_opened").count(),
         eq(2)
@@ -1277,6 +1265,19 @@ impl World {
         self.make_heap_named(note, "Blog move").await
     }
 
+    /// The task "Move posts", which `run` makes from `note` in the made `heap`.
+    async fn move_posts_task(&self, run: &str, note: &Value, heap: &Value) -> Result<TestResponse> {
+        let task = json!({ "title": "Move posts", "kind": "task", "description": "Done when: moved." });
+        self.add_to_heap(heap, Some(run), note, task).await
+    }
+
+    /// Adds a step in `run` to `task` of the made `heap`.
+    async fn step_in_made_heap(&self, run: &str, heap: &Value, task: &Value) -> Result<TestResponse> {
+        let path = format!("{}/items/{}/steps", self.made_path(heap).await?, key_of(task));
+        self.in_run(run, Method::POST, &path, Some(json!({ "title": "Do it" })))
+            .await
+    }
+
     /// Makes a heap from `note` as the person, and returns it.
     async fn made_heap(&self, note: &Value, name: &str) -> Result<Value> {
         let made = self
@@ -1518,8 +1519,7 @@ async fn a_runs_became_checks_the_heap_made_from_its_note_and_defines_its_tasks(
     let heap = made.body;
     w.send_turn_reaching(key_of(&note), "all_the_way").await?;
     let run = w.claimed().await?;
-    let own = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
-    w.add_step_in_run(&run, key_of(&own.body)).await?;
+    let own = w.staging_task_in_run(&run, &note).await?;
     let message = |refused: &TestResponse| refused.body["title"].clone();
 
     // Act and assert: the heap has no context.
@@ -1575,25 +1575,11 @@ async fn a_runs_became_checks_the_heap_made_from_its_note_and_defines_its_tasks(
     expect_that!(described.status, eq(StatusCode::OK));
 
     // Act and assert: a task in the heap needs its steps, like any made from the note.
-    let task = w
-        .add_to_heap(
-            &heap,
-            Some(&run),
-            &note,
-            json!({ "title": "Move posts", "kind": "task", "description": "Done when: moved." }),
-        )
-        .await?;
+    let task = w.move_posts_task(&run, &note, &heap).await?;
     expect_that!(task.status, eq(StatusCode::CREATED));
     let no_step = w.became_in_run(&run, key_of(&note)).await?;
     expect_that!(code(&no_step), some(eq("not_reached")));
-    let step = w
-        .in_run(
-            &run,
-            Method::POST,
-            &format!("{}/items/{}/steps", w.made_path(&heap).await?, key_of(&task.body)),
-            Some(json!({ "title": "Do it" })),
-        )
-        .await?;
+    let step = w.step_in_made_heap(&run, &heap, &task.body).await?;
     expect_that!(step.status, eq(StatusCode::CREATED));
     let became = w.became_in_run(&run, key_of(&note)).await?;
 
@@ -1607,14 +1593,14 @@ async fn a_runs_became_checks_the_heap_made_from_its_note_and_defines_its_tasks(
         eq(&json!(format!(
             "Became heap {}/blog-move \"Blog move\" (2 items) and 1 item: {} \"Rotate staging\"",
             w.team_slug().await?,
-            key_of(&own.body)
+            key_of(&own)
         )))
     );
     // The heap's task is defined and has no turn, though the note went all the way; the note's own heap's task has.
     let task_now = w.get_in(&heap, key_of(&task.body)).await?;
     expect_that!(task_now["stage"], eq(&json!("defined")));
     expect_that!(task_now["turn"], eq(&Value::Null));
-    let own_now = w.get(key_of(&own.body)).await?;
+    let own_now = w.get(key_of(&own)).await?;
     expect_that!(own_now["stage"], eq(&json!("defined")));
     expect_that!(own_now["turn"].is_object(), eq(true));
     Ok(())
@@ -1670,22 +1656,8 @@ async fn a_runs_became_writes_a_made_heap_task_in_that_heap_s_history() -> Resul
     let w = world().await?;
     let (note, run) = w.note_in_a_run_reaching("expected", "all_the_way").await?;
     let heap = w.made_heap(&note, "Blog move").await?;
-    let task = w
-        .add_to_heap(
-            &heap,
-            Some(&run),
-            &note,
-            json!({ "title": "Move posts", "kind": "task", "description": "Done when: moved." }),
-        )
-        .await?;
-    let step = w
-        .in_run(
-            &run,
-            Method::POST,
-            &format!("{}/items/{}/steps", w.made_path(&heap).await?, key_of(&task.body)),
-            Some(json!({ "title": "Do it" })),
-        )
-        .await?;
+    let task = w.move_posts_task(&run, &note, &heap).await?;
+    let step = w.step_in_made_heap(&run, &heap, &task.body).await?;
     expect_that!(step.status, eq(StatusCode::CREATED));
 
     // Act
@@ -1694,13 +1666,13 @@ async fn a_runs_became_writes_a_made_heap_task_in_that_heap_s_history() -> Resul
     // Assert: the task's stage change is in the made heap's history, and the note's close in the note's heap's.
     expect_that!(became.status, eq(StatusCode::OK));
     let heap_id = heap["id"].as_str().context("heap id")?.to_owned();
-    let entries = w.app.audit_heaps(task.body["id"].as_str().context("id")?).await?;
+    let entries = w.app.audit_heaps(id_of(&task.body)).await?;
     let updated: Vec<_> = entries.iter().filter(|(action, _)| action == "item_updated").collect();
     expect_that!(updated.is_empty(), eq(false));
     for (_, entry_heap) in &updated {
         expect_that!(entry_heap.as_deref(), some(eq(heap_id.as_str())));
     }
-    let note_entries = w.app.audit_heaps(note["id"].as_str().context("id")?).await?;
+    let note_entries = w.app.audit_heaps(id_of(&note)).await?;
     let note_heap = note["heap_id"].as_str().context("note heap")?;
     let note_closed = note_entries.last().context("note entry")?;
     expect_that!(note_closed.1.as_deref(), some(eq(note_heap)));
@@ -1717,8 +1689,7 @@ async fn a_heap_the_person_archived_does_not_hold_back_a_runs_became() -> Result
     w.app
         .set_heap_archived(heap["id"].as_str().context("heap id")?, true)
         .await?;
-    let own = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
-    w.add_step_in_run(&run, key_of(&own.body)).await?;
+    w.staging_task_in_run(&run, &note).await?;
 
     // Act
     let became = w.became_in_run(&run, key_of(&note)).await?;
