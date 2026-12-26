@@ -1,15 +1,12 @@
 //! What `grove-home --describe` prints is what `grove` reads.
 
 use googletest::prelude::*;
+use serde_json::json;
 
 #[gtest]
 fn grove_reads_what_it_says_of_itself() {
-    let says = grove_testing::describe("home");
+    // Whoever shows the page opens it in the browser too, so it has no action for that.
+    let expected = json!({"scope": "person", "serves": true, "status": false, "page": true, "actions": []});
 
-    expect_eq!(says["scope"], "person");
-    expect_eq!(says["serves"], true);
-    expect_eq!(says["status"], false);
-    expect_eq!(says["page"], true);
-    // Whoever shows the page opens it in the browser too.
-    expect_eq!(says["actions"], serde_json::json!([]));
+    grove_testing::expect_says("home", &expected);
 }

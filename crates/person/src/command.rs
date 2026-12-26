@@ -28,6 +28,18 @@ pub fn end<E: Display>(command: &str, done: Result<(), E>) -> u8 {
     }
 }
 
+/// Runs the command line of an extension called as `command`, whose `work` reads the arguments, and returns its exit code.
+pub async fn run<E: Display>(
+    command: &str,
+    describe: impl FnOnce() -> Value,
+    work: impl AsyncFnOnce() -> Result<(), E>,
+) -> u8 {
+    if is_described(describe) {
+        return 0;
+    }
+    end(command, work().await)
+}
+
 /// The `grove` that ran this; without one, says to run it as `command`.
 pub fn grove(command: &str) -> Result<PathBuf, Fault> {
     std::env::var_os("GROVE_BIN")

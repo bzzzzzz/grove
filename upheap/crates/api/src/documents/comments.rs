@@ -89,10 +89,17 @@ async fn add_document_comment(
             body.block.map(BlockKey::new),
         )
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(to_added_dto(added, state.services.now(), &tz)),
-    ))
+    Ok(commented(&state, added, &tz))
+}
+
+/// The answer to a comment that was added.
+fn commented(
+    state: &AppState,
+    added: AddedDocumentComment,
+    tz: &TimeZone,
+) -> (StatusCode, Json<DocumentCommentAddedDto>) {
+    let added = to_added_dto(added, state.services.now(), tz);
+    (StatusCode::CREATED, Json(added))
 }
 
 /// Adds a reply in the thread of a comment, on the document's latest version, and answers with the new comment's
@@ -117,10 +124,7 @@ async fn add_document_reply(
         .services
         .add_document_reply(path.principal, path.item_id, path.number, path.comment, text)
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(to_added_dto(added, state.services.now(), &tz)),
-    ))
+    Ok(commented(&state, added, &tz))
 }
 
 fn to_added_dto(added: AddedDocumentComment, as_of: Timestamp, tz: &TimeZone) -> DocumentCommentAddedDto {

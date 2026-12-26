@@ -286,6 +286,10 @@ mod tests {
         split_blocks(source).expect("valid source")
     }
 
+    fn kinds(blocks: &[Block]) -> Vec<BlockKind> {
+        blocks.iter().map(|block| block.kind).collect()
+    }
+
     fn texts<'a>(source: &'a str, blocks: &[Block]) -> Vec<&'a str> {
         blocks
             .iter()
@@ -298,7 +302,7 @@ mod tests {
         let found = blocks(EVERY_KIND);
 
         expect_that!(
-            found.iter().map(|block| block.kind).collect::<Vec<_>>(),
+            kinds(&found),
             elements_are![
                 eq(&BlockKind::Heading),
                 eq(&BlockKind::Paragraph),
@@ -401,7 +405,7 @@ mod tests {
         let found = blocks(source);
 
         expect_that!(
-            found.iter().map(|block| block.kind).collect::<Vec<_>>(),
+            kinds(&found),
             elements_are![eq(&BlockKind::List), eq(&BlockKind::Quote)]
         );
     }
@@ -470,7 +474,7 @@ mod tests {
         let found = blocks(source);
 
         expect_that!(
-            found.iter().map(|block| block.kind).collect::<Vec<_>>(),
+            kinds(&found),
             elements_are![eq(&BlockKind::Paragraph), eq(&BlockKind::List)]
         );
     }

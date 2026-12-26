@@ -24,6 +24,12 @@ fn grove(dir: Option<&Path>, args: &[&str]) -> Output {
     command.args(args).output().expect("grove runs")
 }
 
+/// `grove` run in the folder `dir`, with no graph named.
+fn grove_inside(dir: &Path, args: &[&str]) -> Output {
+    let mut command = Command::new(grove_testing::program("grove"));
+    command.current_dir(dir).args(args).output().expect("grove runs")
+}
+
 fn on_fixture(args: &[&str]) -> Output {
     grove(Some(Path::new(&fixture())), args)
 }
@@ -274,11 +280,7 @@ fn two_matches_by_key_are_refused_with_exit_3() {
 fn no_graph_exits_6() {
     let dir = TempDir::new().expect("a temp dir");
 
-    let output = Command::new(grove_testing::program("grove"))
-        .current_dir(dir.path())
-        .args(["get", ""])
-        .output()
-        .expect("grove runs");
+    let output = grove_inside(dir.path(), &["get", ""]);
 
     expect_eq!(output.status.code(), Some(6));
     expect_that!(
@@ -321,6 +323,13 @@ fn grove_with_input(dir: &Path, args: &[&str], input: &str) -> Output {
     run_with(grove.arg("--graph").arg(dir).args(args), input)
 }
 
+/// What `grove apply` prints of edits that apply.
+fn applied(dir: &Path, edits: &str) -> Value {
+    let output = grove_with_input(dir, &["apply"], edits);
+    expect_eq!(output.status.code(), Some(0));
+    stdout_json(&output)
+}
+
 #[gtest]
 fn get_shows_the_revision() {
     let view = stdout_json(&on_fixture(&["get", CONTRACT]));
@@ -349,10 +358,8 @@ fn apply_writes_what_the_edits_say_and_prints_what_changed() {
     let dir = empty_graph();
     let edits = r#"[{"create": {"under": {"path": ""}, "name": "Laptop", "title": "My laptop"}}]"#;
 
-    let output = grove_with_input(dir.path(), &["apply"], edits);
+    let applied = applied(dir.path(), edits);
 
-    let applied = stdout_json(&output);
-    expect_eq!(output.status.code(), Some(0));
     expect_eq!(applied["changed"][0]["path"], json!("Laptop"));
     expect_eq!(applied["rewritten"], json!([]));
     expect_eq!(
@@ -629,10 +636,8 @@ fn apply_moves_a_folder_and_the_old_path_still_finds_it() {
     let dir = fixture_copy();
     let edits = r#"[{"move": {"path": "Purchases/Sofa from Ikea"}, "to": {"path": "Purchases"}, "name": "Couch"}]"#;
 
-    let output = grove_with_input(dir.path(), &["apply"], edits);
+    let applied = applied(dir.path(), edits);
 
-    let applied = stdout_json(&output);
-    expect_eq!(output.status.code(), Some(0));
     expect_eq!(applied["changed"][0]["path"], json!("Purchases/Couch"));
     expect_eq!(applied["changed"][0]["aliases"], json!(["Purchases/Sofa from Ikea"]));
     expect_that!(dir.path().join("Purchases/Couch/contract.pdf").is_file(), eq(true));
@@ -803,11 +808,7 @@ fn init_makes_a_folder_with_files_a_graph_and_changes_nothing_else() {
 fn init_without_a_folder_makes_the_current_folder_a_graph() {
     let dir = TempDir::new().expect("a temp dir");
 
-    let output = Command::new(grove_testing::program("grove"))
-        .current_dir(dir.path())
-        .arg("init")
-        .output()
-        .expect("grove runs");
+    let output = grove_inside(dir.path(), &["init"]);
 
     expect_eq!(output.status.code(), Some(0));
     expect_eq!(

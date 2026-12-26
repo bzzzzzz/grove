@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, OtherServer, TestCli, TestServer, TestUser};
+use common::{HEAP, OtherServer, Outcome, TestCli, TestServer, TestUser};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -34,14 +34,48 @@ async fn make_token(server: &TestServer, user: &TestUser, expires_in: &str) -> R
     ))
 }
 
+/// A new server with Ada, and [`machine_with`] a token of Ada's that expires in `expires_in`. Returns the token's ID
+/// too.
+async fn with_personal_token(expires_in: &str) -> Result<(TestServer, TestUser, TestCli, String)> {
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let (secret, id) = make_token(&server, &ada, expires_in).await?;
+    let cli = machine_with(&server, &secret)?;
+    Ok((server, ada, cli, id))
+}
+
+/// A new server with Ada, and [`machine_with`] a `token` the server never made.
+async fn with_unknown_token(token: &str) -> Result<(TestServer, TestCli)> {
+    let server = TestServer::start().await?;
+    server.register("ada", "Ada").await?;
+    let cli = machine_with(&server, token)?;
+    Ok((server, cli))
+}
+
+/// [`machine_with`] a token whose environment names no server.
+async fn with_a_token_and_no_server() -> Result<(TestServer, TestCli)> {
+    let server = TestServer::start().await?;
+    let mut cli = machine_with(&server, "uph_unknown")?;
+    cli.env.server = None;
+    Ok((server, cli))
+}
+
+/// Checks that the server refused the token, and that the CLI said `why` and what to do.
+fn expect_token_refused(refused: &Outcome, why: &str) {
+    expect_that!(refused.exited(6), eq(true), "{why}");
+    expect_that!(
+        refused.stderr,
+        eq(&format!(
+            "error: the server refused the token in UPHEAP_TOKEN: {why}\n{HINT}"
+        ))
+    );
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_personal_token_adds_an_item_with_no_keychain_and_no_config_directory() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let (secret, _) = make_token(&server, &ada, "90_days").await?;
-    let cli = machine_with(&server, &secret)?;
+    let (server, ada, cli, _) = with_personal_token("90_days").await?;
 
     // Act
     let added = cli.run(&["item", "add", "Rotate the certs"]).await;
@@ -60,10 +94,7 @@ async fn a_personal_token_adds_an_item_with_no_keychain_and_no_config_directory(
 #[tokio::test]
 async fn a_revoked_token_exits_6_and_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let (secret, id) = make_token(&server, &ada, "90_days").await?;
-    let cli = machine_with(&server, &secret)?;
+    let (server, ada, cli, id) = with_personal_token("90_days").await?;
     server
         .send(&ada, "DELETE", &format!("/me/personal-tokens/{id}"), None)
         .await?;
@@ -72,14 +103,8 @@ async fn a_revoked_token_exits_6_and_says_so() -> Result<()> {
     let added = cli.run(&["item", "add", "Rotate the certs"]).await;
 
     // Assert
-    expect_that!(added.exited(6), eq(true));
+    expect_token_refused(&added, "it was revoked");
     expect_that!(added.stdout, eq(""));
-    expect_that!(
-        added.stderr,
-        eq(&format!(
-            "error: the server refused the token in UPHEAP_TOKEN: it was revoked\n{HINT}"
-        ))
-    );
     Ok(())
 }
 
@@ -87,23 +112,14 @@ async fn a_revoked_token_exits_6_and_says_so() -> Result<()> {
 #[tokio::test]
 async fn an_expired_token_exits_6_and_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let (secret, _) = make_token(&server, &ada, "30_days").await?;
-    let cli = machine_with(&server, &secret)?;
+    let (server, _ada, cli, _) = with_personal_token("30_days").await?;
     server.advance(domain::Duration::from_days(31));
 
     // Act
     let listed = cli.run(&["item", "list"]).await;
 
     // Assert
-    expect_that!(listed.exited(6), eq(true));
-    expect_that!(
-        listed.stderr,
-        eq(&format!(
-            "error: the server refused the token in UPHEAP_TOKEN: it has expired\n{HINT}"
-        ))
-    );
+    expect_token_refused(&listed, "it has expired");
     Ok(())
 }
 
@@ -111,22 +127,14 @@ async fn an_expired_token_exits_6_and_says_so() -> Result<()> {
 #[tokio::test]
 async fn a_token_the_server_does_not_know_exits_6_and_json_keeps_the_problem_body() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    server.register("ada", "Ada").await?;
-    let cli = machine_with(&server, "not a token")?;
+    let (_server, cli) = with_unknown_token("not a token").await?;
 
     // Act
     let listed = cli.run(&["item", "list"]).await;
     let json = cli.run(&["item", "list", "--json"]).await;
 
     // Assert
-    expect_that!(listed.exited(6), eq(true));
-    expect_that!(
-        listed.stderr,
-        eq(&format!(
-            "error: the server refused the token in UPHEAP_TOKEN: it isn't a token this server knows\n{HINT}"
-        ))
-    );
+    expect_token_refused(&listed, "it isn't a token this server knows");
     expect_that!(json.exited(6), eq(true));
     let problem: Value = serde_json::from_str(&json.stderr)?;
     expect_that!(problem["code"], eq(&json!("unauthenticated")));
@@ -137,9 +145,7 @@ async fn a_token_the_server_does_not_know_exits_6_and_json_keeps_the_problem_bod
 #[tokio::test]
 async fn the_hint_is_the_same_in_a_run() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    server.register("ada", "Ada").await?;
-    let mut cli = machine_with(&server, "uph_unknown")?;
+    let (_server, mut cli) = with_unknown_token("uph_unknown").await?;
     cli.env.run = Some("7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned());
 
     // Act
@@ -155,9 +161,7 @@ async fn the_hint_is_the_same_in_a_run() -> Result<()> {
 #[tokio::test]
 async fn with_a_token_and_no_server_the_setup_error_comes_first() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let mut cli = machine_with(&server, "uph_unknown")?;
-    cli.env.server = None;
+    let (_server, cli) = with_a_token_and_no_server().await?;
 
     // Act
     let listed = cli.run(&["item", "list"]).await;
@@ -172,10 +176,7 @@ async fn with_a_token_and_no_server_the_setup_error_comes_first() -> Result<()> 
 #[tokio::test]
 async fn the_token_never_goes_to_another_server_named_by_flag() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let (secret, _) = make_token(&server, &ada, "90_days").await?;
-    let cli = machine_with(&server, &secret)?;
+    let (_server, _ada, cli, _) = with_personal_token("90_days").await?;
     let other = OtherServer::listen()?;
 
     // Act
@@ -195,10 +196,7 @@ async fn the_token_never_goes_to_another_server_named_by_flag() -> Result<()> {
 #[tokio::test]
 async fn a_flag_naming_the_tokens_own_server_is_fine() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let (secret, _) = make_token(&server, &ada, "90_days").await?;
-    let cli = machine_with(&server, &secret)?;
+    let (server, _ada, cli, _) = with_personal_token("90_days").await?;
 
     // Act
     let listed = cli
@@ -214,9 +212,7 @@ async fn a_flag_naming_the_tokens_own_server_is_fine() -> Result<()> {
 #[tokio::test]
 async fn with_a_token_and_no_server_set_a_flag_is_refused() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let mut cli = machine_with(&server, "uph_unknown")?;
-    cli.env.server = None;
+    let (_server, cli) = with_a_token_and_no_server().await?;
     let other = OtherServer::listen()?;
 
     // Act

@@ -6,6 +6,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
+/// Lets a test's own type, which holds a [`Home`] in the named field, be used as that home.
+#[macro_export]
+macro_rules! is_a_home {
+    ($type:ty, $field:tt) => {
+        impl ::std::ops::Deref for $type {
+            type Target = $crate::Home;
+
+            fn deref(&self) -> &$crate::Home {
+                &self.$field
+            }
+        }
+    };
+}
+
 const CONFIG: &str = ".config/typed-graph/config.toml";
 
 /// A home that starts with nothing but its `bin`, whose programs are found first. In it is a `launchctl` that refuses, so

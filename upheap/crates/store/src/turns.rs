@@ -39,22 +39,22 @@ pub async fn find_open_turn(db: &impl ConnectionTrait, item_id: ItemId) -> Resul
     read_one(db, query, to_turn).await
 }
 
-/// The latest turn of `item_id`, open or ended: the one opened last, ties broken by ID.
-pub async fn find_latest_turn(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Option<Turn>, StoreError> {
-    let query = item_turns::Entity::find()
+/// The turns of `item_id`, the one opened last first, ties broken by ID.
+fn newest_first(item_id: ItemId) -> Select<item_turns::Entity> {
+    item_turns::Entity::find()
         .filter(item_turns::Column::ItemId.eq(id_to_db(item_id)))
         .order_by_desc(item_turns::Column::OpenedAt)
-        .order_by_desc(item_turns::Column::Id);
-    read_one(db, query, to_turn).await
+        .order_by_desc(item_turns::Column::Id)
+}
+
+/// The latest turn of `item_id`, open or ended: the one opened last, ties broken by ID.
+pub async fn find_latest_turn(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Option<Turn>, StoreError> {
+    read_one(db, newest_first(item_id), to_turn).await
 }
 
 /// Every turn of `item_id`, open or ended, newest first: by when it opened, ties broken by ID.
 pub async fn list_turns_for_item(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Turn>, StoreError> {
-    let query = item_turns::Entity::find()
-        .filter(item_turns::Column::ItemId.eq(id_to_db(item_id)))
-        .order_by_desc(item_turns::Column::OpenedAt)
-        .order_by_desc(item_turns::Column::Id);
-    read_all(db, query, to_turn).await
+    read_all(db, newest_first(item_id), to_turn).await
 }
 
 /// Writes that `turn` was redone, if it ended as reached and isn't redone in the store. Returns whether it was:

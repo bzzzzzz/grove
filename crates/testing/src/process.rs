@@ -149,8 +149,12 @@ pub fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
     wait_for(what, || is_so().then_some(()));
 }
 
-/// What `grove` read of what the extension says of itself, in a home with nothing in it.
-pub fn describe(extension: &str) -> Value {
+/// Checks what `grove` read of what the extension says of itself, in a home with nothing in it: each part of `expected`.
+///
+/// # Panics
+///
+/// When `grove` read something else, or the extension isn't listed.
+pub fn expect_says(extension: &str, expected: &Value) {
     let home = tempfile::tempdir().expect("a folder");
     let output = crate::keep_secrets_in(home.path(), &mut Command::new(crate::program("grove")))
         .arg("extensions")
@@ -158,5 +162,8 @@ pub fn describe(extension: &str) -> Value {
         .expect("grove runs");
     let listed: Vec<Value> = serde_json::from_slice(&output.stdout).expect("JSON");
     let own = listed.into_iter().find(|one| one["name"] == extension);
-    own.expect("it is listed")["description"].take()
+    let says = own.expect("it is listed")["description"].take();
+    for (part, value) in expected.as_object().expect("an object") {
+        assert_eq!(&says[part], value, "{part} of {extension}");
+    }
 }

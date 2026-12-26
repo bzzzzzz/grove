@@ -112,6 +112,20 @@ func folder() -> URL {
         Core(tools: tools, folder: dir)
     }
 
+    /// Sends what is in the bar while `grove` fails, as it does until it is told otherwise.
+    func failToSend(_ core: Core, _ tools: FakeTools) async {
+        tools.failure = "no space"
+        #expect(core.send())
+        await core.settled()
+    }
+
+    /// Sends the first capture again, to a `grove` that works.
+    func retry(_ core: Core, _ tools: FakeTools) async {
+        tools.failure = nil
+        core.retry(id: core.captures[0].id)
+        await core.settled()
+    }
+
     @Test func aGraphIsGoneOverOnAPageNamedForIt() {
         #expect(life.reviewPath == "/g/Life")
         #expect(Graph(name: "Mein Büro #1", root: "/g", usable: true).reviewPath == "/g/Mein%20B%C3%BCro%20%231")
@@ -231,9 +245,7 @@ func folder() -> URL {
         #expect(core.captures[0].state == .failed)
         #expect(core.captures[0].why == "no space")
         #expect(core.failedCaptures.count == 1)
-        tools.failure = nil
-        core.retry(id: core.captures[0].id)
-        await core.settled()
+        await retry(core, tools)
         #expect(core.captures.isEmpty)
         #expect(tools.captured.map(\.text) == ["idea"])
     }
@@ -388,9 +400,7 @@ func folder() -> URL {
         await core.settled()
         let path = try #require(core.captures.first?.item)
         #expect(try String(contentsOf: dir.appendingPathComponent(path), encoding: .utf8) == "kept")
-        tools.failure = nil
-        core.retry(id: core.captures[0].id)
-        await core.settled()
+        await retry(core, tools)
         #expect(tools.capturedFiles.count == 1)
         #expect(!exists(dir, path))
     }
@@ -423,16 +433,12 @@ func folder() -> URL {
         let id = core.draft.items[0].id
         let relative = "items/\(id.uuidString)/a"
         #expect(exists(dir, relative))
-        tools.failure = "no space"
-        #expect(core.send())
-        await core.settled()
+        await failToSend(core, tools)
         #expect(core.captures.count == 1)
         #expect(core.captures[0].state == .failed)
         #expect(core.captures[0].item == relative)
         #expect(exists(dir, relative))
-        tools.failure = nil
-        core.retry(id: core.captures[0].id)
-        await core.settled()
+        await retry(core, tools)
         #expect(core.captures.isEmpty)
         #expect(tools.capturedFiles.count == 1)
         #expect(!exists(dir, "items/\(id.uuidString)"))
@@ -625,9 +631,7 @@ func folder() -> URL {
         #expect(core.standing(of: "/g/Life") == .success(busy))
         await core.nextGraph()
         core.setText("lost")
-        tools.failure = "no space"
-        #expect(core.send())
-        await core.settled()
+        await failToSend(core, tools)
         #expect(core.attention == 8)
     }
 
@@ -685,9 +689,7 @@ func folder() -> URL {
         let tools = FakeTools()
         let core = await fail(tools, folder(), "one")
         core.setText("two")
-        tools.failure = "no space"
-        #expect(core.send())
-        await core.settled()
+        await failToSend(core, tools)
         tools.failure = nil
         let first = core.captures[0].id
         core.retry(id: first)
@@ -708,9 +710,7 @@ func folder() -> URL {
         await core.addFiles([try source("a", "bytes")]).value
         let item = core.draft.items[0]
         core.setText("the jig")
-        tools.failure = "no space"
-        #expect(core.send())
-        await core.settled()
+        await failToSend(core, tools)
         #expect(core.draft.items.isEmpty)
         core.setText("typing")
         core.putInBar(id: core.captures[0].id)
@@ -738,9 +738,7 @@ func folder() -> URL {
         let core = await ready(tools, folder())
         await core.addFiles([try source("a"), try source("b")]).value
         core.setText("the mask")
-        tools.failure = "no space"
-        #expect(core.send())
-        await core.settled()
+        await failToSend(core, tools)
         for capture in core.captures { core.putInBar(id: capture.id) }
         #expect(core.draft.items.count == 2)
         #expect(core.draft.text == "the mask")
@@ -752,9 +750,7 @@ func folder() -> URL {
         let core = await ready(tools, dir)
         await core.addFiles([try source("a")]).value
         let id = core.draft.items[0].id
-        tools.failure = "no space"
-        #expect(core.send())
-        await core.settled()
+        await failToSend(core, tools)
         #expect(exists(dir, "items/\(id.uuidString)/a"))
         core.throwAway(id: core.captures[0].id)
         #expect(core.captures.isEmpty)

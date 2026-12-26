@@ -4,7 +4,6 @@ use googletest::prelude::*;
 use grove_testing::Running;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -14,13 +13,7 @@ use std::time::{Duration, Instant};
 
 struct Home(grove_testing::Home);
 
-impl Deref for Home {
-    type Target = grove_testing::Home;
-
-    fn deref(&self) -> &grove_testing::Home {
-        &self.0
-    }
-}
+grove_testing::is_a_home!(Home, 0);
 
 impl Home {
     /// With a graph `notes` that the configuration names and lets only the extension `reader` use.

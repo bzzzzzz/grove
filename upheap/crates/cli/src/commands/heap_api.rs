@@ -221,6 +221,14 @@ pub(crate) async fn read_context(path: &str, app: &App) -> Result<String, CliErr
     read_text_file(path, "--context-file", app).await
 }
 
+/// [`read_context`], when the flag was given.
+pub(crate) async fn read_context_if_given(path: Option<&str>, app: &App) -> Result<Option<String>, CliError> {
+    match path {
+        Some(path) => Ok(Some(read_context(path, app).await?)),
+        None => Ok(None),
+    }
+}
+
 /// The text of the file at `path`, or all of stdin for `-`, which the flag `flag` gave.
 pub(crate) async fn read_text_file(path: &str, flag: &'static str, app: &App) -> Result<String, CliError> {
     if path == "-" {

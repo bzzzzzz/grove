@@ -11,9 +11,14 @@ use api_types::steps::StepPatchDto;
 use crate::client::Fetched;
 use crate::commands::SharedArgs;
 use crate::commands::heap_api::HeapApi;
-use crate::commands::item::common::{ItemLocation, STALE_OR_CLOSED};
-use crate::lookup::PartName;
+use crate::commands::item::common::{ItemLocation, PartRef, STALE_OR_CLOSED};
+use crate::lookup::{PartKind, PartName};
 use crate::{App, CliError};
+
+/// The step that `--after` names, when it was given.
+fn parse_after(after: Option<&str>) -> Result<Option<PartRef>, CliError> {
+    Ok(after.map(|raw| PartRef::parse(PartKind::Step, raw)).transpose()?)
+}
 
 impl HeapApi {
     /// `PATCH` of `body` to step `number` of the item with `key`, which is at `version`. A `404` is the step not

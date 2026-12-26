@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Output, Setup, answer, files, with};
+use common::{Output, Setup, answer, expect_template, files, with};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -134,8 +134,7 @@ fn accepting_an_unsure_record_files_it_where_the_answer_says() {
 
     expect_eq!(done(&output), json!({"path": FILED}));
     let record = setup.get(FILED);
-    expect_eq!(record["type"], json!("template"));
-    expect_eq!(record["fields"], json!({"material": "3 mm leather"}));
+    expect_template(&record);
     expect_eq!(list(&setup), json!([]));
 }
 
@@ -236,8 +235,7 @@ fn a_corrected_text_settles_the_record_by_it() {
 
     expect_eq!(done(&output), json!({"path": "Crafts/Handle v4"}));
     let record = setup.get("Crafts/Handle v4");
-    expect_eq!(record["type"], json!("template"));
-    expect_eq!(record["fields"], json!({"material": "3 mm leather"}));
+    expect_template(&record);
     expect_eq!(list(&setup), json!([]));
 }
 

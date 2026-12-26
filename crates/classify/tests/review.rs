@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Setup, answer, files, grove, with};
+use common::{Setup, answer, expect_template, files, grove, with};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -59,8 +59,7 @@ fn accepting_an_unsure_answer_files_it() {
     setup.review("a\n");
 
     let record = setup.get(FILED);
-    expect_eq!(record["type"], json!("template"));
-    expect_eq!(record["fields"], json!({"material": "3 mm leather"}));
+    expect_template(&record);
     expect_eq!(record["origin"].get("unconfirmed"), None);
 }
 

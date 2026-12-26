@@ -3,7 +3,6 @@
 use googletest::prelude::*;
 use grove_testing::{Home, Running, make_executable};
 use std::fs;
-use std::ops::Deref;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -14,15 +13,22 @@ const LONG_ENOUGH: Duration = Duration::from_secs(3);
 /// A home folder with a configuration, a folder of programs and some graphs.
 struct Setup(Home);
 
-impl Deref for Setup {
-    type Target = Home;
-
-    fn deref(&self) -> &Home {
-        &self.0
-    }
-}
+grove_testing::is_a_home!(Setup, 0);
 
 impl Setup {
+    /// A `launchctl` as launchd's: `print` finds the service only while it is loaded, and `calls` has what was asked. The
+    /// command `unload` takes the loaded service away: `rm` also fails when it isn't loaded.
+    #[cfg(target_os = "macos")]
+    fn stand_in_launchd(&self, unload: &str) {
+        self.program(
+            "bin/launchctl",
+            &format!(
+                "echo \"$1\" >> \"$HOME/calls\"\ncase $1 in\nbootstrap) touch \"$HOME/loaded\";;\n\
+                 bootout) {unload} \"$HOME/loaded\";;\nprint) test -e \"$HOME/loaded\";;\nesac"
+            ),
+        );
+    }
+
     /// `probe` is the body of the extension `grove-probe` for a graph, run by `sh`. `$HOME/runs` is there for it to write to.
     fn new(graphs: &[&str], probe: &str) -> Setup {
         let setup = Setup(Home::default());
@@ -215,12 +221,7 @@ fn status_says_whether_the_service_runs_and_writes_nothing() {
 #[gtest]
 fn it_is_turned_on_and_off_at_sign_in() {
     let setup = Setup::new(&["crafts"], "");
-    // As launchd: `print` finds the service only while it is loaded.
-    setup.program(
-        "bin/launchctl",
-        "echo \"$1\" >> \"$HOME/calls\"\ncase $1 in\nbootstrap) touch \"$HOME/loaded\";;\n\
-         bootout) rm \"$HOME/loaded\";;\nprint) test -e \"$HOME/loaded\";;\nesac",
-    );
+    setup.stand_in_launchd("rm");
     let run = |args: &[&str]| {
         let output = setup.grove(args).output().expect("grove runs");
         expect_eq!(output.status.code(), Some(0));
@@ -500,12 +501,7 @@ fn a_second_service_waits_for_the_first_to_end() {
 #[gtest]
 fn stop_keeps_the_service_set_to_start_and_start_needs_it_to_be() {
     let setup = Setup::new(&["crafts"], "");
-    // As launchd: `print` finds the service only while it is loaded.
-    setup.program(
-        "bin/launchctl",
-        "echo \"$1\" >> \"$HOME/calls\"\ncase $1 in\nbootstrap) touch \"$HOME/loaded\";;\n\
-         bootout) rm -f \"$HOME/loaded\";;\nprint) test -e \"$HOME/loaded\";;\nesac",
-    );
+    setup.stand_in_launchd("rm -f");
     let plist = setup.path("Library/LaunchAgents/grove.serve.plist");
 
     let without = setup.grove(&["serve", "start"]).output().expect("grove runs");

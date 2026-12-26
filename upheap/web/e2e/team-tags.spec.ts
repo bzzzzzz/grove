@@ -75,14 +75,18 @@ async function promoteBilling(page: Page, path: string) {
   return page.getByRole("alertdialog", { name: "Make “billing” a team tag?" });
 }
 
+/** Adds the heap Beta to the team of the test's heap. Returns both heaps' paths and the team's name in a link. */
+async function withBeta(page: Page, heapA: string) {
+  const team = teamIn(heapA);
+  await addHeaps(page, ["Beta"]);
+  return { heapA, team, heapB: `/teams/${team}/heaps/beta` };
+}
+
 test("a team tag is made on the Team page, used and filtered in two heaps, and renamed for both", async ({
   page,
   heapPath,
 }) => {
-  const heapA = heapPath;
-  const team = teamIn(heapA);
-  await addHeaps(page, ["Beta"]);
-  const heapB = `/teams/${team}/heaps/beta`;
+  const { heapA, team, heapB } = await withBeta(page, heapPath);
 
   // The team tag is made on the Team page. The row only exists once the server has answered.
   const tags = await makeSecurityTag(page, team, "Anything about access");
@@ -239,10 +243,7 @@ test("a heap tag is made a team tag after the merge is confirmed, and both heaps
   page,
   heapPath,
 }) => {
-  const heapA = heapPath;
-  const team = teamIn(heapA);
-  await addHeaps(page, ["Beta"]);
-  const heapB = `/teams/${team}/heaps/beta`;
+  const { heapA, heapB } = await withBeta(page, heapPath);
   await heapTagOnNewItem(page, heapA, "Alpha invoice", "billing");
   await heapTagOnNewItem(page, heapB, "Beta invoice", "billing");
 

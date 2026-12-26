@@ -20,6 +20,14 @@ async function sendToLaptop(page: Page, heapPath: string) {
   await seed(page, heapPath, "Rotate the certs", true);
 }
 
+/** Opens the Agents page, unfolds the agent `laptop`, which has one heap of its own, and returns its section. */
+async function openLaptop(page: Page) {
+  await openAgents(page);
+  const laptop = agentSection(page, "laptop");
+  await laptop.getByRole("button", { name: "laptop · 1 heap of its own" }).click();
+  return laptop;
+}
+
 test("with no agent the page has only the Default heaps, with no group heading", async ({ page }) => {
   await openAgents(page);
 
@@ -64,9 +72,7 @@ test("taking an agent's only heap out puts it back on the Default heaps, and Und
   await makeLaptop(page, heapPath);
   const added = await page.request.put(`/api/v1${heapPath}/agent?agent=laptop`, { headers });
   expect(added.status()).toBe(200);
-  await openAgents(page);
-  const laptop = agentSection(page, "laptop");
-  await laptop.getByRole("button", { name: "laptop · 1 heap of its own" }).click();
+  const laptop = await openLaptop(page);
 
   await laptop.getByRole("button", { name: /^Remove(?! agent)/ }).click();
   const toast = page.getByRole("status").filter({ hasText: "laptop takes from Default heaps again." });
@@ -84,9 +90,7 @@ test("removing an agent that holds items names them after the first try, then re
   // The test's heap is the agent's own only: the Default heaps don't reach it, so the agent's item is its alone.
   await sendToLaptop(page, heapPath);
   await claimRun(page, heapPath, "laptop");
-  await openAgents(page);
-  const laptop = agentSection(page, "laptop");
-  await laptop.getByRole("button", { name: "laptop · 1 heap of its own" }).click();
+  const laptop = await openLaptop(page);
 
   await laptop.getByRole("button", { name: "Remove agent", exact: true }).click();
   const confirm = laptop.getByRole("alertdialog");

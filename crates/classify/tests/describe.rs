@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Output, Setup, answer, files, with};
+use common::{Output, Setup, answer, expect_template, files, with};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -140,8 +140,7 @@ fn accepting_confirms_a_description_where_it_is() {
     expect_that!(output.out, contains_substring(format!("1 of 1   {HANDLE}\n")));
     expect_that!(output.out, contains_substring("[b]ack as it was"));
     let record = setup.get(HANDLE);
-    expect_eq!(record["type"], json!("template"));
-    expect_eq!(record["fields"], json!({"material": "3 mm leather"}));
+    expect_template(&record);
     expect_eq!(record["origin"].get("unconfirmed"), None);
 }
 
@@ -158,8 +157,7 @@ fn accepting_an_unsure_description_writes_it_and_moves_nothing() {
     let record = setup.get(HANDLE);
     expect_eq!(record["path"], json!(HANDLE));
     expect_eq!(record.get("aliases"), None);
-    expect_eq!(record["type"], json!("template"));
-    expect_eq!(record["fields"], json!({"material": "3 mm leather"}));
+    expect_template(&record);
 }
 
 #[gtest]

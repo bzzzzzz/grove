@@ -5,7 +5,6 @@ use grove_testing::{Running, answer, read_request, wait_until};
 use serde_json::{Value, json};
 use std::fs;
 use std::net::TcpListener;
-use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -21,13 +20,7 @@ struct Home {
 /// The paths found, each with a `~` when only by its meaning; the exit code; and what was said beside.
 type Answer = (Vec<String>, Option<i32>, String);
 
-impl Deref for Home {
-    type Target = grove_testing::Home;
-
-    fn deref(&self) -> &grove_testing::Home {
-        &self.home
-    }
-}
+grove_testing::is_a_home!(Home, home);
 
 impl Home {
     fn new(port: u16, search: &str) -> Home {

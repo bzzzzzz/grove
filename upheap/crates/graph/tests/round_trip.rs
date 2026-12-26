@@ -187,13 +187,18 @@ async fn a_removed_image_deletes_its_file_and_a_graph_without_the_images_folder_
     Ok(())
 }
 
+/// The small database, and a new graph it was written to.
+async fn written_to_a_graph() -> Result<(store::DatabaseConnection, tempfile::TempDir, Grove)> {
+    let db = small_database().await?;
+    let (folder, grove) = new_graph()?;
+    write_now(&grove, &db).await?;
+    Ok((db, folder, grove))
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_graph_is_files_a_person_can_read() -> Result<()> {
-    let db = small_database().await?;
-    let (folder, grove) = new_graph()?;
-
-    write_now(&grove, &db).await?;
+    let (_, folder, _) = written_to_a_graph().await?;
 
     let root = folder.path();
     let item = std::fs::read_to_string(root.join("Personal/Same title.md"))?;
@@ -220,9 +225,7 @@ async fn the_graph_is_files_a_person_can_read() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn a_changed_title_moves_the_file_and_a_removed_row_deletes_it() -> Result<()> {
-    let db = small_database().await?;
-    let (folder, grove) = new_graph()?;
-    write_now(&grove, &db).await?;
+    let (db, folder, grove) = written_to_a_graph().await?;
 
     db.execute_unprepared("UPDATE items SET title = 'A new title' WHERE id = 'i2'")
         .await?;
@@ -291,9 +294,7 @@ async fn a_live_database_is_rebuilt_and_loses_what_pointed_at_what_the_graph_no_
 async fn a_write_leaves_what_was_changed_in_the_graph_meanwhile() -> Result<()> {
     // Arrange: the graph holds the database; then someone edits an item's text and another item's title in the graph,
     // and the database changes a field of the first item, and another record.
-    let db = small_database().await?;
-    let (folder, grove) = new_graph()?;
-    write_now(&grove, &db).await?;
+    let (db, folder, grove) = written_to_a_graph().await?;
     let base = read(&grove)?;
     let first = folder.path().join("Personal/Same title.md");
     let text = std::fs::read_to_string(&first)?;

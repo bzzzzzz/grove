@@ -336,36 +336,28 @@ fn anything_else_names_no_item() -> googletest::Result<()> {
     Ok(())
 }
 
+/// Checks that `name` names part `number` of `item`, whose own name is typed as `item_typed` in it.
+fn verify_part(kind: PartKind, name: &str, item_typed: &str, item: ItemName, number: u32) -> googletest::Result<()> {
+    verify_that!(
+        PartName::parse(kind, name)?,
+        eq(&PartName {
+            item_typed: item_typed.to_owned(),
+            item,
+            number,
+        })
+    )
+}
+
 #[gtest]
 fn a_step_is_an_item_and_a_number_split_at_the_last_dot() -> googletest::Result<()> {
-    let step = |name: &str| PartName::parse(PartKind::Step, name);
+    let step = |name, item_typed, item, number| verify_part(PartKind::Step, name, item_typed, item, number);
+    let full = || item_in("team", "heap", "k3x9a");
 
-    verify_that!(
-        step("k3x9a.3")?,
-        eq(&PartName {
-            item_typed: "k3x9a".to_owned(),
-            item: ItemName::Key("k3x9a".to_owned()),
-            number: 3,
-        })
-    )?;
-    verify_that!(
-        step("team/heap/k3x9a.12")?,
-        eq(&PartName {
-            item_typed: "team/heap/k3x9a".to_owned(),
-            item: item_in("team", "heap", "k3x9a"),
-            number: 12,
-        })
-    )?;
+    step("k3x9a.3", "k3x9a", ItemName::Key("k3x9a".to_owned()), 3)?;
+    step("team/heap/k3x9a.12", "team/heap/k3x9a", full(), 12)?;
     // The host of a link has dots, and so does an address with a port; only the part after the last `/` is split.
-    verify_that!(
-        step("https://up.heap.example.test/h/team/heap/k3x9a.3")?,
-        eq(&PartName {
-            item_typed: "https://up.heap.example.test/h/team/heap/k3x9a".to_owned(),
-            item: item_in("team", "heap", "k3x9a"),
-            number: 3,
-        })
-    )?;
-    Ok(())
+    let link = "https://up.heap.example.test/h/team/heap/k3x9a";
+    step(&format!("{link}.3"), link, full(), 3)
 }
 
 #[gtest]
@@ -438,31 +430,13 @@ fn an_unknown_due_time_lists_the_choices_in_the_servers_order() -> googletest::R
 
 #[gtest]
 fn a_question_is_named_by_its_item_and_number() -> googletest::Result<()> {
-    verify_that!(
-        PartName::parse(PartKind::Question, "k3x9a.q2")?,
-        eq(&PartName {
-            item_typed: "k3x9a".to_owned(),
-            item: ItemName::Key("k3x9a".to_owned()),
-            number: 2,
-        })
-    )?;
-    verify_that!(
-        PartName::parse(PartKind::Question, "team/heap/k3x9a.q12")?,
-        eq(&PartName {
-            item_typed: "team/heap/k3x9a".to_owned(),
-            item: item_in("team", "heap", "k3x9a"),
-            number: 12,
-        })
-    )?;
-    verify_that!(
-        PartName::parse(PartKind::Question, "https://up.heap.example.test/h/team/heap/k3x9a.q3")?,
-        eq(&PartName {
-            item_typed: "https://up.heap.example.test/h/team/heap/k3x9a".to_owned(),
-            item: item_in("team", "heap", "k3x9a"),
-            number: 3,
-        })
-    )?;
-    Ok(())
+    let question = |name, item_typed, item, number| verify_part(PartKind::Question, name, item_typed, item, number);
+    let full = || item_in("team", "heap", "k3x9a");
+
+    question("k3x9a.q2", "k3x9a", ItemName::Key("k3x9a".to_owned()), 2)?;
+    question("team/heap/k3x9a.q12", "team/heap/k3x9a", full(), 12)?;
+    let link = "https://up.heap.example.test/h/team/heap/k3x9a";
+    question(&format!("{link}.q3"), link, full(), 3)
 }
 
 #[gtest]
@@ -490,22 +464,10 @@ fn anything_else_names_no_question() {
 
 #[gtest]
 fn a_document_is_named_by_its_item_and_number() -> googletest::Result<()> {
-    verify_that!(
-        PartName::parse(PartKind::Document, "k3x9a.d1")?,
-        eq(&PartName {
-            item_typed: "k3x9a".to_owned(),
-            item: ItemName::Key("k3x9a".to_owned()),
-            number: 1,
-        })
-    )?;
-    verify_that!(
-        PartName::parse(PartKind::Document, "t/h/k3x9a.d12")?,
-        eq(&PartName {
-            item_typed: "t/h/k3x9a".to_owned(),
-            item: item_in("t", "h", "k3x9a"),
-            number: 12,
-        })
-    )
+    let document = |name, item_typed, item, number| verify_part(PartKind::Document, name, item_typed, item, number);
+
+    document("k3x9a.d1", "k3x9a", ItemName::Key("k3x9a".to_owned()), 1)?;
+    document("t/h/k3x9a.d12", "t/h/k3x9a", item_in("t", "h", "k3x9a"), 12)
 }
 
 #[gtest]

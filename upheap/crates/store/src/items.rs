@@ -203,12 +203,8 @@ pub async fn list_items_blocked_by(
 ) -> Result<Vec<Item>, StoreError> {
     let query = items::Entity::find()
         .filter(items::Column::HeapId.eq(id_to_db(heap_id)))
-        .filter(items::Column::BlockedByItemId.eq(id_to_db(blocker)))
-        .order_by_asc(items::Column::CreatedAt)
-        .order_by_asc(items::Column::Id);
-    let mut items = read_all(db, query, to_item).await?;
-    attach_tags(db, &mut items).await?;
-    Ok(items)
+        .filter(items::Column::BlockedByItemId.eq(id_to_db(blocker)));
+    read_oldest_first(db, query).await
 }
 
 /// The items split from any of `origins` (their `origin_id` is one of them and `made_in_split` is set), in any state
@@ -234,12 +230,8 @@ pub async fn list_items_in_states(
 ) -> Result<Vec<Item>, StoreError> {
     let query = find_without_description()
         .filter(items::Column::HeapId.eq(id_to_db(heap_id)))
-        .filter(items::Column::State.is_in(states.iter().map(|s| s.code())))
-        .order_by_asc(items::Column::CreatedAt)
-        .order_by_asc(items::Column::Id);
-    let mut items = read_all(db, query, to_item).await?;
-    attach_tags(db, &mut items).await?;
-    Ok(items)
+        .filter(items::Column::State.is_in(states.iter().map(|s| s.code())));
+    read_oldest_first(db, query).await
 }
 
 /// Every column of `items` but `description`, which is selected as `NULL` under its own alias so a row still decodes
@@ -496,6 +488,16 @@ async fn add_tags(
         }
     }
     Ok(())
+}
+
+/// The items of `query` in the order they were added, with their tags.
+async fn read_oldest_first(db: &impl ConnectionTrait, query: Select<items::Entity>) -> Result<Vec<Item>, StoreError> {
+    let query = query
+        .order_by_asc(items::Column::CreatedAt)
+        .order_by_asc(items::Column::Id);
+    let mut items = read_all(db, query, to_item).await?;
+    attach_tags(db, &mut items).await?;
+    Ok(items)
 }
 
 /// Fills in each item's current tags.

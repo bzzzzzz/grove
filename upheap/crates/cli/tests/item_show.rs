@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestCli, TestServer, ada_in_heap, ada_with_items, key, send_to_agent};
+use common::{HEAP, ada_in_heap, ada_with_no_heap_set, key, send_to_agent, with_a_blocked_item, with_edited_item};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -19,15 +19,8 @@ fn value_of<'a>(stdout: &'a str, label: &str) -> Option<&'a str> {
 #[tokio::test]
 async fn item_show_prints_the_set_fields_and_leaves_out_the_unset() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    server
-        .edit_item(
-            &ada,
-            HEAP,
-            key(&items[0])?,
-            json!({ "due": { "date": "2027-03-12", "firm": true }, "description": "Before they expire\nin March" }),
-        )
-        .await?;
+    let patch = json!({ "due": { "date": "2027-03-12", "firm": true }, "description": "Before they expire\nin March" });
+    let (_server, _ada, items, cli) = with_edited_item(0, patch).await?;
 
     // Act
     let shown = cli.run(&["item", "show", key(&items[0])?]).await;
@@ -207,11 +200,9 @@ async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> R
 #[gtest]
 #[tokio::test]
 async fn item_show_prints_crlf_and_tabs_in_a_description_as_text() -> Result<()> {
-    let (server, ada, items, cli) = ada_in_heap().await?;
+    let patch = json!({ "description": "one\r\n\ttwo\r\nthree" });
+    let (_server, _ada, items, cli) = with_edited_item(0, patch).await?;
     let key = key(&items[0])?;
-    server
-        .edit_item(&ada, HEAP, key, json!({ "description": "one\r\n\ttwo\r\nthree" }))
-        .await?;
 
     let shown = cli.run(&["item", "show", key]).await;
 
@@ -224,9 +215,7 @@ async fn item_show_prints_crlf_and_tabs_in_a_description_as_text() -> Result<()>
 #[tokio::test]
 async fn item_show_finds_an_item_by_path_or_pasted_link_without_a_heap() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_with_no_heap_set().await?;
     let key = key(&items[1])?;
 
     // Act
@@ -306,11 +295,8 @@ async fn item_show_with_malformed_names_and_a_clashing_heap_is_a_usage_error() -
 #[tokio::test]
 async fn item_show_history_lists_the_changes_newest_first() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
+    let (_server, _ada, items, cli) = with_edited_item(0, json!({ "title": "Rotate the prod certs" })).await?;
     let key = key(&items[0])?;
-    server
-        .edit_item(&ada, HEAP, key, json!({ "title": "Rotate the prod certs" }))
-        .await?;
 
     // Act
     let shown = cli.run(&["item", "show", key, "--history"]).await;
@@ -354,15 +340,8 @@ async fn item_show_json_with_history_is_one_object_of_both_bodies() -> Result<()
 #[tokio::test]
 async fn item_show_gives_the_reason_a_blocked_item_has() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    server
-        .edit_item(
-            &ada,
-            HEAP,
-            key(&items[1])?,
-            json!({ "state": "blocked", "blocked_reason": "Waits for the vendor's quote" }),
-        )
-        .await?;
+    let patch = json!({ "state": "blocked", "blocked_reason": "Waits for the vendor's quote" });
+    let (_server, _ada, items, cli) = with_edited_item(1, patch).await?;
 
     // Act
     let shown = cli.run(&["item", "show", key(&items[1])?]).await;
@@ -381,15 +360,7 @@ async fn item_show_gives_the_reason_a_blocked_item_has() -> Result<()> {
 #[tokio::test]
 async fn item_show_names_the_blocker() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    server
-        .edit_item(
-            &ada,
-            HEAP,
-            key(&items[1])?,
-            json!({ "state": "blocked", "blocked_by_item_id": items[0]["id"] }),
-        )
-        .await?;
+    let (_server, _ada, items, cli) = with_a_blocked_item().await?;
 
     // Act
     let shown = cli.run(&["item", "show", key(&items[1])?]).await;

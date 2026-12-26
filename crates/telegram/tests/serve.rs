@@ -322,6 +322,17 @@ fn a_photo_with_a_caption_lands_with_the_caption_as_its_note() {
     expect_that!(said, not(contains_substring("Bill")));
 }
 
+/// The texts beside the files in the inbox, sorted.
+fn sidecars(graph: &Path) -> Vec<String> {
+    let mut texts: Vec<String> = inbox(graph)
+        .into_iter()
+        .filter(|(name, _)| name.ends_with(".toml"))
+        .map(|(_, text)| text)
+        .collect();
+    texts.sort();
+    texts
+}
+
 #[gtest]
 fn the_items_of_an_album_each_get_the_caption_and_their_own_answer() {
     let (home, graph) = home_with_graph();
@@ -339,13 +350,8 @@ fn the_items_of_an_album_each_get_the_caption_and_their_own_answer() {
             (json!("In Life's inbox"), json!(2)),
         ]
     );
-    let sidecars: Vec<String> = inbox(&graph)
-        .into_iter()
-        .filter(|(name, _)| name.ends_with(".toml"))
-        .map(|(_, text)| text)
-        .collect();
     expect_eq!(
-        sidecars,
+        sidecars(&graph),
         ["description = \"for the mask\"\n", "description = \"for the mask\"\n"]
     );
 }
@@ -394,14 +400,8 @@ fn album_items_with_their_own_captions_keep_them_and_a_bare_one_takes_the_albums
 
     run_until_confirmed(home.path(), &telegram, 103);
 
-    let mut sidecars: Vec<String> = inbox(&graph)
-        .into_iter()
-        .filter(|(name, _)| name.ends_with(".toml"))
-        .map(|(_, text)| text)
-        .collect();
-    sidecars.sort();
     expect_eq!(
-        sidecars,
+        sidecars(&graph),
         [
             "description = \"back\"\n",
             "description = \"front\"\n",
@@ -504,15 +504,29 @@ const FILED: &str = "Crafts/buy waxed thread";
 const ACCEPTED: &str = "echo '{\"path\": \"Crafts/buy waxed thread\"}'";
 const REFUSED: &str = "echo \"Crafts/buy waxed thread can't be accepted: nothing is said about it\" >&2; exit 3";
 
+/// A bot that was sent a capture, which is then filed with these `choices`; after its notice comes `press`, and `grove`
+/// answers the step with `step`. Returns the bot's Telegram, the bot, and the file with the steps `grove` was asked for.
+fn press_on_a_filing(
+    home: &Path,
+    graph: &Path,
+    choices: &Value,
+    step: &str,
+    press: Value,
+) -> (Telegram, Child, PathBuf) {
+    let list = json!([item(&format!("{FILED}.md"), choices)]);
+    let (script, calls) = fake_grove(home, &list, step);
+    let telegram = Telegram::with_presses(json!([capture_update()]), json!([press]));
+    let bot = serve_with(home, &telegram, &script);
+    capture_and_file(graph, &telegram);
+    (telegram, bot, calls)
+}
+
 #[gtest]
 fn a_filed_notice_has_buttons_and_accept_runs_the_step_and_edits_the_notice() {
     let (home, graph) = home_with_graph();
-    let list = json!([item(&format!("{FILED}.md"), &json!(["accept", "correct", "back"]))]);
-    let (script, calls) = fake_grove(home.path(), &list, ACCEPTED);
-    let telegram = Telegram::with_presses(json!([capture_update()]), json!([press(200, OWNER, "1")]));
-    let bot = serve_with(home.path(), &telegram, &script);
-
-    capture_and_file(&graph, &telegram);
+    let choices = json!(["accept", "correct", "back"]);
+    let press = press(200, OWNER, "1");
+    let (telegram, bot, calls) = press_on_a_filing(home.path(), &graph, &choices, ACCEPTED, press);
     wait_until("the edit", || !telegram.calls("editMessageText").is_empty());
     let said = stop(bot);
 
@@ -548,12 +562,9 @@ fn a_filed_notice_has_buttons_and_accept_runs_the_step_and_edits_the_notice() {
 #[gtest]
 fn a_refused_step_says_so_and_sends_the_record_as_it_is_now_with_its_buttons() {
     let (home, graph) = home_with_graph();
-    let list = json!([item(&format!("{FILED}.md"), &json!(["accept", "back"]))]);
-    let (script, _) = fake_grove(home.path(), &list, REFUSED);
-    let telegram = Telegram::with_presses(json!([capture_update()]), json!([press(200, OWNER, "1")]));
-    let bot = serve_with(home.path(), &telegram, &script);
-
-    capture_and_file(&graph, &telegram);
+    let choices = json!(["accept", "back"]);
+    let press = press(200, OWNER, "1");
+    let (telegram, bot, _) = press_on_a_filing(home.path(), &graph, &choices, REFUSED, press);
     wait_until("the record again", || sent(&telegram).len() == 3);
     let said = stop(bot);
 
@@ -598,13 +609,10 @@ fn a_press_with_an_id_the_bot_doesnt_know_gets_the_old_button_alert() {
 #[gtest]
 fn a_button_of_an_earlier_run_with_the_id_of_a_new_one_is_old_and_runs_no_step() {
     let (home, graph) = home_with_graph();
-    let list = json!([item(&format!("{FILED}.md"), &json!(["accept", "back"]))]);
-    let (script, calls) = fake_grove(home.path(), &list, ACCEPTED);
+    let choices = json!(["accept", "back"]);
     // Id 1 is the new notice's Accept, on message 1001. This press is on another message, as an old notice's is.
-    let telegram = Telegram::with_presses(json!([capture_update()]), json!([press_on(5000, 200, OWNER, "1")]));
-    let bot = serve_with(home.path(), &telegram, &script);
-
-    capture_and_file(&graph, &telegram);
+    let press = press_on(5000, 200, OWNER, "1");
+    let (telegram, bot, calls) = press_on_a_filing(home.path(), &graph, &choices, ACCEPTED, press);
     wait_until("the alert", || !telegram.calls("answerCallbackQuery").is_empty());
     stop(bot);
 

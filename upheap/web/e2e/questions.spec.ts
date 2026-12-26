@@ -4,7 +4,7 @@
 import type { Page } from "@playwright/test";
 
 import {
-  type QuestionSeed,
+  archiveAndReload,
   changeState,
   closeItem,
   expect,
@@ -16,6 +16,7 @@ import {
   openChildHeap,
   patch,
   test,
+  type QuestionSeed,
 } from "./fixtures";
 
 /** Adds an item through the API, with these questions in order, and opens it. Returns its address in the API. */
@@ -657,9 +658,7 @@ test("in an archived heap a question shows its text and details, with no control
     { kind: "question", text: "Which CA do we use?", details: "Internal or public." },
     { kind: "request", text: "Put a token in the vault." },
   ]);
-  const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers });
-  expect(archived.ok()).toBe(true);
-  await page.reload();
+  await archiveAndReload(page, heapPath);
 
   const section = waits(page);
   await expect(section.getByRole("listitem")).toHaveCount(2);

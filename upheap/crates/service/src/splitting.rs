@@ -69,10 +69,7 @@ impl Services {
             .collect();
         made_heaps.sort_by_key(|made| made.id);
         let now = self.now();
-        let scope = self.check_run_write(&txn, principal, item_id, now).await?;
-        if let Some(scope) = &scope {
-            self.ensure_comments_shown(&txn, &scope.run).await?;
-        }
+        let scope = self.check_run_last_write(&txn, principal, item_id, now).await?;
 
         let Some(became) = note.became(principal.user_id, now)? else {
             let view = read_item_view(&txn, heap, principal.user_id, note, now).await?;
@@ -254,10 +251,7 @@ impl Services {
         let (txn, note, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         let heap = &heap;
         let now = self.now();
-        let scope = self.check_run_write(&txn, principal, item_id, now).await?;
-        if let Some(scope) = &scope {
-            self.ensure_comments_shown(&txn, &scope.run).await?;
-        }
+        let scope = self.check_run_last_write(&txn, principal, item_id, now).await?;
         let became = note
             .became(principal.user_id, now)?
             .ok_or(ItemError::Closed { item_id })?;

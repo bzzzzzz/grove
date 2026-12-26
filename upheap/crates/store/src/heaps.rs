@@ -45,26 +45,24 @@ pub async fn find_heap_by_slug(
     team_id: TeamId,
     slug: &Handle,
 ) -> Result<Option<Heap>, StoreError> {
-    read_one(
-        db,
-        heaps::Entity::find()
-            .filter(heaps::Column::TeamId.eq(id_to_db(team_id)))
-            .filter(heaps::Column::Slug.eq(slug.as_str())),
-        to_heap,
-    )
-    .await
+    find_in_team(db, team_id, heaps::Column::Slug.eq(slug.as_str())).await
 }
 
 /// The team's root heap, the one with no parent, or `None` if the team has none.
 pub async fn find_root_heap(db: &impl ConnectionTrait, team_id: TeamId) -> Result<Option<Heap>, StoreError> {
-    read_one(
-        db,
-        heaps::Entity::find()
-            .filter(heaps::Column::TeamId.eq(id_to_db(team_id)))
-            .filter(heaps::Column::ParentId.is_null()),
-        to_heap,
-    )
-    .await
+    find_in_team(db, team_id, heaps::Column::ParentId.is_null()).await
+}
+
+/// The one heap of `team_id` that `which` holds for.
+async fn find_in_team(
+    db: &impl ConnectionTrait,
+    team_id: TeamId,
+    which: sea_orm::sea_query::Expr,
+) -> Result<Option<Heap>, StoreError> {
+    let query = heaps::Entity::find()
+        .filter(heaps::Column::TeamId.eq(id_to_db(team_id)))
+        .filter(which);
+    read_one(db, query, to_heap).await
 }
 
 /// Writes the slug, name, context, links, prepare setting, weights, parent and archive state if the stored row still has version `expected`, and

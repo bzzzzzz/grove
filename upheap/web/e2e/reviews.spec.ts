@@ -13,10 +13,10 @@ import {
   isPhone,
   itemPane,
   mainRows,
+  openWaiting,
   patch,
   sendAndClaim,
   test,
-  waitingEntry,
 } from "./fixtures";
 
 // A claim names the test's heap, and gives work only from the account's agent heaps.
@@ -52,15 +52,16 @@ async function tickAll(page: Page, item: string) {
   }
 }
 
+/** The agent proposes to close the task, in its run. */
+const proposeDone = (page: Page, task: { item: string; run: string }) =>
+  ask(page, task, { kind: "done_proposal", text: "Nothing is left" });
+
+/** The state the server has for the item. */
+const stateOf = async (page: Page, item: string): Promise<string> =>
+  (await (await page.request.get(item)).json()).state;
+
 /** The toast has a Dismiss button; the polite live region that says "Replied to" has none. */
 const toastOf = (page: Page) => page.getByRole("button", { name: "Dismiss" });
-async function openWaiting(page: Page, count: number) {
-  // From the heap's list: an item's sheet on a phone covers the navigation.
-  await page.goto(page.url().replace(/\/items\/.*$/, ""));
-  await waitingEntry(page).click();
-  await expect(page.getByRole("heading", { name: `Waiting for me · ${count}`, level: 1 })).toBeVisible();
-}
-
 /** Opens an item by its address, over the list. */
 async function openByKey(page: Page, heapPath: string, key: string) {
   await page.goto(`${heapPath}/items/${key}`);
@@ -118,8 +119,7 @@ test("a review is a row with its link, and the reply does not close the task; th
   await second.getByRole("button", { name: "Approved", exact: true }).click();
   await expect(mainRows(page)).toHaveCount(0);
   await expect(toastOf(page)).toHaveCount(0);
-  const fetched = await (await page.request.get(task.item)).json();
-  expect(fetched.state).not.toBe("done");
+  expect(await stateOf(page, task.item)).not.toBe("done");
 });
 
 test("a review shows its piece when it differs from the link", async ({ page, heapPath }) => {
@@ -140,7 +140,7 @@ test("a done proposal summarises steps and reviews, and Close as done shows a to
   await ask(page, task, { kind: "review", link: PR });
   await reply(page, task.item, 1, 0);
   await tickAll(page, task.item);
-  await ask(page, task, { kind: "done_proposal", text: "Nothing is left" });
+  await proposeDone(page, task);
 
   await openWaiting(page, 1);
   // Only the sidebar shows the heap's open count, which the reply that closes the task takes the task out of.
@@ -159,8 +159,7 @@ test("a done proposal summarises steps and reviews, and Close as done shows a to
   if (wide) await expect(open).toHaveText(/^Open\s*0$/);
   await toast.getByRole("button", { name: "Open", exact: true }).click();
   await expect(itemPane(page).getByRole("button", { name: "Reopen" })).toBeVisible();
-  const fetched = await (await page.request.get(task.item)).json();
-  expect(fetched.state).toBe("done");
+  expect(await stateOf(page, task.item)).toBe("done");
 });
 
 test("a done proposal counts a document review as a review", async ({ page, heapPath }) => {
@@ -168,7 +167,7 @@ test("a done proposal counts a document review as a review", async ({ page, heap
   await create(page, `${task.item}/documents`, { title: "The plan", source: "Block A.\n" });
   await ask(page, task, { kind: "document_review", document: 1 });
   await reply(page, task.item, 1, 0);
-  await ask(page, task, { kind: "done_proposal", text: "Nothing is left" });
+  await proposeDone(page, task);
 
   await openByKey(page, heapPath, task.key);
   const proposal = itemPane(page).getByRole("group", { name: "Open questions" });
@@ -179,7 +178,7 @@ test("a done proposal counts a document review as a review", async ({ page, heap
 
 test("Not yet on a proposal with no reviews keeps the task open", async ({ page, heapPath }) => {
   const task = await taskInRun(page, heapPath, "Paint the fence", 0);
-  await ask(page, task, { kind: "done_proposal", text: "Nothing is left" });
+  await proposeDone(page, task);
   await openByKey(page, heapPath, task.key);
   const open = itemPane(page).getByRole("group", { name: "Open questions" });
   await expect(open).toContainText("Ready to close");
@@ -197,13 +196,12 @@ test("Not yet on a proposal with no reviews keeps the task open", async ({ page,
   await expect(questions).toContainText("Ready to close");
   await expect(questions).toContainText("→ Not yet");
   await expect(questions).toContainText("Update the README.");
-  const fetched = await (await page.request.get(task.item)).json();
-  expect(fetched.state).not.toBe("done");
+  expect(await stateOf(page, task.item)).not.toBe("done");
 });
 
 test("changing Not yet to Close as done closes the task, and focus stays on the row", async ({ page, heapPath }) => {
   const task = await taskInRun(page, heapPath, "Paint the fence", 0);
-  await ask(page, task, { kind: "done_proposal", text: "Nothing is left" });
+  await proposeDone(page, task);
   await reply(page, task.item, 1, 1);
   await openByKey(page, heapPath, task.key);
   await itemPane(page)
@@ -220,8 +218,7 @@ test("changing Not yet to Close as done closes the task, and focus stays on the 
   await expect(questions).toContainText("→ Close as done");
   await expect(questions.getByRole("button", { name: "Change reply", exact: true })).toHaveCount(0);
   await expect(questions.getByRole("listitem").filter({ hasText: "Close as done" })).toBeFocused();
-  const fetched = await (await page.request.get(task.item)).json();
-  expect(fetched.state).toBe("done");
+  expect(await stateOf(page, task.item)).toBe("done");
 });
 
 /** An item an agent brought to "with context" and left, with the page open on it. */

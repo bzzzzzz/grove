@@ -3,16 +3,59 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestServer, ada_in_an_empty_heap, ada_in_heap, file, key};
+use common::{
+    HEAP, Outcome, TestCli, TestServer, TestUser, ada_in_an_empty_heap, ada_in_heap, ada_signed_in, expect_added,
+    expect_outside_refused, file, key,
+};
 use googletest::prelude::*;
 use serde_json::Value;
 
-/// The key in `Added "<title>" (<key>), now …`.
-fn added_key(stdout: &str) -> Option<&str> {
-    stdout.split_once(" (")?.1.split_once(')').map(|(key, _)| key)
+/// The key that `item add -q` printed alone on a line.
+fn quiet_key(added: &Outcome) -> Result<&str> {
+    let key = added.stdout.strip_suffix('\n').context("a line")?;
+    expect_that!(key.len(), eq(5));
+    Ok(key)
 }
 
-async fn item_count(server: &TestServer, ada: &common::TestUser) -> Result<usize> {
+/// The item that `added`, a run of `item add -q`, says it added.
+async fn added_item(server: &TestServer, ada: &TestUser, added: &Outcome) -> Result<Value> {
+    expect_that!(added.exited(0), eq(true));
+    server.read_item(ada, HEAP, quiet_key(added)?).await
+}
+
+/// Adds an item with `tag`, which names `existing`, with `--create-tags`: the item gets the tag there is, and the heap
+/// no new one.
+async fn expect_existing_tag_used(
+    server: &TestServer,
+    ada: &TestUser,
+    cli: &TestCli,
+    tag: &str,
+    existing: &str,
+) -> Result<()> {
+    let added = cli
+        .run(&["item", "add", "Tagged", "--tag", tag, "--create-tags", "-q"])
+        .await;
+
+    expect_that!(added.stderr, eq(""));
+    let item = added_item(server, ada, &added).await?;
+    expect_that!(item["tags"][0]["name"], eq(existing));
+    expect_that!(tag_names(server, ada).await?, elements_are![eq("Infra")]);
+    Ok(())
+}
+
+/// Adds an item whose text `flag` reads from stdin, checks the text it got, and returns the item.
+async fn add_from_stdin(flag: &str) -> Result<Value> {
+    let (server, ada, _items, mut cli) = ada_in_heap().await?;
+    cli.stdin = b"line one\nline two\n".to_vec();
+
+    let added = cli.run(&["item", "add", "Noted", flag, "-", "-q"]).await;
+
+    let item = added_item(&server, &ada, &added).await?;
+    expect_that!(item["description"], eq("line one\nline two"), "{flag}");
+    Ok(item)
+}
+
+async fn item_count(server: &TestServer, ada: &TestUser) -> Result<usize> {
     let list = server.send(ada, "GET", "/teams/ada/heaps/personal/items", None).await?;
     Ok(list["ranked"].as_array().context("ranked")?.len() + list["pinned"].as_array().context("pinned")?.len())
 }
@@ -43,12 +86,9 @@ async fn item_add_creates_the_item_and_says_where_it_landed() -> Result<()> {
         .await;
 
     // Assert
-    expect_that!(added.exited(0), eq(true));
-    expect_that!(added.stderr, eq(""));
-    expect_that!(added.stdout, starts_with("Added \"Rotate certs\" ("));
+    let new_key = expect_added(&added, "\"Rotate certs\"")?;
     expect_that!(added.stdout, ends_with(" of 4.\n"));
     expect_that!(added.stdout, contains_substring("), now "));
-    let new_key = added_key(&added.stdout).context("a key in the output")?;
     expect_that!(items.iter().any(|item| key(item).ok() == Some(new_key)), eq(false));
     let item = server.read_item(&ada, HEAP, new_key).await?;
     expect_that!(item["title"], eq("Rotate certs"));
@@ -85,12 +125,11 @@ async fn item_add_with_send_opens_a_turn_and_prints_it() -> Result<()> {
         .await;
 
     // Assert
-    expect_that!(added.exited(0), eq(true));
+    let new_key = expect_added(&added, "\"Rotate certs\"")?;
     expect_that!(
         added.stdout,
         ends_with(" Turn: to defined, all the way. \"Use the new CA.\".\n")
     );
-    let new_key = added_key(&added.stdout).context("a key in the output")?;
     let item = server.read_item(&ada, HEAP, new_key).await?;
     expect_that!(item["turn"]["reach"], eq("all_the_way"));
     expect_that!(item["turn"]["line"], eq("Use the new CA."));
@@ -108,7 +147,7 @@ async fn item_add_without_a_need_asks_for_nice_to_have() -> Result<()> {
 
     let added = cli.run(&["item", "add", "Plain", "--quiet"]).await;
 
-    let item = server.read_item(&ada, HEAP, added.stdout.trim()).await?;
+    let item = added_item(&server, &ada, &added).await?;
     expect_that!(item["need"], eq("nice_to_have"));
     expect_that!(item["effort"], eq(&Value::Null));
     Ok(())
@@ -124,8 +163,7 @@ async fn item_add_takes_a_rough_due_time_by_its_label() -> Result<()> {
     let added = cli.run(&["item", "add", "Soon", "--due", "Next-Week", "--quiet"]).await;
 
     // Assert
-    expect_that!(added.exited(0), eq(true));
-    let item = server.read_item(&ada, HEAP, added.stdout.trim()).await?;
+    let item = added_item(&server, &ada, &added).await?;
     expect_that!(item["due"]["firm"], eq(false));
     expect_that!(item["due"]["label"], eq("next week"));
     Ok(())
@@ -169,7 +207,7 @@ async fn item_add_with_an_unknown_tag_lists_the_heaps_tags_and_adds_nothing() ->
     Ok(())
 }
 
-async fn tag_names(server: &TestServer, ada: &common::TestUser) -> Result<Vec<String>> {
+async fn tag_names(server: &TestServer, ada: &TestUser) -> Result<Vec<String>> {
     let list = server.send(ada, "GET", "/teams/ada/heaps/personal/tags", None).await?;
     Ok(list["tags"]
         .as_array()
@@ -201,9 +239,8 @@ async fn item_add_with_create_tags_adds_a_tag_the_heap_hasnt_got_once() -> Resul
         .await;
 
     // Assert
-    expect_that!(added.exited(0), eq(true));
     expect_that!(added.stderr, eq("Added tag \"New-one\".\n"));
-    let item = server.read_item(&ada, HEAP, added.stdout.trim()).await?;
+    let item = added_item(&server, &ada, &added).await?;
     expect_that!(item["tags"].as_array().map(Vec::len), some(eq(1)));
     expect_that!(item["tags"][0]["name"], eq("New-one"));
     expect_that!(
@@ -218,16 +255,7 @@ async fn item_add_with_create_tags_adds_a_tag_the_heap_hasnt_got_once() -> Resul
 async fn item_add_with_create_tags_uses_a_tag_the_heap_has_and_adds_none() -> Result<()> {
     let (server, ada, _items, cli) = ada_in_heap().await?;
 
-    let added = cli
-        .run(&["item", "add", "Tagged", "--tag", "infra", "--create-tags", "-q"])
-        .await;
-
-    expect_that!(added.exited(0), eq(true));
-    expect_that!(added.stderr, eq(""));
-    let item = server.read_item(&ada, HEAP, added.stdout.trim()).await?;
-    expect_that!(item["tags"][0]["name"], eq("Infra"));
-    expect_that!(tag_names(&server, &ada).await?, elements_are![eq("Infra")]);
-    Ok(())
+    expect_existing_tag_used(&server, &ada, &cli, "infra", "Infra").await
 }
 
 #[gtest]
@@ -243,16 +271,7 @@ async fn item_add_with_create_tags_uses_a_team_tag_and_adds_no_heap_tag() -> Res
         )
         .await?;
 
-    let added = cli
-        .run(&["item", "add", "Tagged", "--tag", "security", "--create-tags", "-q"])
-        .await;
-
-    expect_that!(added.exited(0), eq(true));
-    expect_that!(added.stderr, eq(""));
-    let item = server.read_item(&ada, HEAP, added.stdout.trim()).await?;
-    expect_that!(item["tags"][0]["name"], eq("Security"));
-    expect_that!(tag_names(&server, &ada).await?, elements_are![eq("Infra")]);
-    Ok(())
+    expect_existing_tag_used(&server, &ada, &cli, "security", "Security").await
 }
 
 #[gtest]
@@ -304,9 +323,7 @@ async fn item_add_quiet_is_the_key_and_json_is_the_created_item() -> Result<()> 
     let json = cli.run(&["item", "add", "Loudly", "--json"]).await;
 
     // Assert
-    let quiet_key = quiet.stdout.strip_suffix('\n').context("a line")?;
-    expect_that!(quiet_key.len(), eq(5));
-    expect_that!(server.read_item(&ada, HEAP, quiet_key).await?["title"], eq("Quietly"));
+    expect_that!(added_item(&server, &ada, &quiet).await?["title"], eq("Quietly"));
     let created: Value = serde_json::from_str(&json.stdout)?;
     expect_that!(created["title"], eq("Loudly"));
     let created_key = created["key"].as_str().context("a key")?;
@@ -330,18 +347,13 @@ async fn item_add_task_adds_a_task_in_one_call() -> Result<()> {
     let note = cli.run(&["item", "add", "Just a note"]).await;
 
     // Assert
-    expect_that!(human.exited(0), eq(true));
-    expect_that!(human.stdout, starts_with("Added task \"Rotate certs\" ("));
-    let human_key = added_key(&human.stdout).context("a key in the output")?;
+    let human_key = expect_added(&human, "task \"Rotate certs\"")?;
     expect_that!(server.read_item(&ada, HEAP, human_key).await?["kind"], eq("task"));
-    let quiet_key = quiet.stdout.strip_suffix('\n').context("a line")?;
-    expect_that!(quiet_key.len(), eq(5));
-    expect_that!(server.read_item(&ada, HEAP, quiet_key).await?["kind"], eq("task"));
+    expect_that!(added_item(&server, &ada, &quiet).await?["kind"], eq("task"));
     let created: Value = serde_json::from_str(&json.stdout)?;
     expect_that!(created["kind"], eq("task"));
     expect_that!(created["version"], eq(1));
-    expect_that!(note.stdout, starts_with("Added \"Just a note\" ("));
-    let note_key = added_key(&note.stdout).context("a key in the output")?;
+    let note_key = expect_added(&note, "\"Just a note\"")?;
     expect_that!(server.read_item(&ada, HEAP, note_key).await?["kind"], eq("note"));
     Ok(())
 }
@@ -349,17 +361,7 @@ async fn item_add_task_adds_a_task_in_one_call() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn item_add_reads_a_description_from_stdin_without_its_last_newline() -> Result<()> {
-    // Arrange
-    let (server, ada, _items, mut cli) = ada_in_heap().await?;
-    cli.stdin = b"line one\nline two\n".to_vec();
-
-    // Act
-    let added = cli.run(&["item", "add", "Noted", "--description", "-", "-q"]).await;
-
-    // Assert
-    expect_that!(added.exited(0), eq(true));
-    let item = server.read_item(&ada, HEAP, added.stdout.trim()).await?;
-    expect_that!(item["description"], eq("line one\nline two"));
+    add_from_stdin("--description").await?;
     Ok(())
 }
 
@@ -395,9 +397,7 @@ async fn item_add_sends_an_empty_title_and_the_server_refuses_it() -> Result<()>
 #[gtest]
 #[tokio::test]
 async fn item_add_needs_a_heap_and_refuses_json_with_quiet() -> Result<()> {
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = common::TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, cli) = ada_signed_in().await?;
 
     let no_heap = cli.run(&["item", "add", "Where?"]).await;
     let both = cli.run(&["item", "add", "Both", "--json", "--quiet"]).await;
@@ -413,9 +413,7 @@ async fn item_add_takes_the_context_from_a_file_and_the_steps_in_order() -> Resu
     // Arrange
     let (server, ada, _items, cli) = ada_in_heap().await?;
     let dir = tempfile::tempdir()?;
-    let file = dir.path().join("context.md");
-    std::fs::write(&file, "Why\n\nHow it goes\n")?;
-    let file = file.to_str().context("a utf-8 path")?;
+    let context = file(&dir, "context.md", "Why\n\nHow it goes\n")?;
 
     // Act
     let added = cli
@@ -425,7 +423,7 @@ async fn item_add_takes_the_context_from_a_file_and_the_steps_in_order() -> Resu
             "Rotate certs",
             "--task",
             "--context-file",
-            file,
+            &context,
             "--step",
             "Order",
             "--step",
@@ -434,11 +432,8 @@ async fn item_add_takes_the_context_from_a_file_and_the_steps_in_order() -> Resu
         .await;
 
     // Assert
-    expect_that!(added.exited(0), eq(true));
-    expect_that!(added.stderr, eq(""));
-    expect_that!(added.stdout, starts_with("Added task \"Rotate certs\" ("));
+    let new_key = expect_added(&added, "task \"Rotate certs\"")?;
     expect_that!(added.stdout, contains_substring(") with 2 steps, now "));
-    let new_key = added_key(&added.stdout).context("a key in the output")?;
     let item = server.read_item(&ada, HEAP, new_key).await?;
     expect_that!(item["kind"], eq("task"));
     expect_that!(item["description"], eq("Why\n\nHow it goes"));
@@ -451,15 +446,9 @@ async fn item_add_takes_the_context_from_a_file_and_the_steps_in_order() -> Resu
 #[gtest]
 #[tokio::test]
 async fn item_add_reads_the_context_from_stdin_for_a_note() -> Result<()> {
-    let (server, ada, _items, mut cli) = ada_in_heap().await?;
-    cli.stdin = b"line one\nline two\n".to_vec();
+    let item = add_from_stdin("--context-file").await?;
 
-    let added = cli.run(&["item", "add", "Noted", "--context-file", "-", "-q"]).await;
-
-    expect_that!(added.exited(0), eq(true));
-    let item = server.read_item(&ada, HEAP, added.stdout.trim()).await?;
     expect_that!(item["kind"], eq("note"));
-    expect_that!(item["description"], eq("line one\nline two"));
     Ok(())
 }
 
@@ -493,15 +482,8 @@ async fn item_add_json_prints_the_item_with_its_steps_and_quiet_the_key() -> Res
     expect_that!(item["title"], eq("Json task"));
     expect_that!(item["steps"][0]["title"], eq("A"));
     expect_that!(item["steps"][1]["title"], eq("B"));
-    expect_that!(quiet.exited(0), eq(true));
-    let quiet_key = quiet.stdout.strip_suffix('\n').context("a line")?;
-    expect_that!(quiet_key.len(), eq(5));
-    expect_that!(
-        server.read_item(&ada, HEAP, quiet_key).await?["steps"]
-            .as_array()
-            .map(Vec::len),
-        some(eq(1))
-    );
+    let quiet_item = added_item(&server, &ada, &quiet).await?;
+    expect_that!(quiet_item["steps"].as_array().map(Vec::len), some(eq(1)));
     Ok(())
 }
 
@@ -595,8 +577,7 @@ async fn in_a_review_a_context_file_outside_the_working_directory_is_refused_and
         .await;
 
     // Assert
-    expect_that!(refused.exited(2), eq(true));
-    expect_that!(refused.stderr, contains_substring("working directory"));
+    expect_outside_refused(&refused, &secret);
     expect_that!(item_count(&server, &ada).await?, eq(before));
     Ok(())
 }

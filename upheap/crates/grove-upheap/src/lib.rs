@@ -105,16 +105,13 @@ fn describe() -> serde_json::Value {
 
 /// Runs the command line and returns its exit code: 0 done, 1 anything that stopped it, 2 a wrong command line.
 pub async fn run() -> u8 {
-    if command::is_described(describe) {
-        return 0;
-    }
-    let done = match Cli::parse().command {
+    command::run("grove upheap", describe, async || match Cli::parse().command {
         Command::Setup { graph, folder, port } => setup::setup(&graph, folder, port).await,
         Command::Serve => serve::serve().await,
         Command::Open(page) => ask::open(&page).await,
         Command::Url(page) => ask::url(&page).await,
         Command::Status => ask::status().await,
         Command::Openapi => openapi(),
-    };
-    command::end("grove upheap", done)
+    })
+    .await
 }
