@@ -37,3 +37,11 @@ jobs:
         with:
           name: app
       - run: bazelisk test --config=ci //app:core_test //app:bundle
+      - name: Save the cache
+        if: github.ref == 'refs/heads/main' && !cancelled()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/grove-bazel
+            ~/.cache/grove-bazel-downloads
+          key: bazel-${{ runner.os }}-app-${{ github.sha }}

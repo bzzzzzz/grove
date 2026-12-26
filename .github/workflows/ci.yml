@@ -40,13 +40,22 @@ jobs:
         with:
           name: ${{ matrix.name }}
       - run: ${{ matrix.run }}
-      # Bazel marks what a run uses. What it didn't is of older code, and would only make the cache grow.
+      # Bazel marks what a run uses. What it didn't is of older code, and would only make the cache grow. Also after a test
+      # that failed, which isn't in the cache, so that the next run has the rest.
       - name: Trim the cache
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && !cancelled()
         run: |
           bazelisk shutdown
           find ~/.cache/grove-bazel -type f ! -newer "$RUNNER_TEMP/bazel-started" -delete
           du -sh ~/.cache/grove-bazel*
+      - name: Save the cache
+        if: github.ref == 'refs/heads/main' && !cancelled()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/grove-bazel
+            ~/.cache/grove-bazel-downloads
+          key: bazel-${{ runner.os }}-${{ matrix.name }}-${{ github.sha }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

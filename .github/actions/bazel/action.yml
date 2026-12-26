@@ -1,5 +1,5 @@
 name: Bazel with a cache
-description: Installs Bazelisk where it is missing, and keeps what Bazel built, tested and downloaded between runs.
+description: Installs Bazelisk where it is missing, and gets what Bazel built, tested and downloaded in main's last run.
 
 inputs:
   name:
@@ -11,18 +11,9 @@ runs:
   steps:
     - shell: bash
       run: command -v bazelisk || brew install bazelisk
-    # GitHub drops the oldest caches over 10 GB, and one that a pull request saves helps only itself. So only main saves,
-    # which the first of these does when the job has passed.
-    - if: github.ref == 'refs/heads/main'
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/.cache/grove-bazel
-          ~/.cache/grove-bazel-downloads
-        key: bazel-${{ runner.os }}-${{ inputs.name }}-${{ github.sha }}
-        restore-keys: bazel-${{ runner.os }}-${{ inputs.name }}-
-    - if: github.ref != 'refs/heads/main'
-      uses: actions/cache/restore@v4
+    # Saved by the job itself, on main alone: GitHub drops the oldest caches over 10 GB, and one that a pull request saves
+    # helps only itself.
+    - uses: actions/cache/restore@v4
       with:
         path: |
           ~/.cache/grove-bazel

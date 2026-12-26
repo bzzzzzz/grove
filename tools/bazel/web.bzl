@@ -116,6 +116,6 @@ def web_app(server, programs, shards = 1, webkit = False):
                 browser,
             ],
             shard_count = shards if shards > 1 else None,
-            # As many as e2e_test.sh gives Playwright workers.
+            # As many as the most workers that e2e_test.sh gives Playwright.
             tags = tags + ["cpu:4"],
         )
