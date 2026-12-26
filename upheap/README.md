@@ -90,26 +90,10 @@ mkdir ~/Tasks && grove init ~/Tasks && grove upheap serve
 ```
 
 The CLI's tests write each test's database to a graph and rebuild it (`crates/graph`), with the `grove` that Bazel gives
-them. They skip it on a MySQL or Postgres server (`TEST_DATABASE_URL`).
+them.
 
 Advisories, after `cargo install --locked cargo-deny`: `cargo deny check advisories sources` and
 `pnpm audit --prod --audit-level=moderate`.
-
-The tests use in-memory SQLite. To run the store and API suites on MySQL or Postgres, point
-`TEST_DATABASE_URL` at a server (no database name; each test creates its own):
-
-```sh
-docker run -d --rm --name upheap-test-mysql -e MYSQL_ROOT_PASSWORD=root -p 127.0.0.1:3307:3306 mysql:8.4
-TEST_DATABASE_URL=mysql://root:root@127.0.0.1:3307 bazelisk test --test_env=TEST_DATABASE_URL //upheap/crates/store/... //upheap/crates/api/...
-docker stop upheap-test-mysql
-
-docker run -d --rm --name upheap-test-postgres -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5433:5432 postgres:17
-TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433 bazelisk test --test_env=TEST_DATABASE_URL //upheap/crates/store/... //upheap/crates/api/...
-docker stop upheap-test-postgres
-```
-
-Each test's database is a copy of `upheap_test_template`, which the run migrates first and keeps on the server. After
-editing a migration that the template already has, start a new server, or drop that database.
 
 After changing the API, regenerate the spec and the TypeScript types, and commit both: `bazelisk run //upheap:api`.
 
@@ -120,7 +104,7 @@ How it's built and why, and every other doc for someone changing the code, is in
 
 ```
 crates/domain     pure logic: types, state machine, ranking, due labels, permissions
-crates/store      SeaORM entities, migrations, repositories
+crates/store      SeaORM entities, the schema, repositories
 crates/service    use cases: authorization, transactions, audit
 crates/api-types  request and response types, shared by the API and the CLI
 crates/api        axum routes, OpenAPI, sessions, problem+json

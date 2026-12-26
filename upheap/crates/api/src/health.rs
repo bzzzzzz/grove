@@ -18,7 +18,7 @@ async fn healthz() -> StatusCode {
     StatusCode::OK
 }
 
-/// `200` when the database answers. The router is only served after migrations ran, so that's implied.
+/// `200` when the database answers.
 async fn readyz(State(state): State<AppState>) -> StatusCode {
     match state.services.check_database().await {
         Ok(()) => StatusCode::OK,

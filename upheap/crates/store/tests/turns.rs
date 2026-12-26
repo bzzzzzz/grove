@@ -1,6 +1,4 @@
 //! Turn storage: the round trip, ending a turn once, the open turns of a heap, and the heap's prepare setting.
-//!
-//! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
 
 use std::collections::BTreeSet;
 
@@ -30,7 +28,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let user = User {
         id: UserId::from_uuid(Uuid::now_v7()),
         username: Handle::parse("sam", Field::Username)?,

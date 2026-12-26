@@ -24,7 +24,7 @@ built, and [CLAUDE.md](../../../upheap/CLAUDE.md#docs) holds the rules for the d
    which the [Security](#security) rules cover: they protect one person from another, not a person from the tool
    they run themselves.
 4. **One source of truth.** Each fact lives in one place: a rule in the core, a type in the API contract, the schema
-   in the migrations, a command in the README. Everything else is derived or generated from it, and generated files
+   in its file, a command in the README. Everything else is derived or generated from it, and generated files
    are checked in and checked for drift.
 5. **Make invalid states unrepresentable.** Use types to rule out bad data rather than checking for it later. An
    order that shipped has a `shipped_at`; an order that hasn't can't have one.
@@ -64,8 +64,8 @@ built, and [CLAUDE.md](../../../upheap/CLAUDE.md#docs) holds the rules for the d
 
 ### Data
 
-1. **The schema lives in the migrations.** Migrations only go forward, are never edited once released, and each one
-   is safe on a populated database.
+1. **The schema is one file,** `crates/store/src/schema.sql`, changed in place: the database is made anew at each start.
+   What lasts is the graph, so a change must still read the graphs written before it.
 2. **Store UTC everywhere.** Timezones apply only at the edges, where the client says which one it is in.
 3. **Optimistic concurrency on every mutable row.** A stale version gets a conflict error, never a silent overwrite.
 4. **Prefer archiving to deleting** for anything a person made. An archive column or a state transition keeps the
@@ -135,7 +135,7 @@ built, and [CLAUDE.md](../../../upheap/CLAUDE.md#docs) holds the rules for the d
 
 1. **One binary, one configuration.** Configure through environment variables, with every option documented and
    validated at startup.
-2. **Fail at startup, not at runtime.** Bad configuration, an unreachable database or a failed migration stops the
+2. **Fail at startup, not at runtime.** Bad configuration, or a database that can't be made or filled stops the
    process with a clear message.
 3. **Observable by default:** health and readiness endpoints, structured logs, and a request ID on every response
    so a user can quote it.
@@ -147,7 +147,7 @@ built, and [CLAUDE.md](../../../upheap/CLAUDE.md#docs) holds the rules for the d
    such as `rows_switched=12`. IDs are fields, not text, so one query finds every event for a record.
 7. **Shut down gracefully.** On a stop signal, drain in-flight requests.
 8. **Reproducible releases.** Builds come from a tagged commit with a locked dependency tree. Release notes call out
-   migrations and anything an operator must do.
+   anything an operator must do.
 
 ### Dependencies and tooling
 

@@ -509,8 +509,8 @@ pub async fn list_closed_items_of_heaps(
 /// closed ones, most recently closed first.
 ///
 /// The match is `LOWER(title) LIKE LOWER(pattern)`, which scans the heaps' items (the `heap_id` indexes only narrow it
-/// to them) and folds case as the database's `LOWER` does: Unicode on Postgres and MySQL, ASCII only on SQLite; on MySQL the column's collation also ignores accents. It
-/// holds while a person sees thousands of items at most; after that it moves to per-database full-text indexes.
+/// to them) and folds case as SQLite's `LOWER` does: ASCII only. It holds while a person sees
+/// thousands of items at most; after that it moves to a full-text index.
 /// `heap_ids` are read in one query per [`IN_LIST_CHUNK`] heaps, each with the same filters, order and `limit`, and
 /// the rows merged in that order.
 pub async fn search_items(

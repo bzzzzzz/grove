@@ -22,7 +22,7 @@ tracing.workspace = true
 anyhow.workspace = true
 googletest.workspace = true
 grove-testing.workspace = true
-store = { workspace = true, features = ["testing"] }
+store.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

@@ -1,5 +1,4 @@
-//! The databases `store::testing::fresh_database` hands out: each one is fully migrated and independent of the
-//! others. On MySQL and Postgres they are copies of a template database, so these tests check the copies.
+//! `store::open`: each database it makes is independent of the others.
 
 use anyhow::Result;
 use googletest::prelude::*;
@@ -18,28 +17,10 @@ async fn count(db: &DatabaseConnection, table: &str) -> Result<i64> {
 
 #[gtest]
 #[tokio::test]
-async fn copies_are_fully_migrated() -> Result<()> {
-    // Arrange / Act
-    let first = store::testing::fresh_database().await?;
-    let second = store::testing::fresh_database().await?;
-
-    // Assert
-    for db in [&first, &second] {
-        expect_that!(store::pending_migrations(db).await?, eq(0));
-        expect_that!(
-            count(db, "seaql_migrations").await?,
-            eq(store::testing::migration_count() as i64)
-        );
-    }
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn copies_are_independent() -> Result<()> {
+async fn databases_are_independent() -> Result<()> {
     // Arrange
-    let first = store::testing::fresh_database().await?;
-    let second = store::testing::fresh_database().await?;
+    let first = store::open().await?;
+    let second = store::open().await?;
 
     // Act
     first

@@ -6,7 +6,7 @@ their reasons, are in [decisions.md](decisions.md).
 
 This doc explains mechanisms and reasons. What the code states, it doesn't repeat: the endpoints are in
 `openapi.json` (`grove-upheap openapi` prints it), the error codes in `crates/api/src/error.rs`, the schema in
-`crates/store/src/migration` and the crate layout in [README.md](../../../upheap/README.md#layout).
+`crates/store/src/schema.sql` and the crate layout in [README.md](../../../upheap/README.md#layout).
 
 ## Principles
 
@@ -17,8 +17,8 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
    API types.
 2. **The server says what's allowed.** Responses carry `allowed_actions`, so clients never re-implement
    state rules to decide which controls to show.
-3. **Database-agnostic.** Portable SQL only: no JSON column types, no database-specific full-text search, no
-   triggers or stored procedures. Everything runs on SQLite, MySQL and Postgres, and CI tests all three.
+3. **The database is an index of the graph.** It is SQLite in memory, made empty at each start and filled from the graph,
+   so its schema changes without a migration ([decision 62](decisions.md#62-one-schema-in-sqlite-without-migrations)).
 4. **Nothing is deleted, and everything is audited.** No `DELETE` of domain data. Every write and its audit entry
    commit in one transaction.
 5. **Single binary.** One executable serves the API and the embedded web app.
@@ -30,8 +30,8 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 | Backend       | Rust (stable), a Cargo workspace                                                                                                                                                   |
 | HTTP          | axum on tokio, tower middleware                                                                                                                                                    |
 | API contract  | Code-first OpenAPI 3.1 with utoipa. The web app's TypeScript types are generated from it with openapi-typescript, and CI fails on drift                                            |
-| Data access   | SeaORM 2 over sqlx, with the backend chosen at startup from `DATABASE_URL`: SQLite, MySQL or Postgres                                                                              |
-| Migrations    | sea-orm-migration, embedded in the binary and run at startup                                                                                                                       |
+| Data access   | SeaORM 2 over sqlx, on SQLite in memory                                                                                                                                            |
+| Schema        | One SQL file, embedded in the binary and run on the empty database at startup                                                                                                      |
 | Auth          | An own session table with hashed random tokens for the web app, started by a one-time link `grove upheap open` makes; personal tokens for the CLI and for machines with no browser |
 | Web app       | React, Vite, TanStack Query and Router, Tailwind, React Aria Components, Motion; embedded in the binary with rust-embed                                                            |
 | Observability | `tracing` with JSON logs, request IDs, `/healthz` and `/readyz`                                                                                                                    |
@@ -54,7 +54,7 @@ root module says what it owns.
 
 ## Data model
 
-The tables and columns are in the migrations. These are the conventions they follow.
+The tables and columns are in `crates/store/src/schema.sql`. These are the conventions they follow.
 
 - **IDs** are UUIDv7 in `CHAR(36)`: sortable by creation time and safe to expose.
 - **Handles** name things in URLs, API paths and the CLI ([Handles](#handles)). They are extra columns with unique
@@ -237,7 +237,7 @@ The tables and columns are in the migrations. These are the conventions they fol
   orders) does so by ID with one foreign key, and a team tag needs no copy per heap: a rename is
   one row written. A heap's tags are its own and its team's.
 - **Case-insensitive uniqueness** (tag names per owner) is a lowercased key column with a unique index rather than a
-  collation, because MySQL compares case-insensitively by default and SQLite doesn't. Where an index can't express
+  collation. Where an index can't express
   the rule (a name unique across a team's tags and its heaps'), the service checks under the locks of [Cycle detection and locking](#cycle-detection-and-locking).
 - **A merged heap tag** keeps its row and names the team tag it was merged into. Its name key is changed so the name
   is free for a new heap tag, and its name stays, so the history from before the merge still names it. Only the
@@ -250,13 +250,6 @@ The tables and columns are in the migrations. These are the conventions they fol
   team tag sits at its own place in each heap's order. Effort, impact and need are item columns rather than custom
   parameters, because they are fixed and apply to every heap
   ([decisions.md](decisions.md#6-effort-impact-and-need-are-item-columns-not-custom-parameters)).
-- **Portable SQL in practice.** The differences met so far, which new SQL has to respect: in `ON CONFLICT DO
-UPDATE` Postgres refuses a bare column name that could mean the existing row or `excluded`, so upserts name
-  their columns with the table; Postgres pads `char(n)` and reads it back padded, so every `char` column holds
-  values of exactly its length; identifiers are quoted per backend; SQLite's `LOWER` lowercases ASCII only and
-  Postgres's all of Unicode, so a comparison lowercases both sides in SQL, never one side in Rust; and after any
-  failed statement Postgres rejects every later statement in the transaction, so a use case that catches a conflict
-  and carries on in the same transaction must use a savepoint (none does today).
 
 ## Handles
 
@@ -393,9 +386,9 @@ a fixed time.
 6. **Search across heaps** finds items by title or key in every heap the caller may view, closed items included,
    which the lists can't. It is `LIKE`, not full-text, by
    [decision 12](decisions.md#12-portable-sql-over-per-database-features): a person sees thousands of items at most,
-   and the scan is narrowed to their heaps by the heap index. Case folding is the database's `LOWER`, so it is ASCII
-   only on SQLite.
-7. If heaps grow beyond this size, the list's search moves to the server with per-database full-text indexes behind a
+   and the scan is narrowed to their heaps by the heap index. Case folding is SQLite's `LOWER`, so it is ASCII
+   only.
+7. If heaps grow beyond this size, the list's search moves to the server with full-text indexes behind a
    `q=` parameter; if a person's items outgrow `LIKE`, the search across heaps moves to full-text indexes too.
 
 ### Time and timezones
@@ -415,9 +408,8 @@ a fixed time.
 1. **One lock order.** Every item write first locks the heap row, before touching any
    other row, so writes in one heap run one after the other and always take locks in the same order. The write
    checks that the heap isn't archived under that lock, and archiving takes the same lock. Reads that a rule depends
-   on are locking reads too, because on MySQL a plain read before the lock would fix the transaction's snapshot and
-   hide changes that committed while it waited. SQLite has one writer at a time, so there the second of two
-   conflicting writes fails instead of waiting; no inconsistent state holds either way.
+   on are locking reads too. Both are from when Upheap also ran on MySQL and Postgres: on SQLite, which has one writer at
+   a time and no row locks, they do nothing.
    A write that reaches every heap of a team (a team tag write, which may merge or archive across
    the heaps) locks each heap of the team in heap ID order. Locking the team row instead would deadlock with an item
    write, which holds its heap row and then needs the team row's key for its audit entry. A heap tag
@@ -545,8 +537,7 @@ and not on what someone else added while it worked.
    becoming, splitting, making a heap from it, moving it, and firing its watch. Anyone but the holder gets `409
 item_held`, its title naming the holder. The hold covers every write rather than only what a run reads, so no
    client has to explain a list of exceptions.
-2. It runs after the heap lock and reads the open turn with a locking read: on MySQL a plain read before the lock
-   would fix the snapshot and could miss a turn opened meanwhile. Under the lock, the next turn of an all-the-way
+2. It runs after the heap lock and reads the open turn with a locking read. Under the lock, the next turn of an all-the-way
    send, opened in the transaction that ended the previous one, is always seen. Inside a run it runs after the run's
    own checks, so a run whose item someone else sent again hears `run_over`.
 3. **Taking back stays open** to everyone who may edit items, holder or not, so an item never stays held by
@@ -625,7 +616,7 @@ personal token that a person makes in the web app, or that `grove upheap setup` 
 1. `grove upheap` reads the `[upheap]` table of `~/.config/typed-graph/config.toml`: the graph's folder and the port.
    `setup` writes it, with the owner's token in the macOS Keychain. Nothing else is configured, and no session secret
    is needed, because session tokens are random and stored hashed rather than signed.
-2. On start `serve` takes a lock on the graph, runs the migrations on an in-memory SQLite database, rebuilds it from the
+2. On start `serve` takes a lock on the graph, makes an empty SQLite database in memory, fills it from the
    graph, makes the owner when the graph has none, and serves the API and the web app on one port, on localhost. After a
    request that changes something it writes the graph back before it answers.
 3. **Health checks:** `/healthz` answers while the process is up, and `/readyz` once the database answers. Neither needs
@@ -719,10 +710,8 @@ principles; the commands and flags are in `upheap --help`. This section is how i
 2. **Access control:** a table-driven test runs every endpoint signed out, as a user outside the heap's team and as
    the owner, and every write endpoint against an archived heap. Expected statuses come from the table, so an endpoint
    added without a row fails the test. Another runs every item write on a held item as its holder and as someone else.
-3. **Store and service:** the store and API suites (the API suite drives the services) run against in-memory
-   SQLite, and again against MySQL and Postgres in CI. `TEST_DATABASE_URL` points them at a server, and each test
-   gets its own database there, copied from a template migrated once per run (`store::testing`). Containers CI
-   starts, rather than testcontainers, keep `cargo test` free of Docker and the tests free of container start-up.
+3. **Store and service:** the store and API suites (the API suite drives the services) run against the
+   server's own database, SQLite in memory, a new one for each test (`store::open`).
 4. **API contract:** `openapi.json` and the generated TypeScript types are checked in, and CI fails if either
    changes without being regenerated.
 5. **End to end:** Playwright covers the golden paths (sign in, add and rank, block and unblock, close

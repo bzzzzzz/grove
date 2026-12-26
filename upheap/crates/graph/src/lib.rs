@@ -1,7 +1,7 @@
 //! Upheap's database mirrored to a typed graph, and rebuilt from it.
 //!
 //! The graph is the truth and the database an index of it (docs/dev/work/upheap-design.md says why). The mirror
-//! reads the tables generically, from the columns the database says it has, so that a migration's new column is
+//! reads the tables generically, from the columns the database says it has, so that the schema's new column is
 //! mirrored without code; only where each table goes in the graph is written by hand, in `mirror.rs`.
 //!
 //! Everything is read and written whole: the database is exported and the graph read each time, and the edits that

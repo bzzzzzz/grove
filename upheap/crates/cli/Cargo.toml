@@ -51,7 +51,7 @@ graph.workspace = true
 # round_trip.rs reaches the test database through a pool of its own.
 sea-orm.workspace = true
 service.workspace = true
-store = { workspace = true, features = ["testing"] }
+store.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

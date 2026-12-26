@@ -1,6 +1,4 @@
 //! Question storage: the round trip, the version check and the long texts.
-//!
-//! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
 
 use std::collections::BTreeSet;
 
@@ -26,7 +24,7 @@ fn now() -> Result<Timestamp> {
 }
 
 async fn item_in_new_database() -> Result<(DatabaseConnection, ItemId, UserId)> {
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let user = User {
         id: UserId::from_uuid(Uuid::now_v7()),
         username: Handle::parse("sam", Field::Username)?,
@@ -216,7 +214,7 @@ async fn a_question_whose_asker_is_unknown_reads_back() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn twenty_thousand_four_byte_characters_fit_in_details_and_a_comment() -> Result<()> {
-    // Arrange: 80,000 bytes, more than MySQL's TEXT holds.
+    // Arrange: 80,000 bytes.
     let long = "\u{1F600}".repeat(20_000);
     let (db, item_id, asker) = item_in_new_database().await?;
     let mut open = question(item_id, asker, 1, QuestionKind::Question, &[], false)?;

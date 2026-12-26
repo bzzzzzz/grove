@@ -29,7 +29,7 @@ const DOCUMENT_TWO: &str = "# Design\n\nSecond version, with more.\n\n- a list\n
 /// A team with a person in it, a heap with a context and a child heap, two items of one title (one with steps, a
 /// question, a tag and a comment), and a document of two versions with a comment on the second.
 async fn small_database() -> Result<DatabaseConnection> {
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let statements = [
         "INSERT INTO users (id, email, display_name, created_at, version, item_opening) VALUES ('u1', 'ada@example.com', 'Ada', 1000, 1, 'sheet')",
         "INSERT INTO teams (id, slug, name, created_at, version) VALUES ('t1', 'ada', 'Ada', 1000, 1)",
@@ -84,7 +84,7 @@ async fn a_database_written_to_a_graph_is_rebuilt_from_it() -> Result<()> {
 
     // Act
     let applied = write_now(&grove, &db).await?;
-    let rebuilt = store::testing::fresh_database().await?;
+    let rebuilt = store::open().await?;
     import(&grove, &rebuilt).await?;
 
     // Assert
@@ -124,7 +124,7 @@ async fn an_item_with_an_image_is_written_read_back_and_compared_bytes_included(
 
     // Act
     write_now(&grove, &db).await?;
-    let rebuilt = store::testing::fresh_database().await?;
+    let rebuilt = store::open().await?;
     import(&grove, &rebuilt).await?;
 
     // Assert: the image is a file of its own, the same bytes as the row's.
@@ -187,7 +187,7 @@ async fn a_removed_image_deletes_its_file_and_a_graph_without_the_images_folder_
         eq(false)
     );
     std::fs::remove_dir_all(images)?;
-    let rebuilt = store::testing::fresh_database().await?;
+    let rebuilt = store::open().await?;
     import(&grove, &rebuilt).await?;
     expect_that!(rows(&rebuilt).await?, eq(&rows(&small_database().await?).await?));
     Ok(())
@@ -240,7 +240,7 @@ async fn a_changed_title_moves_the_file_and_a_removed_row_deletes_it() -> Result
     expect_that!(folder.path().join("Personal/A new title.md").exists(), eq(true));
     expect_that!(folder.path().join("Personal/Same title (ADA-2).md").exists(), eq(false));
     expect_that!(write_now(&grove, &db).await?, eq(0));
-    let rebuilt = store::testing::fresh_database().await?;
+    let rebuilt = store::open().await?;
     import(&grove, &rebuilt).await?;
     expect_that!(rows(&rebuilt).await?, eq(&rows(&db).await?));
     Ok(())
@@ -337,7 +337,7 @@ async fn the_team_has_no_folder_and_its_tags_come_back() -> Result<()> {
     let (folder, grove) = new_graph()?;
 
     write_now(&grove, &db).await?;
-    let rebuilt = store::testing::fresh_database().await?;
+    let rebuilt = store::open().await?;
     import(&grove, &rebuilt).await?;
 
     let mut folders: Vec<_> = std::fs::read_dir(folder.path())?
@@ -396,7 +396,7 @@ async fn a_graph_with_a_folder_for_the_team_is_read_and_the_next_write_takes_the
     write_now(&grove, &small_database().await?).await?;
     lay_out_as_before(folder.path())?;
     std::fs::write(folder.path().join("Mine.md"), "Not a task.\n")?;
-    let rebuilt = store::testing::fresh_database().await?;
+    let rebuilt = store::open().await?;
 
     // Act
     let before = read(&grove)?;
@@ -418,7 +418,7 @@ async fn a_graph_with_a_folder_for_the_team_is_read_and_the_next_write_takes_the
         std::fs::read_to_string(folder.path().join("Mine.md"))?,
         eq("Not a task.\n")
     );
-    let again = store::testing::fresh_database().await?;
+    let again = store::open().await?;
     import(&grove, &again).await?;
     expect_that!(rows(&again).await?, eq(&read_as));
     Ok(())

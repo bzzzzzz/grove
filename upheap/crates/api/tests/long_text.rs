@@ -10,7 +10,7 @@ use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// 20,000 characters of four bytes each: 80,000 bytes, past what a MySQL `TEXT` column holds.
+/// 20,000 characters of four bytes each, so 80,000 bytes.
 fn longest(fill: char) -> String {
     fill.to_string().repeat(20_000)
 }

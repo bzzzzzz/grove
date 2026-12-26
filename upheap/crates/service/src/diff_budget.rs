@@ -140,7 +140,7 @@ mod tests {
     /// Services with time paused from then on, so waiting for a permit takes no real time. The database is opened
     /// first, while time still runs.
     async fn services_with_time_paused() -> std::result::Result<Services, Box<dyn std::error::Error>> {
-        let db = store::connect("sqlite::memory:", 1).await?;
+        let db = store::open().await?;
         let services = Services::new(
             db,
             Arc::new(crate::ManualClock::new(domain::Timestamp::EPOCH)),

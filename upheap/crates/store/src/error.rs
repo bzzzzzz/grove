@@ -42,18 +42,11 @@ pub fn database_error_kind(err: &DbErr) -> String {
 }
 
 /// The code the database gave, such as SQLite's 5 for a locked database.
-#[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
 fn database_code(err: &RuntimeErr) -> Option<String> {
     match err {
         RuntimeErr::SqlxError(error) => Some(error.as_database_error()?.code()?.into_owned()),
         _ => None,
     }
-}
-
-/// A build with no database gets no code from one.
-#[cfg(not(any(feature = "sqlite", feature = "mysql", feature = "postgres")))]
-fn database_code(_: &RuntimeErr) -> Option<String> {
-    None
 }
 
 impl From<DbErr> for StoreError {

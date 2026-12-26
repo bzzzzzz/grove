@@ -71,19 +71,11 @@ crate.from_cargo(
 )
 
 # Cargo turns this on for the macros of sqlx only, and rules_rs, which builds a crate once, for sqlx-core as a whole. Then
-# its drivers need it too.
-[
-    crate.annotation(
-        crate = driver,
-        crate_features = ["offline"],
-    )
-    for driver in [
-        "sqlx-mysql",
-        "sqlx-postgres",
-        "sqlx-sqlite",
-    ]
-]
-
+# its driver needs it too.
+crate.annotation(
+    crate = "sqlx-sqlite",
+    crate_features = ["offline"],
+)
 crate.annotation(
     crate = "libsqlite3-sys",
     patch_args = ["-p1"],

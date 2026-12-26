@@ -174,7 +174,7 @@ async fn teams_and_heaps_get_slugs_from_their_names_unless_given_one() -> Result
 #[gtest]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn teams_and_heaps_made_at_once_from_one_name_get_different_slugs() -> Result<()> {
-    // Arrange: each create looks for a free slug and then inserts it, so on MySQL they can all find `backlog` free.
+    // Arrange: each create looks for a free slug and then inserts it, so they could all find `backlog` free.
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
     let heap = || post(&app, &ada, "/api/v1/teams/ada/heaps", json!({ "name": "Backlog" }));

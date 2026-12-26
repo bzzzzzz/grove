@@ -18,7 +18,7 @@ async fn reconnect(db: &DatabaseConnection) -> Result<DatabaseConnection> {
     Ok(SqlxSqliteConnector::from_sqlx_sqlite_pool(pool))
 }
 
-/// Runs the check for `db`, which is SQLite: a server database (`TEST_DATABASE_URL`) isn't mirrored.
+/// Runs the check for `db`.
 pub async fn check(db: &DatabaseConnection) -> Result<()> {
     let db = &reconnect(db).await?;
     let folder = tempfile::tempdir()?;
@@ -27,7 +27,7 @@ pub async fn check(db: &DatabaseConnection) -> Result<()> {
         .await
         .context("writing the database to a graph")?;
 
-    let rebuilt = store::testing::fresh_database().await?;
+    let rebuilt = store::open().await?;
     import(&grove, &rebuilt)
         .await
         .context("rebuilding the database from the graph")?;

@@ -1,8 +1,5 @@
 //! Test harness: the real router over a fresh database and a manual clock.
 //!
-//! The database is in-memory SQLite, or a new MySQL or Postgres database when `TEST_DATABASE_URL` is set
-//! (`store::testing`).
-//!
 //! Each test binary uses a different part of the harness, so unused items are expected.
 #![allow(dead_code)]
 
@@ -117,7 +114,7 @@ impl TestApp {
         max_heaps_per_request: usize,
     ) -> Result<Self> {
         init_tracing();
-        let db = store::testing::fresh_database().await?;
+        let db = store::open().await?;
         let clock = Arc::new(ManualClock::new(
             Timestamp::from_millis(START).context("start in range")?,
         ));
@@ -246,21 +243,6 @@ impl TestApp {
             .await?
             .context("no run row")?;
         Ok(row.try_get("", "agent_id")?)
-    }
-
-    /// The database's backend, for a test that only means something on MySQL or Postgres.
-    pub fn backend(&self) -> store::DbBackend {
-        self.db.get_database_backend()
-    }
-
-    /// Opens a transaction that holds the heap `heap_id`'s lock, as a write in it does, until it is dropped or
-    /// ended. On SQLite the whole database locks instead, so a test that waits on it runs on MySQL or Postgres only.
-    pub async fn hold_heap_lock(&self, heap_id: &str) -> Result<store::DatabaseTransaction> {
-        use store::TransactionTrait;
-        let txn = self.db.begin().await?;
-        let id = domain::HeapId::from_uuid(heap_id.parse()?);
-        store::heaps::lock_heap(&txn, id).await?.context("no heap")?;
-        Ok(txn)
     }
 
     /// Moves the end of the run `run_id` to `ended_at` (UTC milliseconds), so a test can put it long ago.
@@ -604,7 +586,6 @@ impl TestApp {
         let heap_id = self
             .query_text(&format!("SELECT heap_id FROM items WHERE id = '{id}'"), "heap_id")
             .await?;
-        // `key` is reserved on MySQL, but not after a table name.
         let key = self
             .query_text(
                 &format!("SELECT items.key AS item_key FROM items WHERE id = '{id}'"),

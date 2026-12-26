@@ -1,4 +1,4 @@
-//! Test harness: the real API router on in-memory SQLite (`store::testing`), served on a localhost port, and the CLI
+//! Test harness: the real API router on in-memory SQLite, served on a localhost port, and the CLI
 //! run against it with a personal token, an in-memory token store, a temporary config directory and captured output.
 //!
 //! Each test binary uses a different part of the harness, so unused items are expected.
@@ -168,11 +168,9 @@ pub struct TestServer {
 impl Drop for TestServer {
     /// Writes the database to a graph, rebuilds a fresh one from it and compares the two (round_trip.rs). It runs on a
     /// thread of its own, as `drop` can't wait inside the test's runtime, and fails the test when the check does. Not
-    /// while the test is already failing, which would abort the process; nor on a server database
-    /// (`TEST_DATABASE_URL`), which isn't mirrored.
+    /// while the test is already failing, which would abort the process.
     fn drop(&mut self) {
-        let on_a_server = std::env::var(store::testing::TEST_DATABASE_URL).is_ok_and(|url| !url.is_empty());
-        if std::thread::panicking() || on_a_server {
+        if std::thread::panicking() {
             return;
         }
         let db = self.db.clone();
@@ -253,7 +251,7 @@ impl TestServer {
         front: impl FnOnce(axum::Router) -> axum::Router,
     ) -> Result<Self> {
         init_tracing();
-        let db = store::testing::fresh_database().await?;
+        let db = store::open().await?;
         let clock = Arc::new(ManualClock::new(start));
         let mut settings = Settings {
             session_ttl: Duration::from_days(30),

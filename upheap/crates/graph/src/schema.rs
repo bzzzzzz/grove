@@ -1,4 +1,4 @@
-//! The columns of the mirrored tables, read from the database itself so that a migration's new column is mirrored
+//! The columns of the mirrored tables, read from the database itself so that the schema's new column is mirrored
 //! without code, and the rows in them.
 
 use base64::Engine;

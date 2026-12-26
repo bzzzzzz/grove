@@ -67,7 +67,7 @@ typed-graph-files = { path = "crates/files" }
 
 # Upheap's crates, and what only they use.
 domain = { path = "upheap/crates/domain" }
-store = { path = "upheap/crates/store", default-features = false }
+store = { path = "upheap/crates/store" }
 service = { path = "upheap/crates/service" }
 api = { path = "upheap/crates/api" }
 api-types = { path = "upheap/crates/api-types" }
@@ -83,8 +83,7 @@ rand = "0.9"
 # The CLI's HTTP client. rustls with ring, which sea-orm's driver already uses, and both the bundled and the system's
 # root certificates, so a self-hosted server with a private CA works.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots"] }
-sea-orm = { version = "2.0", default-features = false, features = ["macros", "runtime-tokio-rustls", "with-json"] }
-sea-orm-migration = { version = "2.0", default-features = false, features = ["runtime-tokio-rustls"] }
+sea-orm = { version = "2.0", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "with-json"] }
 # Query strings; already in the tree through axum and reqwest.
 serde_urlencoded = "0.7"
 # Word diffs of edited texts in history.

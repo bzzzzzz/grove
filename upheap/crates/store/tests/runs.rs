@@ -1,5 +1,5 @@
 //! Run storage: the round trip, ending a run once, the cost, hearing from a run, counts and failures, and the
-//! failures a turn has had. Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
+//! failures a turn has had.
 
 use std::collections::BTreeSet;
 
@@ -29,7 +29,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let user = User {
         id: UserId::from_uuid(Uuid::now_v7()),
         username: Handle::parse("sam", Field::Username)?,

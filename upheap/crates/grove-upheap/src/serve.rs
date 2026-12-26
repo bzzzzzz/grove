@@ -81,8 +81,7 @@ pub async fn serve() -> Result<(), Failure> {
     let grove = Grove::new(secret::grove()?, &graph);
     init_tracing();
 
-    let db = store::connect("sqlite::memory:", 1).await?;
-    store::run_migrations(&db).await?;
+    let db = store::open().await?;
     let base_url = format!("http://127.0.0.1:{}", served.port);
     let services = Services::new(db.clone(), Arc::new(SystemClock), settings(&base_url));
     let server = Arc::new(Server {

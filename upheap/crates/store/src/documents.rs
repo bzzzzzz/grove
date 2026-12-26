@@ -12,8 +12,8 @@ use domain::{DocumentCommentId, DocumentId, DocumentVersionId, ItemId, RunId, Ti
 
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult, JoinType,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 
 use crate::StoreError;
@@ -476,7 +476,7 @@ pub async fn measure_item_images(db: &impl ConnectionTrait, item_id: ItemId) -> 
     let lengths = document_images::Entity::find()
         .lock_shared()
         .select_only()
-        .expr(image_length(db))
+        .expr(image_length())
         .filter(document_images::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
         .into_tuple::<i64>()
         .all(db)
@@ -485,13 +485,9 @@ pub async fn measure_item_images(db: &impl ConnectionTrait, item_id: ItemId) -> 
     Ok((lengths.len() as u64, bytes))
 }
 
-/// The byte length of an image's `bytes` column. Its SQL type differs by database (Postgres gives int4), and decoding
-/// is strict, so it is cast.
-fn image_length(db: &impl ConnectionTrait) -> sea_orm::sea_query::SimpleExpr {
-    Expr::cust(match db.get_database_backend() {
-        DatabaseBackend::MySql => "CAST(LENGTH(bytes) AS SIGNED)",
-        _ => "CAST(LENGTH(bytes) AS BIGINT)",
-    })
+/// The byte length of an image's `bytes` column.
+fn image_length() -> sea_orm::sea_query::SimpleExpr {
+    Expr::cust("LENGTH(bytes)")
 }
 
 /// Whether the item has the image with hash `sha`. Reads no bytes. A locking read, as

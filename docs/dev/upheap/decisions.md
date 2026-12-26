@@ -110,6 +110,8 @@ problem.
 
 ## 12. Portable SQL over per-database features
 
+_Replaced by [62](#62-one-schema-in-sqlite-without-migrations)._
+
 **Context.** The product runs on SQLite, MySQL and Postgres, and the local build runs SQLite in the browser.
 
 **Decision.** No JSON column types, database-specific full-text search, triggers or stored procedures. IDs are
@@ -128,6 +130,8 @@ request that changes the root `Cargo.toml` or `Cargo.lock` runs them too, since 
 is planned.
 
 ## 13. Migrations run at startup, with a lock on Postgres and MySQL
+
+_Replaced by [62](#62-one-schema-in-sqlite-without-migrations)._
 
 **Context.** The server is one binary, and on Cloud Run several instances may start at once.
 
@@ -575,3 +579,19 @@ the working agent noting what it learned, which is lost when a run fails and adm
 **Consequences.** Reviews happen only where `work run` runs. A review's cost is the person's, recorded on the run. A
 review doesn't write heap contexts, so it proposes changes to them as tasks; repository knowledge becomes a docs pull
 request only under `--root`, where the loop gives the review worktrees of the item's clones, and a task otherwise.
+
+## 62. One schema, in SQLite, without migrations
+
+**Context.** Upheap serves one person from a graph ([upheap-design.md](../work/upheap-design.md)). Its database is in
+memory, made at each start and filled from the graph, so no database is ever older than the program. MySQL and Postgres
+had no way to be reached, and CI ran on neither.
+
+**Decision.** The database is SQLite alone, and its schema is one file, `crates/store/src/schema.sql`, which is changed in
+place. It began as exactly what the 88 migrations before it made. Replaces decisions 12 and 13.
+
+**Instead of.** Keeping the three databases and the migrations, in case Upheap is hosted for teams again.
+
+**Consequences.** A change to the schema is one edit, and what it does to a graph written before it is for `crates/graph`
+to settle, as that is where the data is. The locks and locking reads that MySQL and Postgres needed are still in `service`
+and `store`, where they do nothing. Hosting Upheap on a database that lasts would need migrations again, from this schema
+on, and a new look at every write that two people can make at once.

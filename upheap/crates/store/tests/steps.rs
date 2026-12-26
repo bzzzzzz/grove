@@ -1,6 +1,4 @@
 //! Step storage: the round trip, the version check and making room for a step inserted in the middle.
-//!
-//! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
 
 use std::collections::BTreeSet;
 
@@ -26,7 +24,7 @@ fn now() -> Result<Timestamp> {
 }
 
 async fn item_in_new_database() -> Result<(DatabaseConnection, ItemId)> {
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let user = User {
         id: UserId::from_uuid(AUTHOR),
         username: Handle::parse("sam", Field::Username)?,

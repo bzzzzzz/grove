@@ -1,7 +1,5 @@
 //! Lists read no descriptions: an open item with a description comes back from the heap's list without it, and a
 //! single read still has it.
-//!
-//! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
 
 use std::collections::BTreeSet;
 
@@ -23,7 +21,7 @@ fn now() -> Result<Timestamp> {
 }
 
 async fn item_in_new_database() -> Result<(DatabaseConnection, Item)> {
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let user = User {
         id: UserId::from_uuid(Uuid::now_v7()),
         username: Handle::parse("sam", Field::Username)?,

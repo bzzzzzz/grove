@@ -29,7 +29,7 @@ rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 service.workspace = true
-store = { workspace = true, features = ["sqlite"] }
+store.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }

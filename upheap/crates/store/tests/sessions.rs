@@ -1,4 +1,4 @@
-//! Web sign-in sessions. Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
+//! Web sign-in sessions.
 
 use anyhow::{Context, Result};
 use domain::handle::Handle;
@@ -12,8 +12,7 @@ fn at(minutes: i64) -> Result<Timestamp> {
     Timestamp::from_millis(Duration::from_minutes(minutes).as_millis()).context("in range")
 }
 
-/// A stand-in for the token hash named `name`, as long as a real one. The column is `char(64)`, which Postgres pads
-/// with spaces, so a shorter key would come back from a read different from how it went in.
+/// A stand-in for the token hash named `name`, as long as a real one.
 fn hash(name: &str) -> String {
     format!("{name:-<64}")
 }
@@ -22,7 +21,7 @@ fn hash(name: &str) -> String {
 #[tokio::test]
 async fn the_sweep_deletes_expired_sessions_and_keeps_live_ones() -> Result<()> {
     // Arrange
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let user = User {
         id: UserId::from_uuid(Uuid::now_v7()),
         username: Handle::parse("ada", Field::Username)?,

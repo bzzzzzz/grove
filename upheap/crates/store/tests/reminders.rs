@@ -1,7 +1,5 @@
-//! When a reminder joins the list (`items.arrives_at`): the migration on a database that already has items, the round
-//! trip, and the open counts leaving out reminders to come.
-//!
-//! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
+//! When a reminder joins the list (`items.arrives_at`): the round trip, and the open counts leaving out reminders to
+//! come.
 
 use std::collections::BTreeSet;
 
@@ -15,62 +13,11 @@ use domain::user::{DisplayName, Email, User};
 use domain::validation::Field;
 use domain::{HeapId, ItemId, TeamId, Timestamp, UserId, Version};
 use googletest::prelude::*;
-use store::{ConnectionTrait, DatabaseConnection, DbBackend};
+use store::DatabaseConnection;
 use uuid::Uuid;
-
-/// Migrations before `items.arrives_at`.
-const BEFORE_ARRIVES_AT: u32 = 23;
 
 fn at(millis: i64) -> Result<Timestamp> {
     Timestamp::from_millis(millis).context("in range")
-}
-
-fn id(n: u128) -> String {
-    Uuid::from_u128(n).hyphenated().to_string()
-}
-
-#[gtest]
-#[tokio::test]
-async fn existing_items_have_no_arrival() -> Result<()> {
-    // Arrange
-    let db = store::testing::database_before_migration(BEFORE_ARRIVES_AT).await?;
-    for sql in [
-        format!(
-            "INSERT INTO teams (id, slug, name, created_at, version) VALUES ('{}', 'infra', 'Infra', 0, 1)",
-            id(1)
-        ),
-        format!(
-            "INSERT INTO heaps (id, team_id, slug, name, age_weight, deadline_weight, value_weight, need_weight, \
-             created_at, version) VALUES ('{}', '{}', 'backlog', 'Backlog', 10, 10, 10, 10, 0, 1)",
-            id(2),
-            id(1)
-        ),
-    ] {
-        db.execute_unprepared(&sql).await.with_context(|| sql.clone())?;
-    }
-    // `key` is reserved on MySQL, which quotes it with backticks; SQLite and Postgres take double quotes.
-    let key = match db.get_database_backend() {
-        DbBackend::MySql => "`key`",
-        _ => "\"key\"",
-    };
-    db.execute_unprepared(&format!(
-        "INSERT INTO items (id, heap_id, {key}, title, state, need, created_at, version) \
-         VALUES ('{}', '{}', 'k3x9a', 'Item', 'open', 'expected', 0, 1)",
-        id(3),
-        id(2)
-    ))
-    .await?;
-
-    // Act
-    store::run_migrations(&db).await?;
-
-    // Assert
-    let item = store::items::find_item(&db, ItemId::from_uuid(Uuid::from_u128(3)))
-        .await?
-        .context("item")?;
-    expect_that!(item.kind, eq(Kind::Note));
-    expect_that!(item.arrives_at, none());
-    Ok(())
 }
 
 struct World {
@@ -80,7 +27,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let user = User {
         id: UserId::from_uuid(Uuid::now_v7()),
         username: Handle::parse("sam", Field::Username)?,

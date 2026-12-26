@@ -16,7 +16,7 @@ use uuid::Uuid;
 #[tokio::test]
 async fn weights_round_trip_and_a_stored_weight_over_100_is_a_corrupt_row() -> Result<()> {
     // Arrange
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let now = Timestamp::from_millis(0).context("in range")?;
     let team = Team {
         id: TeamId::from_uuid(Uuid::now_v7()),
@@ -69,7 +69,7 @@ async fn weights_round_trip_and_a_stored_weight_over_100_is_a_corrupt_row() -> R
 #[tokio::test]
 async fn an_empty_tag_order_is_stored_as_null_and_a_malformed_one_is_a_corrupt_row() -> Result<()> {
     // Arrange
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let now = Timestamp::from_millis(0).context("in range")?;
     let team = Team {
         id: TeamId::from_uuid(Uuid::now_v7()),
@@ -135,7 +135,7 @@ async fn an_empty_tag_order_is_stored_as_null_and_a_malformed_one_is_a_corrupt_r
 #[tokio::test]
 async fn a_context_round_trips_through_insert_and_update() -> Result<()> {
     // Arrange
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let now = Timestamp::from_millis(0).context("in range")?;
     let team = Team {
         id: TeamId::from_uuid(Uuid::now_v7()),

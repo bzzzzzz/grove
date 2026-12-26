@@ -515,60 +515,6 @@ async fn the_holder_closing_a_blocker_as_done_frees_the_held_item_it_blocks() ->
 
 #[gtest]
 #[tokio::test]
-async fn a_split_from_a_note_in_another_heap_waits_for_that_heaps_lock() -> Result<()> {
-    // Arrange: a heap made from Ada's note, and a write in the note's heap (such as a send of the note) holding its
-    // lock. SQLite locks the whole database, so this runs on MySQL and Postgres.
-    let w = world().await?;
-    if w.app.backend() == store::DbBackend::Sqlite {
-        return Ok(());
-    }
-    let note = w.note(&w.ada, "Certs are a mess").await?;
-    let note_id = w.get(&w.ada, &note).await?["id"].clone();
-    let made = w
-        .app
-        .send(
-            Method::POST,
-            &format!("{}/heaps", w.app.team_url(&w.team).await?),
-            Some(&w.ada),
-            Some(json!({ "name": "Cert rotation", "origin_id": note_id })),
-        )
-        .await?;
-    anyhow::ensure!(made.status == StatusCode::CREATED, "heap failed: {}", made.body);
-    let made_url = w
-        .app
-        .heap_url(made.body["id"].as_str().context("made heap id")?)
-        .await?;
-    let lock = w.app.hold_heap_lock(&w.heap).await?;
-
-    // Act: Ben splits a task from the note into the made heap while the lock is held, then the lock is let go.
-    let items_url = format!("{made_url}/items");
-    let add = w.app.send(
-        Method::POST,
-        &items_url,
-        Some(&w.ben),
-        Some(json!({
-            "title": "Rotate the certs",
-            "need": "expected",
-            "origin": { "item_id": note_id, "age": "keep" },
-        })),
-    );
-    tokio::pin!(add);
-    let while_locked = tokio::time::timeout(std::time::Duration::from_millis(500), &mut add).await;
-    let waited = while_locked.is_err();
-    drop(lock);
-    let added = match while_locked {
-        Ok(done) => done?,
-        Err(_) => add.await?,
-    };
-
-    // Assert
-    expect_that!(waited, eq(true), "the add didn't wait for the note's heap");
-    expect_that!(added.status, eq(StatusCode::CREATED), "{}", added.body);
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
 async fn a_held_item_offers_a_teammate_only_taking_it_back_and_its_holder_the_usual() -> Result<()> {
     // Arrange: Ada's agent holds a task with a step and a question.
     let w = world().await?;

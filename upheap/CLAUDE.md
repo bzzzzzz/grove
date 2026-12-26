@@ -7,7 +7,7 @@ the web app on a graph, for one person.
 ## Components
 
 - `crates/domain`: pure logic (types, item state machine, ranking, due labels, permissions). No IO.
-- `crates/store`: SeaORM entities, migrations, repositories.
+- `crates/store`: SeaORM entities, the schema (`src/schema.sql`), repositories.
 - `crates/service`: use cases. Each one runs in one transaction with its audit entry.
 - `crates/api-types`: the API's request and response types (serde + utoipa) and their conversions from domain types,
   shared by `api` and `cli`. No IO; depends only on `domain`.
@@ -38,7 +38,7 @@ indexes them. Read [engineering-principles.md](../docs/dev/upheap/engineering-pr
 own rules for docs (in the root CLAUDE.md, and the tracker in `docs/dev/work/README.md`) apply; besides them:
 
 1. **One home per fact.** What code or a generated file states, no doc repeats: endpoints are in `openapi.json`,
-   error codes in `crates/api/src/error.rs`, the schema in the migrations, the commands to develop and check in
+   error codes in `crates/api/src/error.rs`, the schema in `crates/store/src/schema.sql`, the commands to develop and check in
    README.md. Docs explain mechanisms and reasons, and link to the rest. The code is the main documentation and
    architecture.md a reference: most changes don't touch it, and none adds an implementation detail to it.
 2. **product.md and decisions.md hold the core only.** product.md takes a promise to a user, stated as an outcome,

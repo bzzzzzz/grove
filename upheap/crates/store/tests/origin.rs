@@ -1,6 +1,4 @@
 //! Item origins: the link to the item an item was made from, and the lookup of what was made from an item.
-//!
-//! Runs on in-memory SQLite, or on MySQL or Postgres with `TEST_DATABASE_URL` set.
 
 use std::collections::BTreeSet;
 
@@ -22,7 +20,7 @@ fn now() -> Result<Timestamp> {
 }
 
 async fn item_in_new_database() -> Result<(DatabaseConnection, Item, UserId)> {
-    let db = store::testing::fresh_database().await?;
+    let db = store::open().await?;
     let user = User {
         id: UserId::from_uuid(Uuid::now_v7()),
         username: Handle::parse("sam", Field::Username)?,
