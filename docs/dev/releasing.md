@@ -31,7 +31,8 @@ release the next version.
 
 - **One job on a Mac:** GitHub is short of Macs, and each job that needs one can wait a quarter of an hour for it. So
   Linux builds, publishes and updates the tap, and the one Mac job tries the Mac's programs, builds Grove.app and installs
-  the cask. The cask from the tap is installed on a Mac after everything is out, and the release doesn't wait for it.
+  the cask. Nothing after the release needs a Mac: a job that waits for one that never comes fails the run, though
+  everything is out.
 - **The builds use CI's cache,** which `ci.yml` and `mac.yml` fill with the same options. What is released is then what
   a run of theirs built, and whoever has the cache's key can change a release: a run of this repository, but not one of
   a fork.

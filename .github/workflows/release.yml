@@ -271,16 +271,3 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "grove $VERSION"
           git push origin HEAD:main
-
-  # After everything is out, so the wait for a Mac holds nothing up, and a Mac that never comes doesn't fail the release.
-  installed:
-    needs: [version, tap]
-    runs-on: macos-latest
-    continue-on-error: true
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - name: Install it as a person would
-        run: |
-          brew install --cask bzzzzzz/tap/grove
-          [ "$(grove --version)" = "grove $VERSION" ]
