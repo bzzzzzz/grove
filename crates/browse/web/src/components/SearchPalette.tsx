@@ -3,7 +3,7 @@
 // record in place, Esc closes.
 import { messageOf } from "@grove/web-shared/http";
 import { MAC, useWindowKeys } from "@grove/web-shared/keys";
-import { paletteClass, SEARCH_DELAY_MS } from "@grove/web-shared/palette";
+import { paletteClass, SEARCH_DELAY_MS } from "@grove/web-shared/ui/palette";
 import { useSettled } from "@grove/web-shared/useSettled";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";

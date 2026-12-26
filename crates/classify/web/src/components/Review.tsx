@@ -1,9 +1,10 @@
 // Going over one graph, a suggestion at a time: the list at the side, the suggestion large, and the steps by buttons and
 // keys. A form is edited in place, and what the person changed is saved when they accept it.
-import { Button } from "@grove/web-shared/Button";
+import { fieldClass } from "@grove/web-shared/ui/field";
+import { Button } from "@grove/web-shared/ui/Button";
 import { leaveIfSignedOut, messageOf } from "@grove/web-shared/http";
 import { useWindowKeys } from "@grove/web-shared/keys";
-import { Centred, ErrorText } from "@grove/web-shared/states";
+import { Centred, ErrorText } from "@grove/web-shared/ui/states";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -23,7 +24,6 @@ import {
 import { Details } from "./Details";
 import { DropBox } from "./DropBox";
 import { isEmpty } from "./FieldInput";
-import { FIELD } from "./look";
 import { LastRun, Waiting } from "./Standing";
 
 /** Whether the listed path is the one asked for, which may come without the file's extension. */
@@ -114,10 +114,10 @@ function Comment({ busy, onSend, onCancel }: { busy: boolean; onSend: (text: str
         disabled={busy}
         placeholder="What it should know. Leave it empty to only try again"
         onChange={(event) => setText(event.target.value)}
-        className={`${FIELD} field-sizing-content resize-none`}
+        className={`${fieldClass} field-sizing-content resize-none`}
       />
       <div className="flex gap-2">
-        <Button type="submit" main keys="⌘↩" disabled={busy}>
+        <Button type="submit" look="main" keys="⌘↩" disabled={busy}>
           Ask again
         </Button>
         <Button keys="Esc" disabled={busy} onClick={onCancel}>
@@ -157,7 +157,7 @@ function Rejection({
         {question}
       </p>
       <div className="flex gap-2">
-        <Button disabled={busy} onClick={onReject} className="text-overdue-ink!">
+        <Button look="danger" disabled={busy} onClick={onReject}>
           Delete
         </Button>
         <Button autoFocus keys="Esc" disabled={busy} onClick={onKeep}>
@@ -448,7 +448,7 @@ export function Review({ graph, at }: { graph: string; at: string }) {
               <Button
                 key={choice}
                 keys={key.toUpperCase()}
-                main={choice === "accept"}
+                look={choice === "accept" ? "main" : choice === "reject" ? "dangerBordered" : "bordered"}
                 disabled={busy}
                 onClick={() => take(current)}
               >

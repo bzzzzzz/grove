@@ -2,7 +2,7 @@
 import { imageTarget, linkBase, readTarget } from "@grove/web-shared/links";
 import { NewTabLink } from "@grove/web-shared/Markdown";
 import { fileSize, PlainText, RecordText } from "@grove/web-shared/RecordText";
-import { ErrorText } from "@grove/web-shared/states";
+import { ErrorText } from "@grove/web-shared/ui/states";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState, type ReactNode } from "react";
 

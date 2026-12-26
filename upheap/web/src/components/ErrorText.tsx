@@ -1,4 +1,4 @@
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 
 import { itemProblem } from "./itemProblems";
 import { ErrorLine, RequestId } from "./RequestId";

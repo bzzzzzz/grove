@@ -1,6 +1,6 @@
 // The graphs the classifier is on for, and those with suggestions, each with what waits in it.
 import { leaveIfSignedOut } from "@grove/web-shared/http";
-import { Centred, ErrorText } from "@grove/web-shared/states";
+import { Centred, ErrorText } from "@grove/web-shared/ui/states";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";

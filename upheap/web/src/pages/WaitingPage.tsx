@@ -1,4 +1,4 @@
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 import { Markdown } from "@grove/web-shared/Markdown";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, type ComponentProps } from "react";

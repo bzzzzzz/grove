@@ -1,4 +1,4 @@
-import { paletteClass, SEARCH_DELAY_MS } from "@grove/web-shared/palette";
+import { paletteClass, SEARCH_DELAY_MS } from "@grove/web-shared/ui/palette";
 import { useSettled } from "@grove/web-shared/useSettled";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, Search, X } from "lucide-react";

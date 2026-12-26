@@ -1,4 +1,5 @@
-import { linkClass, Markdown } from "@grove/web-shared/Markdown";
+import { Markdown } from "@grove/web-shared/Markdown";
+import { linkClass } from "@grove/web-shared/ui/text";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Check, ChevronRight, CircleMinus, GripVertical, Minus, Plus, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";

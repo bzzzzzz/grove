@@ -1,6 +1,6 @@
 // A suggestion that is no filing, change by change: what is there now and what will be. Each can be taken out, and a
 // text edited.
-import { Button } from "@grove/web-shared/Button";
+import { Button } from "@grove/web-shared/ui/Button";
 import { CodeField } from "@grove/web-shared/CodeField";
 import { Value } from "@grove/web-shared/Fields";
 import { useState, type ReactNode } from "react";
@@ -198,7 +198,7 @@ function One({
           <div className="flex gap-2">
             <Button
               small
-              main
+              look="main"
               disabled={disabled}
               onClick={() => void onChange(draft).then((isDone) => isDone && setDraft(null))}
             >

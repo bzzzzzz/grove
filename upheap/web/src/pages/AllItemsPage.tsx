@@ -1,4 +1,4 @@
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 import { type NavigateOptions } from "@tanstack/react-router";
 import { AnimatePresence } from "motion/react";
 import { useMemo, useState } from "react";

@@ -3,7 +3,7 @@
 // chevron; the files come after those, quieter.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ErrorText } from "@grove/web-shared/states";
+import { ErrorText } from "@grove/web-shared/ui/states";
 import { ChevronRight } from "lucide-react";
 
 import { childrenQuery, countsQuery, fullName, isFile, type Child, type Count } from "../api";

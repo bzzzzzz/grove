@@ -1,6 +1,6 @@
 // The review's addresses: `/` lists the graphs, `/g/<graph>` goes over one, and `/g/<graph>/<path>` opens it at a
 // record, where a notice leads.
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 import { createRootRoute, createRoute, createRouter, Outlet } from "@tanstack/react-router";
 
 import { Graphs } from "./components/Graphs";

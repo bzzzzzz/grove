@@ -6,11 +6,12 @@
 import { leaveIfSignedOut } from "@grove/web-shared/http";
 import type { FromPage, FromShell } from "@grove/web-shared/shell";
 import type { Theme } from "@grove/web-shared/theme";
+import { Button } from "@grove/web-shared/ui/Button";
+import { ThemeCycle } from "@grove/web-shared/ui/ThemePicker";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { keepLast, keepPlace, readAddress, readPlaces, writeAddress, type Place } from "./address";
 import { askAddress, readPages, type Page } from "./api";
-import { ThemeButton } from "./ThemeButton";
 import { useTheme } from "./theme";
 
 /** A page that was opened. */
@@ -203,7 +204,7 @@ export function App() {
             </a>
           ))}
         </nav>
-        <ThemeButton theme={theme} onPick={setTheme} />
+        <ThemeCycle theme={theme} onPick={setTheme} />
       </header>
       <main className="relative min-h-0 flex-1">
         {Object.entries(opened).map(([name, page]) =>
@@ -257,13 +258,7 @@ function Trouble({ what, why, onRetry }: { what: string; why?: string; onRetry: 
     <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-4 px-6 py-16 text-center">
       <p className="font-medium">{what}</p>
       {why !== undefined && <p className="text-sm break-words text-ink-soft">{why}</p>}
-      <button
-        type="button"
-        onClick={onRetry}
-        className="h-9 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium hover:bg-sunken pointer-coarse:h-11"
-      >
-        Try again
-      </button>
+      <Button onClick={onRetry}>Try again</Button>
     </div>
   );
 }

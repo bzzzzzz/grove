@@ -1,4 +1,4 @@
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 import { Link } from "@tanstack/react-router";
 import { useId } from "react";
 

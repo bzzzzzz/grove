@@ -1,4 +1,5 @@
-import { linkClass, Markdown } from "@grove/web-shared/Markdown";
+import { Markdown } from "@grove/web-shared/Markdown";
+import { linkClass } from "@grove/web-shared/ui/text";
 import { Link, Outlet } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
 import { Fragment, useId, useRef, useState, type FormEvent, type RefObject } from "react";

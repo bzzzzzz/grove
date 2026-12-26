@@ -116,6 +116,7 @@ surface, as `grove` works it out from the configuration:
 | It | Words | Mark | Colour |
 | --- | --- | --- | --- |
 | A model on this computer reads them | Stays on this Mac | A lock | Teal; the Mac's green in the app |
+| The graph is on another computer of the person's, and a model there reads them | Stays on `<its name>` | A lock | The same |
 | A command reads them, which may send them on | Goes to `<the command's name>` | An arrow up and out | Amber; the Mac's orange in the app |
 | No classifier is on for the graph | Nothing is sent | A circle with a line | Muted; the Mac's grey in the app |
 

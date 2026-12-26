@@ -1,6 +1,6 @@
 // The URL is the state: the heap and the page live in the route, so links and reloads work. Paths name teams, heaps
 // and items by their handles (architecture.md, Handles), and `/h/…` short links expand to them.
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   type AnyRouteMatch,

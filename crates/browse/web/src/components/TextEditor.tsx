@@ -1,6 +1,6 @@
 // A record's text, edited as it is written and saved only when asked, by the button or by ⌘S. It is saved at the revision
 // it was read at, so a change made elsewhere meanwhile is never written over without the person saying so.
-import { Button } from "@grove/web-shared/Button";
+import { Button } from "@grove/web-shared/ui/Button";
 import { CodeField } from "@grove/web-shared/CodeField";
 import { ApiError, messageOf } from "@grove/web-shared/http";
 import { MAC, useWindowKeys } from "@grove/web-shared/keys";
@@ -14,8 +14,6 @@ import { recordQuery, saveText, sessionQuery, type RecordAnswer } from "../api";
 /** A text field knows only LF; a file whose lines end in CRLF gets them back when it is saved. */
 const toField = (text: string) => text.replaceAll("\r\n", "\n");
 const toFile = (field: string, like: string) => (like.includes("\r\n") ? field.replaceAll("\n", "\r\n") : field);
-
-const buttonClass = "cursor-pointer disabled:cursor-default";
 
 function Notice({ children }: { children: ReactNode }) {
   return (
@@ -83,20 +81,13 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
   return (
     <section aria-label="Edit the text" className="flex flex-col gap-3">
       <div className="sticky top-[calc(2.75rem+env(safe-area-inset-top))] z-5 flex items-center gap-2 border-y border-line bg-canvas py-2 sm:top-0">
-        <Button
-          main
-          keys={MAC ? "⌘S" : "Ctrl S"}
-          disabled={!canSave}
-          onClick={() => save.mutate()}
-          className={buttonClass}
-        >
+        <Button look="main" keys={MAC ? "⌘S" : "Ctrl S"} disabled={!canSave} onClick={() => save.mutate()}>
           Save
         </Button>
         <Button
           onClick={() => {
             if (!isDirty || window.confirm(DISCARD)) onClose();
           }}
-          className={buttonClass}
         >
           {isDirty ? "Discard" : "Close"}
         </Button>
@@ -118,7 +109,6 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
             This file was changed elsewhere while you were editing. Your text isn't saved.
           </span>
           <Button
-            className={buttonClass}
             onClick={() => {
               if (!window.confirm(DISCARD)) return;
               setBase(inFile);
@@ -127,7 +117,7 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
           >
             Take the file's text
           </Button>
-          <Button className={buttonClass} disabled={isSignedOut} onClick={() => save.mutate()}>
+          <Button disabled={isSignedOut} onClick={() => save.mutate()}>
             Save mine over it
           </Button>
         </Notice>

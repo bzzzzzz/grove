@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { htmlTitle } from "./fence";
-import { linkClass } from "./Markdown";
+import { linkClass } from "./ui/text";
 
 const START_HEIGHT = 160;
 const MIN_HEIGHT = 48;

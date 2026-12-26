@@ -1,5 +1,5 @@
 import { useSettled } from "@grove/web-shared/useSettled";
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";

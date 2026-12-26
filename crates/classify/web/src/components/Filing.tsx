@@ -1,13 +1,13 @@
 // Where a record goes and what it is then, edited in place: its place with the folders to make, name, type, fields and
 // the links to it.
-import { Button } from "@grove/web-shared/Button";
+import { fieldClass } from "@grove/web-shared/ui/field";
+import { Button, iconButtonClass } from "@grove/web-shared/ui/Button";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 
 import { choicesQuery, type Form } from "../api";
 import { declaredAt, newFolders } from "../declared";
 import { FieldInput, RECORDS } from "./FieldInput";
-import { FIELD } from "./look";
 
 /** Shown apart from the other fields, whether or not it is there: it is what a capture is found by later. */
 const DESCRIPTION = "description";
@@ -32,7 +32,7 @@ function TakeOut({ label, disabled, onClick }: { label: string; disabled: boolea
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-line/60 hover:text-ink disabled:opacity-50 pointer-coarse:size-11"
+      className={iconButtonClass}
     >
       ×
     </button>
@@ -104,7 +104,7 @@ export function Filing({
             // Which folders are new is told by those that are there.
             disabled={disabled || isPending}
             onChange={(event) => goTo(event.target.value)}
-            className={FIELD}
+            className={fieldClass}
           />
           {form.folders.map((folder, index) => (
             <div key={folder.path} className="flex flex-col gap-1 rounded-lg bg-accent-soft px-2.5 py-2 text-sm">
@@ -119,7 +119,7 @@ export function Filing({
                 onChange={(event) =>
                   change({ folders: form.folders.with(index, { ...folder, description: event.target.value || null }) })
                 }
-                className={FIELD}
+                className={fieldClass}
               />
             </div>
           ))}
@@ -131,7 +131,7 @@ export function Filing({
           value={form.name}
           disabled={disabled}
           onChange={(event) => change({ name: event.target.value })}
-          className={FIELD}
+          className={fieldClass}
         />
       </Row>
       <Row label="Description">
@@ -150,7 +150,7 @@ export function Filing({
           value={form.type ?? ""}
           disabled={disabled}
           onChange={(event) => change({ type: event.target.value || null })}
-          className={FIELD}
+          className={fieldClass}
         >
           <option value="">no type</option>
           {form.type !== null && !(form.type in types) && <option>{form.type}</option>}
@@ -186,7 +186,7 @@ export function Filing({
               // A list of two has one picked from the start.
               if (declared[name]?.kind === "boolean" && !declared[name].many) setField(name, true);
             }}
-            className={`${FIELD} text-muted`}
+            className={`${fieldClass} text-muted`}
           >
             <option value="">Add a field…</option>
             {toAdd.map((name) => (
@@ -206,7 +206,7 @@ export function Filing({
                 placeholder="A record's path"
                 disabled={disabled}
                 onChange={(event) => change({ links: form.links.with(index, { ...link, from: event.target.value }) })}
-                className={FIELD}
+                className={fieldClass}
               />
               <input
                 aria-label={`Why ${index + 1}`}
@@ -216,7 +216,7 @@ export function Filing({
                 onChange={(event) =>
                   change({ links: form.links.with(index, { ...link, note: event.target.value || null }) })
                 }
-                className={FIELD}
+                className={fieldClass}
               />
             </div>
             <TakeOut

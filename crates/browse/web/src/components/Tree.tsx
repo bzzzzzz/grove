@@ -3,14 +3,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import { rowClass } from "@grove/web-shared/ui/row";
 import { useState } from "react";
 
 import { childrenQuery, fullName, type Child } from "../api";
 import { RecordIcon } from "./RecordIcon";
 import { RecordName } from "./RecordName";
-
-const rowClass =
-  "flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 text-sm text-ink-soft hover:bg-line/60 hover:text-ink pointer-coarse:min-h-11";
 
 function Node({ graph, child, current, depth }: { graph: string; child: Child; current: string; depth: number }) {
   const above = current.startsWith(`${child.path}/`);
@@ -53,7 +51,7 @@ function Node({ graph, child, current, depth }: { graph: string; child: Child; c
           aria-label={fullName(child)}
           aria-current={isCurrent ? "page" : undefined}
           onClick={() => child.hasChildren && setToggled({ open: true, at: child.path })}
-          className={`${rowClass} ${isCurrent ? "bg-accent/20 font-medium text-accent-ink hover:bg-accent/20 hover:text-accent-ink" : ""}`}
+          className={`flex-1 ${rowClass(isCurrent)}`}
         >
           <RecordIcon mediaType={child.mediaType} className="size-4 shrink-0 text-muted" />
           <RecordName child={child} />

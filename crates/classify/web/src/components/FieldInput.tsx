@@ -1,9 +1,9 @@
 // One field of a record, edited as what its declaration says it holds.
+import { fieldClass } from "@grove/web-shared/ui/field";
 import { Value, type Plain } from "@grove/web-shared/Fields";
 import type { ReactNode } from "react";
 
 import type { FieldDecl } from "../api";
-import { FIELD } from "./look";
 
 /** The list of the graph's records that a field of links offers. */
 export const RECORDS = "records-of-the-graph";
@@ -31,7 +31,7 @@ interface Props {
 
 /** A single value. */
 function One({ label, decl, value, disabled, onChange }: Props) {
-  const common = { "aria-label": label, disabled, className: FIELD, title: decl?.description };
+  const common = { "aria-label": label, disabled, className: fieldClass, title: decl?.description };
   const text = asText(value);
   switch (decl?.kind) {
     case "boolean":
@@ -104,7 +104,7 @@ function One({ label, decl, value, disabled, onChange }: Props) {
           rows={1}
           value={text}
           onChange={(event) => onChange(event.target.value)}
-          className={`${FIELD} field-sizing-content resize-none`}
+          className={`${fieldClass} field-sizing-content resize-none`}
         />
       );
   }

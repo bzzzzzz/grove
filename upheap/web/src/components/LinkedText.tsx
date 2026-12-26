@@ -1,4 +1,4 @@
-import { linkClass } from "@grove/web-shared/Markdown";
+import { linkClass } from "@grove/web-shared/ui/text";
 import type { ReactNode, SyntheticEvent } from "react";
 
 /**

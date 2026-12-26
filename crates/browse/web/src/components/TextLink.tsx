@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { Plain } from "@grove/web-shared/Fields";
 import { readTarget } from "@grove/web-shared/links";
-import { linkClass, NewTabLink } from "@grove/web-shared/Markdown";
+import { NewTabLink } from "@grove/web-shared/Markdown";
+import { linkClass } from "@grove/web-shared/ui/text";
 import { createContext, useContext, type ReactNode } from "react";
 
 import { resolveQuery } from "../api";

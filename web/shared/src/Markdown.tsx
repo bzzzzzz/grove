@@ -1,10 +1,10 @@
+import { linkClass } from "./ui/text";
 import { memo, useMemo, type ComponentType, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
 /** How a link in text written by people and agents looks. */
-export const linkClass = "text-accent-ink underline";
 
 /**
  * A link in the text, given only a safe, non-empty address: one the URL transform kept. `Markdown`'s `link` sets how

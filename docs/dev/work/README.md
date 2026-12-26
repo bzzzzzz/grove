@@ -57,7 +57,8 @@
   Code or Copilot CLI which heaps there are and when to use them, and has skills to add, to report and to do the next item.
   Built. Next: using it, to see whether it adds the right items and leaves the rest alone.
 - **One interface** ([interface.md](interface.md)): Grove's look, parts and words defined once, in
-  [ux.md](../ux.md), and the web apps on one library of parts. The definition is written. Next: the library.
+  [ux.md](../ux.md), and the web apps on one library of parts. Built: the definition, the library's first parts, and the
+  reader, the review and the bar of `grove home` on it. Next: Upheap, and the destination beside the review's Add.
 
 ## Next
 

@@ -7,23 +7,26 @@ line where they differ from the definition.
 ## Progress
 
 - [x] The definition: [ux.md](../ux.md).
-- [ ] The library: the parts of ux.md as components in `web/shared/src/ui/`, from what the reader, the review and
-      Upheap have today.
-- [ ] The reader on the library.
-- [ ] The review on the library, with the destination beside Add.
-- [ ] The bar of `grove home` on the library.
-- [ ] Upheap on the library.
+- [x] The library's first parts, in `web/shared/src/ui/`: the button and the one with only an icon, the key, the field,
+      the titles, labels and the link, a row, the states, the two theme pickers, the palette's look and the destination
+      mark.
+- [x] The reader on the library.
+- [x] The review on the library: its buttons, fields and the question before a delete.
+- [x] The bar of `grove home` on the library.
+- [ ] The destination beside the review's Add. Its server says only who reads the files, not whether that is a model
+      on this computer.
+- [ ] Upheap on the library. Its key chip, its titles and headings, its links, states and palette are the library's
+      already; its buttons (`buttons.ts`), fields, overlays and theme picker aren't.
 - [ ] The Mac app and the command line: the destination's words.
 
 ## What isn't as ux.md has it yet
 
-- **The main button** is an amber tint in the reader and the review, and ink in Upheap. It becomes ink.
-- **A key's chip** has three looks: the shared button's, the search button's and Upheap's `Kbd`. Upheap's stays.
-- **A group's label** is `muted` in some places and `ink-soft` in others, at two sizes and three letter spacings.
+- **A group's label** in Upheap is `muted` in some places and `ink-soft` in others, at two sizes and three letter
+  spacings.
 - **Upheap's radii and heights:** 9, 10 and 14 px beside the four of ux.md, and buttons of 38 px beside 36.
-- **Three theme pickers:** the reader's segments, the bar's button, and the Account page's.
-- **Two buttons with only an icon** in Upheap, and a third in the reader.
-- **Titles:** a page's is 22 px in Upheap, and the review's is 20.
+- **Upheap's theme picker,** on the Account page, is its own.
+- **Two buttons with only an icon** in Upheap, beside the library's.
+- **Titles:** the review's is 20 px, where a page's is 22.
 - **The destination:** the review's box says "read by claude" and "no model reads them now", and the app's bar has no
   words for a graph with no classifier.
 

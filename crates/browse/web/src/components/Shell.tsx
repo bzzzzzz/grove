@@ -1,6 +1,11 @@
 // The reader's shell, in Upheap's look (docs/dev/upheap/ux.md, Layout): on a wide screen a sidebar with the graph
 // switcher and the tree beside the record; on a phone a bar at the top, whose button opens the tree as a drawer.
 import { MAC } from "@grove/web-shared/keys";
+import { iconButtonClass } from "@grove/web-shared/ui/Button";
+import { fieldClass } from "@grove/web-shared/ui/field";
+import { Key, WIDE_HINT } from "@grove/web-shared/ui/Key";
+import { rowClass } from "@grove/web-shared/ui/row";
+import { groupLabelClass } from "@grove/web-shared/ui/text";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Menu, Search, X } from "lucide-react";
 import { useCallback, useState } from "react";
@@ -18,12 +23,12 @@ function GraphSwitcher({ graph }: { graph: string }) {
   const listed = graphs.data ?? [{ name: graph, usable: true }];
   return (
     <label className="flex flex-col gap-1">
-      <span className="px-1 text-xs font-semibold tracking-wide text-ink-soft uppercase sm:text-[11px]">Graph</span>
+      <span className={`px-1 ${groupLabelClass}`}>Graph</span>
       <select
         aria-label="Graph"
         value={graph}
         onChange={(event) => void navigate({ to: "/g/$graph/$", params: { graph: event.target.value, _splat: "" } })}
-        className="h-9 cursor-pointer rounded-lg border border-line bg-surface px-2 text-sm font-medium text-ink pointer-coarse:h-11"
+        className={`cursor-pointer font-medium ${fieldClass}`}
       >
         {listed.map((entry) => (
           <option key={entry.name} value={entry.name} disabled={!entry.usable} title={entry.problem ?? undefined}>
@@ -46,25 +51,17 @@ function Brand() {
   );
 }
 
-/** A button with only an icon, on a phone. */
-const iconButtonClass = "flex size-11 items-center justify-center rounded-lg text-ink-soft hover:bg-line/60";
-
 /** The button that opens the search, with its key on a wide screen. */
 function SearchButton({ onSearch }: { onSearch: () => void }) {
   return (
     <button
       type="button"
       onClick={onSearch}
-      className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink-soft hover:text-ink pointer-coarse:h-11"
+      className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink-soft hover:text-ink pointer-coarse:min-h-11"
     >
       <Search aria-hidden="true" className="size-4" />
       <span className="flex-1 text-left">Search</span>
-      <kbd
-        aria-hidden="true"
-        className="hidden rounded border border-line-strong px-1 font-sans text-[11px] text-ink-soft lg:pointer-fine:inline"
-      >
-        {MAC ? "⌘K" : "Ctrl K"}
-      </kbd>
+      <Key className={WIDE_HINT}>{MAC ? "⌘K" : "Ctrl K"}</Key>
     </button>
   );
 }
@@ -79,7 +76,8 @@ function Navigation({ graph, path, onSearch }: { graph: string; path: string; on
           to="/g/$graph/$"
           params={{ graph, _splat: "" }}
           activeOptions={{ exact: true }}
-          className="flex min-h-8 items-center rounded-lg px-2 text-sm font-medium text-ink-soft hover:bg-line/60 hover:text-ink data-[status=active]:bg-accent/20 data-[status=active]:text-accent-ink pointer-coarse:min-h-11"
+          activeProps={{ className: rowClass(true) }}
+          inactiveProps={{ className: `font-medium ${rowClass()}` }}
         >
           {graph}
         </Link>

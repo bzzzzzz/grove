@@ -1,5 +1,5 @@
 import { MAC } from "@grove/web-shared/keys";
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 import { Link, type LinkProps, type NavigateOptions } from "@tanstack/react-router";
 import { ChevronRight, Layers } from "lucide-react";
 import { AnimatePresence } from "motion/react";

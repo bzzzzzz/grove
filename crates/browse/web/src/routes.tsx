@@ -5,7 +5,7 @@ import { createRootRouteWithContext, createRoute, createRouter, Navigate, Outlet
 
 import { childrenQuery, recordQuery, useGraphs } from "./api";
 import { Shell } from "./components/Shell";
-import { Centred, ErrorText } from "@grove/web-shared/states";
+import { Centred, ErrorText } from "@grove/web-shared/ui/states";
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 

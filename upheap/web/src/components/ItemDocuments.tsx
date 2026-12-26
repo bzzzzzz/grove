@@ -1,4 +1,4 @@
-import { linkClass } from "@grove/web-shared/Markdown";
+import { linkClass } from "@grove/web-shared/ui/text";
 import { Link } from "@tanstack/react-router";
 
 import type { HeapRef } from "../api/client";

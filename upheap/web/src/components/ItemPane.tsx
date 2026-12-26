@@ -1,4 +1,4 @@
-import { linkClass } from "@grove/web-shared/Markdown";
+import { linkClass } from "@grove/web-shared/ui/text";
 import type { HistoryState } from "@tanstack/history";
 import { Link, type LinkProps, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { Check, ChevronDown, ChevronUp, Link as LinkIcon, Maximize2, Minimize2, X } from "lucide-react";

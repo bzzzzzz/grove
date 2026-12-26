@@ -1,4 +1,5 @@
 // A CSV or TSV file as a table.
+import { linkClass } from "@grove/web-shared/ui/text";
 import { PlainText } from "@grove/web-shared/RecordText";
 import Papa from "papaparse";
 import { useMemo, useState } from "react";
@@ -82,7 +83,7 @@ export function TableText({ text, mediaType }: { text: string; mediaType: string
           <button
             type="button"
             onClick={() => setMost(most + STEP)}
-            className="cursor-pointer text-accent-ink underline pointer-coarse:min-h-11"
+            className={`cursor-pointer pointer-coarse:min-h-11 ${linkClass}`}
           >
             Show {Math.min(left, STEP)} more
           </button>

@@ -1,16 +1,16 @@
 // A record, laid out as Upheap lays out a document (DocumentPage.tsx): its title, its text and its children in a column,
 // and on a wide screen what describes it in a rail beside them: its type, its fields and the links that point at it. On a
 // narrower one, and beside a table or a PDF, which take the whole width, those are above and below the text.
-import { Button } from "@grove/web-shared/Button";
+import { Button } from "@grove/web-shared/ui/Button";
 import { useMedia } from "@grove/web-shared/media";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "@tanstack/react-router";
 import { FieldList } from "@grove/web-shared/Fields";
 import { ApiError } from "@grove/web-shared/http";
 import { imageTarget, linkBase } from "@grove/web-shared/links";
-import { linkClass } from "@grove/web-shared/Markdown";
+import { groupLabelClass, linkClass, recordTitleClass } from "@grove/web-shared/ui/text";
 import { fileSize, PlainText, RecordText } from "@grove/web-shared/RecordText";
-import { Centred, ErrorText } from "@grove/web-shared/states";
+import { Centred, ErrorText } from "@grove/web-shared/ui/states";
 import { Download, ExternalLink, Pencil } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
@@ -32,7 +32,7 @@ const SHOWN_IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
-      <h2 className="text-xs font-semibold tracking-wide text-ink-soft uppercase">{title}</h2>
+      <h2 className={groupLabelClass}>{title}</h2>
       {children}
     </section>
   );
@@ -201,9 +201,9 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
         <header className="flex flex-col gap-2">
           {record.path !== "" && <Crumbs graph={graph} path={record.path} />}
           <div className="flex items-start justify-between gap-3">
-            <h1 className="min-w-0 text-2xl font-semibold break-words">{record.title}</h1>
+            <h1 className={`min-w-0 break-words ${recordTitleClass}`}>{record.title}</h1>
             {answer.editable && !isEditing && (
-              <Button small onClick={() => setIsEditing(true)} className="cursor-pointer">
+              <Button small onClick={() => setIsEditing(true)}>
                 <Pencil aria-hidden="true" className="size-3.5" />
                 Edit
               </Button>

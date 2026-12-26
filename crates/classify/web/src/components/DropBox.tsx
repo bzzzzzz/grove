@@ -1,12 +1,12 @@
 // Files dropped or chosen, and a text, on their way to the graph's inbox.
-import { Button } from "@grove/web-shared/Button";
+import { fieldClass } from "@grove/web-shared/ui/field";
+import { Button, iconButtonClass } from "@grove/web-shared/ui/Button";
 import { leaveIfSignedOut, messageOf } from "@grove/web-shared/http";
 import { fileSize } from "@grove/web-shared/RecordText";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { addFile, addNote, listQuery } from "../api";
-import { FIELD } from "./look";
 
 /** As the server has it (crates/classify/src/page/upload.rs). */
 const LARGEST = 256 * 1024 * 1024;
@@ -128,7 +128,7 @@ export function DropBox({ graph, agent }: { graph: string; agent: string | null 
                 aria-label={`Leave out ${file.name}`}
                 disabled={busy}
                 onClick={() => setFiles(files.toSpliced(index, 1))}
-                className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-line/60 hover:text-ink disabled:opacity-50 pointer-coarse:size-11"
+                className={iconButtonClass}
               >
                 ×
               </button>
@@ -149,9 +149,9 @@ export function DropBox({ graph, agent }: { graph: string; agent: string | null 
             event.preventDefault();
             void add();
           }}
-          className={`${FIELD} field-sizing-content max-h-60 resize-none`}
+          className={`${fieldClass} field-sizing-content max-h-60 resize-none`}
         />
-        <Button type="submit" main disabled={busy || (files.length === 0 && text.trim() === "")}>
+        <Button type="submit" look="main" disabled={busy || (files.length === 0 && text.trim() === "")}>
           Add
         </Button>
       </div>

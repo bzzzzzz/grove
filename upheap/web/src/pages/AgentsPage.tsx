@@ -1,4 +1,4 @@
-import { Centred } from "@grove/web-shared/states";
+import { Centred } from "@grove/web-shared/ui/states";
 import { ChevronDown, Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { Button, Menu, MenuSection, MenuTrigger } from "react-aria-components";
