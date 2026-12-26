@@ -22,7 +22,7 @@ import { tagChipColor } from "../components/tagColor";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
 import { ProblemText } from "../components/ProblemText";
 import { cardClass, clampWeight, inputClass, introClass, labelClass } from "./settingsForm";
-import { Saving } from "../components/Saving";
+import { SavingButton } from "../components/Saving";
 
 /** What "Reset all to 10" sets: the weight new heaps start with. */
 const DEFAULT_WEIGHT = 10;
@@ -220,15 +220,13 @@ function RankingForm({ heapRef, heap, tags }: { heapRef: HeapRef; heap: Heap; ta
             >
               {dirty && (
                 <>
-                  <button
+                  <SavingButton
+                    pending={update.isPending}
                     type="submit"
-                    disabled={update.isPending}
-                    aria-busy={update.isPending || undefined}
                     className={`${compactButtonClass.primary} max-sm:order-3 max-sm:min-h-11`}
                   >
-                    <Saving pending={update.isPending} />
                     Save weights
-                  </button>
+                  </SavingButton>
                   <button
                     type="button"
                     onClick={cancel}

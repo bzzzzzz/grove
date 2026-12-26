@@ -18,7 +18,7 @@ import { useReturnFocus } from "../components/useConfirmation";
 import { problemMessage } from "../components/ProblemText";
 import { carriedBy, madeTeamTag, MergeConfirm } from "./MergeConfirm";
 import { cardClass, cardTitleClass, inputClass } from "./settingsForm";
-import { Saving } from "../components/Saving";
+import { SavingButton } from "../components/Saving";
 
 const chipShape =
   "inline-flex h-6 max-w-full shrink-0 items-center truncate rounded-full border px-[9px] text-[13px] font-medium max-sm:h-[26px] max-sm:px-2.5 max-sm:text-sm";
@@ -96,15 +96,14 @@ export function NewTagForm({ settings }: { settings: TagSettings }) {
             className={`${inputClass} font-normal`}
           />
         </label>
-        <button
+        <SavingButton
+          pending={create.isPending}
           type="submit"
-          disabled={create.isPending || name.trim() === ""}
-          aria-busy={create.isPending || undefined}
+          disabled={name.trim() === ""}
           className={compactButtonClass.primary}
         >
-          <Saving pending={create.isPending} />
           Add tag
-        </button>
+        </SavingButton>
         {!reach && <TagProblem error={create.error} typed={name} settings={settings} />}
       </form>
       {reach && (
@@ -315,15 +314,14 @@ function TagForm({ tag, settings, onClose }: { tag: Tag; settings: TagSettings; 
         />
         <ColorPicker color={color} onChange={setColor} name={name.trim() || tag.name} />
         <div className="flex gap-2">
-          <button
+          <SavingButton
+            pending={update.isPending}
             type="submit"
-            disabled={update.isPending || name.trim() === ""}
-            aria-busy={update.isPending || undefined}
+            disabled={name.trim() === ""}
             className={`${compactButtonClass.primary} max-sm:flex-1`}
           >
-            <Saving pending={update.isPending} />
             Save
-          </button>
+          </SavingButton>
           <button type="button" onClick={onClose} className={compactButtonClass.quiet}>
             Cancel
           </button>

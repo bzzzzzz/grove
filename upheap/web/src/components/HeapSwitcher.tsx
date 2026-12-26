@@ -28,7 +28,7 @@ import { PopoverSheet } from "./PopoverSheet";
 import { ProblemText, problemMessage } from "./ProblemText";
 import { sheetRowClass } from "./Sheet";
 import { teamName } from "./teamName";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 
 type SwitcherTeam = Me["teams"][number];
 type Entry = { team: SwitcherTeam; heap: SwitcherTeam["heaps"][number] };
@@ -685,15 +685,14 @@ function NewHeapForm({
         <button type="button" onClick={onCancel} className={newHeapButtonClass}>
           Cancel
         </button>
-        <button
+        <SavingButton
+          pending={create.isPending}
           type="submit"
-          disabled={create.isPending || name.trim() === ""}
-          aria-busy={create.isPending || undefined}
+          disabled={name.trim() === ""}
           className={`${newHeapButtonClass} border-ink bg-ink font-medium text-canvas`}
         >
-          <Saving pending={create.isPending} />
           Add heap
-        </button>
+        </SavingButton>
       </div>
       {!slugError && <ProblemText error={create.error} />}
     </form>

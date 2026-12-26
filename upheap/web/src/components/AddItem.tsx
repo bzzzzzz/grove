@@ -36,7 +36,7 @@ import { isPlainKey } from "./listKeys";
 import { NeedPicker } from "./NeedPicker";
 import { PopoverSheet } from "./PopoverSheet";
 import { formatDate, isToCome } from "./reminders";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 import { Sheet, SheetChoice } from "./Sheet";
 import { TagPicker } from "./TagPicker";
 import { tagChipColor } from "./tagColor";
@@ -635,20 +635,19 @@ export function AddItemDialog({
   );
   const submitKeys = MAC ? "⌘↵" : "Ctrl ↵";
   const addButton = (
-    <button
+    <SavingButton
+      pending={create.isPending}
       type="submit"
       disabled={!canAdd}
-      aria-busy={create.isPending || undefined}
       title={submitKeys}
       aria-keyshortcuts={MAC ? "Meta+Enter" : "Control+Enter"}
       className="inline-flex h-11 items-center gap-2 rounded-xl bg-ink px-5 text-sm font-semibold text-canvas disabled:not-aria-busy:opacity-40"
     >
-      <Saving pending={create.isPending} />
       {sending ? "Add and send" : "Add"}
       <Kbd onInk className={`${WIDE_HINT} items-center`}>
         {submitKeys}
       </Kbd>
-    </button>
+    </SavingButton>
   );
 
   return (

@@ -10,7 +10,7 @@ import { compactButtonClass } from "./buttons";
 import { useCopyText } from "./copyLink";
 import { ProblemText } from "./ProblemText";
 import { useReturnFocus } from "./useConfirmation";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 
 const code = (text: string) => <code className="font-mono text-[0.92em]">{text}</code>;
 
@@ -124,17 +124,9 @@ function TokenRow({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            autoFocus
-            onClick={onConfirm}
-            disabled={pending}
-            aria-busy={pending || undefined}
-            className={compactButtonClass.danger}
-          >
-            <Saving pending={pending} />
+          <SavingButton pending={pending} autoFocus onClick={onConfirm} className={compactButtonClass.danger}>
             Revoke
-          </button>
+          </SavingButton>
         </div>
         <ProblemText error={error} className="text-overdue-ink" />
       </div>
@@ -284,15 +276,14 @@ function MakeForm({
         </select>
       </label>
       <div className="flex items-center gap-2">
-        <button
+        <SavingButton
+          pending={pending}
           type="submit"
-          disabled={pending || name.trim() === ""}
-          aria-busy={pending || undefined}
+          disabled={name.trim() === ""}
           className={compactButtonClass.primary}
         >
-          <Saving pending={pending} />
           Make token
-        </button>
+        </SavingButton>
         <button type="button" onClick={onCancel} className={compactButtonClass.quiet}>
           Cancel
         </button>

@@ -21,7 +21,7 @@ import { NewHeapLink } from "../components/NewHeapLink";
 import { PopoverSheet } from "../components/PopoverSheet";
 import { ProblemText, problemMessage } from "../components/ProblemText";
 import { cardClass, cardTitleClass, inputClass, nameFormClasses } from "./settingsForm";
-import { Saving } from "../components/Saving";
+import { Saving, SavingButton } from "../components/Saving";
 import { SheetChoice } from "../components/Sheet";
 import { Switch } from "../components/Switch";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
@@ -188,16 +188,14 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
               : "An archived heap keeps its items but becomes read-only. It can be unarchived at any time."}
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={setArchived.isPending || parentFirst !== undefined}
-              aria-busy={setArchived.isPending || undefined}
+            <SavingButton
+              pending={setArchived.isPending}
+              disabled={parentFirst !== undefined}
               onClick={() => (archived ? unarchive(data) : archive(data))}
               className={`${archived ? compactButtonClass.bordered : compactButtonClass.borderedDanger} max-sm:w-full`}
             >
-              <Saving pending={setArchived.isPending} />
               {archived ? "Unarchive heap" : "Archive heap"}
-            </button>
+            </SavingButton>
             {parentFirst && (
               <p className="text-sm text-ink-soft">
                 Unarchive{" "}
@@ -807,15 +805,9 @@ function HeapContextCard({ team, heap, canEdit }: { team: string; heap: Heap; ca
 function SaveOrCancel({ pending, onCancel }: { pending: boolean; onCancel: () => void }) {
   return (
     <>
-      <button
-        type="submit"
-        disabled={pending}
-        aria-busy={pending || undefined}
-        className={`${compactButtonClass.primary} max-sm:flex-1`}
-      >
-        <Saving pending={pending} />
+      <SavingButton pending={pending} type="submit" className={`${compactButtonClass.primary} max-sm:flex-1`}>
         Save
-      </button>
+      </SavingButton>
       <button type="button" onClick={onCancel} className={`${compactButtonClass.quiet} max-sm:flex-1`}>
         Cancel
       </button>

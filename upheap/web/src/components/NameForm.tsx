@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ProblemText } from "./ProblemText";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 
 export type NameFormClasses = { input: string; save: string; cancel: string; problem?: string };
 
@@ -91,15 +91,14 @@ export function NameForm({
       />
       {(changed || onCancel) && (
         <>
-          <button
+          <SavingButton
+            pending={pending}
             type="submit"
-            disabled={pending || !changed || name.trim() === ""}
-            aria-busy={pending || undefined}
+            disabled={!changed || name.trim() === ""}
             className={classes.save}
           >
-            <Saving pending={pending} />
             Save
-          </button>
+          </SavingButton>
           <button
             type="button"
             onClick={() => {

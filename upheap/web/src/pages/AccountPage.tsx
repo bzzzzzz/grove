@@ -14,7 +14,7 @@ import { NameForm, type NameFormClasses } from "../components/NameForm";
 import { ProblemText } from "../components/ProblemText";
 import { PersonalTokensSection } from "../components/PersonalTokens";
 import { useTheme } from "../components/theme";
-import { Saving } from "../components/Saving";
+import { SavingButton } from "../components/Saving";
 
 /** The display name form in the design tokens, its buttons the size of the Your data confirm's. */
 const nameFormClasses: NameFormClasses = {
@@ -72,16 +72,13 @@ export function AccountPage() {
         <HistoryCard />
         {me.allowed_actions.includes("sign_out") && (
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={signOut.isPending}
-              aria-busy={signOut.isPending || undefined}
+            <SavingButton
+              pending={signOut.isPending}
               onClick={() => signOut.mutate(undefined, { onSuccess: () => void navigate({ to: "/signed-out" }) })}
               className={compactButtonClass.borderedDanger}
             >
-              <Saving pending={signOut.isPending} />
               Sign out
-            </button>
+            </SavingButton>
             <ProblemText error={signOut.error} className="text-overdue-ink" />
           </div>
         )}

@@ -15,7 +15,7 @@ import { MenuEntry, MenuPopover } from "./Menu";
 import { TOUCH, useMedia } from "./media";
 import type { RowPlace } from "./placeRows";
 import { formatDate } from "./reminders";
-import { Saving } from "./Saving";
+import { Saving, SavingButton } from "./Saving";
 import { TagChips } from "./TagChips";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 
@@ -858,18 +858,15 @@ function DoneButton({ item, onPress }: { item: Item; onPress: () => void }) {
 /** The way to send an item to an agent, one step at once. Quiet until the row is hovered or focused, with a mouse. */
 function RobotButton({ item, sending, onPress }: { item: Item; sending: boolean; onPress: () => void }) {
   return (
-    <button
-      type="button"
+    <SavingButton
+      pending={sending}
       onClick={onPress}
-      disabled={sending}
-      aria-busy={sending || undefined}
       aria-label={`Send ${item.title} to an agent`}
       title="Send to an agent"
       className={`${BUTTON} ${ROBOT_QUIET} hover:bg-sunken`}
     >
-      <Saving pending={sending} />
       {!sending && <Bot aria-hidden="true" className="size-5" />}
-    </button>
+    </SavingButton>
   );
 }
 

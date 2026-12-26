@@ -28,7 +28,7 @@ import { PHONE, useMedia } from "./media";
 import { NeedPicker } from "./NeedPicker";
 import { problemMessage } from "./ProblemText";
 import { RequestId } from "./RequestId";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 import { inputClass } from "../pages/settingsForm";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 import { useToast } from "./UndoToast";
@@ -454,15 +454,14 @@ function SplitNote({
     footer = (
       <>
         {!phone && footerButton("Cancel", requestClose, compactButtonClass.quiet)}
-        <button
+        <SavingButton
+          pending={busy}
           type="submit"
           disabled={!canMake}
-          aria-busy={busy || undefined}
           className={`${compactButtonClass.primary} ${phone ? "h-13 flex-1 rounded-[14px]" : ""}`}
         >
-          <Saving pending={busy} />
           {mainLabel}
-        </button>
+        </SavingButton>
       </>
     );
   }

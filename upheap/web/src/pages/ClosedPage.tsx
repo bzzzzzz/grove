@@ -14,7 +14,7 @@ import { useUserName } from "../components/userName";
 import { HeapLink, type HeapLabel } from "../components/ItemRow";
 import { HeapNotFound, TeamNotFound } from "../components/NotFound";
 import { teamName } from "../components/teamName";
-import { Saving } from "../components/Saving";
+import { SavingButton } from "../components/Saving";
 
 /** A closed item on screen: the item, the heap it is in, and what names that heap on the list across heaps. */
 interface ClosedEntry {
@@ -240,16 +240,14 @@ function ClosedRow({
         </p>
       </div>
       {item.allowed_actions.includes("reopen") && (
-        <button
-          type="button"
+        <SavingButton
+          pending={reopening === item.id}
           disabled={reopening !== null}
-          aria-busy={reopening === item.id || undefined}
           onClick={() => onReopen(entry)}
           className="inline-flex shrink-0 items-center gap-2 rounded-[7px] border border-line px-3 py-[5px] text-[13px] text-ink hover:bg-sunken disabled:not-aria-busy:opacity-60 max-sm:min-h-11 max-sm:rounded-xl"
         >
-          <Saving pending={reopening === item.id} />
           Reopen
-        </button>
+        </SavingButton>
       )}
     </li>
   );
