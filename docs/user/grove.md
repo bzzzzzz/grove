@@ -1,7 +1,7 @@
 # Using grove
 
 What each part does and how to set it up: the command line, the classifier, the service, Grove.app, the Telegram bot, the
-reader, Upheap and the Obsidian plugin. What the project is for is in the [README](../../README.md).
+reader and Upheap. What the project is for is in the [README](../../README.md).
 
 ## The commands
 
@@ -221,7 +221,7 @@ A graph can have an agent of its own, as `ask.agent` in its entry. Without one i
 named under `classify` in either place, as it was before, counts where `ask` names none. `grove classify on` prints which
 agent a graph has, and a change holds from the next question on.
 
-The service also keeps your graphs read, so that `grove` and every app that uses it (the reader, Grove.app, Obsidian, the
+The service also keeps your graphs read, so that `grove` and every app that uses it (the reader, Grove.app, the
 classifier, the Telegram bot and Upheap) get an answer in milliseconds, and not after reading the whole folder. You see
 no difference but the time: what is on disk is what you get, also right after a file changed. After you update `grove`,
 run `grove serve on` once: a service of the old version doesn't answer the new one.
@@ -275,7 +275,7 @@ when an extension it keeps running has failed three times in a row. To have one 
 
 The app carries its own `grove`, `grove-classify`, `grove-telegram`, `grove-browse`, `grove-home`, `grove-upheap` and `upheap` in `Grove.app/Contents/Helpers` and runs those first; the ones in
 `~/.cargo/bin` and the other folders are used only when it has none, as under `swift run`. `grove` finds its extensions
-beside itself, so the one linked into `/usr/local/bin` does too. The terminal and Obsidian look in `~/.cargo/bin` before
+beside itself, so the one linked into `/usr/local/bin` does too. The terminal looks in `~/.cargo/bin` before
 `/usr/local/bin`, and a service turned on by another `grove` keeps running that one. So to switch, remove the cargo ones
 with `cargo uninstall grove grove-classify grove-telegram grove-browse grove-home` (and `upheap`, `grove-upheap` if you installed them), then run `grove serve on` once.
 
@@ -367,35 +367,3 @@ graph = "~/Documents/Tasks"
 folder = "Tasks"   # in the graph; every heap is in it
 port = 4870
 ```
-
-## In Obsidian
-
-A graph's folder opens in [Obsidian](https://obsidian.md) as a vault. The plugin in [obsidian/](../../obsidian) adds what
-Obsidian can't read by itself. It only reads, and it asks `grove` for everything, so install `grove` first. It works on
-a computer, not on a phone. To build it and put it in a vault, with Node 24 or later and pnpm:
-
-```
-cd obsidian
-pnpm install --filter . && pnpm run build
-mkdir -p ~/Projects/crafts/.obsidian/plugins/typed-graph
-cp main.js manifest.json styles.css ~/Projects/crafts/.obsidian/plugins/typed-graph/
-```
-
-Then turn on "Typed graph" in Obsidian's settings, under Community plugins.
-
-- **The side panel,** opened by the shapes icon in the left ribbon, shows the open file's type, fields, links both ways
-  and problems, and marks what an agent wrote and nobody has confirmed. A link opens the record's file; a folder
-  without one is shown in the panel, and a folder also shows the types to use in it, with their fields.
-- **The block at the top of a note,** between two lines of `+++`, shows as a box with the note's type and fields. While
-  editing, a click on it shows the text.
-- **A query in a note** is a code block of the language `tg`, shown as a table with a column for each field found,
-  but for groups of fields:
-
-  ````
-  ```tg
-  where type = template and material ~ "leather" order by title
-  ```
-  ````
-
-Obsidian doesn't know of the `.toml` beside a file. Moving or renaming a file in Obsidian leaves its type and fields
-behind, so move such a file together with its `.toml`.

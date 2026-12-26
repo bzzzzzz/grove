@@ -1,9 +1,0 @@
-{
-  "id": "typed-graph",
-  "name": "Typed graph",
-  "version": "0.1.0",
-  "minAppVersion": "1.7.2",
-  "description": "Shows the types, fields and links of a typed graph, and lists records by a query. Reads only.",
-  "author": "bzzzzzz",
-  "isDesktopOnly": true
-}

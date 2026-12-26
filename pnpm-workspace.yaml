@@ -5,7 +5,6 @@ packages:
   - crates/browse/web
   - crates/classify/web
   - crates/home/web
-  - obsidian
 # Bazel's rules lay packages out like this, so that a package which isn't declared fails here too.
 hoist: false
 # No package runs a script when it is installed.

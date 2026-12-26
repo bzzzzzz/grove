@@ -489,6 +489,6 @@ Thoughts from lower levels, kept for the pieces that will need them:
 
 - An app opened from the Finder doesn't have the terminal's `PATH`, so it looks for `grove` in its bundle, then in
   `~/.cargo/bin` and where Homebrew puts programs.
-- The terminal and Obsidian look in `~/.cargo/bin` before `/usr/local/bin`, and a service turned on by another `grove`
+- The terminal looks in `~/.cargo/bin` before `/usr/local/bin`, and a service turned on by another `grove`
   keeps running that one. Removing the cargo copies and running `grove serve on` once switches them to the app's.
 - A file dragged from a browser or a screenshot may be promised, and written only after the drop.

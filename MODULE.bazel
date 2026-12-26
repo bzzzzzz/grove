@@ -112,7 +112,6 @@ npm.npm_translate_lock(
         "//crates/browse/web:package.json",
         "//crates/classify/web:package.json",
         "//crates/home/web:package.json",
-        "//obsidian:package.json",
         "//upheap/web:package.json",
         "//web/shared:package.json",
     ],

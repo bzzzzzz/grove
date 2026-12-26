@@ -1,7 +1,7 @@
 # Building Grove
 
 For whoever changes the code. [Bazel](https://bazel.build) builds and tests everything here: the Rust programs, the web
-apps they embed, the Obsidian plugin and the Mac app. It knows what each test needs, so a change rebuilds and tests what
+apps they embed and the Mac app. It knows what each test needs, so a change rebuilds and tests what
 it can affect and nothing else, and the result is the same here and in CI.
 
 ## Set up

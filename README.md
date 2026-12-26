@@ -14,7 +14,7 @@ On top of that come programs that do work with a graph:
 - **Grove.app,** a Mac menu bar app, takes a thought, a file or a picture from anywhere with one key press.
 - **A reader** shows every graph in the browser.
 - **Upheap,** a ranked todo list, hands tasks to coding agents and brings back their questions and reviews.
-- **A Telegram bot** captures from the phone, and **an Obsidian plugin** shows types and links in your notes.
+- **A Telegram bot** captures from the phone.
 - **A plugin for Claude Code** has it look things up in your graphs, and keep there what is worth keeping.
 - **Sharing** lets your laptop use graphs that are on another computer of yours.
 
@@ -61,7 +61,7 @@ alone. For the whole of it, with [Bazel](docs/dev/building.md): `bazelisk build 
 
 ## Documentation
 
-- [Using grove](docs/user/grove.md): the commands, the classifier, the service, Grove.app, the bot and Obsidian.
+- [Using grove](docs/user/grove.md): the commands, the classifier, the service, Grove.app and the bot.
 - [From Claude Code](docs/user/claude-code.md): the plugin, `/plugin install grove --marketplace bzzzzzz/grove`.
   [Upheap's](docs/user/upheap/claude-code.md) is beside it, for Claude Code and Copilot CLI.
 - [The reader](docs/user/browse.md), [the review](docs/user/classify.md), [Upheap](docs/user/upheap/README.md) and
@@ -74,8 +74,8 @@ alone. For the whole of it, with [Bazel](docs/dev/building.md): `bazelisk build 
 
 ## The code
 
-A Rust workspace in `crates/`, a Swift app in `app/`, web apps in TypeScript beside the program that serves each, Upheap
-in `upheap/`, and the plugin in `obsidian/`. [CLAUDE.md](CLAUDE.md) says what each part is and lists the checks to run.
+A Rust workspace in `crates/`, a Swift app in `app/`, web apps in TypeScript beside the program that serves each, and
+Upheap in `upheap/`. [CLAUDE.md](CLAUDE.md) says what each part is and lists the checks to run.
 Most of the code is written with Claude Code.
 
 Issues are welcome. Before a large change, open one first: the direction is one person's.
