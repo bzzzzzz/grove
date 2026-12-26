@@ -70,6 +70,7 @@ def web_app(server, programs, shards = 1, webkit = False):
         chdir = native.package_name(),
         # Rolldown follows the sandbox's links to the files themselves, and then they aren't in the app's folder. So
         # nothing stops it from reading a file that isn't declared here, and only a build from cold, as in CI, finds that.
+        # Tailwind, which searches folders, is kept to `src` by each app's index.css.
         execution_requirements = {"no-sandbox": "1"},
         mnemonic = "Vite",
         out_dirs = ["dist"],

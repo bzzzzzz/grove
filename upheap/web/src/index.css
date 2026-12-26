@@ -1,4 +1,6 @@
-@import "tailwindcss";
+/* Only this folder is searched for class names. Beside it Bazel puts the programs of the browser tests, which Tailwind
+   would read whole. */
+@import "tailwindcss" source(".");
 
 @import "@grove/web-shared/theme.css";
 
