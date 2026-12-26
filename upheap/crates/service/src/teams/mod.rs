@@ -10,7 +10,7 @@ pub use manage::TeamPatch;
 pub(crate) use manage::insert_member_and_root;
 use store::ConnectionTrait;
 
-use crate::access::authorize_team;
+use crate::access::{authorize_team, read_heap, read_team};
 use crate::items::{ItemOrigin, count_open_items};
 use crate::{Principal, ServiceError, Services};
 
@@ -57,12 +57,8 @@ pub(crate) async fn with_origin(db: &impl ConnectionTrait, mut view: HeapView) -
     let Some(item) = store::items::find_item(db, origin_id).await? else {
         return Ok(view);
     };
-    let heap = store::heaps::find_heap(db, item.heap_id)
-        .await?
-        .ok_or(ServiceError::NotFound)?;
-    let team = store::teams::find_team(db, heap.team_id)
-        .await?
-        .ok_or(ServiceError::NotFound)?;
+    let heap = read_heap(db, item.heap_id).await?;
+    let team = read_team(db, heap.team_id).await?;
     view.origin = Some(ItemOrigin { item, heap, team });
     Ok(view)
 }
@@ -129,9 +125,7 @@ impl Services {
     /// The team with its heaps. A team that isn't the caller's gets [`ServiceError::NotFound`].
     pub async fn load_team(&self, principal: Principal, team_id: TeamId) -> Result<TeamDetail, ServiceError> {
         authorize_team(&self.db, principal, team_id).await?;
-        let team = store::teams::find_team(&self.db, team_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let team = read_team(&self.db, team_id).await?;
         load_team_detail(&self.db, principal, team, self.now()).await
     }
 }

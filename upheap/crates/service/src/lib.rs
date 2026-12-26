@@ -89,6 +89,9 @@ pub const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// The rows of a page: of closed items, of a history, or of what the person's agents did.
 pub(crate) const PAGE_SIZE: u64 = 50;
 
+/// The rows a page's query reads: one more than it shows, which tells whether another page follows ([`cut_page`]).
+pub(crate) const PAGE_QUERY: u64 = PAGE_SIZE + 1;
+
 /// Entry point to every use case. Cheap to clone.
 #[derive(Clone)]
 pub struct Services {
@@ -150,4 +153,12 @@ impl Services {
 /// Saves what `txn` wrote.
 async fn commit(txn: DatabaseTransaction) -> Result<(), ServiceError> {
     Ok(txn.commit().await.map_err(StoreError::from)?)
+}
+
+/// Cuts `rows`, read with [`PAGE_QUERY`], to a page. When another follows, says where it starts: the `cursor` of the
+/// last row kept.
+fn cut_page<T, C>(rows: &mut Vec<T>, cursor: impl FnOnce(&T) -> Option<C>) -> Option<C> {
+    let has_more = rows.len() as u64 > PAGE_SIZE;
+    rows.truncate(usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX));
+    rows.last().filter(|_| has_more).and_then(cursor)
 }

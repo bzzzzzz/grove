@@ -17,6 +17,7 @@ use domain::text::Context;
 use domain::turn::TurnSource;
 use domain::{HeapId, ItemId, StepId, Timestamp, TurnId, ValidationError};
 
+use crate::access::read_team;
 use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_reached};
 use crate::item_writes::{commit_if_in_run, commit_item_view, count_live_steps, count_open_questions};
@@ -156,11 +157,7 @@ impl Services {
 
         if let Some(scope) = scope {
             let team = match made_heaps.first() {
-                Some(made_heap) => Some(
-                    store::teams::find_team(&txn, made_heap.team_id)
-                        .await?
-                        .ok_or(ServiceError::NotFound)?,
-                ),
+                Some(made_heap) => Some(read_team(&txn, made_heap.team_id).await?),
                 None => None,
             };
             // Items in a made heap the person archived are theirs: the result names neither the heap nor them, unless

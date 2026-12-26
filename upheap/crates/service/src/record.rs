@@ -2,8 +2,8 @@
 
 use domain::audit::{AuditAction, EntityType};
 use domain::heap::Heap;
-use domain::tag::Tag;
-use domain::{HeapId, ItemId, TeamId, Timestamp, UserId};
+use domain::tag::{Tag, TagOwner};
+use domain::{ItemId, TeamId, Timestamp, UserId};
 use serde_json::Value;
 use store::ConnectionTrait;
 use store::audit::{NewAuditEntry, insert_audit_entry};
@@ -51,13 +51,12 @@ impl Services {
         Ok(insert_audit_entry(txn, &entry).await?)
     }
 
-    /// Records `action` on `tag`: in the log of `heap_id` for a heap tag, in the team's alone for a team tag.
+    /// Records `action` on `tag`, of `team_id`: in its heap's log for a heap tag, in the team's alone for a team tag.
     #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
     pub(crate) async fn record_tag(
         &self,
         txn: &impl ConnectionTrait,
         team_id: TeamId,
-        heap_id: Option<HeapId>,
         principal: Principal,
         action: AuditAction,
         tag: &Tag,
@@ -66,7 +65,10 @@ impl Services {
     ) -> Result<(), ServiceError> {
         let entity = (EntityType::Tag, *tag.id.as_uuid());
         let entry = NewAuditEntry {
-            heap_id,
+            heap_id: match tag.owner {
+                TagOwner::Heap(heap_id) => Some(heap_id),
+                TagOwner::Team(_) => None,
+            },
             ..self.new_entry(team_id, principal.user_id, action, entity, diff, now)
         };
         Ok(insert_audit_entry(txn, &entry).await?)

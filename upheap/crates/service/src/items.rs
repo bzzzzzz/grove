@@ -28,14 +28,14 @@ use store::{ConnectionTrait, StoreError};
 
 pub use store::items::ClosedCursor;
 
-use crate::access::{authorize_heap, authorize_heap_write, read_item};
+use crate::access::{authorize_heap, authorize_heap_write, load_users, read_heap, read_item, read_team};
 use crate::agent_heaps::takes_work_from;
 use crate::audit::{GoalMetHow, describe_new_item, diff_freed};
 use crate::documents::{DocumentView, build_document_views};
 use crate::error::check_version;
 use crate::item_writes::{commit_if_in_run, commit_item_view};
 use crate::work::{split_in_turn, wrong_item};
-use crate::{Principal, RandomSource, ServiceError, Services, commit};
+use crate::{Principal, RandomSource, ServiceError, Services, commit, cut_page};
 
 /// A client may keep ranking at an `as_of` for at most this long. Older values are replaced by the current time.
 pub const MAX_AS_OF_AGE: Duration = Duration::from_hours(24);
@@ -473,45 +473,15 @@ impl Services {
 
         // A list item's view, before the counts below are set on it.
         let make_view = |item: Item| {
-            let tags = select_tags(&heap_tags, &item.tags);
             let blocker_gone = gone.get(&item.id).cloned();
             let blocked_by = named_blocker(
                 item.blocked_by().and_then(|id| blockers.get(&id).cloned()),
                 blocker_gone.as_ref(),
             );
-            let created_by = pick_user(&users, item.created_by);
             ItemView {
-                item,
-                tags,
                 blocked_by,
                 blocker_gone,
-                // What an item became is read for one item or the closed list.
-                became: None,
-                became_steps: None,
-                became_heaps: None,
-                created_by,
-                // Listed items aren't closed, so they have no closer.
-                closed_by: None,
-                // Set below, from the open turns read for the filters.
-                allowance: ItemAllowance::default(),
-                // Lists carry the progress only, counted below for the entries that are listed.
-                steps: None,
-                step_progress: None,
-                questions: None,
-                comments: None,
-                documents: None,
-                runs: None,
-                turns: None,
-                // Set below, from one count for the entries that are listed.
-                waits_for_you: false,
-                turn: None,
-                with_agent: false,
-                agent_state: AgentState::None,
-                origin: None,
-                step_origins: HashMap::new(),
-                step_creators: HashMap::new(),
-                step_editors: HashMap::new(),
-                not_sent: None,
+                ..list_item_view(item, &heap_tags, &users)
             }
         };
 
@@ -668,20 +638,11 @@ impl Services {
         after: Option<ClosedCursor>,
     ) -> Result<ClosedPage, ServiceError> {
         let heap = authorize_heap(&self.db, principal, heap_id).await?;
-        let limit = crate::PAGE_SIZE;
-        // One extra row tells whether another page follows.
-        let mut items = store::items::list_closed_items(&self.db, heap_id, after, limit + 1).await?;
-        let has_more = items.len() as u64 > limit;
-        items.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        let next = has_more
-            .then(|| {
-                items.last().and_then(|last| {
-                    last.state
-                        .closed_at()
-                        .map(|closed_at| ClosedCursor { closed_at, id: last.id })
-                })
-            })
-            .flatten();
+        let mut items = store::items::list_closed_items(&self.db, heap_id, after, crate::PAGE_QUERY).await?;
+        let next = cut_page(&mut items, |last| {
+            let closed_at = last.state.closed_at()?;
+            Some(ClosedCursor { closed_at, id: last.id })
+        });
 
         let items = self.closed_item_views(principal, &heap, items).await?;
         Ok(ClosedPage { heap, items, next })
@@ -721,41 +682,17 @@ impl Services {
                 // Closed items have no open turn: closing ends it.
                 let allowance = item_allowance(&item, heap, None, None, now);
                 let step_progress = step_progress.remove(&item.id);
-                let tags = select_tags(&heap_tags, &item.tags);
-                let created_by = pick_user(&users, item.created_by);
-                let closed_by = pick_user(&users, item.state.closed_by());
                 let became = made.remove(&item.id).unwrap_or_default();
                 let became_steps = made_steps.remove(&item.id).unwrap_or_default();
                 let became_heaps = made_heaps.remove(&item.id).unwrap_or_default();
-                // Only blocked items have a blocker, and closed items aren't blocked.
+                // Only blocked items have a blocker, and closed items aren't blocked, never wait, and no agent has them.
                 ItemView {
-                    item,
-                    tags,
-                    blocked_by: None,
-                    blocker_gone: None,
                     became: Some(became),
                     became_steps: Some(became_steps),
                     became_heaps: Some(became_heaps),
-                    created_by,
-                    closed_by,
                     allowance,
-                    steps: None,
                     step_progress,
-                    questions: None,
-                    comments: None,
-                    documents: None,
-                    runs: None,
-                    turns: None,
-                    // Closed items never wait, and no agent has them.
-                    waits_for_you: false,
-                    turn: None,
-                    with_agent: false,
-                    agent_state: AgentState::None,
-                    origin: None,
-                    step_origins: HashMap::new(),
-                    step_creators: HashMap::new(),
-                    step_editors: HashMap::new(),
-                    not_sent: None,
+                    ..list_item_view(item, &heap_tags, &users)
                 }
             })
             .collect();
@@ -1216,6 +1153,39 @@ impl Services {
     }
 }
 
+/// `item` as a list shows it before anything else is read for it: what is `None` is read for one item only, or set by
+/// the list on the rows it shows.
+fn list_item_view(item: Item, heap_tags: &[Tag], users: &HashMap<UserId, User>) -> ItemView {
+    ItemView {
+        tags: select_tags(heap_tags, &item.tags),
+        created_by: pick_user(users, item.created_by),
+        closed_by: pick_user(users, item.state.closed_by()),
+        item,
+        blocked_by: None,
+        blocker_gone: None,
+        became: None,
+        became_steps: None,
+        became_heaps: None,
+        allowance: ItemAllowance::default(),
+        steps: None,
+        step_progress: None,
+        questions: None,
+        comments: None,
+        documents: None,
+        runs: None,
+        turns: None,
+        waits_for_you: false,
+        turn: None,
+        with_agent: false,
+        agent_state: AgentState::None,
+        origin: None,
+        step_origins: HashMap::new(),
+        step_creators: HashMap::new(),
+        step_editors: HashMap::new(),
+        not_sent: None,
+    }
+}
+
 /// How closing an item ends its open turn.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum TurnOnClose {
@@ -1278,9 +1248,7 @@ pub(crate) async fn find_viewable_item(
     if !may_view {
         return Ok(None);
     }
-    let team = store::teams::find_team(db, heap.team_id)
-        .await?
-        .ok_or(ServiceError::NotFound)?;
+    let team = read_team(db, heap.team_id).await?;
     Ok(Some(ItemOrigin {
         item: origin,
         heap,
@@ -1390,18 +1358,15 @@ pub(crate) async fn build_item_view(
         }
         step_origins.insert(step.number, ItemOrigin { item: note, heap, team });
     }
-    let author_ids: Vec<UserId> = steps
-        .iter()
-        .flat_map(|step| [step.created_by, step.edited_by])
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let authors: HashMap<UserId, User> = store::users::list_users(db, &author_ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let authors = load_users(
+        db,
+        &steps
+            .iter()
+            .flat_map(|step| [step.created_by, step.edited_by])
+            .flatten()
+            .collect(),
+    )
+    .await?;
     let step_creators = steps
         .iter()
         .filter_map(|step| Some((step.number, pick_user(&authors, step.created_by)?)))
@@ -1474,18 +1439,15 @@ pub(crate) async fn build_item_view(
 /// for the users.
 async fn build_item_turn_views(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<ItemTurnView>, ServiceError> {
     let turns = store::turns::list_turns_for_item(db, item_id).await?;
-    let user_ids: Vec<UserId> = turns
-        .iter()
-        .flat_map(|turn| [turn.opened_by, turn.ended.as_ref().and_then(|ended| ended.by)])
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users: HashMap<UserId, User> = store::users::list_users(db, &user_ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let users = load_users(
+        db,
+        &turns
+            .iter()
+            .flat_map(|turn| [turn.opened_by, turn.ended.as_ref().and_then(|ended| ended.by)])
+            .flatten()
+            .collect(),
+    )
+    .await?;
     Ok(turns
         .into_iter()
         .map(|turn| ItemTurnView {
@@ -1507,17 +1469,7 @@ pub(crate) async fn turn_views(
     now: Timestamp,
 ) -> Result<HashMap<ItemId, TurnView>, ServiceError> {
     let turns: Vec<Turn> = turns.into_iter().collect();
-    let ids: Vec<UserId> = turns
-        .iter()
-        .filter_map(|turn| turn.opened_by)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users: HashMap<UserId, User> = store::users::list_users(db, &ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let users = load_users(db, &turns.iter().filter_map(|turn| turn.opened_by).collect()).await?;
     let turn_ids: Vec<TurnId> = turns.iter().map(|turn| turn.id).collect();
     let unended = store::runs::list_unended_runs_for_turns(db, &turn_ids).await?;
     let lapsed: HashSet<TurnId> = unended
@@ -1573,27 +1525,24 @@ async fn build_question_views(
     questions: Vec<Question>,
     last_ended_run_start: Option<Timestamp>,
 ) -> Result<Vec<QuestionView>, ServiceError> {
-    let ids: Vec<UserId> = questions
-        .iter()
-        .flat_map(|question| {
-            [
-                question.asked_by,
-                question.reply.as_ref().and_then(|reply| reply.replied_by),
-                question
-                    .withdrawal
-                    .as_ref()
-                    .and_then(|withdrawal| withdrawal.withdrawn_by),
-            ]
-        })
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users: HashMap<UserId, User> = store::users::list_users(db, &ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let users = load_users(
+        db,
+        &questions
+            .iter()
+            .flat_map(|question| {
+                [
+                    question.asked_by,
+                    question.reply.as_ref().and_then(|reply| reply.replied_by),
+                    question
+                        .withdrawal
+                        .as_ref()
+                        .and_then(|withdrawal| withdrawal.withdrawn_by),
+                ]
+            })
+            .flatten()
+            .collect(),
+    )
+    .await?;
     Ok(questions
         .into_iter()
         .map(|question| QuestionView {
@@ -1619,17 +1568,7 @@ pub(crate) async fn build_comment_views(
     db: &impl ConnectionTrait,
     comments: Vec<Comment>,
 ) -> Result<Vec<CommentView>, ServiceError> {
-    let ids: Vec<UserId> = comments
-        .iter()
-        .map(|comment| comment.created_by)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users: HashMap<UserId, User> = store::users::list_users(db, &ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let users = load_users(db, &comments.iter().map(|comment| comment.created_by).collect()).await?;
     Ok(comments
         .into_iter()
         .map(|comment| CommentView {
@@ -1884,15 +1823,11 @@ async fn find_item_users(db: &impl ConnectionTrait, item: &Item) -> Result<(Opti
 /// The users who added or closed `items`, by ID. A heap's items are added and closed by its team's members, so
 /// these are few.
 async fn load_item_users(db: &impl ConnectionTrait, items: &[Item]) -> Result<HashMap<UserId, User>, ServiceError> {
-    let ids: Vec<UserId> = items
+    let ids = items
         .iter()
         .flat_map(|item| [item.created_by, item.state.closed_by()])
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users = store::users::list_users(db, &ids).await?;
-    Ok(users.into_iter().map(|user| (user.id, user)).collect())
+        .flatten();
+    Ok(load_users(db, &ids.collect()).await?)
 }
 
 /// The user `id` names among `users`, from [`load_item_users`].
@@ -2008,13 +1943,7 @@ pub(crate) async fn made_heaps_by_origin(
         }
         let team = match teams.entry(heap.team_id) {
             std::collections::hash_map::Entry::Occupied(found) => found.get().clone(),
-            std::collections::hash_map::Entry::Vacant(slot) => slot
-                .insert(
-                    store::teams::find_team(db, heap.team_id)
-                        .await?
-                        .ok_or(ServiceError::NotFound)?,
-                )
-                .clone(),
+            std::collections::hash_map::Entry::Vacant(slot) => slot.insert(read_team(db, heap.team_id).await?).clone(),
         };
         grouped.entry(origin).or_default().push(MadeHeap { heap, team });
     }
@@ -2030,12 +1959,8 @@ async fn heap_with_team(
     match cache.entry(heap_id) {
         std::collections::hash_map::Entry::Occupied(found) => Ok(found.get().clone()),
         std::collections::hash_map::Entry::Vacant(slot) => {
-            let heap = store::heaps::find_heap(db, heap_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
-            let team = store::teams::find_team(db, heap.team_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
+            let heap = read_heap(db, heap_id).await?;
+            let team = read_team(db, heap.team_id).await?;
             Ok(slot.insert((heap, team)).clone())
         }
     }

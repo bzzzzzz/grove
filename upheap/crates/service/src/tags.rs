@@ -101,32 +101,9 @@ impl Services {
         let heap = authorize_heap_write(&txn, principal, heap_id).await?;
         ensure_name_free(&txn, &heap, &fields.name, None).await?;
 
-        let color = match fields.color {
-            Some(color) => color,
-            None => pick_color(store::tags::list_tags(&txn, heap_id).await?.iter().map(|tag| tag.color)),
-        };
-        let now = self.now();
-        let tag = Tag::new(
-            TagId::from_uuid(self.new_id(now)),
-            TagOwner::Heap(heap_id),
-            fields,
-            color,
-            now,
-        );
-        store::tags::insert_tag(&txn, &tag)
-            .await
-            .map_err(|e| name_taken_on_duplicate(e, &tag))?;
-        self.record_tag(
-            &txn,
-            heap.team_id,
-            Some(heap_id),
-            principal,
-            AuditAction::TagCreated,
-            &tag,
-            describe_new_tag(&tag),
-            now,
-        )
-        .await?;
+        let tag = self
+            .add_tag(&txn, principal, heap.team_id, TagOwner::Heap(heap_id), fields)
+            .await?;
         commit(txn).await?;
 
         tracing::info!(%heap_id, tag_id = %tag.id, user_id = %principal.user_id, "tag created");
@@ -150,10 +127,7 @@ impl Services {
     ) -> Result<TagView, ServiceError> {
         let txn = self.begin().await?;
         let heap = authorize_heap_write(&txn, principal, heap_id).await?;
-        let current = store::tags::find_tag(&txn, tag_id)
-            .await?
-            .filter(|tag| tag.owner == TagOwner::Heap(heap_id))
-            .ok_or(ServiceError::NotFound)?;
+        let current = read_tag_of(&txn, TagOwner::Heap(heap_id), tag_id).await?;
         check_version(current.version, expected)?;
 
         let allowed_actions = allowed_tag_actions(&heap);
@@ -164,22 +138,9 @@ impl Services {
             });
         };
         ensure_name_free(&txn, &heap, &edited.name, Some(tag_id)).await?;
-        let saved = store::tags::update_tag(&txn, &edited, expected)
-            .await
-            .map_err(|e| name_taken_on_duplicate(e, &edited))?
-            .ok_or(ServiceError::written_since(expected))?;
-        let now = self.now();
-        self.record_tag(
-            &txn,
-            heap.team_id,
-            Some(heap_id),
-            principal,
-            AuditAction::TagUpdated,
-            &saved,
-            diff_tags(&current, &saved),
-            now,
-        )
-        .await?;
+        let saved = self
+            .save_tag(&txn, principal, heap.team_id, &current, &edited, self.now())
+            .await?;
         commit(txn).await?;
 
         tracing::info!(%heap_id, tag_id = %saved.id, user_id = %principal.user_id, version = saved.version.get(), "tag updated");
@@ -225,39 +186,11 @@ impl Services {
         let reach = reach_of(&txn, &heaps, &fields.name).await?;
         ensure_confirmed(&fields.name, &reach, confirm)?;
 
-        let color = match fields.color {
-            Some(color) => color,
-            None => pick_color(
-                store::tags::list_team_tags(&txn, team_id)
-                    .await?
-                    .iter()
-                    .map(|tag| tag.color),
-            ),
-        };
-        let now = self.now();
-        let tag = Tag::new(
-            TagId::from_uuid(self.new_id(now)),
-            TagOwner::Team(team_id),
-            fields,
-            color,
-            now,
-        );
-        store::tags::insert_tag(&txn, &tag)
-            .await
-            .map_err(|e| name_taken_on_duplicate(e, &tag))?;
-        self.record_tag(
-            &txn,
-            team_id,
-            None,
-            principal,
-            AuditAction::TagCreated,
-            &tag,
-            describe_new_tag(&tag),
-            now,
-        )
-        .await?;
+        let tag = self
+            .add_tag(&txn, principal, team_id, TagOwner::Team(team_id), fields)
+            .await?;
         let merged = reach.entries.len();
-        self.merge_heap_tags(&txn, principal, team_id, &tag, reach.entries, &heaps, now)
+        self.merge_heap_tags(&txn, principal, team_id, &tag, reach.entries, &heaps, tag.created_at)
             .await?;
         commit(txn).await?;
 
@@ -284,10 +217,7 @@ impl Services {
     ) -> Result<TagView, ServiceError> {
         let txn = self.begin().await?;
         let heaps = authorize_team_write(&txn, principal, team_id).await?;
-        let current = store::tags::find_tag(&txn, tag_id)
-            .await?
-            .filter(|tag| tag.owner == TagOwner::Team(team_id))
-            .ok_or(ServiceError::NotFound)?;
+        let current = read_tag_of(&txn, TagOwner::Team(team_id), tag_id).await?;
         check_version(current.version, expected)?;
 
         let allowed_actions = allowed_team_tag_actions();
@@ -307,22 +237,8 @@ impl Services {
             reach_of(&txn, &heaps, &edited.name).await?
         };
         ensure_confirmed(&edited.name, &reach, confirm)?;
-        let saved = store::tags::update_tag(&txn, &edited, expected)
-            .await
-            .map_err(|e| name_taken_on_duplicate(e, &edited))?
-            .ok_or(ServiceError::written_since(expected))?;
         let now = self.now();
-        self.record_tag(
-            &txn,
-            team_id,
-            None,
-            principal,
-            AuditAction::TagUpdated,
-            &saved,
-            diff_tags(&current, &saved),
-            now,
-        )
-        .await?;
+        let saved = self.save_tag(&txn, principal, team_id, &current, &edited, now).await?;
         let merged = reach.entries.len();
         self.merge_heap_tags(&txn, principal, team_id, &saved, reach.entries, &heaps, now)
             .await?;
@@ -333,6 +249,56 @@ impl Services {
             tag: saved,
             allowed_actions,
         })
+    }
+
+    /// Adds a tag of `owner`, which is in `team_id`, with a colour picked for it when the caller gave none.
+    async fn add_tag(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        team_id: TeamId,
+        owner: TagOwner,
+        fields: NewTag,
+    ) -> Result<Tag, ServiceError> {
+        let color = match fields.color {
+            Some(color) => color,
+            None => {
+                let others = match owner {
+                    TagOwner::Heap(heap_id) => store::tags::list_tags(txn, heap_id).await?,
+                    TagOwner::Team(team_id) => store::tags::list_team_tags(txn, team_id).await?,
+                };
+                pick_color(others.iter().map(|tag| tag.color))
+            }
+        };
+        let now = self.now();
+        let tag = Tag::new(TagId::from_uuid(self.new_id(now)), owner, fields, color, now);
+        store::tags::insert_tag(txn, &tag)
+            .await
+            .map_err(|e| name_taken_on_duplicate(e, &tag))?;
+        let diff = describe_new_tag(&tag);
+        self.record_tag(txn, team_id, principal, AuditAction::TagCreated, &tag, diff, now)
+            .await?;
+        Ok(tag)
+    }
+
+    /// Writes `edited`, the new form of `current`, if `current` is still the stored version.
+    async fn save_tag(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        team_id: TeamId,
+        current: &Tag,
+        edited: &Tag,
+        now: Timestamp,
+    ) -> Result<Tag, ServiceError> {
+        let saved = store::tags::update_tag(txn, edited, current.version)
+            .await
+            .map_err(|e| name_taken_on_duplicate(e, edited))?
+            .ok_or(ServiceError::written_since(current.version))?;
+        let diff = diff_tags(current, &saved);
+        self.record_tag(txn, team_id, principal, AuditAction::TagUpdated, &saved, diff, now)
+            .await?;
+        Ok(saved)
     }
 
     /// Merges the heap tags of `reach` into the team tag `team_tag`, at `now`, by the caller.
@@ -431,7 +397,6 @@ impl Services {
         self.record_tag(
             txn,
             team_id,
-            None,
             principal,
             AuditAction::TagMerged,
             team_tag,
@@ -491,6 +456,14 @@ fn ensure_confirmed(name: &TagName, reach: &MergeReach, confirm: Option<&str>) -
     })
 }
 
+/// The tag `tag_id`, when it is one of `owner`'s.
+async fn read_tag_of(db: &impl ConnectionTrait, owner: TagOwner, tag_id: TagId) -> Result<Tag, ServiceError> {
+    store::tags::find_tag(db, tag_id)
+        .await?
+        .filter(|tag| tag.owner == owner)
+        .ok_or(ServiceError::NotFound)
+}
+
 /// Refuses a name another tag of the heap already has, or a tag of the heap's team has. `except` is the tag being
 /// renamed.
 ///
@@ -502,11 +475,7 @@ async fn ensure_name_free(
     except: Option<TagId>,
 ) -> Result<(), ServiceError> {
     let existing = store::tags::find_tag_by_name(db, heap.id, name).await?;
-    if existing.is_some_and(|other| Some(other.id) != except) {
-        return Err(ServiceError::TagNameTaken {
-            name: name.as_str().to_owned(),
-        });
-    }
+    ensure_no_other(existing.as_ref(), name, except)?;
     match store::tags::find_team_tag_by_name(db, heap.team_id, name).await? {
         Some(team_tag) => Err(ServiceError::TeamTagNameTaken {
             name: team_tag.name.as_str().to_owned(),
@@ -524,6 +493,11 @@ async fn ensure_team_tag_name_free(
     except: Option<TagId>,
 ) -> Result<(), ServiceError> {
     let existing = store::tags::find_team_tag_by_name(db, team_id, name).await?;
+    ensure_no_other(existing.as_ref(), name, except)
+}
+
+/// Refuses `name` when `existing`, the tag that has it, is another one than the tag being renamed, `except`.
+fn ensure_no_other(existing: Option<&Tag>, name: &TagName, except: Option<TagId>) -> Result<(), ServiceError> {
     if existing.is_some_and(|other| Some(other.id) != except) {
         return Err(ServiceError::TagNameTaken {
             name: name.as_str().to_owned(),

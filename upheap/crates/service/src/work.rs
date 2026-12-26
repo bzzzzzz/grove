@@ -26,7 +26,7 @@ use domain::validation::Field;
 use domain::{HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
 use store::{ConnectionTrait, DatabaseTransaction};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active, read_item};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_active, load_items, read_heap, read_item, read_team};
 use crate::agent_heaps::{with_made_heaps, working_set};
 use crate::audit::{GoalMetHow, describe_hand_back, describe_reached, describe_watch};
 use crate::auth::TokenSecret;
@@ -246,9 +246,7 @@ impl Services {
         let txn = self.begin().await?;
         // Read again, as the heaps were chosen before the transaction.
         for queue in &mut heaps {
-            queue.heap = store::heaps::find_heap(&txn, queue.heap.id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
+            queue.heap = read_heap(&txn, queue.heap.id).await?;
             ensure_active(&queue.heap)?;
         }
         let outside_heaps = store::heaps::find_heaps(&txn, &outside).await?;
@@ -614,11 +612,7 @@ impl Services {
             .filter_map(|(heap_id, turn)| turn.watch.clone().map(|watch| (heap_id, turn, watch)))
             .collect();
         let item_ids: Vec<ItemId> = watching.iter().map(|(_, turn, _)| turn.item_id).collect();
-        let items: HashMap<ItemId, Item> = store::items::list_items_by_ids(&self.db, &item_ids)
-            .await?
-            .into_iter()
-            .map(|item| (item.id, item))
-            .collect();
+        let items = load_items(&self.db, &item_ids).await?;
         Ok(watching
             .into_iter()
             .filter_map(|(heap_id, turn, watch)| {
@@ -1134,9 +1128,7 @@ impl Services {
             let team = match teams.get(&heap.team_id) {
                 Some(team) => team.clone(),
                 None => {
-                    let team = store::teams::find_team(&self.db, heap.team_id)
-                        .await?
-                        .ok_or(ServiceError::NotFound)?;
+                    let team = read_team(&self.db, heap.team_id).await?;
                     teams.insert(team.id, team.clone());
                     team
                 }
@@ -1325,12 +1317,8 @@ impl Services {
     /// `run` with the item it holds, its heap, team and turn.
     async fn run_view(&self, db: &impl ConnectionTrait, run: Run) -> Result<RunView, ServiceError> {
         let item = read_item(db, run.item_id).await?;
-        let heap = store::heaps::find_heap(db, item.heap_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let team = store::teams::find_team(db, heap.team_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let heap = read_heap(db, item.heap_id).await?;
+        let team = read_team(db, heap.team_id).await?;
         let turn = store::turns::find_turn(db, run.turn_id)
             .await?
             .ok_or(ServiceError::NotFound)?;

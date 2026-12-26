@@ -20,7 +20,7 @@ use domain::user::User;
 use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError};
 
-use crate::access::{authorize_heap, authorize_heap_write, read_item};
+use crate::access::{authorize_heap, authorize_heap_write, load_users, read_item};
 use crate::audit::describe_new_document_version;
 use crate::diff_budget::DiffBudget;
 use crate::item_writes::in_run;
@@ -172,9 +172,7 @@ impl Services {
         let now = self.now();
         let (document, number) = match existing {
             Some(number) => {
-                let document = store::documents::find_document(txn, item.id, number)
-                    .await?
-                    .ok_or(ServiceError::NotFound)?;
+                let document = read_document(txn, item.id, number).await?;
                 let versions = store::documents::list_version_numbers(txn, document.id).await?;
                 if versions.len() >= MAX_VERSIONS {
                     return Err(ServiceError::TooManyVersions);
@@ -241,9 +239,7 @@ impl Services {
         version: Option<VersionNumber>,
     ) -> Result<DocumentVersionView, ServiceError> {
         self.authorize_item_read(principal, item_id).await?;
-        let document = store::documents::find_document(&self.db, item_id, number)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let document = read_document(&self.db, item_id, number).await?;
         build_version_view(&self.db, document, version, Some(principal.user_id)).await
     }
 
@@ -259,9 +255,7 @@ impl Services {
         to: Option<VersionNumber>,
     ) -> Result<DocumentDiffView, ServiceError> {
         self.authorize_item_read(principal, item_id).await?;
-        let document = store::documents::find_document(&self.db, item_id, number)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let document = read_document(&self.db, item_id, number).await?;
         // Two plain reads, not a transaction: versions are append-only and never change, so a version read twice is
         // the same.
         let to = build_version_view(&self.db, document.clone(), to, None).await?;
@@ -352,7 +346,7 @@ pub(crate) async fn build_document_views(
 ) -> Result<Vec<DocumentView>, ServiceError> {
     let documents = store::documents::list_documents(db, item_id).await?;
     let versions = store::documents::list_versions_in_item(db, item_id).await?;
-    let users = load_users(db, &version_authors(&versions)).await?;
+    let users = load_users(db, &versions.iter().map(|version| version.created_by).collect()).await?;
     let comment_times = store::documents::list_document_comment_times_in_item(db, item_id).await?;
     let mut by_document: HashMap<DocumentId, Vec<DocumentVersion>> = HashMap::new();
     for version in versions {
@@ -389,7 +383,7 @@ async fn build_version_view(
         }
         None => None,
     };
-    let users = load_users(db, &version_authors(&versions)).await?;
+    let users = load_users(db, &versions.iter().map(|version| version.created_by).collect()).await?;
     let summaries = summaries(versions, &users);
     let comment_times = store::documents::list_document_comment_times_in_item(db, document.item_id).await?;
     let (comments, new_comments) = count_comments(&comment_times, &document, &summaries);
@@ -399,23 +393,11 @@ async fn build_version_view(
     }
     .ok_or(ServiceError::NotFound)?;
     let version_id = summaries[chosen].version.id;
-    let source = store::documents::find_source(db, version_id)
-        .await?
-        .ok_or_else(|| StoreError::corrupt("document_versions", &version_id.to_string(), "source is missing"))?;
-    let blocks = store::documents::list_blocks(db, version_id)
-        .await?
+    let (source, blocks) = read_blocks(db, version_id).await?;
+    let blocks = blocks
         .into_iter()
-        .map(|block| {
-            let text = block.text(&source).map(str::to_owned).ok_or_else(|| {
-                StoreError::corrupt(
-                    "document_blocks",
-                    &version_id.to_string(),
-                    "a block is outside the source",
-                )
-            })?;
-            Ok(BlockView { block, text })
-        })
-        .collect::<Result<Vec<_>, StoreError>>()?;
+        .map(|(block, text)| BlockView { block, text })
+        .collect();
     let version = VersionSummaryView {
         version: summaries[chosen].version.clone(),
         created_by: summaries[chosen].created_by.clone(),
@@ -452,23 +434,6 @@ fn block_sides(blocks: &[BlockView]) -> Vec<BlockSide> {
         .collect()
 }
 
-fn version_authors(versions: &[DocumentVersion]) -> Vec<UserId> {
-    versions
-        .iter()
-        .map(|version| version.created_by)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-pub(crate) async fn load_users(db: &impl ConnectionTrait, ids: &[UserId]) -> Result<HashMap<UserId, User>, StoreError> {
-    Ok(store::users::list_users(db, ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect())
-}
-
 /// A document's comments, all and those added at or after its latest version was published, counted from the time of
 /// every comment of the item.
 fn count_comments(
@@ -493,10 +458,19 @@ pub(crate) async fn read_block_texts(
     db: &impl ConnectionTrait,
     version_id: DocumentVersionId,
 ) -> Result<HashMap<BlockKey, String>, StoreError> {
+    let (_, blocks) = read_blocks(db, version_id).await?;
+    Ok(blocks.into_iter().map(|(block, text)| (block.key, text)).collect())
+}
+
+/// A version's source and its blocks in order, each with its text.
+async fn read_blocks(
+    db: &impl ConnectionTrait,
+    version_id: DocumentVersionId,
+) -> Result<(String, Vec<(Block, String)>), StoreError> {
     let source = store::documents::find_source(db, version_id)
         .await?
         .ok_or_else(|| StoreError::corrupt("document_versions", &version_id.to_string(), "source is missing"))?;
-    store::documents::list_blocks(db, version_id)
+    let blocks = store::documents::list_blocks(db, version_id)
         .await?
         .into_iter()
         .map(|block| {
@@ -507,9 +481,21 @@ pub(crate) async fn read_block_texts(
                     "a block is outside the source",
                 )
             })?;
-            Ok((block.key, text))
+            Ok((block, text))
         })
-        .collect()
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    Ok((source, blocks))
+}
+
+/// Document `number` of the item.
+pub(crate) async fn read_document(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    number: DocumentNumber,
+) -> Result<Document, ServiceError> {
+    store::documents::find_document(db, item_id, number)
+        .await?
+        .ok_or(ServiceError::NotFound)
 }
 
 fn summaries(versions: Vec<DocumentVersion>, users: &HashMap<UserId, User>) -> Vec<VersionSummaryView> {

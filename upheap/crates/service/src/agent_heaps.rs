@@ -13,7 +13,7 @@ use domain::{AgentId, HeapId, ItemId, TeamId, Timestamp, TurnId, UserId};
 use serde_json::json;
 use store::ConnectionTrait;
 
-use crate::access::authorize_heap;
+use crate::access::{authorize_heap, load_items};
 use crate::audit::change;
 use crate::{Principal, ServiceError, Services, commit};
 
@@ -281,11 +281,7 @@ impl Services {
         let ids: Vec<AgentId> = list.iter().map(|agent| agent.id).collect();
         let limited = store::runs::last_limited_runs(&self.db, &ids).await?;
         let item_ids: Vec<ItemId> = limited.values().map(|(run, _)| run.item_id).collect();
-        let items: HashMap<ItemId, Item> = store::items::list_items_by_ids(&self.db, &item_ids)
-            .await?
-            .into_iter()
-            .map(|item| (item.id, item))
-            .collect();
+        let items = load_items(&self.db, &item_ids).await?;
         let heap_ids: Vec<HeapId> = items.values().map(|item| item.heap_id).collect();
         let item_heaps: HashMap<HeapId, Heap> = store::heaps::find_heaps(&self.db, &heap_ids)
             .await?

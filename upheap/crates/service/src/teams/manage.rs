@@ -9,7 +9,7 @@ use domain::{HeapId, TeamId, Timestamp, UserId, Version};
 use store::{ConnectionTrait, StoreError};
 
 use super::{TeamDetail, load_team_detail};
-use crate::access::{authorize_team, read_caller};
+use crate::access::{authorize_team, read_caller, read_team};
 use crate::audit::{describe_new_named, diff_names};
 use crate::error::{check_version, handle_taken_on_duplicate};
 use crate::handles::free_team_slug;
@@ -79,9 +79,7 @@ impl Services {
     ) -> Result<TeamDetail, ServiceError> {
         let txn = self.begin().await?;
         authorize_team(&txn, principal, team_id).await?;
-        let current = store::teams::find_team(&txn, team_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let current = read_team(&txn, team_id).await?;
         check_version(current.version, expected)?;
         let name = patch.name.filter(|name| *name != current.name);
         let slug = patch.slug.filter(|slug| *slug != current.slug);
