@@ -1,24 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Archive, Check, ChevronRight, Clock, Plus, Search, X } from "lucide-react";
+import { Archive, Check, ChevronRight, Clock, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import {
-  Autocomplete,
-  Button,
-  Header,
-  Input,
-  Label,
-  Menu,
-  MenuItem,
-  MenuSection,
-  SearchField,
-  Separator,
-} from "react-aria-components";
+import { Autocomplete, Header, Menu, MenuItem, MenuSection, Separator } from "react-aria-components";
 
 import { ApiProblem, type HeapRef } from "../api/client";
 import type { Me } from "../api/schema";
 import { useCreateHeap } from "../api/queries/heaps";
 import { useTeam } from "../api/queries/teams";
 import { acrossTeam, useAcrossHeaps } from "./acrossHeaps";
+import { FindField } from "./FindField";
 import { readFoldedTeams, readRecentHeaps, writeFoldedTeams } from "./heapSwitcherStorage";
 import { treeOrder } from "./heapTree";
 import { Kbd } from "./Kbd";
@@ -58,6 +48,15 @@ export const rowClass = `${sheetRowClass} sm:min-h-9 sm:gap-2.5 sm:rounded-lg sm
 /** Under a team's fold header in the popover, rows start where the header's name does, past its chevron. */
 const indentClass = "sm:pl-7";
 export const currentRowClass = "bg-accent-soft font-semibold";
+
+/** The column at a picker's right edge that has the check on the current row. */
+export function CheckColumn({ checked }: { checked: boolean }) {
+  return (
+    <span aria-hidden="true" className="w-5 shrink-0 text-accent-ink sm:w-4">
+      {checked && <Check className="size-4" strokeWidth={3} />}
+    </span>
+  );
+}
 /** Recent on a phone: chips in a row that scrolls sideways. */
 const chipClass =
   "max-sm:min-h-11 max-sm:w-auto max-sm:shrink-0 max-sm:rounded-full max-sm:border max-sm:border-line max-sm:bg-surface max-sm:px-4";
@@ -405,28 +404,7 @@ function SwitcherBody({
     <>
       {long ? (
         <Autocomplete inputValue={text} onInputChange={setText}>
-          <SearchField
-            autoFocus={hint}
-            className="relative flex shrink-0 items-center sm:border-b sm:border-line sm:p-2.5"
-          >
-            <Label className="sr-only">Find a heap</Label>
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 size-4 text-muted sm:left-5.5"
-            />
-            <Input
-              placeholder="Find a heap"
-              className="h-12 w-full rounded-xl border-2 border-transparent bg-sunken pr-11 pl-10 text-base outline-none placeholder:text-muted focus:border-accent sm:h-10 sm:rounded-[9px] sm:pr-10 sm:pl-9 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
-            />
-            {text !== "" && (
-              <Button
-                aria-label="Clear"
-                className="absolute right-0 flex size-12 items-center justify-center rounded-xl text-ink-soft outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-accent sm:right-2.5 sm:size-10"
-              >
-                <X aria-hidden="true" className="size-4" />
-              </Button>
-            )}
-          </SearchField>
+          <FindField label="Find a heap" text={text} autoFocus={hint} band />
           {scrolling}
         </Autocomplete>
       ) : (
@@ -438,7 +416,7 @@ function SwitcherBody({
 }
 
 /** A section of the list, set apart from the one above; its title is a band a shade off the panel. */
-const sectionClass = "flex flex-col not-first:mt-3";
+export const sectionClass = "flex flex-col not-first:mt-3";
 /**
  * A team's section, for someone in several teams: its first line is the team's name and, at the right, the link to
  * all of the team's items; the heaps under it span both cells.

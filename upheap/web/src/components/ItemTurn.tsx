@@ -1,13 +1,14 @@
 import { Bot } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { Button, Label, Radio, RadioGroup, TextArea, TextField } from "react-aria-components";
+import { useRef, useState, type RefObject } from "react";
+import { Button } from "react-aria-components";
 
 import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
 import type { Goal, Item, Reach, Turn } from "../api/schema";
 import { useMe } from "../api/queries/me";
 import { useRedoTurn, useSendToAgent, useTakeBack } from "../api/queries/turns";
 import { TAKE_BACK_QUESTION } from "./agentConfirm";
-import { chipClass, compactButtonClass, fieldLabelClass, focusClass, textLinkClass } from "./buttons";
+import { AgentForm, HowFar } from "./AgentForm";
+import { chipClass, compactButtonClass, focusClass, textLinkClass } from "./buttons";
 import { ConfirmSheet } from "./ConfirmDialog";
 import { InlineError } from "./ErrorText";
 import { InlineConfirm } from "./InlineConfirm";
@@ -15,17 +16,10 @@ import { itemProblem } from "./itemProblems";
 import { GOAL_LABELS, STAGE_LABELS } from "./labels";
 import { PHONE, useMedia } from "./media";
 import { PopoverSheet } from "./PopoverSheet";
-import { Saving } from "./Saving";
 import { heapNameOf } from "./teamName";
 import { useToast } from "./UndoToast";
 import { useConfirmation } from "./useConfirmation";
 import { useFocusAfterRender } from "./useFocusAfterRender";
-
-const pickClass = `group flex min-h-9 items-center gap-2 text-sm ${focusClass} pointer-coarse:min-h-11`;
-const pickBoxClass =
-  "flex size-5 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-accent group-data-[selected]:border-ink group-data-[selected]:bg-ink";
-export const fieldClass =
-  "field-sizing-content min-h-20 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-base outline-none focus:border-accent";
 
 /**
  * What the agent chip reads (ux.md, The item §15): where the turn is going, that it waits for the person, that it is
@@ -422,22 +416,6 @@ function TurnText({ item, turn }: { item: Item; turn: Turn }) {
   );
 }
 
-/** One choice of how far, in the form's radio group. */
-export function HowFar({ value, children }: { value: string; children: ReactNode }) {
-  return (
-    <Radio value={value} className={pickClass}>
-      {({ isSelected }) => (
-        <>
-          <span aria-hidden="true" className={pickBoxClass}>
-            {isSelected && <span className="size-2 rounded-full bg-surface" />}
-          </span>
-          {children}
-        </>
-      )}
-    </Radio>
-  );
-}
-
 /** What the send form holds until it sends or is cancelled: how far, and the line for the agent. */
 type SendDraft = { choice: "one" | "further" | "all_the_way"; line: string };
 const emptySendDraft: SendDraft = { choice: "one", line: "" };
@@ -473,51 +451,41 @@ function SendForm({
   // (the item changed meanwhile), the pick counts as "one".
   const further = goalChoices.find((other) => other !== goal);
   const picked = choice === "further" && !further ? "one" : choice;
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const send = () => {
     if (goal === "done") onSend("one", line);
     else if (picked === "further" && further) onSend("one", line, further);
     else onSend(picked === "all_the_way" ? "all_the_way" : "one", line);
   };
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3">
+    <AgentForm
+      line={line}
+      onLineChange={(next) => onDraftChange({ ...draft, line: next })}
+      note={
+        acceptHeap !== undefined && (
+          <p role="alert" className="text-sm break-words">
+            Your agent doesn't take work from {acceptHeap}.
+          </p>
+        )
+      }
+      sendLabel={acceptHeap === undefined ? "Send" : `Add ${acceptHeap} and send`}
+      pending={pending}
+      onSend={send}
+      onCancel={onCancel}
+    >
       {goal === "done" ? (
         <p className="text-sm">To {GOAL_LABELS.done}</p>
       ) : (
-        <RadioGroup
-          aria-label="How far"
+        <HowFar<SendDraft["choice"]>
+          choices={[
+            ["one", `To ${GOAL_LABELS[goal]}`],
+            ...(further ? [["further", `To ${GOAL_LABELS[further]}`] as const] : []),
+            ["all_the_way", "All the way"],
+          ]}
           value={picked}
-          onChange={(value) => onDraftChange({ ...draft, choice: value as SendDraft["choice"] })}
-          className="flex flex-col"
-        >
-          <HowFar value="one">To {GOAL_LABELS[goal]}</HowFar>
-          {further && <HowFar value="further">To {GOAL_LABELS[further]}</HowFar>}
-          <HowFar value="all_the_way">All the way</HowFar>
-        </RadioGroup>
+          onChange={(value) => onDraftChange({ ...draft, choice: value })}
+        />
       )}
-      <TextField
-        value={line}
-        onChange={(next) => onDraftChange({ ...draft, line: next })}
-        className="flex flex-col gap-1"
-      >
-        <Label className={fieldLabelClass}>A line for the agent (optional)</Label>
-        <TextArea rows={3} className={fieldClass} />
-      </TextField>
-      {acceptHeap !== undefined && (
-        <p role="alert" className="text-sm break-words">
-          Your agent doesn't take work from {acceptHeap}.
-        </p>
-      )}
-      <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
-        <Button type="submit" isPending={pending} className={`${compactButtonClass.primary} ${focusClass}`}>
-          <Saving pending={pending} />
-          {acceptHeap === undefined ? "Send" : `Add ${acceptHeap} and send`}
-        </Button>
-        <Button onPress={onCancel} className={`${compactButtonClass.quiet} ${focusClass}`}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </AgentForm>
   );
 }
 
@@ -594,67 +562,25 @@ export function ChangesAskedButton({ heapRef, item, onSent }: { heapRef: HeapRef
         placement="bottom start"
         size="narrow"
       >
-        <ChangesAskedForm
-          stage={item.stage}
-          pending={redo.isPending}
-          error={redo.error}
-          line={line}
-          onLineChange={setLine}
-          onSend={(text) => void send(text)}
-          onCancel={() => {
-            setLine("");
-            close();
-          }}
-        />
+        <div className="flex flex-col gap-3">
+          <AgentForm
+            label="What's wrong"
+            required
+            line={line}
+            onLineChange={setLine}
+            sendLabel="Send back"
+            pending={redo.isPending}
+            onSend={() => void send(line)}
+            onCancel={() => {
+              setLine("");
+              close();
+            }}
+          >
+            {item.stage && <p className="text-sm">An agent brought this to: {STAGE_LABELS[item.stage]}.</p>}
+          </AgentForm>
+          <InlineError error={redo.error} />
+        </div>
       </PopoverSheet>
     </>
-  );
-}
-
-/** The form that sends the work back: what is wrong, required. The caller holds its draft. */
-function ChangesAskedForm({
-  stage,
-  pending,
-  error,
-  line,
-  onLineChange,
-  onSend,
-  onCancel,
-}: {
-  stage: Item["stage"];
-  pending: boolean;
-  error: Error | null;
-  line: string;
-  onLineChange: (line: string) => void;
-  onSend: (line: string) => void;
-  onCancel: () => void;
-}) {
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (line.trim() !== "" && !pending) onSend(line);
-  };
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-3">
-      {stage && <p className="text-sm">An agent brought this to: {STAGE_LABELS[stage]}.</p>}
-      <TextField value={line} onChange={onLineChange} isRequired className="flex flex-col gap-1">
-        <Label className={fieldLabelClass}>What's wrong</Label>
-        <TextArea rows={3} className={fieldClass} />
-      </TextField>
-      <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
-        <Button
-          type="submit"
-          isPending={pending}
-          isDisabled={line.trim() === ""}
-          className={`${compactButtonClass.primary} ${focusClass}`}
-        >
-          <Saving pending={pending} />
-          Send back
-        </Button>
-        <Button onPress={onCancel} className={`${compactButtonClass.quiet} ${focusClass}`}>
-          Cancel
-        </Button>
-      </div>
-      <InlineError error={error} />
-    </form>
   );
 }

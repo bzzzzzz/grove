@@ -27,7 +27,6 @@ import { DateField } from "./DateField";
 import { DuePicker } from "./DuePicker";
 import { RequestId } from "./RequestId";
 import { itemProblem } from "./itemProblems";
-import { fieldClass } from "./ItemTurn";
 import { GOAL_LABELS, SIZE_LABELS, SIZES } from "./labels";
 import { itemAddress, listQueryFor, matchesSearch, placeOf, splitList, type ListSearch } from "./listView";
 import { PHONE, useMedia } from "./media";
@@ -37,11 +36,12 @@ import { NeedPicker } from "./NeedPicker";
 import { PopoverSheet } from "./PopoverSheet";
 import { formatDate, isToCome } from "./reminders";
 import { SavingButton } from "./Saving";
-import { Sheet, SheetChoice } from "./Sheet";
+import { Sheet, SheetChoice, SheetHandle } from "./Sheet";
 import { TagPicker } from "./TagPicker";
 import { tagChipColor } from "./tagColor";
 import { heapNameOf, teamName } from "./teamName";
 import { useToast, useToastCount } from "./UndoToast";
+import { textAreaClass } from "./buttons";
 
 /** What is on screen over the page, so a key that opens another dialog waits: a dialog, or a confirmation. */
 export const OVERLAY = "[role=dialog], [role=alertdialog]";
@@ -591,7 +591,7 @@ export function AddItemDialog({
         value={draft.agentLine}
         onChange={(e) => set("agentLine", e.target.value)}
         maxLength={MAX_AGENT_LINE}
-        className={fieldClass}
+        className={`${textAreaClass} min-h-20`}
       />
     </label>
   );
@@ -664,7 +664,7 @@ export function AddItemDialog({
               <>
                 {/* Above the keyboard: the title and the one-tap chips, with Add in reach at the bottom. */}
                 <div className="flex shrink-0 flex-col gap-2 px-4 pt-2.5">
-                  <span aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-line" />
+                  <SheetHandle />
                   <div className="flex items-center gap-2 text-[13px] text-ink-soft">
                     <h2 className="shrink-0">Add to {chooser}</h2>
                     <div role="status" className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-done">

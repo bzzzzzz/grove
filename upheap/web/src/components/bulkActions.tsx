@@ -1,18 +1,16 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Button, Label, RadioGroup, TextArea, TextField } from "react-aria-components";
+import { useRef, useState, type ReactNode } from "react";
 
 import type { HeapRef } from "../api/client";
 import type { Item, ItemState, Reach } from "../api/schema";
 import { useChangeStates } from "../api/queries/items";
 import { useSendToAgent } from "../api/queries/turns";
 import { takesBack } from "./agentConfirm";
-import { compactButtonClass, fieldLabelClass, focusClass } from "./buttons";
+import { AgentForm, HowFar } from "./AgentForm";
+import { compactButtonClass } from "./buttons";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { fieldClass, HowFar } from "./ItemTurn";
 import { itemProblem } from "./itemProblems";
 import { PopoverSheet } from "./PopoverSheet";
 import { RequestId } from "./RequestId";
-import { Saving } from "./Saving";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 
@@ -96,35 +94,25 @@ function SendToAgentForm({
   onCancel: () => void;
 }) {
   const { reach, line } = draft;
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    onSend(reach, line);
-  };
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3">
-      <RadioGroup
-        aria-label="How far"
+    <AgentForm
+      line={line}
+      onLineChange={(value) => onDraft({ ...draft, line: value })}
+      sendLabel="Send"
+      pending={pending}
+      canCancel={!pending}
+      onSend={() => onSend(reach, line)}
+      onCancel={onCancel}
+    >
+      <HowFar<Reach>
+        choices={[
+          ["one", "One step"],
+          ["all_the_way", "All the way"],
+        ]}
         value={reach}
-        onChange={(value) => onDraft({ ...draft, reach: value as Reach })}
-        className="flex flex-col"
-      >
-        <HowFar value="one">One step</HowFar>
-        <HowFar value="all_the_way">All the way</HowFar>
-      </RadioGroup>
-      <TextField value={line} onChange={(value) => onDraft({ ...draft, line: value })} className="flex flex-col gap-1">
-        <Label className={fieldLabelClass}>A line for the agent (optional)</Label>
-        <TextArea rows={3} className={fieldClass} />
-      </TextField>
-      <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
-        <Button type="submit" isPending={pending} className={`${compactButtonClass.primary} ${focusClass}`}>
-          <Saving pending={pending} />
-          Send
-        </Button>
-        <Button onPress={onCancel} isDisabled={pending} className={`${compactButtonClass.quiet} ${focusClass}`}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+        onChange={(value) => onDraft({ ...draft, reach: value })}
+      />
+    </AgentForm>
   );
 }
 

@@ -47,6 +47,7 @@ import { Kbd } from "../components/Kbd";
 import { useListKeys } from "../components/listKeys";
 import { HeapNotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
+import { MatchCount } from "../components/MatchCount";
 
 /**
  * The main view: what to work on, highest priority first. The server applies the view (`view`, from the URL); the
@@ -459,11 +460,7 @@ function ListPage({
           />
         )}
 
-        {search.trim() !== "" && (
-          <p role="status" className="sr-only">
-            {shown === 1 ? "1 item matches" : `${shown} items match`}
-          </p>
-        )}
+        <MatchCount search={search} shown={shown} />
 
         {/* While another view loads, the previous one stays on screen, dimmed. */}
         <div aria-busy={list.isPlaceholderData} className={list.isPlaceholderData ? "opacity-60" : undefined}>

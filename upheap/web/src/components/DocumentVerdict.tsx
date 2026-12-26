@@ -7,9 +7,9 @@ import type { DocumentComment, Item, Question } from "../api/schema";
 import { useItem } from "../api/queries/items";
 import { useReplyToQuestion } from "../api/queries/questions";
 import { useMe } from "../api/queries/me";
-import { compactButtonClass, fieldLabelClass, focusClass } from "./buttons";
+import { buttonPairClass, compactButtonClass, fieldLabelClass, focusClass, textAreaClass } from "./buttons";
 import { InlineError } from "./ErrorText";
-import { fieldClass, isAnsweredMeanwhile, isClosedMeanwhile } from "./ItemQuestions";
+import { isAnsweredMeanwhile, isClosedMeanwhile } from "./ItemQuestions";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 
@@ -151,7 +151,7 @@ export function DocumentVerdict({
   const noteField = (
     <TextField value={note} onChange={setNote} className="flex flex-col gap-1">
       <Label className={fieldLabelClass}>Note</Label>
-      <TextArea rows={2} className={fieldClass} />
+      <TextArea rows={2} className={`${textAreaClass} min-h-14`} />
     </TextField>
   );
   const hint = !canRequest && (
@@ -160,7 +160,7 @@ export function DocumentVerdict({
     </p>
   );
   const buttons = (
-    <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
+    <div className={buttonPairClass}>
       <Button
         isPending={reply.isPending}
         onPress={() => send(0)}

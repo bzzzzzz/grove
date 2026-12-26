@@ -11,7 +11,7 @@ import { useItem, useSavingFields, useUpdateItem } from "../api/queries/items";
 import { useMe } from "../api/queries/me";
 import { gerund, takesBack } from "./agentConfirm";
 import { HistoryDisclosure } from "./AuditHistory";
-import { borderedClass, buttonClass } from "./buttons";
+import { borderedClass, buttonClass, iconButtonClass } from "./buttons";
 import { ConfirmSheet } from "./ConfirmDialog";
 import { InlineConfirm } from "./InlineConfirm";
 import { ContextDraft, type FlushDraft } from "./contextDraft";
@@ -38,6 +38,7 @@ import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 import { useUserName } from "./userName";
 import { RequestId } from "./RequestId";
+import { titleKeys } from "./titleKeys";
 
 /** How far the sheet (down) or the panel (right) is dragged by its top bar before letting go closes it. */
 const CLOSE_DISTANCE = 120;
@@ -231,7 +232,7 @@ export function ItemPane({
             onClick={full ? fullScreen.leave : fullScreen.enter}
             aria-label={full ? "Exit full screen" : "Full screen"}
             title={full ? "Exit full screen" : "Full screen"}
-            className="flex size-9 items-center justify-center rounded-lg text-ink-soft hover:bg-sunken pointer-coarse:size-11 max-sm:hidden"
+            className={`${iconButtonClass} max-sm:hidden`}
           >
             {full ? (
               <Minimize2 aria-hidden="true" className="size-4" />
@@ -244,7 +245,7 @@ export function ItemPane({
             onClick={onClose}
             aria-label="Close"
             aria-keyshortcuts="Escape"
-            className="flex size-9 items-center justify-center rounded-lg text-ink-soft hover:bg-sunken pointer-coarse:size-11"
+            className={iconButtonClass}
           >
             <X aria-hidden="true" className="size-4" />
           </button>
@@ -566,17 +567,7 @@ function ItemFields({
             disabled={!canEdit}
             rows={1}
             onBlur={(e) => saveTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                e.currentTarget.blur();
-              } else if (e.key === "Escape") {
-                // Undoes the typing, and keeps the item open.
-                e.preventDefault();
-                e.currentTarget.value = item.title;
-                e.currentTarget.blur();
-              }
-            }}
+            onKeyDown={titleKeys(item.title)}
             className="field-sizing-content -mx-1.5 min-w-0 flex-1 resize-none rounded-lg bg-transparent px-1.5 py-0.5 text-lg leading-snug font-semibold outline-none enabled:hover:bg-sunken disabled:opacity-100"
           />
           <Saving pending={savingTitle} className="mt-2" />

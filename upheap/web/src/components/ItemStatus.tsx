@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { requestIdOf, type HeapRef } from "../api/client";
 import { usePlaceItem, useResetPlacement } from "../api/queries/placing";
 import type { Item, RankedItem, RankedList } from "../api/schema";
-import { chipClass, compactButtonClass } from "./buttons";
+import { chipClass, compactButtonClass, fieldLabelClass } from "./buttons";
 import { itemProblem } from "./itemProblems";
 import { AgentChip, ChangesAskedButton, SendToAgentButton } from "./ItemTurn";
 import { KindIcon, StageIcon } from "./kindIcons";
@@ -245,7 +245,7 @@ function RankChip({ entry }: { entry: RankedItem }) {
         )}
         {entry.held_back_by.length > 0 && (
           <div className={hasContributors ? "flex flex-col gap-2 border-t border-line pt-3" : "contents"}>
-            <h3 id={heldBackId} className="text-xs font-medium text-ink-soft">
+            <h3 id={heldBackId} className={fieldLabelClass}>
               Held back by
             </h3>
             <ul aria-labelledby={heldBackId} className="flex flex-col gap-1.5">

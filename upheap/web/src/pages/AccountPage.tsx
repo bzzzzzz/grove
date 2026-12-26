@@ -15,6 +15,8 @@ import { ProblemText } from "../components/ProblemText";
 import { PersonalTokensSection } from "../components/PersonalTokens";
 import { useTheme } from "../components/theme";
 import { SavingButton } from "../components/Saving";
+import { pageTitleClass } from "../components/sectionHeading";
+import { settingLabelClass } from "./settingsForm";
 
 /** The display name form in the design tokens, its buttons the size of the Your data confirm's. */
 const nameFormClasses: NameFormClasses = {
@@ -44,12 +46,12 @@ export function AccountPage() {
   const { user } = me;
   return (
     <main>
-      <h1 className="mt-6 mb-4 text-[22px] font-semibold tracking-[-0.015em]">Account</h1>
+      <h1 className={`mt-6 mb-4 ${pageTitleClass}`}>Account</h1>
       <div className="flex flex-col gap-6">
         <AccountCard id="profile" title="Profile">
           <dl className="mt-4 flex flex-col gap-4">
             <div>
-              <dt className="mb-1.5 text-sm font-medium text-ink">Display name</dt>
+              <dt className={settingLabelClass}>Display name</dt>
               <dd className="flex">
                 <NameForm
                   label="Display name"

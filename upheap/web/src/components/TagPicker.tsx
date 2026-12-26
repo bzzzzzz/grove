@@ -10,6 +10,7 @@ import { RequestId } from "./RequestId";
 import { teamName } from "./teamName";
 import { tagChipColor, tagDotColor } from "./tagColor";
 import { TeamMark } from "./TeamMark";
+import { fieldLabelClass } from "./buttons";
 
 const MAX_SUGGESTIONS = 6;
 
@@ -26,7 +27,7 @@ export function TagPicker({
   onChange,
   inline = false,
   layout = "stack",
-  label = <span className="text-xs font-medium text-ink-soft">Tags</span>,
+  label = <span className={fieldLabelClass}>Tags</span>,
 }: {
   heapRef: HeapRef;
   value: ItemTag[];

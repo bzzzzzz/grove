@@ -7,6 +7,7 @@ import { AuditEntryRow, AuditHistory, PagedHistory } from "../components/AuditHi
 import { teamName } from "../components/teamName";
 import { isNotFound, type HeapRef } from "../api/client";
 import { HeapNotFound, TeamNotFound } from "../components/NotFound";
+import { pageTitleClass } from "../components/sectionHeading";
 
 /** Everything that happened in a heap that the caller may see, newest first. */
 export function HeapActivityPage({ heap: heapRef }: { heap: HeapRef }) {
@@ -80,7 +81,7 @@ function ActivityLayout({
 }) {
   return (
     <main>
-      <h1 className="mt-6 mb-1 text-[22px] font-semibold tracking-[-0.015em]">{title}</h1>
+      <h1 className={`mt-6 mb-1 ${pageTitleClass}`}>{title}</h1>
       <p className="mb-4 min-h-5 text-[13px] break-words text-ink-soft">{subtitle}</p>
       <div className="rounded-[14px] border border-line bg-surface px-3">{children}</div>
     </main>

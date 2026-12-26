@@ -5,11 +5,12 @@ import { Button } from "react-aria-components";
 import { ApiProblem, type HeapRef } from "../api/client";
 import type { BlockerGone, WaitingBlocker } from "../api/schema";
 import { useUnblock } from "../api/queries/items";
-import { compactButtonClass, focusClass, textLinkClass } from "./buttons";
+import { buttonPairClass, compactButtonClass, focusClass, textLinkClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { useOpensFullScreen } from "./ItemPane";
 import { useOverListLink } from "./overList";
 import { Saving } from "./Saving";
+import { waitRowClass } from "./waitNotes";
 
 /** A gone blocker as a row shows it: no `item` when it moved to another team, which is never named. */
 export type GoneBlocker = Omit<WaitingBlocker, "item"> & { item: WaitingBlocker["item"] | null };
@@ -78,7 +79,7 @@ export function BlockerGoneRow({
   const error = unblock.error && !isChangedMeanwhile(unblock.error) ? unblock.error : null;
 
   return (
-    <li data-item={item.id} data-blocker-gone="" className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
+    <li data-item={item.id} data-blocker-gone="" className={waitRowClass}>
       {line}
       {blocker.item ? (
         <p className="text-sm break-words">
@@ -98,7 +99,7 @@ export function BlockerGoneRow({
         <p className="text-sm break-words">Waits for an item that {goneWords(blocker.gone)}</p>
       )}
       {(canUnblock || open) && (
-        <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
+        <div className={buttonPairClass}>
           {canUnblock && (
             <Button
               isPending={unblock.isPending}

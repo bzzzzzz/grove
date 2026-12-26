@@ -2,6 +2,12 @@ import { useId, useState } from "react";
 
 import { FieldFrame, FieldLabel, type FieldLayout } from "./ChoiceButtons";
 
+/** A date's input; `wide` is the larger one of a phone's sheet. */
+export const dateInputClass = (wide: boolean) =>
+  wide
+    ? "h-11 w-full rounded-xl border border-accent bg-surface px-3 text-base text-ink"
+    : "h-9 w-full max-w-56 rounded-lg border border-line bg-surface px-2 text-sm text-ink pointer-coarse:h-11";
+
 /**
  * A reminder's date: an exact calendar date and nothing else, `YYYY-MM-DD` (ux.md, Adding an item §5; The item §2).
  * It is the reminder's deadline, so there are no rough choices and it can't be cleared: an empty field reports
@@ -43,11 +49,7 @@ export function DateField({
           setShown({ value, text: e.target.value });
           if (e.target.value && e.target.value !== value) onChange(e.target.value);
         }}
-        className={
-          wide
-            ? "h-11 w-full rounded-xl border border-accent bg-surface px-3 text-base text-ink"
-            : "h-9 w-full max-w-56 rounded-lg border border-line bg-surface px-2 text-sm text-ink pointer-coarse:h-11"
-        }
+        className={dateInputClass(wide)}
       />
     </FieldFrame>
   );

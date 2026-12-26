@@ -3,16 +3,15 @@ import { api, unwrap, type HeapRef } from "../client";
 import type { Item, ItemToStepRequest } from "../schema";
 import {
   everyItemKey,
-  everyRankedKey,
   distinctHeaps,
   closedKey,
   itemKey,
-  acrossHeapsKey,
   acrossClosedKey,
   invalidateHeap,
-  invalidateCounts,
   itemEditsScope,
   writeSavedItem,
+  newestVersion,
+  refreshLists,
 } from "./keys";
 
 /**
@@ -44,29 +43,28 @@ export function useMoveItem(heap: HeapRef) {
   const queryClient = useQueryClient();
   return useMutation({
     scope: itemEditsScope,
-    mutationFn: async ({ item, to }: { item: Item; to: HeapRef & { id: string } }) => {
-      const version = Math.max(item.version, queryClient.getQueryData<Item>(itemKey(heap, item.key))?.version ?? 0);
-      return unwrap(
+    mutationFn: async ({ item, to }: { item: Item; to: HeapRef & { id: string } }) =>
+      unwrap(
         await api.POST("/api/v1/teams/{team}/heaps/{heap}/items/{item}/move", {
-          params: { path: { ...heap, item: item.key }, header: { "If-Match": `"${version}"` } },
+          params: {
+            path: { ...heap, item: item.key },
+            header: { "If-Match": `"${newestVersion(queryClient, heap, item)}"` },
+          },
           body: { heap_id: to.id },
         }),
-      );
-    },
+      ),
     onSuccess: (saved, { to }) => writeSavedItem(queryClient, to, saved),
     onSettled: (saved, _error, { item, to }) => {
       const gone = hashKey(itemKey(heap, item.key));
       // Every list, as a parent heap's list can hold the items of both heaps.
-      for (const queryKey of [everyRankedKey, closedKey(heap), closedKey(to)]) {
-        void queryClient.invalidateQueries({ queryKey });
-      }
-      void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
+      refreshLists(queryClient);
+      void queryClient.invalidateQueries({ queryKey: closedKey(heap) });
+      void queryClient.invalidateQueries({ queryKey: closedKey(to) });
       void queryClient.invalidateQueries({ queryKey: acrossClosedKey });
       void queryClient.invalidateQueries({
         queryKey: everyItemKey,
         predicate: (query) => saved === undefined || query.queryHash !== gone,
       });
-      void invalidateCounts(queryClient);
     },
   });
 }
@@ -96,24 +94,19 @@ export function useMoveItems(team: string) {
             heap_id: to.id,
             items: items.map((item) => ({
               id: item.id,
-              version: Math.max(
-                item.version,
-                queryClient.getQueryData<Item>(itemKey(heapOf(item), item.key))?.version ?? 0,
-              ),
+              version: newestVersion(queryClient, heapOf(item), item),
             })),
           },
         }),
       ),
     onSettled: (_response, _error, { items, to, heapOf }) => {
       // Every list, as a parent heap's list can hold the items of the heaps under it.
-      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
+      refreshLists(queryClient);
       for (const heap of distinctHeaps([...items.map(heapOf), to])) {
         void queryClient.invalidateQueries({ queryKey: closedKey(heap) });
       }
-      void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
       void queryClient.invalidateQueries({ queryKey: acrossClosedKey });
       void queryClient.invalidateQueries({ queryKey: everyItemKey });
-      void invalidateCounts(queryClient);
     },
   });
 }

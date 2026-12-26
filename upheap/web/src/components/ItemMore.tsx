@@ -30,6 +30,7 @@ import { isToCome } from "./reminders";
 import { Sheet, SheetChoice, sheetRowClass } from "./Sheet";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
+import { iconButtonClass, focusClass } from "./buttons";
 
 /** The main state button is filled with the accent, the next action's colour, with dark text for contrast in both themes. */
 const stateButtonClass =
@@ -250,11 +251,7 @@ export function ItemActions({
     />
   ) : (
     <MenuTrigger>
-      <Button
-        ref={moreRef}
-        aria-label="More"
-        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-soft outline-none hover:bg-sunken data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent pointer-coarse:size-11"
-      >
+      <Button ref={moreRef} aria-label="More" className={`${iconButtonClass} shrink-0 ${focusClass}`}>
         <Ellipsis aria-hidden="true" className="size-4" />
       </Button>
       <MenuPopover placement="bottom end">

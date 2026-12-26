@@ -2,31 +2,35 @@ import { Markdown } from "@grove/web-shared/Markdown";
 import { ChevronRight } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Button, Checkbox, CheckboxGroup, Label, Radio, RadioGroup, TextArea, TextField } from "react-aria-components";
+import { Button, CheckboxGroup, Label, RadioGroup, TextArea, TextField } from "react-aria-components";
 
 import { ApiProblem, type HeapRef } from "../api/client";
 import type { Item, Question, QuestionReplyRequest, WaitingStuck } from "../api/schema";
 import { useAskQuestion, useReplyToQuestion } from "../api/queries/questions";
 import { AskQuestion } from "./AskQuestion";
 import { BlockerGoneRow, blockerGoneWord, type GoneBlocker } from "./BlockerGoneRow";
-import { compactButtonClass, fieldLabelClass, focusClass, textLinkClass } from "./buttons";
+import {
+  buttonPairClass,
+  compactButtonClass,
+  fieldLabelClass,
+  focusClass,
+  textAreaClass,
+  textButtonClass,
+  textLinkClass,
+} from "./buttons";
 import { InlineError } from "./ErrorText";
+import { FoldButton } from "./FoldButton";
 import { GOAL_LABELS, isClosed } from "./labels";
 import { LinkedText } from "./LinkedText";
+import { PickCheckbox, PickRadio } from "./Pick";
 import { proposalSummary } from "./proposalSummary";
 import { StuckRow } from "./StuckRow";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 import { useUserNameAtStart } from "./userName";
+import { isFocusLost, useWaitNotes, WaitNotes, waitRowClass } from "./waitNotes";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
-
-const detailsButtonClass = `-ml-1 flex min-h-9 items-center gap-1 self-start rounded-lg px-1 text-sm text-ink-soft hover:text-ink ${focusClass} pointer-coarse:min-h-11`;
-export const fieldClass =
-  "field-sizing-content min-h-14 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-base outline-none focus:border-accent";
-export const pickClass = `group flex min-h-9 items-center gap-2 text-base ${focusClass} pointer-coarse:min-h-11`;
-export const pickBoxClass =
-  "flex size-5 shrink-0 items-center justify-center border border-line-strong bg-surface group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-accent group-data-[selected]:border-ink group-data-[selected]:bg-ink";
 
 export const isClosedMeanwhile = (error: Error) => error instanceof ApiProblem && error.code === "item_closed";
 
@@ -105,18 +109,9 @@ function Disclosure({ label, children }: { label: string; children: ReactNode })
   const [shown, setShown] = useState(false);
   return (
     <>
-      <Button
-        onPress={() => setShown((current) => !current)}
-        aria-expanded={shown}
-        data-details=""
-        className={detailsButtonClass}
-      >
-        <ChevronRight
-          aria-hidden="true"
-          className={`size-3.5 transition-transform motion-reduce:transition-none ${shown ? "rotate-90" : ""}`}
-        />
+      <FoldButton open={shown} onToggle={() => setShown((current) => !current)}>
         {label}
-      </Button>
+      </FoldButton>
       {shown && children}
     </>
   );
@@ -206,12 +201,7 @@ export function useItemWaits(item: Item) {
   const open = closed ? [] : (item.questions ?? []).filter((question) => question.state === "open");
   // The id of the open questions' list, found by id because the hook's result is passed around and a ref isn't.
   const listId = useId();
-  const [message, setMessage] = useState("");
-  const [elsewhere, setElsewhere] = useState<string[]>([]);
-  // The stuck turn was taken back or retried by someone else first.
-  const [stuckChanged, setStuckChanged] = useState(false);
-  // Replies refused because the item was closed meanwhile, with the comment that was lost, to copy.
-  const [refused, setRefused] = useState<{ text: string; comment: string | null }[]>([]);
+  const notes = useWaitNotes();
   // The number of the question just replied to: once its row has left, focus goes on to the next one.
   const repliedTo = useRef<number | null>(null);
   const stuck = stuckOf(item);
@@ -223,8 +213,7 @@ export function useItemWaits(item: Item) {
   useEffect(() => {
     if (!actedOnStuck.current || stuck || blocker) return;
     actedOnStuck.current = false;
-    const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
+    if (!isFocusLost()) return;
     document.querySelector<HTMLElement>("[data-item-pane]")?.focus();
   });
 
@@ -233,43 +222,19 @@ export function useItemWaits(item: Item) {
     if (after === null || open.some((question) => question.number === after)) return;
     repliedTo.current = null;
     const next = open.find((question) => question.number > after) ?? open[0];
-    // Only when the focus was lost with the row; if the person has moved on, it stays where they put it.
-    const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
+    if (!isFocusLost()) return;
     const first = next
       ? firstControl(document.getElementById(listId), next.number)
       : document.querySelector<HTMLElement>("[data-item-pane]");
     first?.focus();
   });
 
-  const replied = (question: Question) => {
+  // Focus goes on from the question once its row has left, and from the stuck or gone-blocker row to the item.
+  const leaves = (question: Question) => {
     repliedTo.current = question.number;
-    setElsewhere([]);
-    setRefused([]);
-    setMessage(`Replied to “${question.text}”.`);
   };
-  const repliedElsewhere = (question: Question) => {
-    repliedTo.current = question.number;
-    setElsewhere((current) => [...current, question.text]);
-  };
-  const refusedReply = (question: Question, comment: string | null) => {
-    repliedTo.current = question.number;
-    setRefused((current) => [...current, { text: question.text, comment }]);
-  };
-  const retried = () => {
+  const acted = () => {
     actedOnStuck.current = true;
-    setStuckChanged(false);
-    setMessage(`Retried “${item.title}”.`);
-  };
-  const tookBack = () => {
-    actedOnStuck.current = true;
-    setStuckChanged(false);
-    setMessage(`Took back “${item.title}”.`);
-  };
-  const unblocked = () => {
-    actedOnStuck.current = true;
-    setStuckChanged(false);
-    setMessage(`Unblocked “${item.title}”.`);
   };
 
   return {
@@ -278,17 +243,31 @@ export function useItemWaits(item: Item) {
     stuck,
     blocker,
     listId,
-    message,
-    elsewhere,
-    refused,
-    stuckChanged,
-    setStuckChanged,
-    replied,
-    repliedElsewhere,
-    refusedReply,
-    retried,
-    tookBack,
-    unblocked,
+    notes,
+    replied: (question: Question) => {
+      leaves(question);
+      notes.replied(question);
+    },
+    repliedElsewhere: (question: Question) => {
+      leaves(question);
+      notes.repliedElsewhere(question);
+    },
+    refusedReply: (question: Question, comment: string | null) => {
+      leaves(question);
+      notes.refusedReply(question, comment);
+    },
+    retried: () => {
+      acted();
+      notes.retried(item.title);
+    },
+    tookBack: () => {
+      acted();
+      notes.tookBack(item.title);
+    },
+    unblocked: () => {
+      acted();
+      notes.unblocked(item.title);
+    },
   };
 }
 
@@ -324,7 +303,7 @@ export function WaitsForYou({ heapRef, item, waits }: { heapRef: HeapRef; item: 
   return (
     <>
       <span role="status" className="sr-only">
-        {waits.message}
+        {waits.notes.message}
       </span>
       {(blocker || stuck || open.length > 0) && (
         <section
@@ -341,7 +320,7 @@ export function WaitsForYou({ heapRef, item, waits }: { heapRef: HeapRef; item: 
                   blocker={blocker}
                   line={<p className="text-xs text-muted">{blockerGoneWord(blocker.gone)}</p>}
                   onUnblocked={waits.unblocked}
-                  onElsewhere={() => waits.setStuckChanged(true)}
+                  onElsewhere={waits.notes.changedElsewhere}
                 />
               </ul>
             )}
@@ -354,7 +333,7 @@ export function WaitsForYou({ heapRef, item, waits }: { heapRef: HeapRef; item: 
                   line={<p className="text-xs text-muted">Stuck · going to: {GOAL_LABELS[stuck.goal]}</p>}
                   onRetried={waits.retried}
                   onTakenBack={waits.tookBack}
-                  onElsewhere={() => waits.setStuckChanged(true)}
+                  onElsewhere={waits.notes.changedElsewhere}
                 />
               </ul>
             )}
@@ -398,23 +377,7 @@ export function WaitsForYou({ heapRef, item, waits }: { heapRef: HeapRef; item: 
           </div>
         </section>
       )}
-      {waits.refused.map((entry, index) => (
-        <p key={index} role="alert" className="text-sm whitespace-pre-wrap text-overdue-ink">
-          The item was closed before your reply to “{entry.text}” was sent.
-          {entry.comment && `\nYour comment: ${entry.comment}`}
-        </p>
-      ))}
-      {!waits.closed &&
-        waits.elsewhere.map((text, index) => (
-          <p key={index} role="alert" className="text-sm text-overdue-ink">
-            Someone else replied to “{text}” meanwhile.
-          </p>
-        ))}
-      {!waits.closed && waits.stuckChanged && (
-        <p role="alert" className="text-sm text-overdue-ink">
-          Someone else changed this meanwhile.
-        </p>
-      )}
+      <WaitNotes notes={waits.notes} closed={waits.closed} />
     </>
   );
 }
@@ -445,7 +408,7 @@ export function ItemQuestions({ heapRef, item, waits }: { heapRef: HeapRef; item
               preventScroll: true,
             });
           }}
-          className={`${detailsButtonClass} text-accent-ink`}
+          className={`${textButtonClass} gap-1 ${focusClass} text-accent-ink`}
         >
           {waits.open.length} open, at the top ↑
         </Button>
@@ -510,7 +473,7 @@ export function QuestionRow({
     );
 
   return (
-    <li data-item={item.id} data-question={question.number} className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
+    <li data-item={item.id} data-question={question.number} className={waitRowClass}>
       <QuestionHead
         heapRef={heapRef}
         itemId={item.id}
@@ -570,7 +533,7 @@ function ReplyControls({
   const commentField = (label: string) => (
     <TextField value={comment} onChange={setComment} aria-describedby={describedBy} className="flex flex-col gap-1">
       <Label className={fieldLabelClass}>{label}</Label>
-      <TextArea rows={2} className={fieldClass} />
+      <TextArea rows={2} className={`${textAreaClass} min-h-14`} />
     </TextField>
   );
 
@@ -580,7 +543,7 @@ function ReplyControls({
         {commentField(
           question.kind === "done_proposal" ? "Comment, optional: what is left, if not yet" : "Comment, optional",
         )}
-        <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
+        <div className={buttonPairClass}>
           {question.choices.map((label, index) => (
             <Button
               key={label}
@@ -609,7 +572,7 @@ function ReplyControls({
           className="flex flex-col gap-1"
         >
           <Label className={fieldLabelClass}>Answer</Label>
-          <TextArea rows={2} className={fieldClass} />
+          <TextArea rows={2} className={`${textAreaClass} min-h-14`} />
         </TextField>
         <Button
           aria-describedby={describedBy}
@@ -629,18 +592,11 @@ function ReplyControls({
   const group = question.many ? (
     <CheckboxGroup aria-label={question.text} value={picked} onChange={setPicked} className="flex flex-col">
       {choices.map((choice) => (
-        <Checkbox key={choice.value} value={choice.value} className={pickClass}>
-          {({ isSelected }) => (
-            <>
-              <span aria-hidden="true" className={`${pickBoxClass} rounded-md`}>
-                {isSelected && <span className="size-2 rounded-sm bg-surface" />}
-              </span>
-              <span className="min-w-0 break-words">
-                <LinkedText text={choice.label} />
-              </span>
-            </>
-          )}
-        </Checkbox>
+        <PickCheckbox key={choice.value} value={choice.value}>
+          <span className="min-w-0 break-words">
+            <LinkedText text={choice.label} />
+          </span>
+        </PickCheckbox>
       ))}
     </CheckboxGroup>
   ) : (
@@ -651,18 +607,11 @@ function ReplyControls({
       className="flex flex-col"
     >
       {choices.map((choice) => (
-        <Radio key={choice.value} value={choice.value} className={pickClass}>
-          {({ isSelected }) => (
-            <>
-              <span aria-hidden="true" className={`${pickBoxClass} rounded-full`}>
-                {isSelected && <span className="size-2 rounded-full bg-surface" />}
-              </span>
-              <span className="min-w-0 break-words">
-                <LinkedText text={choice.label} />
-              </span>
-            </>
-          )}
-        </Radio>
+        <PickRadio key={choice.value} value={choice.value}>
+          <span className="min-w-0 break-words">
+            <LinkedText text={choice.label} />
+          </span>
+        </PickRadio>
       ))}
     </RadioGroup>
   );

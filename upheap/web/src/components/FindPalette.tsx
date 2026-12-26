@@ -25,7 +25,7 @@ import { useChangeState } from "../pages/HeapPage";
 import { takesBack } from "./agentConfirm";
 import { shortLink, useCopyText } from "./copyLink";
 import { DuePicker } from "./DuePicker";
-import { SectionTitle, rowClass } from "./HeapSwitcher";
+import { SectionTitle, rowClass, sectionClass } from "./HeapSwitcher";
 import { Kbd, WIDE_HINT } from "./Kbd";
 import { KindIcon } from "./kindIcons";
 import { STATE_LABELS, isClosed } from "./labels";
@@ -35,8 +35,6 @@ import { useToast } from "./UndoToast";
 
 type Team = Me["teams"][number];
 type Heap = Team["heaps"][number];
-
-const sectionClass = "flex flex-col not-first:mt-3";
 
 /**
  * The palette ⌘K opens (ux.md, Keyboard): finds an item by title or key in every heap, goes to a heap, adds the

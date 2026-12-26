@@ -8,12 +8,18 @@ const DIFF = "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document
 const COMMENTS = "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments";
 const REPLIES = "/api/v1/teams/{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}/replies";
 
+const documentPath = (heap: HeapRef, key: string, number: number) => ({
+  ...heapPath(heap),
+  item: key,
+  document: String(number),
+});
+
 /**
  * Version `version` of document `number` of the item `key`, or its latest, in full: its source and its blocks, with a
  * summary of every version of the document.
  */
 export function useDocumentVersion(heap: HeapRef, key: string, number: number, version?: number) {
-  const path = { ...heapPath(heap), item: key, document: String(number) };
+  const path = documentPath(heap, key, number);
   const query = version === undefined ? undefined : { version };
   return useQuery({
     queryKey: apiKey(DOCUMENT, { path, query }),
@@ -26,7 +32,7 @@ export function useDocumentVersion(heap: HeapRef, key: string, number: number, v
  * left out), block by block. Read only while `from` is given.
  */
 export function useDocumentDiff(heap: HeapRef, key: string, number: number, from?: number, to?: number) {
-  const path = { ...heapPath(heap), item: key, document: String(number) };
+  const path = documentPath(heap, key, number);
   const query = { from, to };
   return useQuery({
     queryKey: apiKey(DIFF, { path, query }),
@@ -35,15 +41,9 @@ export function useDocumentDiff(heap: HeapRef, key: string, number: number, from
   });
 }
 
-const commentsPath = (heap: HeapRef, key: string, number: number) => ({
-  ...heapPath(heap),
-  item: key,
-  document: String(number),
-});
-
 /** Every comment of document `number` of the item `key`, in number order, replies included. */
 export function useDocumentComments(heap: HeapRef, key: string, number: number) {
-  const path = commentsPath(heap, key, number);
+  const path = documentPath(heap, key, number);
   return useQuery({
     queryKey: apiKey(COMMENTS, { path }),
     queryFn: async () => unwrap(await api.GET(COMMENTS, { params: { path } })),
@@ -57,7 +57,7 @@ export function useDocumentComments(heap: HeapRef, key: string, number: number) 
 function useCommentsWritten(heap: HeapRef, key: string, number: number) {
   const queryClient = useQueryClient();
   return (answer: DocumentCommentAdded) => {
-    queryClient.setQueryData(apiKey(COMMENTS, { path: commentsPath(heap, key, number) }), {
+    queryClient.setQueryData(apiKey(COMMENTS, { path: documentPath(heap, key, number) }), {
       comments: answer.comments,
     });
     void queryClient.invalidateQueries({ queryKey: itemKey(heap, key) });
@@ -69,7 +69,7 @@ export function useAddDocumentComment(heap: HeapRef, key: string, number: number
   const written = useCommentsWritten(heap, key, number);
   return useMutation({
     mutationFn: async (body: AddDocumentCommentRequest) =>
-      unwrap(await api.POST(COMMENTS, { params: { path: commentsPath(heap, key, number) }, body })),
+      unwrap(await api.POST(COMMENTS, { params: { path: documentPath(heap, key, number) }, body })),
     onSuccess: written,
   });
 }
@@ -81,7 +81,7 @@ export function useAddDocumentReply(heap: HeapRef, key: string, number: number) 
     mutationFn: async ({ comment, body }: { comment: number; body: string }) =>
       unwrap(
         await api.POST(REPLIES, {
-          params: { path: { ...commentsPath(heap, key, number), comment: String(comment) } },
+          params: { path: { ...documentPath(heap, key, number), comment: String(comment) } },
           body: { body },
         }),
       ),

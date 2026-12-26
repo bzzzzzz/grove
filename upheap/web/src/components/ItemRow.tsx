@@ -56,6 +56,14 @@ function focusRow(from: HTMLElement, step: number) {
   return row;
 }
 
+/** The arrow keys on a row's link: they move the focus to the row beside it. */
+function moveOnArrow(event: KeyboardEvent<HTMLAnchorElement>) {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  focusRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
+}
+
 /** Focuses the first row, for the arrow keys when nothing is focused yet. */
 export function focusFirstRow() {
   document.querySelector<HTMLElement>(LIVE_ROW_LINK)?.focus();
@@ -167,10 +175,8 @@ export function ItemRow({
       }
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      focusRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "x" && canChangeState) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") moveOnArrow(event);
+    else if (event.key === "x" && canChangeState) {
       event.preventDefault();
       // The row goes away, so the next one takes the focus.
       focusRow(event.currentTarget, 1);
@@ -504,13 +510,6 @@ export function ComingRow({
   link?: LinkProps;
   heapLabel?: HeapLabel;
 }) {
-  const onKeyDown = (event: KeyboardEvent<HTMLAnchorElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      focusRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
-    }
-  };
   return (
     // Its own stacking context, as ItemRow's.
     <li className="relative isolate rounded-lg has-[[data-row-link]:focus-visible]:outline-2 lg:pointer-fine:scroll-mb-12 has-[[data-row-link]:focus-visible]:outline-accent">
@@ -532,7 +531,7 @@ export function ComingRow({
               replace={itemOpen}
               state={(prev) => ({ ...prev, selecting: undefined, closesBack: itemOpen ? prev.closesBack : true })}
               resetScroll={false}
-              onKeyDown={onKeyDown}
+              onKeyDown={moveOnArrow}
               {...{ [ROW_LINK]: item.key }}
               aria-current={selected ? "true" : undefined}
               className="min-w-0 font-medium break-words outline-none after:absolute after:inset-0 after:content-['']"

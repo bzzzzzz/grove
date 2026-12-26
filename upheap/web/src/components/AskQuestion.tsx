@@ -1,14 +1,14 @@
 import { Plus, X } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
-import { Button, Input, Label, Radio, RadioGroup, TextField } from "react-aria-components";
+import { Button, Input, Label, RadioGroup, TextField } from "react-aria-components";
 
 import { ApiProblem } from "../api/client";
 import type { AskQuestionRequest, Item } from "../api/schema";
 import type { useAskQuestion } from "../api/queries/questions";
-import { compactButtonClass, editorBoxClass, fieldLabelClass, focusClass } from "./buttons";
+import { compactButtonClass, editorBoxClass, fieldLabelClass, focusClass, textButtonClass } from "./buttons";
 import { itemProblem } from "./itemProblems";
 import { RequestId } from "./RequestId";
-import { pickBoxClass, pickClass } from "./ItemQuestions";
+import { PickRadio } from "./Pick";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { Saving } from "./Saving";
 import { useFocusAfterRender } from "./useFocusAfterRender";
@@ -84,7 +84,7 @@ export function AskQuestion({
               setOpen(true);
               focusAfterRender(() => textRef.current);
             }}
-            className={`-ml-1 flex min-h-9 items-center gap-2 self-start rounded-lg px-1 text-sm text-ink-soft hover:text-ink ${focusClass} pointer-coarse:min-h-11 max-sm:w-full max-sm:justify-center`}
+            className={`${textButtonClass} gap-2 ${focusClass} max-sm:w-full max-sm:justify-center`}
           >
             <Plus aria-hidden="true" className="size-4" />
             Ask a question
@@ -209,16 +209,9 @@ function AskForm({
         <Label className={fieldLabelClass}>Kind</Label>
         <div className="flex gap-4">
           {(["question", "request"] as const).map((value) => (
-            <Radio key={value} value={value} className={pickClass}>
-              {({ isSelected }) => (
-                <>
-                  <span aria-hidden="true" className={`${pickBoxClass} rounded-full`}>
-                    {isSelected && <span className="size-2 rounded-full bg-surface" />}
-                  </span>
-                  {value === "question" ? "Question" : "Request"}
-                </>
-              )}
-            </Radio>
+            <PickRadio key={value} value={value}>
+              {value === "question" ? "Question" : "Request"}
+            </PickRadio>
           ))}
         </div>
       </RadioGroup>
@@ -268,16 +261,9 @@ function AskForm({
                 ["any", "Pick any"],
               ] as const
             ).map(([value, label]) => (
-              <Radio key={value} value={value} className={pickClass}>
-                {({ isSelected }) => (
-                  <>
-                    <span aria-hidden="true" className={`${pickBoxClass} rounded-full`}>
-                      {isSelected && <span className="size-2 rounded-full bg-surface" />}
-                    </span>
-                    {label}
-                  </>
-                )}
-              </Radio>
+              <PickRadio key={value} value={value}>
+                {label}
+              </PickRadio>
             ))}
           </div>
         </RadioGroup>
@@ -332,7 +318,7 @@ function AskForm({
                 const last = choices[choices.length - 1];
                 if (last) addChoiceAfter(last.id);
               }}
-              className={`-ml-1 flex min-h-9 items-center gap-2 self-start rounded-lg px-1 text-sm text-ink-soft hover:text-ink ${focusClass} pointer-coarse:min-h-11`}
+              className={`${textButtonClass} gap-2 ${focusClass}`}
             >
               <Plus aria-hidden="true" className="size-4" />
               Add a choice

@@ -168,6 +168,29 @@ function CommentForm({
   );
 }
 
+/** The button that opens the form `name`, and has the focus back when that is cancelled. */
+function OpenForm({
+  ui,
+  name,
+  look = "quiet",
+  children,
+}: {
+  ui: CommentsUi;
+  name: string;
+  look?: "quiet" | "bordered";
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      id={`open-${name}`}
+      onPress={() => ui.openForm(name)}
+      className={`${compactButtonClass[look]} ${focusClass} self-start`}
+    >
+      {children}
+    </Button>
+  );
+}
+
 /** The form for a new thread on `block` of the shown version, or on the whole document when `block` is null. */
 function NewThreadForm({ ui, block }: { ui: CommentsUi; block: string | null }) {
   const add = useAddDocumentComment(ui.heap, ui.item, ui.number);
@@ -242,13 +265,9 @@ function ThreadView({
         ))}
       </ul>
       {ui.canComment && (
-        <Button
-          id={`open-${name}`}
-          onPress={() => ui.openForm(name)}
-          className={`${compactButtonClass.quiet} ${focusClass} self-start`}
-        >
+        <OpenForm ui={ui} name={name}>
           Reply
-        </Button>
+        </OpenForm>
       )}
       {ui.forms.has(name) && <ReplyForm ui={ui} root={root.number} />}
     </li>
@@ -320,13 +339,9 @@ export function CommentsPanel({
       {placed && (
         <>
           {ui.canComment && (
-            <Button
-              id="open-doc"
-              onPress={() => ui.openForm("doc")}
-              className={`${compactButtonClass.bordered} ${focusClass} self-start`}
-            >
+            <OpenForm ui={ui} name="doc" look="bordered">
               Comment on the document
-            </Button>
+            </OpenForm>
           )}
           {ui.forms.has("doc") && <NewThreadForm ui={ui} block={null} />}
           {placed.onDocument.length > 0 && (
@@ -428,13 +443,9 @@ export function BlockThreads({ ui, blockKey, threads }: { ui: CommentsUi; blockK
             ))}
           </ul>
           {ui.canComment && (
-            <Button
-              id={`open-${name}`}
-              onPress={() => ui.openForm(name)}
-              className={`${compactButtonClass.quiet} ${focusClass} self-start`}
-            >
+            <OpenForm ui={ui} name={name}>
               Comment on this block
-            </Button>
+            </OpenForm>
           )}
         </div>
       )}

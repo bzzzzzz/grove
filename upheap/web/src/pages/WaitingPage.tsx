@@ -1,21 +1,23 @@
 import { Centred } from "@grove/web-shared/states";
 import { Markdown } from "@grove/web-shared/Markdown";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps } from "react";
 
 import type { HeapRef } from "../api/client";
-import type { Question, WaitingRow } from "../api/schema";
+import type { WaitingRow } from "../api/schema";
 import { useHeap } from "../api/queries/heaps";
 import { useItem } from "../api/queries/items";
 import { useMe, useWaiting } from "../api/queries/me";
 import { BlockerGoneRow, blockerGoneWord, type GoneBlocker } from "../components/BlockerGoneRow";
-import { textLinkClass } from "../components/buttons";
+import { textLinkClass, fieldLabelClass } from "../components/buttons";
 import { InlineError, PageError } from "../components/ErrorText";
 import { kindWord, QuestionRow } from "../components/ItemQuestions";
 import { proposalSummary } from "../components/proposalSummary";
 import { useOpensFullScreen } from "../components/ItemPane";
 import { StuckRow } from "../components/StuckRow";
 import { titleTeam } from "../components/teamName";
+import { isFocusLost, useWaitNotes, WaitNotes } from "../components/waitNotes";
+import { pageTitleClass, pageSubtitleClass } from "../components/sectionHeading";
 
 /** A stuck turn's or a gone blocker's row has its item's ID and its kind for a key; a question's row has the question's number. */
 const rowKey = (row: WaitingRow) =>
@@ -49,12 +51,7 @@ export function WaitingPage() {
   const opensFull = useOpensFullScreen();
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const [message, setMessage] = useState("");
-  const [elsewhere, setElsewhere] = useState<string[]>([]);
-  // A stuck turn that someone else took back or retried first, or a blocked item someone else changed first.
-  const [stuckChanged, setStuckChanged] = useState(false);
-  // Replies refused because the item was closed meanwhile, with the comment that was lost, to copy.
-  const [refused, setRefused] = useState<{ text: string; comment: string | null }[]>([]);
+  const notes = useWaitNotes();
   // The row just replied to and where it was: once it has left, the focus goes on to the row that took its place.
   const repliedTo = useRef<{ key: string; index: number } | null>(null);
   // Questions, stuck turns and gone blockers; a kind this client doesn't know is left out. The heading keeps the
@@ -67,9 +64,7 @@ export function WaitingPage() {
     const replied = repliedTo.current;
     if (replied === null || rows.some((row) => rowKey(row) === replied.key)) return;
     repliedTo.current = null;
-    // Only when the focus was lost with the row; if the person has moved on, it stays where they put it.
-    const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
+    if (!isFocusLost()) return;
     const next = rows[replied.index];
     const first = next
       ? list.current?.querySelector<HTMLElement>(
@@ -83,37 +78,19 @@ export function WaitingPage() {
   const count = waiting.data?.count ?? 0;
   // A person belongs to one team or several; the team's name helps only when there are several.
   const manyTeams = me.teams.length > 1;
-  const track = (row: WaitingRow) => {
-    repliedTo.current = { key: rowKey(row), index: rows.indexOf(row) };
-  };
 
   return (
     <main className="flex flex-col gap-3.5 text-sm max-sm:text-[15px]">
       <span role="status" className="sr-only">
-        {message}
+        {notes.message}
       </span>
       <div className="mt-6 flex flex-col gap-1">
-        <h1 ref={heading} tabIndex={-1} className="text-[22px] font-semibold tracking-[-0.015em] outline-none">
+        <h1 ref={heading} tabIndex={-1} className={`${pageTitleClass} outline-none`}>
           Waiting for me{count > 0 && ` · ${count}`}
         </h1>
-        <p className="text-[13px] text-ink-soft max-sm:text-sm">All heaps, most important first</p>
+        <p className={pageSubtitleClass}>All heaps, most important first</p>
       </div>
-      {refused.map((entry, index) => (
-        <p key={index} role="alert" className="text-sm whitespace-pre-wrap text-overdue-ink">
-          The item was closed before your reply to “{entry.text}” was sent.
-          {entry.comment && `\nYour comment: ${entry.comment}`}
-        </p>
-      ))}
-      {elsewhere.map((text, index) => (
-        <p key={index} role="alert" className="text-sm text-overdue-ink">
-          Someone else replied to “{text}” meanwhile.
-        </p>
-      ))}
-      {stuckChanged && (
-        <p role="alert" className="text-sm text-overdue-ink">
-          Someone else changed this meanwhile.
-        </p>
-      )}
+      <WaitNotes notes={notes} />
       {waiting.isPending ? (
         <Centred>Loading…</Centred>
       ) : waiting.data === undefined ? (
@@ -130,56 +107,63 @@ export function WaitingPage() {
           <ul ref={list} className="flex flex-col divide-y divide-line">
             {rows.map((row) => {
               const gone = goneBlockerOf(row);
-              return gone ? (
-                <BlockerGoneRow
-                  key={rowKey(row)}
-                  heapRef={heapOf(row)}
-                  item={row.item}
-                  blocker={gone}
-                  open
-                  line={<RowLine row={row} team={manyTeams ? titleTeam(me, heapOf(row)) : undefined} />}
-                  onUnblocked={() => {
-                    track(row);
-                    setStuckChanged(false);
-                    setMessage(`Unblocked “${row.item.title}”.`);
-                  }}
-                  onElsewhere={() => {
-                    track(row);
-                    setStuckChanged(true);
-                  }}
-                />
-              ) : row.kind === "stuck" && row.stuck ? (
-                <StuckRow
-                  key={rowKey(row)}
-                  heapRef={heapOf(row)}
-                  item={row.item}
-                  stuck={row.stuck}
-                  line={<RowLine row={row} team={manyTeams ? titleTeam(me, heapOf(row)) : undefined} />}
-                  onRetried={() => {
-                    track(row);
-                    setStuckChanged(false);
-                    setMessage(`Retried “${row.item.title}”.`);
-                  }}
-                  onTakenBack={() => {
-                    track(row);
-                    setStuckChanged(false);
-                    setMessage(`Took back “${row.item.title}”.`);
-                  }}
-                  onElsewhere={() => {
-                    track(row);
-                    setStuckChanged(true);
-                  }}
-                />
-              ) : (
+              const { title } = row.item;
+              const shared = {
+                heapRef: heapOf(row),
+                item: row.item,
+                line: <RowLine row={row} team={manyTeams ? titleTeam(me, heapOf(row)) : undefined} />,
+              };
+              // Focus goes on from the row once it has left.
+              const leaves = () => {
+                repliedTo.current = { key: rowKey(row), index: rows.indexOf(row) };
+              };
+              if (gone) {
+                return (
+                  <BlockerGoneRow
+                    key={rowKey(row)}
+                    {...shared}
+                    blocker={gone}
+                    open
+                    onUnblocked={() => {
+                      leaves();
+                      notes.unblocked(title);
+                    }}
+                    onElsewhere={() => {
+                      leaves();
+                      notes.changedElsewhere();
+                    }}
+                  />
+                );
+              }
+              if (row.kind === "stuck" && row.stuck) {
+                return (
+                  <StuckRow
+                    key={rowKey(row)}
+                    {...shared}
+                    stuck={row.stuck}
+                    onRetried={() => {
+                      leaves();
+                      notes.retried(title);
+                    }}
+                    onTakenBack={() => {
+                      leaves();
+                      notes.tookBack(title);
+                    }}
+                    onElsewhere={() => {
+                      leaves();
+                      notes.changedElsewhere();
+                    }}
+                  />
+                );
+              }
+              return (
                 row.question && (
                   <QuestionOrProposal
                     key={rowKey(row)}
-                    heapRef={heapOf(row)}
-                    item={row.item}
+                    {...shared}
                     question={row.question}
-                    line={<RowLine row={row} team={manyTeams ? titleTeam(me, heapOf(row)) : undefined} />}
                     context={<RowContext heapRef={heapOf(row)} itemKey={row.item.key} heapName={row.heap.name} />}
-                    title={row.item.title}
+                    title={title}
                     openTo={() =>
                       void navigate({
                         to: "/teams/$team/heaps/$heap/items/$item",
@@ -188,19 +172,17 @@ export function WaitingPage() {
                         state: (prev) => ({ ...prev, closesBack: true }),
                       })
                     }
-                    onReplied={(question: Question) => {
-                      track(row);
-                      setElsewhere([]);
-                      setRefused([]);
-                      setMessage(`Replied to “${question.text}”.`);
+                    onReplied={(question) => {
+                      leaves();
+                      notes.replied(question);
                     }}
-                    onElsewhere={(question: Question) => {
-                      track(row);
-                      setElsewhere((current) => [...current, question.text]);
+                    onElsewhere={(question) => {
+                      leaves();
+                      notes.repliedElsewhere(question);
                     }}
-                    onRefused={(question: Question, comment: string | null) => {
-                      track(row);
-                      setRefused((current) => [...current, { text: question.text, comment }]);
+                    onRefused={(question, comment) => {
+                      leaves();
+                      notes.refusedReply(question, comment);
                     }}
                   />
                 )
@@ -267,7 +249,7 @@ function RowContext({ heapRef, itemKey, heapName }: { heapRef: HeapRef; itemKey:
   const heap = useHeap(heapRef);
   const part = (title: string, query: { isPending: boolean; error: Error | null }, text: string | null | undefined) => (
     <div className="flex flex-col gap-0.5">
-      <h2 className="text-xs font-medium text-ink-soft">{title}</h2>
+      <h2 className={fieldLabelClass}>{title}</h2>
       {query.isPending ? (
         <p className="text-sm text-muted">Loading…</p>
       ) : query.error ? (

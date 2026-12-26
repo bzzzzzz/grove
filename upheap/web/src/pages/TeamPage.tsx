@@ -24,6 +24,7 @@ import { useTeamName } from "../components/teamName";
 import { NewTagForm, TagRow, tagCardClass, type TagSettings } from "./TagSettings";
 import { cardClass, moreButtonClass, sectionTitleClass } from "./teamStyles";
 import { TeamNotFound } from "../components/NotFound";
+import { pageTitleClass } from "../components/sectionHeading";
 
 /** Name and link name forms in the design tokens, as on Account. */
 const nameFormClasses: NameFormClasses = {
@@ -109,7 +110,7 @@ function TeamHeader({ team }: { team: Team }) {
             />
           </>
         ) : (
-          <h1 className="min-w-0 text-[22px] font-semibold tracking-[-0.015em] break-words">{label}</h1>
+          <h1 className={`min-w-0 ${pageTitleClass} break-words`}>{label}</h1>
         )}
         {editing === null && (
           <MenuTrigger>
