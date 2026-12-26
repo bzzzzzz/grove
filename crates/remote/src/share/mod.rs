@@ -13,6 +13,7 @@ pub(crate) use capture::take as take_capture;
 use clap::{Parser, Subcommand};
 use grove_elsewhere::SHARE;
 use grove_elsewhere::name::is_name;
+use grove_person::home;
 use serde::Deserialize;
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -119,16 +120,13 @@ fn describe() -> serde_json::Value {
 
 /// Runs the command line and returns its exit code.
 pub async fn run() -> u8 {
-    if std::env::args().nth(1).is_some_and(|first| first == "--describe") {
-        println!("{:#}", describe());
+    if grove_person::command::is_described(describe) {
         return 0;
     }
     let command = Cli::parse().command;
-    let done = match Grove::given() {
-        None => Err(Failure::Said(
-            "run this as grove share: GROVE_BIN is not set".to_owned(),
-        )),
-        Some(grove) => match command {
+    let done = match Grove::given("grove share") {
+        Err(fault) => Err(Failure::Said(fault.to_string())),
+        Ok(grove) => match command {
             Command::Serve => serve::serve(grove).await,
             Command::Add {
                 name,
@@ -141,17 +139,7 @@ pub async fn run() -> u8 {
             Command::Remove { name } => remove(&name),
         },
     };
-    match done {
-        Ok(()) => 0,
-        Err(failure) => {
-            eprintln!("grove share: {failure}");
-            1
-        }
-    }
-}
-
-fn home() -> PathBuf {
-    std::env::home_dir().unwrap_or_default()
+    grove_person::command::end("grove share", done)
 }
 
 async fn add(

@@ -1,6 +1,7 @@
 //! One server to a graph: a second would overwrite the first's changes.
 
 use crate::Failure;
+use grove_person::Fault;
 use std::fs::{File, TryLockError};
 use std::path::Path;
 
@@ -13,7 +14,7 @@ pub struct Lock {
 pub fn take(graph: &Path) -> Result<Lock, Failure> {
     let folder = graph.join(".typed-graph");
     let path = folder.join("upheap.lock");
-    let io = |source| Failure::Io {
+    let io = |source| Fault::Io {
         path: path.clone(),
         source,
     };
@@ -30,6 +31,6 @@ pub fn take(graph: &Path) -> Result<Lock, Failure> {
             "Another grove upheap serve is running on {}.",
             graph.display()
         ))),
-        Err(TryLockError::Error(source)) => Err(io(source)),
+        Err(TryLockError::Error(source)) => Err(io(source).into()),
     }
 }

@@ -11,7 +11,7 @@
 
 use super::pages::{self, asset, pass};
 use super::serve::{App, Refused};
-use super::{Failure, devices, extensions, home};
+use super::{Failure, devices, extensions};
 use crate::api::{ANSWERS, PATH};
 use axum::Json;
 use axum::body::{Body, to_bytes};
@@ -23,6 +23,7 @@ use devices::Device;
 use grove_home::web::{self, Address, Listed};
 use grove_local::{guard, shell};
 use grove_pages::app_path::AppPath;
+use grove_person::home;
 use qrcode::QrCode;
 use qrcode::types::Color;
 use std::collections::{BTreeMap, HashMap};

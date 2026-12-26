@@ -1,6 +1,7 @@
 //! The `grove` that started this program.
 
 use crate::api::Ran;
+use grove_person::Fault;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
@@ -12,9 +13,9 @@ use tokio::process::Command;
 pub struct Grove(PathBuf);
 
 impl Grove {
-    /// As `grove` says in the environment; none when this wasn't run by it.
-    pub fn given() -> Option<Grove> {
-        std::env::var_os("GROVE_BIN").map(|bin| Grove(bin.into()))
+    /// As `grove` says in the environment, which ran this as `command`.
+    pub fn given(command: &str) -> Result<Grove, Fault> {
+        grove_person::command::grove(command).map(Grove)
     }
 
     /// Runs it to its end.

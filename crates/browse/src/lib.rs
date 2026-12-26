@@ -16,7 +16,7 @@ use clap::{Args, Parser, Subcommand};
 use grove_local::config::{self, ConfigError};
 use grove_local::own_link;
 use grove_pages::app_path::AppPath;
-use std::io::{self, Write};
+use grove_person::{Fault, command};
 use std::path::Path;
 
 /// A local web reader for every graph in ~/.config/typed-graph/config.toml. Run it as `grove browse`.
@@ -52,8 +52,8 @@ enum Failure {
     Said(String),
     #[error(transparent)]
     Config(#[from] ConfigError),
-    #[error("cannot run {program}: {source}")]
-    Program { program: String, source: io::Error },
+    #[error(transparent)]
+    Person(#[from] Fault),
 }
 
 /// The port the reader listens on: `[browse]`'s, or 4871.
@@ -63,13 +63,13 @@ fn port(home: &Path) -> Result<u16, Failure> {
 
 /// A link to `page` that signs in, once the reader answers on its port.
 fn url(page: &Page) -> Result<String, Failure> {
-    let home = std::env::home_dir().unwrap_or_default();
+    let home = grove_person::home();
     let port = port(&home)?;
     let base = format!("http://127.0.0.1:{port}");
     if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
         return Err(Failure::Said(format!(
             "nothing answers at {base}/. Add a [browse] table to {} and turn the service on with grove serve on, or run grove browse serve.",
-            config::path(&home).display()
+            grove_person::config::path(&home).display()
         )));
     }
     // A reader that has no secret, or is of an older build, still shows its pages.
@@ -80,10 +80,7 @@ fn url(page: &Page) -> Result<String, Failure> {
 
 fn open(page: &Page) -> Result<(), Failure> {
     let url = url(page)?;
-    webbrowser::open(&url).map_err(|source| Failure::Program {
-        program: "the browser".to_owned(),
-        source,
-    })?;
+    webbrowser::open(&url).map_err(|source| Failure::Said(format!("cannot run the browser: {source}")))?;
     // Not the link, which is spent.
     println!("Opened {} in the browser.", page.path);
     Ok(())
@@ -104,9 +101,7 @@ fn describe() -> serde_json::Value {
 
 /// Runs the command line and returns its exit code: 0 done, 1 anything that stopped it, 2 a wrong command line.
 pub async fn run() -> u8 {
-    // No command for a person.
-    if std::env::args().nth(1).is_some_and(|first| first == "--describe") {
-        println!("{:#}", describe());
+    if command::is_described(describe) {
         return 0;
     }
     let done = match Cli::parse().command {
@@ -114,12 +109,5 @@ pub async fn run() -> u8 {
         Command::Open(page) => open(&page),
         Command::Url(page) => url(&page).map(|url| println!("{url}")),
     };
-    match done {
-        Ok(()) => 0,
-        Err(failure) => {
-            // Nowhere to report a failure to print the error.
-            let _ = writeln!(io::stderr(), "grove browse: {failure}");
-            1
-        }
-    }
+    command::end("grove browse", done)
 }

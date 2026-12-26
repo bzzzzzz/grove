@@ -8,8 +8,9 @@ publish.workspace = true
 [dependencies]
 axum = { workspace = true }
 clap = { workspace = true }
-grove-local = { workspace = true, features = ["own-link"] }
+grove-local = { workspace = true }
 grove-pages = { workspace = true }
+grove-person = { workspace = true }
 percent-encoding = { workspace = true }
 rust-embed = { workspace = true }
 serde = { workspace = true }

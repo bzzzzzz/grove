@@ -65,9 +65,9 @@ enum Written {
 }
 
 pub async fn serve() -> Result<(), Failure> {
-    let home = std::env::home_dir().unwrap_or_default();
-    let path = config::path(&home);
-    let served = config::read_served(&config::read(&path)?, &path, &home)?;
+    let home = grove_person::home();
+    let path = grove_person::config::path(&home);
+    let served = config::read_served(&grove_person::config::read(&path)?, &path, &home)?;
     let graph = served.graph;
     if !graph.join("graph.toml").is_file() {
         return Err(Failure::Said(format!(

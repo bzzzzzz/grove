@@ -9,7 +9,7 @@
 //! - [`shell`]: Grove's own page, which frames the others.
 //! - [`web_app`]: the embedded web app with its headers, and the page Mermaid draws in.
 //! - [`sign_in`], [`session`]: the link that opens a page of the app signed in, and the session it starts.
-//! - [`own_link`], with the feature `own-link`: how an extension's `url` gets that link from its running server.
+//! - [`own_link`]: how an extension's `url` gets that link from its running server.
 
 #![forbid(unsafe_code)]
 
@@ -19,7 +19,6 @@ pub mod graph_limit;
 pub mod guard;
 pub mod html_block;
 mod html_tail;
-#[cfg(feature = "own-link")]
 pub mod own_link;
 pub mod record_file;
 pub mod session;

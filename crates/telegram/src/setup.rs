@@ -2,7 +2,9 @@
 
 use crate::api::{Api, ApiError};
 use crate::decide::is_start;
-use crate::{Failure, config, secret};
+use crate::{Failure, config};
+use grove_person::config::{expand, path as config_path, read, write};
+use grove_person::{Fault, command, home, secret};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::process::Command;
@@ -12,12 +14,10 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(600);
 
 pub fn setup() -> Result<(), Failure> {
-    let grove = std::env::var_os("GROVE_BIN")
-        .ok_or_else(|| Failure::Said("run this as `grove telegram`: GROVE_BIN is not set".to_owned()))?;
-    let grove = Path::new(&grove);
-    let home = std::env::home_dir().unwrap_or_default();
-    let path = config::path(&home);
-    let text = config::read(&path)?;
+    let grove = &command::grove("`grove telegram`")?;
+    let home = home();
+    let path = config_path(&home);
+    let text = read(&path)?;
     let named = config::read_named(&text, &path)?;
     // Before anything is stored, so an abort stores nothing.
     let (graph, chosen) = match named.graphs {
@@ -27,7 +27,7 @@ pub fn setup() -> Result<(), Failure> {
             (root.clone(), Some(root))
         }
     };
-    config::expand(&graph, &home, &path)?;
+    expand("root", &graph, &home, &path)?;
     let graph_name = config::name(std::path::Path::new(&graph));
 
     // Telegram lets one program read the bot's messages, and the service's bot would not know the new owner.
@@ -73,10 +73,7 @@ fn start_service(grove: &Path) -> Result<String, Failure> {
     let output = Command::new(grove)
         .args(["serve", "start"])
         .output()
-        .map_err(|source| Failure::Program {
-            program: grove.display().to_string(),
-            source,
-        })?;
+        .map_err(|source| Fault::program(grove, source))?;
     let said = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if output.status.success() {
         Ok(said)
@@ -96,7 +93,7 @@ fn claim(grove: &Path, path: &Path, graph_name: &str, chosen: Option<&str>) -> R
         }
         other => Failure::Said(format!("cannot reach Telegram: {other}")),
     })?;
-    secret::store(grove, token.trim())?;
+    secret::store(grove, "the token", token.trim())?;
     println!(
         "Kept in the Keychain. Now send /start to @{} from your phone. Waiting… (ten minutes)",
         bot.username
@@ -110,8 +107,8 @@ fn claim(grove: &Path, path: &Path, graph_name: &str, chosen: Option<&str>) -> R
 
 /// Names the owner in the configuration as it is now: it may have changed in the minutes since setup began.
 fn write_owner(path: &Path, owner: i64, chosen: Option<&str>) -> Result<(), Failure> {
-    let claimed = config::claim(&config::read(path)?, path, owner, chosen)?;
-    config::write(path, &claimed)
+    let claimed = config::claim(&read(path)?, path, owner, chosen)?;
+    Ok(write(path, &claimed)?)
 }
 
 /// The root the owner picks from the numbered ones of the configuration.

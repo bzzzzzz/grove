@@ -1,12 +1,9 @@
 //! The person's configuration, `~/.config/typed-graph/config.toml`, which `grove` and the extensions read. Here only the
 //! port in an extension's own table; the graphs come from `grove graphs`.
 
+use grove_person::config::path;
 use std::io;
 use std::path::{Path, PathBuf};
-
-pub fn path(home: &Path) -> PathBuf {
-    home.join(".config/typed-graph/config.toml")
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -19,7 +16,7 @@ pub enum ConfigError {
 }
 
 /// The port that the extension's `table` names in the configuration under `home`; `default` when there is no file or no
-/// port in it. Other keys and tables are left alone.
+/// port in it, also when a link in its place leads nowhere. Other keys and tables are left alone.
 pub fn port(home: &Path, table: &str, default: u16) -> Result<u16, ConfigError> {
     let path = path(home);
     match std::fs::read_to_string(&path) {

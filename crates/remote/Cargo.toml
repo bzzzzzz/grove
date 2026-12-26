@@ -25,6 +25,7 @@ grove-elsewhere = { workspace = true }
 grove-home = { workspace = true }
 grove-local = { workspace = true }
 grove-pages = { workspace = true }
+grove-person = { workspace = true }
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "stream"] }
 rpassword = { workspace = true }

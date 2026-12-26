@@ -2,44 +2,11 @@
 //! Here only the `[telegram]` table and the roots of `[[graphs]]`.
 
 use crate::Failure;
+use grove_person::Fault;
+use grove_person::config::{expand, parse, set_up};
 use serde::Deserialize;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use toml_edit::{Array, DocumentMut, Item, Table, value};
-
-pub fn path(home: &Path) -> PathBuf {
-    home.join(".config/typed-graph/config.toml")
-}
-
-/// What is in the file; nothing when there is none. A link that leads nowhere is an error, as its file is only missing.
-pub fn read(path: &Path) -> Result<String, Failure> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => Ok(String::new()),
-        Err(source) => Err(Failure::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
-}
-
-/// Replaces the file in one step, so nobody reads half of it. One that is a link stays a link.
-pub fn write(path: &Path, text: &str) -> Result<(), Failure> {
-    let failed = |source| Failure::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let folder = real.parent().unwrap_or(Path::new("/"));
-    std::fs::create_dir_all(folder).map_err(failed)?;
-    let mut new = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
-    new.write_all(text.as_bytes()).map_err(failed)?;
-    if let Ok(old) = std::fs::metadata(&real) {
-        new.as_file().set_permissions(old.permissions()).map_err(failed)?;
-    }
-    new.persist(&real).map_err(|e| failed(e.error))?;
-    Ok(())
-}
+use toml_edit::{Array, Item, value};
 
 /// Other tables are other programs'. Keys of `[telegram]` that aren't known are ignored, so a newer setup can add one
 /// without stopping an older bot.
@@ -60,13 +27,6 @@ struct Telegram {
 struct Graph {
     /// None for one on another computer, which the bot can't save to.
     root: Option<String>,
-}
-
-fn parse(text: &str, path: &Path) -> Result<File, Failure> {
-    toml::from_str(text).map_err(|source| Failure::Config {
-        path: path.to_path_buf(),
-        source,
-    })
 }
 
 /// What `serve` needs of `[telegram]`.
@@ -105,7 +65,7 @@ pub fn read_bot(text: &str, path: &Path, home: &Path) -> Result<Bot, Failure> {
             path.display()
         ))
     };
-    let table = parse(text, path)?.telegram.ok_or_else(|| {
+    let table = parse::<File>(text, path)?.telegram.ok_or_else(|| {
         Failure::Said(format!(
             "{}: there is no [telegram]. Run grove telegram setup.",
             path.display()
@@ -118,26 +78,9 @@ pub fn read_bot(text: &str, path: &Path, home: &Path) -> Result<Bot, Failure> {
         .ok_or_else(|| missing("graphs"))?;
     let graphs = roots
         .iter()
-        .map(|root| expand(root, home, path))
+        .map(|root| expand("root", root, home, path))
         .collect::<Result<_, _>>()?;
     Ok(Bot { owner, graphs })
-}
-
-/// A root is a full path, or starts with `~/`.
-pub fn expand(root: &str, home: &Path, path: &Path) -> Result<PathBuf, Failure> {
-    let root = Path::new(root);
-    let full = match root.strip_prefix("~") {
-        Ok(below_home) => home.join(below_home),
-        Err(_) => root.to_path_buf(),
-    };
-    if full.is_absolute() {
-        Ok(full)
-    } else {
-        Err(Failure::ConfigFault {
-            path: path.to_path_buf(),
-            fault: format!("the root {root:?} is neither a full path nor one that starts with ~/"),
-        })
-    }
 }
 
 /// What setup needs: whether `[telegram].graphs` is named, and the roots of `[[graphs]]` to choose from.
@@ -146,8 +89,8 @@ pub struct Named {
     pub choices: Vec<String>,
 }
 
-pub fn read_named(text: &str, path: &Path) -> Result<Named, Failure> {
-    let file = parse(text, path)?;
+pub fn read_named(text: &str, path: &Path) -> Result<Named, Fault> {
+    let file: File = parse(text, path)?;
     Ok(Named {
         graphs: file
             .telegram
@@ -158,34 +101,18 @@ pub fn read_named(text: &str, path: &Path) -> Result<Named, Failure> {
 }
 
 /// The configuration with `owner` in `[telegram]`, and `graphs` too when one is given; the rest as it was.
-pub fn claim(text: &str, path: &Path, owner: i64, graph: Option<&str>) -> Result<String, Failure> {
-    let mut document: DocumentMut = text
-        .parse()
-        .map_err(|source: toml_edit::TomlError| Failure::ConfigFault {
-            path: path.to_path_buf(),
-            fault: source.to_string(),
-        })?;
-    let fault = |what: &str| Failure::ConfigFault {
-        path: path.to_path_buf(),
-        fault: format!("{what} is not a table"),
-    };
-    let table = document
-        .entry("telegram")
-        .or_insert_with(|| Item::Table(Table::new()))
-        .as_table_mut()
-        .ok_or_else(|| fault("telegram"))?;
-    let mut claimed = toml_edit::Value::from(owner);
-    // The comment on the old one stays.
-    if let Some(old) = table.get("owner").and_then(Item::as_value) {
-        claimed.decor_mut().clone_from(old.decor());
-    }
-    table["owner"] = Item::Value(claimed);
-    // Who sets it up means to use it.
-    table.remove("enabled");
-    if let Some(graph) = graph {
-        table["graphs"] = value(Array::from_iter([graph]));
-    }
-    Ok(document.to_string())
+pub fn claim(text: &str, path: &Path, owner: i64, graph: Option<&str>) -> Result<String, Fault> {
+    set_up(text, path, "telegram", |table| {
+        let mut claimed = toml_edit::Value::from(owner);
+        // The comment on the old one stays.
+        if let Some(old) = table.get("owner").and_then(Item::as_value) {
+            claimed.decor_mut().clone_from(old.decor());
+        }
+        table["owner"] = Item::Value(claimed);
+        if let Some(graph) = graph {
+            table["graphs"] = value(Array::from_iter([graph]));
+        }
+    })
 }
 
 #[cfg(test)]

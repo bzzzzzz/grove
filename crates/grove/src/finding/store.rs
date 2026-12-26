@@ -9,7 +9,7 @@ use super::meaning::Vectors;
 use crate::state;
 use std::collections::HashSet;
 use std::fs::{self, DirBuilder};
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
@@ -92,8 +92,5 @@ impl Store {
 /// Writes the file in one step, so that nobody reads half of it. Only the person can read it.
 fn write(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-    let mut file = tempfile::NamedTempFile::new_in(folder)?;
-    file.write_all(bytes)?;
-    file.persist(folder.join(name)).map_err(|e| e.error)?;
-    Ok(())
+    grove_person::write_whole(&folder.join(name), bytes)
 }

@@ -1,12 +1,14 @@
 //! `grove telegram serve`: takes the owner's messages into the bot's graph, and answers each.
 
+use crate::Failure;
 use crate::api::{Api, ApiError, POLL, Update};
 use crate::config::{self, Bot};
 use crate::decide::{Action, Incoming, Kind, Press, album_captions, decide, has_album_item, press};
 use crate::follow::{self, Followed};
 use crate::name::name_of;
 use crate::review::{self, Registry, Review};
-use crate::{Failure, secret};
+use grove_person::config::{path as config_path, read};
+use grove_person::{command, home, secret};
 use jiff::tz::TimeZone;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -19,18 +21,16 @@ use std::time::{Duration, Instant};
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 pub fn serve() -> Result<(), Failure> {
-    let home = std::env::home_dir().unwrap_or_default();
-    let path = config::path(&home);
-    let bot = config::read_bot(&config::read(&path)?, &path, &home)?;
-    let grove = std::env::var_os("GROVE_BIN")
-        .ok_or_else(|| Failure::Said("run this as `grove telegram`: GROVE_BIN is not set".to_owned()))?;
+    let home = home();
+    let path = config_path(&home);
+    let bot = config::read_bot(&read(&path)?, &path, &home)?;
+    let grove = &command::grove("`grove telegram`")?;
     let token = match std::env::var("GROVE_TELEGRAM_TOKEN") {
         Ok(token) => token,
-        Err(_) => secret::read(Path::new(&grove))?
+        Err(_) => secret::read(grove, "the token")?
             .ok_or_else(|| Failure::Said("there is no token in the Keychain. Run grove telegram setup.".to_owned()))?,
     };
     let api = &Api::new(token);
-    let grove = Path::new(&grove);
     // The follower asks about captures beside the poll, which waits for Telegram. It ends when the poll does.
     let (follow_tx, follow_rx) = mpsc::channel();
     // The buttons the follower puts under its notices are pressed in the poll.

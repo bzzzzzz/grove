@@ -3,9 +3,9 @@
 use super::Failure;
 use super::server::check_address;
 use grove_elsewhere::name::is_name;
-use grove_local::config::path;
+use grove_person::Fault;
+use grove_person::config::{self, path};
 use std::collections::BTreeMap;
-use std::io::{self, Write};
 use std::path::Path;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 
@@ -17,13 +17,11 @@ fn fault(home: &Path, why: impl std::fmt::Display) -> Failure {
 }
 
 fn read_text(home: &Path) -> Result<String, Failure> {
-    let path = path(home);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(text),
-        // Of a link that leads nowhere, only the file is missing.
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => Ok(String::new()),
-        Err(e) => Err(fault(home, e)),
-    }
+    config::read(&path(home)).map_err(said)
+}
+
+fn said(fault: Fault) -> Failure {
+    Failure::Said(fault.to_string())
 }
 
 impl Servers {
@@ -63,21 +61,7 @@ pub fn change(home: &Path, edit: impl FnOnce(&mut DocumentMut) -> Result<(), &'s
     let text = read_text(home)?;
     let mut document: DocumentMut = text.parse().map_err(|e| fault(home, e))?;
     edit(&mut document).map_err(|why| fault(home, why))?;
-    let path = path(home);
-    let write = || -> io::Result<()> {
-        // A configuration kept elsewhere and linked here stays a link.
-        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
-        let folder = real.parent().unwrap_or(home);
-        std::fs::create_dir_all(folder)?;
-        let mut new = tempfile::NamedTempFile::new_in(folder)?;
-        new.write_all(document.to_string().as_bytes())?;
-        if let Ok(old) = std::fs::metadata(&real) {
-            new.as_file().set_permissions(old.permissions())?;
-        }
-        new.persist(&real).map_err(|e| e.error)?;
-        Ok(())
-    };
-    write().map_err(|e| fault(home, e))
+    config::write(&path(home), &document.to_string()).map_err(said)
 }
 
 /// Adds the server, or gives it the new address, and the entries of its graphs that have none.

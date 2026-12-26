@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, TryLockError};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
@@ -118,10 +118,9 @@ impl Board {
     }
 
     fn write(&self, all: &BTreeMap<Key, Running>) -> io::Result<()> {
-        let mut new = tempfile::NamedTempFile::new_in(folder(&self.home))?;
-        serde_json::to_writer(&mut new, &all.values().collect::<Vec<_>>())?;
-        new.flush()?;
-        new.persist(state_file(&self.home)).map_err(|e| e.error)?;
-        Ok(())
+        grove_person::write_whole(
+            &state_file(&self.home),
+            &serde_json::to_vec(&all.values().collect::<Vec<_>>())?,
+        )
     }
 }

@@ -32,7 +32,6 @@ use grove_pages::app_path::AppPath;
 use grove_pages::fences::MAX_HTML_BYTES;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -61,11 +60,9 @@ struct App {
 }
 
 pub async fn serve() -> Result<(), Failure> {
-    let home = std::env::home_dir().unwrap_or_default();
+    let home = grove_person::home();
     let port = crate::port(&home)?;
-    let grove = std::env::var_os("GROVE_BIN")
-        .map(PathBuf::from)
-        .ok_or_else(|| Failure::Said("run this as `grove browse`: GROVE_BIN is not set".to_owned()))?;
+    let grove = grove_person::command::grove("`grove browse`")?;
     init_tracing();
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await

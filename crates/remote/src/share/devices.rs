@@ -6,9 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{self, Permissions};
-use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
@@ -84,18 +83,8 @@ pub fn update<T, E: From<io::Error>>(
     Ok(done)
 }
 
-/// Replaces the file in one step, so nobody reads half of it.
 fn write(home: &Path, devices: &[Device]) -> io::Result<()> {
-    let file = file(home);
-    let folder = file.parent().unwrap_or(home);
-    fs::create_dir_all(folder)?;
-    // Its mode is 0600.
-    let mut new = tempfile::NamedTempFile::new_in(folder)?;
-    new.as_file().set_permissions(Permissions::from_mode(0o600))?;
-    serde_json::to_writer_pretty(&mut new, devices)?;
-    new.flush()?;
-    new.persist(file).map_err(|e| e.error)?;
-    Ok(())
+    grove_person::write_whole(&file(home), &serde_json::to_vec_pretty(devices)?)
 }
 
 /// A new device and its token, which is kept nowhere.

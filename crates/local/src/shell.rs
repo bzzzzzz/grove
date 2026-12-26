@@ -10,7 +10,7 @@ pub const TABLE: &str = "home";
 pub const PORT: u16 = 4874;
 
 static ADDRESS: LazyLock<String> = LazyLock::new(|| {
-    let home = std::env::home_dir().unwrap_or_default();
+    let home = grove_person::home();
     // What is wrong with the configuration, `grove home` says itself.
     let port = config::port(&home, TABLE, PORT).unwrap_or(PORT);
     format!("http://127.0.0.1:{port}")

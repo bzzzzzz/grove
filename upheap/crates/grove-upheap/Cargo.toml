@@ -22,15 +22,14 @@ domain.workspace = true
 graph.workspace = true
 grove-local = { workspace = true }
 grove-pages = { workspace = true }
+grove-person = { workspace = true }
 notify.workspace = true
-rand.workspace = true
 reqwest.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 service.workspace = true
 store.workspace = true
-tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 toml.workspace = true
@@ -45,6 +44,7 @@ webbrowser.workspace = true
 anyhow.workspace = true
 googletest.workspace = true
 grove-testing.workspace = true
+tempfile.workspace = true
 tower.workspace = true
 
 [lints]

@@ -6,10 +6,9 @@ use axum::Json;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use grove_pages::app_path::AppPath;
+use grove_person::{Fault, secret};
 use serde::{Deserialize, Serialize};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 
@@ -20,19 +19,13 @@ pub const SPEND_PATH: &str = "/sign-in";
 /// How long the server may take to make a code, which it does at once.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// The secret's name.
-const NAME: &str = "token";
-
-/// What `grove secret get` ends with when there is none.
-const NOT_FOUND: i32 = 4;
+/// What a failure to keep the secret or read it is one of.
+const SECRET: &str = "the page's secret";
 
 #[derive(Debug, thiserror::Error)]
 pub enum LinkError {
-    #[error("cannot run {}: {source}", program.display())]
-    Program { program: PathBuf, source: io::Error },
-    /// What `grove` says never has the secret in it.
-    #[error("the page's secret: {0}")]
-    Secret(String),
+    #[error(transparent)]
+    Secret(#[from] Fault),
     #[error("nothing answers at {0}/")]
     NoAnswer(String),
     #[error("what answers at {base} answered {status}, and gave no link. Run grove serve stop and grove serve start.")]
@@ -51,54 +44,19 @@ struct Made {
 }
 
 /// The secret kept, or `None` when there is none. An empty one is none, as anyone could show it.
-fn read_secret(grove: &Path) -> Result<Option<String>, LinkError> {
-    let output = run(grove, "get", "")?;
-    match output.status.code() {
-        Some(0) => {
-            let secret = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-            Ok(Some(secret).filter(|secret| !secret.is_empty()))
-        }
-        Some(NOT_FOUND) => Ok(None),
-        _ => Err(refused(&output)),
-    }
+fn read_secret(grove: &Path) -> Result<Option<String>, Fault> {
+    Ok(secret::read(grove, SECRET)?.filter(|secret| !secret.is_empty()))
 }
 
 /// The secret kept, or a new one that is kept from now on. For the server, once it has its port, so that of two only one
 /// makes a secret.
-pub fn read_or_make_secret(grove: &Path) -> Result<String, LinkError> {
+pub fn read_or_make_secret(grove: &Path) -> Result<String, Fault> {
     if let Some(secret) = read_secret(grove)? {
         return Ok(secret);
     }
-    let secret = crate::random_secret();
-    let output = run(grove, "set", &secret)?;
-    if output.status.success() {
-        Ok(secret)
-    } else {
-        Err(refused(&output))
-    }
-}
-
-fn refused(output: &Output) -> LinkError {
-    LinkError::Secret(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-}
-
-fn run(grove: &Path, step: &str, input: &str) -> Result<Output, LinkError> {
-    let failed = |source| LinkError::Program {
-        program: grove.to_owned(),
-        source,
-    };
-    let mut child = Command::new(grove)
-        .args(["secret", step, NAME])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(failed)?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // `grove` may refuse without reading it, and says why. Dropped here, which ends the input.
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    child.wait_with_output().map_err(failed)
+    let made = crate::random_secret();
+    secret::store(grove, SECRET, &made)?;
+    Ok(made)
 }
 
 /// Asks the server running at `base` for a code, by the secret both can read, and gives the link that spends it.

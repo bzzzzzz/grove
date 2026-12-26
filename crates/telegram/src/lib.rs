@@ -11,13 +11,12 @@ mod decide;
 mod follow;
 mod name;
 mod review;
-mod secret;
 mod serve;
 mod setup;
 
 use clap::{Parser, Subcommand};
-use std::io::{self, Write};
-use std::path::PathBuf;
+use grove_person::{Fault, command};
+use std::io;
 
 /// Takes what the owner sends to a Telegram bot into a graph's inbox. Run it as `grove telegram`.
 #[derive(Debug, Parser)]
@@ -39,14 +38,8 @@ enum Command {
 enum Failure {
     #[error("{0}")]
     Said(String),
-    #[error("{path}: {source}")]
-    Config { path: PathBuf, source: toml::de::Error },
-    #[error("{path}: {source}")]
-    Io { path: PathBuf, source: io::Error },
-    #[error("{path}: {fault}")]
-    ConfigFault { path: PathBuf, fault: String },
-    #[error("cannot run {program}: {source}")]
-    Program { program: String, source: io::Error },
+    #[error(transparent)]
+    Person(#[from] Fault),
     #[error("cannot read from the terminal: {0}")]
     Input(io::Error),
 }
@@ -70,22 +63,12 @@ fn describe() -> serde_json::Value {
 
 /// Runs the command line and returns its exit code: 0 done, 1 anything that stopped it, 2 a wrong command line.
 pub fn run() -> u8 {
-    // No command for a person.
-    if std::env::args().nth(1).is_some_and(|first| first == "--describe") {
-        println!("{:#}", describe());
+    if command::is_described(describe) {
         return 0;
     }
-    let command = Cli::parse().command;
-    let done = match command {
+    let done = match Cli::parse().command {
         Command::Setup => setup::setup(),
         Command::Serve => serve::serve(),
     };
-    match done {
-        Ok(()) => 0,
-        Err(failure) => {
-            // Nowhere to report a failure to print the error.
-            let _ = writeln!(io::stderr(), "grove telegram: {failure}");
-            1
-        }
-    }
+    command::end("grove telegram", done)
 }

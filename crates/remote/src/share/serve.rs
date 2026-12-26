@@ -5,7 +5,7 @@
 
 use super::devices::{self, Device};
 use super::pages::{self, Ports};
-use super::{Failure, Graph, browser, capture, given, graphs, home, notices};
+use super::{Failure, Graph, browser, capture, given, graphs, notices};
 use crate::api::{self, ANSWERS, About, Notices, PAGE, PagePath, Ran, Rows, Run};
 use crate::grove::Grove;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
@@ -17,6 +17,7 @@ use axum::{Extension, Json, Router};
 use futures_util::TryStreamExt;
 use grove_elsewhere::command::Command;
 use grove_pages::app_path::AppPath;
+use grove_person::home;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ffi::OsString;

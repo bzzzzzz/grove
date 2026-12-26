@@ -31,19 +31,20 @@ means, for a search), `contents` (the text in a document, such as a PDF), `grove
 `crates/classify/web`), `home` (`grove-home`, which shows the pages of the others under one address, with its web app in
 `crates/home/web`, which `grove-share` holds too), `telegram` (`grove-telegram`), `local` (what the local web servers
 share: who may ask them, the embedded web app, a record's text and file, HTML blocks, signing in; Upheap uses it too),
-`pages` (the drawn blocks of a text and the path of a page, with no IO, for `grove` and Upheap's `domain` too),
-`elsewhere` (what `grove` and `remote` agree on: the commands for a graph on another machine, and its names), `remote`
-(`grove-share` and `grove-remote`: graphs on another machine) and `browse` (`grove-browse`, a local web reader of every
-graph, which also edits texts, with its web app in `crates/browse/web`). `app/` is a Swift package, the Mac app for
-quick capture: `GroveCore` (no AppKit), `GroveTools` (the line to `grove`) and `Grove` (the app). `upheap/` is Upheap's
-code, its crates and a web app, moved in and cut to one person ([upheap-design.md](docs/dev/work/upheap-design.md)).
-`plugins/grove/` is the plugin for Claude Code, which `.claude-plugin/marketplace.json` offers: a hook that tells a
-session of the graphs, and skills. It knows a graph only through `grove`, and `crates/grove/tests/plugin.rs` tests it.
-`plugins/upheap/` is Upheap's, for Claude Code and Copilot CLI, which knows a list only through `upheap`;
-`upheap/crates/cli/tests/plugin.rs` tests it. `web/shared/` holds the web parts that render a document (Markdown,
-diagrams, HTML blocks, fields, the theme), shared by the web apps; the root `pnpm-workspace.yaml` makes them one
-workspace with one lock file. `crates/testing` tells the tests where the programs and files they use are, and
-`tools/bazel/` holds the build's own rules.
+`pages` (the drawn blocks of a text and the path of a page, with no IO, for `grove` and Upheap's `domain` too), `person`
+(what the programs share of the person's computer: the configuration, an extension's secret, how its command starts and
+ends; `grove` uses it too), `elsewhere` (what `grove` and `remote` agree on: the commands for a graph on another
+machine, and its names), `remote` (`grove-share` and `grove-remote`: graphs on another machine) and `browse`
+(`grove-browse`, a local web reader of every graph, which also edits texts, with its web app in `crates/browse/web`).
+`app/` is a Swift package, the Mac app for quick capture: `GroveCore` (no AppKit), `GroveTools` (the line to `grove`)
+and `Grove` (the app). `upheap/` is Upheap's code, its crates and a web app, moved in and cut to one person
+([upheap-design.md](docs/dev/work/upheap-design.md)). `plugins/grove/` is the plugin for Claude Code, which
+`.claude-plugin/marketplace.json` offers: a hook that tells a session of the graphs, and skills. It knows a graph only
+through `grove`, and `crates/grove/tests/plugin.rs` tests it. `plugins/upheap/` is Upheap's, for Claude Code and Copilot
+CLI, which knows a list only through `upheap`; `upheap/crates/cli/tests/plugin.rs` tests it. `web/shared/` holds the web
+parts that render a document (Markdown, diagrams, HTML blocks, fields, the theme), shared by the web apps; the root
+`pnpm-workspace.yaml` makes them one workspace with one lock file. `crates/testing` tells the tests where the programs
+and files they use are, and `tools/bazel/` holds the build's own rules.
 
 Design docs follow the engineering base's write-up shape (`engineering/design/write-up.md` in the engineering-kit
 plugin). A fact lives in one doc: why the model is shaped so in model-design.md, its exact data and operations in

@@ -16,7 +16,7 @@ use grove_local::config::{self, ConfigError};
 use grove_local::own_link::{self, LinkError};
 use grove_local::shell::{PORT, TABLE};
 use grove_pages::app_path::AppPath;
-use std::io::{self, Write};
+use grove_person::{Fault, command, home};
 use std::path::PathBuf;
 
 /// Grove's page: the pages of all extensions in one place. Run it as `grove home`.
@@ -52,10 +52,8 @@ enum Failure {
     Said(String),
     #[error(transparent)]
     Config(#[from] ConfigError),
-}
-
-fn home() -> PathBuf {
-    std::env::home_dir().unwrap_or_default()
+    #[error(transparent)]
+    Person(#[from] Fault),
 }
 
 fn port() -> Result<u16, Failure> {
@@ -63,9 +61,8 @@ fn port() -> Result<u16, Failure> {
 }
 
 /// The `grove` that ran this.
-fn grove() -> Result<PathBuf, Failure> {
-    let given = std::env::var_os("GROVE_BIN").map(PathBuf::from);
-    given.ok_or_else(|| Failure::Said("run this as grove home: GROVE_BIN is not set".to_owned()))
+fn grove() -> Result<PathBuf, Fault> {
+    command::grove("grove home")
 }
 
 fn url(page: &Page) -> Result<String, Failure> {
@@ -100,9 +97,7 @@ fn describe() -> serde_json::Value {
 
 /// Runs the command line and returns its exit code: 0 done, 1 anything that stopped it, 2 a wrong command line.
 pub async fn run() -> u8 {
-    // No command for a person.
-    if std::env::args().nth(1).is_some_and(|first| first == "--describe") {
-        println!("{:#}", describe());
+    if command::is_described(describe) {
         return 0;
     }
     let done = match Cli::parse().command {
@@ -110,12 +105,5 @@ pub async fn run() -> u8 {
         Command::Open(page) => open(&page),
         Command::Url(page) => url(&page).map(|url| println!("{url}")),
     };
-    match done {
-        Ok(()) => 0,
-        Err(failure) => {
-            // Nowhere to report a failure to print the error.
-            let _ = writeln!(io::stderr(), "grove home: {failure}");
-            1
-        }
-    }
+    command::end("grove home", done)
 }

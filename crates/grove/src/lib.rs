@@ -210,7 +210,7 @@ fn report(failure: Failure, err: &mut dyn Write) -> u8 {
 }
 
 fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Failure> {
-    let home = std::env::home_dir().unwrap_or_default();
+    let home = grove_person::home();
     let chain = Chain::given();
     let (command, graph) = (cli.command, cli.graph);
     match &command {

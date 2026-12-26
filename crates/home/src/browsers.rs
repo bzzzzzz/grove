@@ -4,7 +4,7 @@
 use grove_local::random_secret;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -86,15 +86,8 @@ impl Browsers {
         HeaderValue::try_from(cookie).map_err(io::Error::other)
     }
 
-    /// In one step, so nobody reads half of it. The mode of a new temporary file is 0600.
     fn write(&self, let_in: &BTreeMap<String, u64>) -> io::Result<()> {
-        let folder = self.file.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(folder)?;
-        let mut new = tempfile::NamedTempFile::new_in(folder)?;
-        serde_json::to_writer(&mut new, let_in)?;
-        new.flush()?;
-        new.persist(&self.file).map_err(|error| error.error)?;
-        Ok(())
+        grove_person::write_whole(&self.file, &serde_json::to_vec(let_in)?)
     }
 }
 
