@@ -17,14 +17,14 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use domain::team::Membership;
-use domain::{Duration, TeamId, Timestamp, UserId};
+use domain::{TeamId, UserId};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use service::auth::NewAccount;
-use service::{Clock, RandomSource, Services, Settings, SystemRandom};
+use service::{Clock, RandomSource, Services, SystemRandom};
 use store::{ConnectionTrait, DatabaseConnection, Statement};
 use tower::ServiceExt;
-use upheap_testing::{ManualClock, ScriptedKeys};
+use upheap_testing::{ManualClock, ScriptedKeys, TestServices};
 // Not every test file uses all of these.
 #[allow(unused_imports)]
 pub use {
@@ -32,25 +32,12 @@ pub use {
     ops::{HEAP_ACTIONS, actions, diff_of, id_of, question, texts},
     own_note::{OwnNote, own_note},
     people::{TwoHeaps, TwoPeople, two_heaps, two_people},
+    upheap_testing::START,
     world::{World, world},
 };
 
 /// The header every write from the app carries.
 pub const CSRF: (&str, &str) = ("x-csrf-protection", "1");
-
-/// 2027-01-01T12:00:00Z.
-pub const START: i64 = 1_798_804_800_000;
-
-/// Initialises tracing once per test binary; the level comes from `RUST_LOG`.
-fn init_tracing() {
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-            .with_test_writer()
-            .try_init();
-    });
-}
 
 pub struct TestApp {
     router: Router,
@@ -90,16 +77,7 @@ impl TestApp {
     }
 
     async fn start_drawing(random: Arc<dyn RandomSource>) -> Result<Self> {
-        init_tracing();
-        let db = store::open().await?;
-        let clock = Arc::new(ManualClock::new(
-            Timestamp::from_millis(START).context("start in range")?,
-        ));
-        let settings = Settings {
-            session_ttl: Duration::from_days(30),
-            base_url: "https://upheap.example".to_owned(),
-        };
-        let services = Services::new(db.clone(), clock.clone(), random, settings);
+        let TestServices { services, clock, db } = TestServices::new(random, "https://upheap.example").await?;
         Ok(Self {
             router: api::router(AppState {
                 services: services.clone(),

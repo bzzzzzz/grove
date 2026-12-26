@@ -20,27 +20,16 @@ use cli::{
     AgentTools, Deps, Environment, HttpClients, Interrupt, PullRequestError, PullRequests, TokenStore, TokenStoreError,
     Tool, ToolError, ToolReport, ToolStart, WorkDeps,
 };
-use domain::{Duration, Timestamp};
+use domain::Duration;
 use serde_json::{Value, json};
 use service::auth::NewAccount;
-use service::{RandomSource, Services, Settings, SystemRandom};
+use service::{RandomSource, Services, SystemRandom};
 use tokio::sync::mpsc::UnboundedReceiver;
-use upheap_testing::{ManualClock, ScriptedKeys};
+#[allow(unused_imports)] // Not every test file uses it.
+pub use upheap_testing::START;
+use upheap_testing::{ManualClock, ScriptedKeys, TestServices};
 
-/// 2027-01-01T12:00:00Z, the server's clock.
-pub const START: i64 = 1_798_804_800_000;
 const CSRF: (&str, &str) = ("x-csrf-protection", "1");
-
-/// Initialises tracing once per test binary; the level comes from `RUST_LOG`.
-fn init_tracing() {
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-            .with_test_writer()
-            .try_init();
-    });
-}
 
 pub const HEAP: &str = "ada/personal";
 
@@ -221,16 +210,7 @@ impl TestServer {
     }
 
     async fn start_drawing(random: Arc<dyn RandomSource>) -> Result<Self> {
-        init_tracing();
-        let db = store::open().await?;
-        let clock = Arc::new(ManualClock::new(
-            Timestamp::from_millis(START).context("start in range")?,
-        ));
-        let settings = Settings {
-            session_ttl: Duration::from_days(30),
-            base_url: "http://localhost".to_owned(),
-        };
-        let services = Services::new(db.clone(), clock.clone(), random, settings);
+        let TestServices { services, clock, db } = TestServices::new(random, "http://localhost").await?;
         let router = api::router(AppState {
             services: services.clone(),
         });

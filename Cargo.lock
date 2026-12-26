@@ -129,7 +129,6 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
- "tracing-subscriber",
  "upheap-testing",
  "utoipa",
  "utoipa-axum",
@@ -4340,7 +4339,9 @@ dependencies = [
  "grove-testing",
  "serde_json",
  "service",
+ "store",
  "tempfile",
+ "tracing-subscriber",
 ]
 
 [[package]]
