@@ -13,7 +13,7 @@ import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import type { MarkdownEditorHandle } from "@grove/web-shared/MarkdownEditor";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 import { Saving } from "./Saving";
-import { sectionHeadingClass } from "./sectionHeading";
+import { sectionHeadingClass, sectionClass } from "./sectionHeading";
 
 /**
  * An item's comments (ux.md, The item §18): the thread under the context, oldest first, at every width and always
@@ -56,7 +56,7 @@ export function ItemComments({ heapRef, item }: { heapRef: HeapRef; item: Item }
   };
 
   return (
-    <section aria-label="Comments" className="flex flex-col gap-2 border-t border-line pt-3">
+    <section aria-label="Comments" className={sectionClass}>
       <h3 className={sectionHeadingClass}>{comments.length > 0 ? `Comments ${comments.length}` : "Comments"}</h3>
       {comments.length > 0 && (
         <ul className="flex flex-col gap-2">

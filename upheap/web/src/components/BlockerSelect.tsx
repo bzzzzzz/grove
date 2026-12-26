@@ -1,10 +1,9 @@
-import { Check } from "lucide-react";
 import { useState } from "react";
 import { Autocomplete, Menu, MenuItem } from "react-aria-components";
 
 import type { ItemRef } from "../api/schema";
 import { FindField } from "./FindField";
-import { currentRowClass, rowClass } from "./HeapSwitcher";
+import { currentRowClass, rowClass, CheckColumn } from "./HeapSwitcher";
 import { isClosed, STATE_LABELS } from "./labels";
 
 /** The id of the row that clears the blocker; item ids are never empty. */
@@ -71,9 +70,7 @@ export function BlockerSelect({
                 )}
                 {here && <span className="font-normal text-muted"> (current)</span>}
               </span>
-              <span aria-hidden="true" className="w-5 shrink-0 text-accent-ink sm:w-4">
-                {here && <Check className="size-4" strokeWidth={3} />}
-              </span>
+              <CheckColumn checked={here} />
             </MenuItem>
           );
         }}

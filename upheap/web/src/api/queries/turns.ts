@@ -1,16 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiProblem, unwrap, type HeapRef } from "../client";
 import type { Item, SendToAgentRequest } from "../schema";
-import {
-  agentHeapsKey,
-  everyRankedKey,
-  itemKey,
-  acrossHeapsKey,
-  invalidateCounts,
-  replaceListedItem,
-  dropStuckRow,
-  writeSavedItem,
-} from "./keys";
+import { agentHeapsKey, itemKey, dropStuckRow, refreshLists, writeListedItem } from "./keys";
 
 /**
  * Sends the item, of `heap`, to an agent. The answer is the whole item, with its turn, and replaces the cached one and
@@ -27,10 +18,7 @@ export function useSendToAgent() {
           body,
         }),
       ),
-    onSuccess: async (saved, { heap }) => {
-      await writeSavedItem(queryClient, heap, saved);
-      replaceListedItem(queryClient, saved);
-    },
+    onSuccess: (saved, { heap }) => writeListedItem(queryClient, heap, saved),
     onError: (error, { heap, item }) => {
       // Another send got there first: the item shows it.
       if (error instanceof ApiProblem && error.code === "turn_open") {
@@ -40,9 +28,7 @@ export function useSendToAgent() {
     // Not returned: the mutation is done once the server has the turn, and the lists catch up after. The lists say
     // which items an agent has, and a turn moves an item's allowed actions.
     onSettled: (_saved, _error, { body }) => {
-      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
-      void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
-      void invalidateCounts(queryClient);
+      refreshLists(queryClient);
       // A send that adds the heap changes the agent's heaps.
       if (body.accept_heap) void queryClient.invalidateQueries({ queryKey: agentHeapsKey });
     },
@@ -63,14 +49,11 @@ export function useTakeBack(heap: HeapRef) {
         }),
       ),
     onSuccess: async (saved) => {
-      await writeSavedItem(queryClient, heap, saved);
-      replaceListedItem(queryClient, saved);
+      await writeListedItem(queryClient, heap, saved);
       dropStuckRow(queryClient, saved.id);
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
-      void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
-      void invalidateCounts(queryClient);
+      refreshLists(queryClient);
     },
   });
 }
@@ -90,17 +73,14 @@ export function useRetryTurn(heap: HeapRef) {
         }),
       ),
     onSuccess: async (saved) => {
-      await writeSavedItem(queryClient, heap, saved);
-      replaceListedItem(queryClient, saved);
+      await writeListedItem(queryClient, heap, saved);
       dropStuckRow(queryClient, saved.id);
     },
     onError: (_error, item) => {
       void queryClient.invalidateQueries({ queryKey: itemKey(heap, item.key) });
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
-      void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
-      void invalidateCounts(queryClient);
+      refreshLists(queryClient);
     },
   });
 }
@@ -120,10 +100,7 @@ export function useRedoTurn(heap: HeapRef) {
           body: { line },
         }),
       ),
-    onSuccess: async (saved) => {
-      await writeSavedItem(queryClient, heap, saved);
-      replaceListedItem(queryClient, saved);
-    },
+    onSuccess: (saved) => writeListedItem(queryClient, heap, saved),
     // Returned, so the caller's error handler runs once the item has been fetched again.
     onError: (error, { item }) => {
       if (error instanceof ApiProblem && error.code === "nothing_to_redo") {
@@ -131,9 +108,7 @@ export function useRedoTurn(heap: HeapRef) {
       }
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: everyRankedKey });
-      void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
-      void invalidateCounts(queryClient);
+      refreshLists(queryClient);
     },
   });
 }

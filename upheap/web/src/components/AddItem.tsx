@@ -22,12 +22,11 @@ import { useMe } from "../api/queries/me";
 import { heapTags, useTags } from "../api/queries/tags";
 import { useSendToAgent } from "../api/queries/turns";
 import { useAddAnother } from "./addAnother";
-import { ChoiceButtons, FieldFrame, FieldLabel, choiceButtonClass } from "./ChoiceButtons";
+import { ChoiceButtons, FieldFrame, FieldLabel, choiceButtonClass, chipRowClass } from "./ChoiceButtons";
 import { DateField } from "./DateField";
 import { DuePicker } from "./DuePicker";
 import { RequestId } from "./RequestId";
 import { itemProblem } from "./itemProblems";
-import { fieldClass } from "./ItemTurn";
 import { GOAL_LABELS, SIZE_LABELS, SIZES } from "./labels";
 import { itemAddress, listQueryFor, matchesSearch, placeOf, splitList, type ListSearch } from "./listView";
 import { PHONE, useMedia } from "./media";
@@ -36,12 +35,13 @@ import { isPlainKey } from "./listKeys";
 import { NeedPicker } from "./NeedPicker";
 import { PopoverSheet } from "./PopoverSheet";
 import { formatDate, isToCome } from "./reminders";
-import { Saving } from "./Saving";
-import { Sheet, SheetChoice } from "./Sheet";
+import { SavingButton } from "./Saving";
+import { Sheet, SheetChoice, SheetHandle } from "./Sheet";
 import { TagPicker } from "./TagPicker";
 import { tagChipColor } from "./tagColor";
 import { heapNameOf, teamName } from "./teamName";
 import { useToast, useToastCount } from "./UndoToast";
+import { textAreaClass } from "./buttons";
 
 /** What is on screen over the page, so a key that opens another dialog waits: a dialog, or a confirmation. */
 export const OVERLAY = "[role=dialog], [role=alertdialog]";
@@ -591,7 +591,7 @@ export function AddItemDialog({
         value={draft.agentLine}
         onChange={(e) => set("agentLine", e.target.value)}
         maxLength={MAX_AGENT_LINE}
-        className={fieldClass}
+        className={`${textAreaClass} min-h-20`}
       />
     </label>
   );
@@ -635,20 +635,19 @@ export function AddItemDialog({
   );
   const submitKeys = MAC ? "⌘↵" : "Ctrl ↵";
   const addButton = (
-    <button
+    <SavingButton
+      pending={create.isPending}
       type="submit"
       disabled={!canAdd}
-      aria-busy={create.isPending || undefined}
       title={submitKeys}
       aria-keyshortcuts={MAC ? "Meta+Enter" : "Control+Enter"}
       className="inline-flex h-11 items-center gap-2 rounded-xl bg-ink px-5 text-sm font-semibold text-canvas disabled:not-aria-busy:opacity-40"
     >
-      <Saving pending={create.isPending} />
       {sending ? "Add and send" : "Add"}
       <Kbd onInk className={`${WIDE_HINT} items-center`}>
         {submitKeys}
       </Kbd>
-    </button>
+    </SavingButton>
   );
 
   return (
@@ -665,7 +664,7 @@ export function AddItemDialog({
               <>
                 {/* Above the keyboard: the title and the one-tap chips, with Add in reach at the bottom. */}
                 <div className="flex shrink-0 flex-col gap-2 px-4 pt-2.5">
-                  <span aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-line" />
+                  <SheetHandle />
                   <div className="flex items-center gap-2 text-[13px] text-ink-soft">
                     <h2 className="shrink-0">Add to {chooser}</h2>
                     <div role="status" className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-done">
@@ -963,7 +962,7 @@ function PhoneChips({
 }) {
   const [tagsOpen, setTagsOpen] = useState(false);
   return (
-    <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
+    <div className={chipRowClass}>
       <SizeChip label="Effort" value={draft.effort} onChange={(effort) => set("effort", effort)} />
       <SizeChip label="Impact" value={draft.impact} onChange={(impact) => set("impact", impact)} />
       {draft.tags.map((tag) => (

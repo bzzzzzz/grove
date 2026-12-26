@@ -4,13 +4,6 @@
 
 @import "@grove/web-shared/theme.css";
 
-/* iOS zooms in on a focused field whose text is under 16 px. */
-@media (pointer: coarse) {
-  select {
-    font-size: max(1rem, 1em);
-  }
-}
-
 /* What is shown while its next state loads dims only when that takes a while, as `late` in theme.css. */
 .late-dim[aria-busy="true"] {
   opacity: 0.6;

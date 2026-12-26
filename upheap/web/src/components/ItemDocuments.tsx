@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 
 import type { HeapRef } from "../api/client";
 import type { Item } from "../api/schema";
-import { sectionHeadingClass } from "./sectionHeading";
+import { sectionHeadingClass, sectionClass } from "./sectionHeading";
 
 /**
  * An item's documents (ux.md, The item §19): a row each in number order, with the title of the latest version as a link
@@ -14,7 +14,7 @@ export function ItemDocuments({ heapRef, item }: { heapRef: HeapRef; item: Item 
   const documents = item.documents ?? [];
   if (documents.length === 0) return null;
   return (
-    <section aria-label="Documents" className="flex flex-col gap-2 border-t border-line pt-3">
+    <section aria-label="Documents" className={sectionClass}>
       <h3 className={sectionHeadingClass}>Documents</h3>
       <ul className="flex flex-col gap-1">
         {documents.map((document) => {

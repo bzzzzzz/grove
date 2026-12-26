@@ -154,6 +154,16 @@ export function invalidateCounts(queryClient: QueryClient) {
 }
 
 /**
+ * Fetches every list and the counts again after a write, and doesn't wait for them: the write is done once the server
+ * has it.
+ */
+export function refreshLists(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: everyRankedKey });
+  void queryClient.invalidateQueries({ queryKey: acrossHeapsKey });
+  void invalidateCounts(queryClient);
+}
+
+/**
  * After a team tag is made (`renamed` false) or edited: the team's tag list and every heap's tag list of the team,
  * and after an edit also everything that shows tag names in the team's heaps. A merge (`merged`) also rewrote the
  * heaps' tag orders, so the heaps themselves are read again too.
@@ -205,7 +215,7 @@ export async function writeSavedItem(queryClient: QueryClient, heap: HeapRef, sa
  * row would still offer to send. Only the ranked lists are changed; the blocker candidates share their key's prefix
  * with another shape.
  */
-export function replaceListedItem(queryClient: QueryClient, saved: Item) {
+function replaceListedItem(queryClient: QueryClient, saved: Item) {
   const swap = (entries: RankedList["ranked"]) =>
     entries.map((entry) => (entry.item.id === saved.id ? { ...entry, item: saved } : entry));
   queryClient.setQueriesData<RankedList>({ queryKey: everyRankedKey }, (list) =>
@@ -214,6 +224,16 @@ export function replaceListedItem(queryClient: QueryClient, saved: Item) {
       : list,
   );
 }
+
+/** Writes the item a write answered with into its own cache and into the lists that hold it. */
+export async function writeListedItem(queryClient: QueryClient, heap: HeapRef, saved: Item) {
+  await writeSavedItem(queryClient, heap, saved);
+  replaceListedItem(queryClient, saved);
+}
+
+/** The newest version of `item` known: the one given, or the cached one if a save has landed since. */
+export const newestVersion = (queryClient: QueryClient, heap: HeapRef, item: Pick<Item, "key" | "version">) =>
+  Math.max(item.version, queryClient.getQueryData<Item>(itemKey(heap, item.key))?.version ?? 0);
 
 /** Takes the stuck row of the item `itemId` out of the cached Waiting for me, and out of its count. */
 export function dropStuckRow(queryClient: QueryClient, itemId: string) {

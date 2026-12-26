@@ -1,6 +1,7 @@
 // A record, laid out as Upheap lays out a document (DocumentPage.tsx): its title, its text and its children in a column,
 // and on a wide screen what describes it in a rail beside them: its type, its fields and the links that point at it. On a
 // narrower one, and beside a table or a PDF, which take the whole width, those are above and below the text.
+import { Button } from "@grove/web-shared/Button";
 import { useMedia } from "@grove/web-shared/media";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "@tanstack/react-router";
@@ -21,6 +22,9 @@ import { RecordLink, RefLink, TextLink, TextPlace } from "./TextLink";
 
 /** A PDF, which the browser's own viewer shows. */
 const isPdf = (mediaType: string | undefined) => mediaType === "application/pdf";
+
+/** A link with an icon before its words. */
+const fileLinkClass = `inline-flex items-center gap-1.5 ${linkClass}`;
 
 /** The images a browser shows, which the reader sends to be shown; every other blob is downloaded. */
 const SHOWN_IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -95,7 +99,7 @@ function Content({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   }
   const file = (
     <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-      <a href={url} download className={`inline-flex items-center gap-1.5 ${linkClass}`}>
+      <a href={url} download className={fileLinkClass}>
         <Download aria-hidden="true" className="size-4" />
         Download {record.name}
         {content.extension ? `.${content.extension}` : ""}
@@ -104,12 +108,7 @@ function Content({ graph, answer }: { graph: string; answer: RecordAnswer }) {
         {content.mediaType} · {fileSize(content.size)}
       </span>
       {isPdf(content.mediaType) && (
-        <a
-          href={pdfUrl(graph, record.path)}
-          target="_blank"
-          rel="noreferrer"
-          className={`inline-flex items-center gap-1.5 ${linkClass}`}
-        >
+        <a href={pdfUrl(graph, record.path)} target="_blank" rel="noreferrer" className={fileLinkClass}>
           <ExternalLink aria-hidden="true" className="size-4" />
           Open in a new tab
         </a>
@@ -204,14 +203,10 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
           <div className="flex items-start justify-between gap-3">
             <h1 className="min-w-0 text-2xl font-semibold break-words">{record.title}</h1>
             {answer.editable && !isEditing && (
-              <button
-                type="button"
-                onClick={() => setIsEditing(true)}
-                className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 text-sm font-medium text-ink-soft hover:text-ink pointer-coarse:h-11"
-              >
+              <Button small onClick={() => setIsEditing(true)} className="cursor-pointer">
                 <Pencil aria-hidden="true" className="size-3.5" />
                 Edit
-              </button>
+              </Button>
             )}
           </div>
           {!hasRail && (
@@ -263,6 +258,19 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   );
 }
 
+const onwardClass = `mt-3 inline-block text-sm ${linkClass}`;
+
+/** What shows in place of a record that isn't there, with the link that leads on. */
+function Nothing({ title, why, children }: { title: string; why?: string; children: ReactNode }) {
+  return (
+    <div className="py-16 text-center">
+      <p className="text-lg font-semibold">{title}</p>
+      {why !== undefined && <p className="mt-1 text-sm text-muted">{why}</p>}
+      {children}
+    </div>
+  );
+}
+
 /** The record at `path`, or with `or`, the one there when `path` finds none, as a link in text names it. The record that
  * was on screen stays until this one is there. */
 export function RecordPage({ graph, path, or }: { graph: string; path: string; or?: string }) {
@@ -279,23 +287,20 @@ export function RecordPage({ graph, path, or }: { graph: string; path: string; o
     const error = read.error;
     if (error instanceof ApiError && error.code === "not_found") {
       return (
-        <div className="py-16 text-center">
-          <p className="text-lg font-semibold">No such record</p>
-          <p className="mt-1 text-sm text-muted">{error.message}</p>
-          <Link to="/g/$graph/$" params={{ graph, _splat: "" }} className={`mt-3 inline-block text-sm ${linkClass}`}>
+        <Nothing title="No such record" why={error.message}>
+          <Link to="/g/$graph/$" params={{ graph, _splat: "" }} className={onwardClass}>
             Go to {graph}
           </Link>
-        </div>
+        </Nothing>
       );
     }
     if (error instanceof ApiError && error.code === "unknown_graph") {
       return (
-        <div className="py-16 text-center">
-          <p className="text-lg font-semibold">{error.message}</p>
-          <Link to="/" className={`mt-3 inline-block text-sm ${linkClass}`}>
+        <Nothing title={error.message}>
+          <Link to="/" className={onwardClass}>
             Go to the first graph
           </Link>
-        </div>
+        </Nothing>
       );
     }
     return <ErrorText error={error} />;

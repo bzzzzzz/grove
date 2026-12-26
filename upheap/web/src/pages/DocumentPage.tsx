@@ -19,6 +19,9 @@ import { FramePublisher, htmlBlockAddress, htmlBlockPage, publisherName } from "
 import { NotFound } from "../components/NotFound";
 import { Switch } from "../components/Switch";
 
+const versionSelectClass =
+  "h-8 cursor-pointer rounded-lg border border-line bg-surface px-2 font-medium text-ink pointer-coarse:h-11";
+
 /**
  * One version of a document of an item (ux.md, Documents): its title, who published it and when, a picker of the
  * versions, its blocks in order, and the comments on it. `version` is the one asked for; the latest without it. Raw HTML
@@ -152,7 +155,7 @@ function LoadedDocument({
                   // The view stays on across versions, except on v1, which has nothing older.
                   go(n, from !== undefined && n > 1 ? n - 1 : undefined);
                 }}
-                className="h-8 cursor-pointer rounded-lg border border-line bg-surface px-2 font-medium text-ink pointer-coarse:h-11"
+                className={versionSelectClass}
               >
                 {[...versions].reverse().map((summary) => (
                   <option key={summary.number} value={summary.number}>
@@ -174,7 +177,7 @@ function LoadedDocument({
                       aria-label="Compare with"
                       value={from}
                       onChange={(e) => go(shown.number, Number(e.target.value))}
-                      className="h-8 cursor-pointer rounded-lg border border-line bg-surface px-2 font-medium text-ink pointer-coarse:h-11"
+                      className={versionSelectClass}
                     >
                       {Array.from({ length: shown.number - 1 }, (_, index) => shown.number - 1 - index).map((n) => (
                         <option key={n} value={n}>

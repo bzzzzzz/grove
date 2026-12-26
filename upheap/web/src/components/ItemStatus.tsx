@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { requestIdOf, type HeapRef } from "../api/client";
 import { usePlaceItem, useResetPlacement } from "../api/queries/placing";
 import type { Item, RankedItem, RankedList } from "../api/schema";
-import { chipClass, compactButtonClass } from "./buttons";
+import { chipClass, compactButtonClass, fieldLabelClass } from "./buttons";
 import { itemProblem } from "./itemProblems";
 import { AgentChip, ChangesAskedButton, SendToAgentButton } from "./ItemTurn";
 import { KindIcon, StageIcon } from "./kindIcons";
@@ -15,6 +15,7 @@ import { PopoverSheet } from "./PopoverSheet";
 import { formatDate, isToCome } from "./reminders";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
+import { sectionClass } from "./sectionHeading";
 
 // With spaces, so the line reads as "Task · With context · Open" to anything that takes its text.
 const dot = (
@@ -244,8 +245,8 @@ function RankChip({ entry }: { entry: RankedItem }) {
           </ul>
         )}
         {entry.held_back_by.length > 0 && (
-          <div className={hasContributors ? "flex flex-col gap-2 border-t border-line pt-3" : "contents"}>
-            <h3 id={heldBackId} className="text-xs font-medium text-ink-soft">
+          <div className={hasContributors ? sectionClass : "contents"}>
+            <h3 id={heldBackId} className={fieldLabelClass}>
               Held back by
             </h3>
             <ul aria-labelledby={heldBackId} className="flex flex-col gap-1.5">

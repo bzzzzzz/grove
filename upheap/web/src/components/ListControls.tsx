@@ -46,6 +46,7 @@ import {
   type ShownState,
   type ViewSetting,
 } from "./listView";
+import { fieldLabelClass } from "./buttons";
 
 export type Panel = "filters" | null;
 
@@ -447,7 +448,7 @@ function NarrowSection({
     <Section title="Narrow down">
       {team && team.me.teams.length > 1 && (
         <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-ink-soft">Team</span>
+          <span className={fieldLabelClass}>Team</span>
           <ChipChoice
             label="Team"
             options={[
@@ -615,7 +616,7 @@ function Toggle({
 function PanelRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div role="group" aria-label={label} className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-ink-soft">{label}</span>
+      <span className={fieldLabelClass}>{label}</span>
       <div className="flex flex-wrap items-center gap-1.5">{children}</div>
     </div>
   );

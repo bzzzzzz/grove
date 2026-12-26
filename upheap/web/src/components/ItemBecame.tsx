@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 
+import { heapOf } from "../api/client";
 import type { Item, StepState } from "../api/schema";
 import { textLinkClass } from "./buttons";
 import { useOverListLink } from "./overList";
@@ -34,8 +35,8 @@ export function ItemBecame({ item }: { item: Item }) {
           <li key={child.id} className="flex items-baseline gap-2 break-words">
             <Link
               to="/teams/$team/heaps/$heap/items/$item"
-              params={{ team: child.heap.team_slug, heap: child.heap.slug, item: child.key }}
-              {...overList({ team: child.heap.team_slug, heap: child.heap.slug }, child.key)}
+              params={{ ...heapOf(child), item: child.key }}
+              {...overList(heapOf(child), child.key)}
               className={textLinkClass}
             >
               {child.title}
@@ -49,8 +50,8 @@ export function ItemBecame({ item }: { item: Item }) {
               A step of{" "}
               <Link
                 to="/teams/$team/heaps/$heap/items/$item"
-                params={{ team: step.task.heap.team_slug, heap: step.task.heap.slug, item: step.task.key }}
-                {...overList({ team: step.task.heap.team_slug, heap: step.task.heap.slug }, step.task.key)}
+                params={{ ...heapOf(step.task), item: step.task.key }}
+                {...overList(heapOf(step.task), step.task.key)}
                 className={textLinkClass}
               >
                 “{step.task.title}”

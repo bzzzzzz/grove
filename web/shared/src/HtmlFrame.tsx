@@ -7,7 +7,10 @@ const START_HEIGHT = 160;
 const MIN_HEIGHT = 48;
 const MAX_HEIGHT = 1600;
 
-/** What never goes in a frame's `sandbox`, and why, is in `HtmlFrame`'s comment. */
+/**
+ * What a frame is sandboxed with, a diagram's too: scripts run and nothing else is allowed, so it has an opaque origin.
+ * What never goes in it, and why, is in `HtmlFrame`'s comment.
+ */
 export const FRAME_SANDBOX = "allow-scripts";
 
 /**

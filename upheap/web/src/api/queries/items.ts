@@ -5,13 +5,14 @@ import {
   apiKey,
   itemKey,
   invalidateHeap,
-  replaceListedItem,
   closedKey,
   distinctHeaps,
   dropWaitingRows,
   itemEditsScope,
   itemEditKey,
   writeSavedItem,
+  newestVersion,
+  writeListedItem,
 } from "./keys";
 
 /**
@@ -66,10 +67,12 @@ async function patchAtNewestVersion(
   item: Pick<Item, "key" | "version">,
   patch: ItemPatchRequest,
 ) {
-  const version = Math.max(item.version, queryClient.getQueryData<Item>(itemKey(heap, item.key))?.version ?? 0);
   return unwrap(
     await api.PATCH("/api/v1/teams/{team}/heaps/{heap}/items/{item}", {
-      params: { path: { ...heap, item: item.key }, header: { "If-Match": `"${version}"` } },
+      params: {
+        path: { ...heap, item: item.key },
+        header: { "If-Match": `"${newestVersion(queryClient, heap, item)}"` },
+      },
       body: patch,
     }),
   );
@@ -171,8 +174,7 @@ export function useUnblock(heap: HeapRef) {
     mutationFn: (item: Pick<Item, "key" | "version">) =>
       patchAtNewestVersion(queryClient, heap, item, { state: "open" }),
     onSuccess: async (saved) => {
-      await writeSavedItem(queryClient, heap, saved);
-      replaceListedItem(queryClient, saved);
+      await writeListedItem(queryClient, heap, saved);
       dropWaitingRows(queryClient, saved.id, "blocker_gone");
       dropWaitingRows(queryClient, saved.id, "blocker_left_team");
     },
@@ -183,15 +185,17 @@ export function useUnblock(heap: HeapRef) {
   });
 }
 
+const reopen = async (heap: HeapRef, item: Item) =>
+  unwrap(
+    await api.POST("/api/v1/teams/{team}/heaps/{heap}/items/{item}/reopen", {
+      params: { path: { ...heap, item: item.key }, header: { "If-Match": `"${item.version}"` } },
+    }),
+  );
+
 export function useReopenItem(heap: HeapRef) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (item: Item) =>
-      unwrap(
-        await api.POST("/api/v1/teams/{team}/heaps/{heap}/items/{item}/reopen", {
-          params: { path: { ...heap, item: item.key }, header: { "If-Match": `"${item.version}"` } },
-        }),
-      ),
+    mutationFn: (item: Item) => reopen(heap, item),
     onSettled: () => invalidateHeap(queryClient, heap),
   });
 }
@@ -200,12 +204,7 @@ export function useReopenItem(heap: HeapRef) {
 export function useReopenAcrossHeaps() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ heap, item }: { heap: HeapRef; item: Item }) =>
-      unwrap(
-        await api.POST("/api/v1/teams/{team}/heaps/{heap}/items/{item}/reopen", {
-          params: { path: { ...heap, item: item.key }, header: { "If-Match": `"${item.version}"` } },
-        }),
-      ),
+    mutationFn: ({ heap, item }: { heap: HeapRef; item: Item }) => reopen(heap, item),
     onSettled: (_saved, _error, { heap }) => invalidateHeap(queryClient, heap),
   });
 }

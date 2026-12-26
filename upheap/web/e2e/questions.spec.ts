@@ -3,40 +3,34 @@
 // them from the web app. Server build only.
 import type { Page } from "@playwright/test";
 
-import { changeState, closeItem, expect, headers, isPhone, itemPane, openChildHeap, test } from "./fixtures";
-
-type Seed = {
-  kind: "question" | "request";
-  text: string;
-  details?: string;
-  choices?: string[];
-  many?: boolean;
-  step?: number;
-};
+import {
+  type QuestionSeed,
+  changeState,
+  closeItem,
+  expect,
+  headers,
+  isPhone,
+  itemPane,
+  noteWithQuestions,
+  openByKey,
+  openChildHeap,
+  patch,
+  test,
+} from "./fixtures";
 
 /** Adds an item through the API, with these questions in order, and opens it. Returns its address in the API. */
-async function itemWithQuestions(page: Page, heapPath: string, title: string, questions: Seed[], task = false) {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, { headers, data: { title, need: "expected" } });
-  expect(created.status()).toBe(201);
-  const { key, version } = await created.json();
-  const item = `/api/v1${heapPath}/items/${key}`;
-  if (task) {
-    const made = await page.request.patch(item, {
-      headers: { ...headers, "If-Match": `"${version}"` },
-      data: { kind: "task" },
-    });
-    expect(made.status()).toBe(200);
-    const step = await page.request.post(`${item}/steps`, { headers, data: { title: "Pick the CA" } });
-    expect(step.status()).toBe(201);
-  }
-  for (const body of questions) {
-    const asked = await page.request.post(`${item}/questions`, { headers, data: body });
-    expect(asked.status()).toBe(201);
-  }
-  await page.goto(`${heapPath}/items/${key}`);
-  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue(title);
+async function itemWithQuestions(page: Page, heapPath: string, title: string, questions: QuestionSeed[], task = false) {
+  const { key, item } = await noteWithQuestions(page, heapPath, title, questions, { task });
+  await openByKey(page, heapPath, key, title);
   return item;
 }
+
+/** An item with two questions that have no choices, "Which CA do we use?" and "Who signs off?". */
+const itemWithTwoQuestions = (page: Page, heapPath: string) =>
+  itemWithQuestions(page, heapPath, "Rotate the certs", [
+    { kind: "question", text: "Which CA do we use?" },
+    { kind: "question", text: "Who signs off?" },
+  ]);
 
 /** The block at the top that holds what waits, the open questions among it. */
 const topWaits = (page: Page) => itemPane(page).getByRole("region", { name: "Waits for you", exact: true });
@@ -46,6 +40,13 @@ const answered = (page: Page) =>
   itemPane(page)
     .locator("details")
     .filter({ hasText: /^\d+ (answered|closed)/ });
+
+/** Unfolds the answered questions, and returns their fold. */
+async function openAnswered(page: Page) {
+  const folded = answered(page);
+  await folded.locator("summary").click();
+  return folded;
+}
 
 /** The item's questions as the API has them, by number. */
 async function questionsOf(page: Page, item: string) {
@@ -207,10 +208,7 @@ test("the Ask form keeps its draft: Ask is off until it is valid, Escape keeps a
 });
 
 test("a question without choices is answered with text, and then reads in Questions", async ({ page, heapPath }) => {
-  const item = await itemWithQuestions(page, heapPath, "Rotate the certs", [
-    { kind: "question", text: "Which CA do we use?" },
-    { kind: "question", text: "Who signs off?" },
-  ]);
+  const item = await itemWithTwoQuestions(page, heapPath);
 
   const section = waits(page);
   // At the top, in Waits for you, it says how many wait, over the questions themselves.
@@ -269,10 +267,7 @@ test("Skip to details goes past the open questions to the fields, and the link i
   page,
   heapPath,
 }) => {
-  await itemWithQuestions(page, heapPath, "Rotate the certs", [
-    { kind: "question", text: "Which CA do we use?" },
-    { kind: "question", text: "Who signs off?" },
-  ]);
+  await itemWithTwoQuestions(page, heapPath);
   const fields = itemPane(page).getByRole("region", { name: "Fields", exact: true });
   const top = topWaits(page);
   // The questions come before the fields.
@@ -338,8 +333,7 @@ test("a choice question is answered by one pick, a many-choice one by any number
   await many.getByRole("button", { name: "Reply", exact: true }).click();
   await expect(section).toHaveCount(0);
 
-  const folded = answered(page);
-  await folded.locator("summary").click();
+  const folded = await openAnswered(page);
   await expect(folded).toContainText("→ Let's Encrypt");
   await expect(folded).toContainText("Free and automatic");
   await expect(folded).toContainText("→ EU, Asia");
@@ -361,8 +355,7 @@ test("an answered question's reply is changed from the fold, and Cancel drops th
   await one.getByRole("button", { name: "Reply", exact: true }).click();
   await expect(waits(page)).toHaveCount(0);
 
-  const folded = answered(page);
-  await folded.locator("summary").click();
+  const folded = await openAnswered(page);
   await expect(folded).toContainText("→ Internal");
   const change = folded.getByRole("button", { name: "Change reply", exact: true });
 
@@ -448,8 +441,7 @@ test("web addresses and Markdown links in the text and choices are links, and th
   await row.getByRole("button", { name: "Reply", exact: true }).click();
   await expect(waits(page)).toHaveCount(0);
   // Picked, the choice reads back with its link.
-  const folded = answered(page);
-  await folded.locator("summary").click();
+  const folded = await openAnswered(page);
   await expect(folded).toContainText("→ Yes, as in the mockup");
   await expect(
     folded.locator("p", { hasText: "→" }).getByRole("link", { name: "the mockup", exact: true }),
@@ -479,8 +471,7 @@ test("a request is replied to at once with Done or Can't be done, and a comment"
   await firewall.getByRole("button", { name: "Can't be done", exact: true }).click();
   await expect(section).toHaveCount(0);
 
-  const folded = answered(page);
-  await folded.locator("summary").click();
+  const folded = await openAnswered(page);
   await expect(folded).toContainText("→ Done");
   await expect(folded).toContainText("Token is in the vault.");
   await expect(folded).toContainText("→ Can't be done");
@@ -541,8 +532,7 @@ test("details render as Markdown, and a reply's comment renders below its picks"
   await other.getByRole("button", { name: "Reply", exact: true }).click();
   await expect(section).toHaveCount(0);
 
-  const folded = answered(page);
-  await folded.locator("summary").click();
+  const folded = await openAnswered(page);
   const picked = folded.getByRole("listitem").filter({ hasText: "Which CA?" });
   await expect(picked.getByText("→ B", { exact: true })).toBeVisible();
   await expect(picked.locator("strong").last()).toHaveText("trust");
@@ -554,10 +544,7 @@ test("details render as Markdown, and a reply's comment renders below its picks"
 });
 
 test("someone else's reply meanwhile takes the row away with a note", async ({ page, heapPath }) => {
-  const item = await itemWithQuestions(page, heapPath, "Rotate the certs", [
-    { kind: "question", text: "Which CA do we use?" },
-    { kind: "question", text: "Who signs off?" },
-  ]);
+  const item = await itemWithTwoQuestions(page, heapPath);
   const section = waits(page);
   const row = section.getByRole("listitem").filter({ hasText: "Which CA do we use?" });
   await row.getByLabel("Answer").fill("My answer");
@@ -654,11 +641,7 @@ test("closing the item before a reply lands keeps a note with the comment", asyn
 
   // Another member closes the item while the row is open.
   const current = await (await page.request.get(item)).json();
-  const closed = await page.request.patch(item, {
-    headers: { ...headers, "If-Match": `"${current.version}"` },
-    data: { state: "wont_do" },
-  });
-  expect(closed.ok()).toBe(true);
+  await patch(page, item, current.version, { state: "wont_do" });
 
   await row.getByRole("button", { name: "Reply", exact: true }).click();
   await expect(waits(page)).toHaveCount(0);

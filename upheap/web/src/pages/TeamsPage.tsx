@@ -9,6 +9,7 @@ import { NameAndLinkForm } from "../components/NameAndLinkForm";
 import { useReturnFocus } from "../components/useConfirmation";
 import { teamName } from "../components/teamName";
 import { plural } from "../components/words";
+import { pageTitleClass, pageSubtitleClass } from "../components/sectionHeading";
 
 /** The caller's teams, and Create team, which opens a form for a new one (S-teams, WideTeams). */
 export function TeamsPage() {
@@ -27,8 +28,8 @@ export function TeamsPage() {
     <main className="flex flex-col gap-3.5 text-sm max-sm:text-[15px]">
       <div className="mt-6 flex items-end gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h1 className="text-[22px] font-semibold tracking-[-0.015em]">Teams</h1>
-          <p className="text-[13px] text-ink-soft max-sm:text-sm">A team groups your heaps.</p>
+          <h1 className={pageTitleClass}>Teams</h1>
+          <p className={pageSubtitleClass}>A team groups your heaps.</p>
         </div>
         {me.allowed_actions.includes("create_team") && (
           <button

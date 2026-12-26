@@ -2,24 +2,15 @@
 // the API, as a loop would: add, send, claim, reach. Server build only.
 import type { Page } from "@playwright/test";
 
-import { expect, headers, isPhone, openAgents, refOf, test } from "./fixtures";
+import { addNote, create, expect, headers, isPhone, openAgents, sendAndClaim, test } from "./fixtures";
 
 // A claim names the test's heap, and gives work only from the account's agent heaps.
 
 /** Adds a note with a context, sends it to an agent and claims it. Returns the item's address and the run's ID. */
 async function claimed(page: Page, heapPath: string, title: string) {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title, need: "expected", description: "Why and how" },
-  });
-  expect(created.status()).toBe(201);
-  const { key } = await created.json();
-  const item = `/api/v1${heapPath}/items/${key}`;
-  expect((await page.request.post(`${item}/turn`, { headers, data: { reach: "one" } })).status()).toBe(201);
-  const claim = await page.request.post("/api/v1/work/runs", { headers, data: { heaps: [refOf(heapPath)] } });
-  expect(claim.status()).toBe(201);
-  const { run } = await claim.json();
-  return { item, run: run.id as string };
+  const { item } = await addNote(page, heapPath, title, { description: "Why and how" });
+  const run = await sendAndClaim(page, heapPath, item);
+  return { item, run };
 }
 
 /** Has the agent reach the goal of the run's turn. */
@@ -89,11 +80,7 @@ test("a run that went past its goal says it skipped the goal", async ({ page, he
   const version = (await (await page.request.get(item)).json()).version;
   const inRun = { ...headers, "upheap-run": run, "if-match": String(version) };
   expect((await page.request.patch(item, { headers: inRun, data: { kind: "task" } })).status()).toBe(200);
-  const step = await page.request.post(`${item}/steps`, {
-    headers: { ...headers, "upheap-run": run },
-    data: { title: "Order the keys" },
-  });
-  expect(step.status()).toBe(201);
+  await create(page, `${item}/steps`, { title: "Order the keys" }, run);
   await reach(page, run, "Went straight on", [], "defined");
 
   await openAgents(page);

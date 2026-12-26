@@ -3,10 +3,3 @@
 @import "tailwindcss" source(".");
 
 @import "@grove/web-shared/theme.css";
-
-/* iOS zooms in on a focused field whose text is under 16 px. */
-@media (pointer: coarse) {
-  textarea {
-    font-size: max(1rem, 1em);
-  }
-}

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from "react";
 
 import { compactButtonClass } from "./buttons";
 import { ProblemText } from "./ProblemText";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 
 /**
  * The inline confirm of a wide screen (ux.md, Rules §1): focus moves to it, and Escape or Cancel goes back to the button that asked.
@@ -52,16 +52,13 @@ export function InlineConfirm({
         >
           Cancel
         </button>
-        <button
-          type="button"
-          disabled={pending}
-          aria-busy={pending || undefined}
+        <SavingButton
+          pending={pending}
           onClick={onConfirm}
           className={`${compactButtonClass.danger} py-1.5 text-[13px]`}
         >
-          <Saving pending={pending} />
           {confirmLabel}
-        </button>
+        </SavingButton>
       </div>
       <ProblemText error={error} className="text-overdue-ink" />
     </div>

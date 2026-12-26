@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { Check } from "lucide-react";
-import { Header, MenuItem, Popover } from "react-aria-components";
+import type { ReactNode, Ref } from "react";
+import { Check, Ellipsis } from "lucide-react";
+import { Button, Header, Menu, MenuItem, MenuTrigger, Popover, type Key } from "react-aria-components";
 
 /**
  * A menu's popover. On a phone it's a sheet from the bottom, over a dimmed page (the spread shadow), whatever its
@@ -22,6 +22,36 @@ export function MenuPopover({
     >
       {children}
     </Popover>
+  );
+}
+
+/** The ⋯ button, whose look is `className`, and its menu. `label` names both. */
+export function MoreMenu({
+  label,
+  className,
+  buttonRef,
+  placement = "bottom end",
+  onAction,
+  children,
+}: {
+  label: string;
+  className: string;
+  buttonRef?: Ref<HTMLButtonElement>;
+  placement?: "bottom start" | "bottom end";
+  onAction?: (key: Key) => void;
+  children: ReactNode;
+}) {
+  return (
+    <MenuTrigger>
+      <Button ref={buttonRef} aria-label={label} className={className}>
+        <Ellipsis aria-hidden="true" className="size-4" />
+      </Button>
+      <MenuPopover placement={placement}>
+        <Menu aria-label={label} className="outline-none" onAction={onAction}>
+          {children}
+        </Menu>
+      </MenuPopover>
+    </MenuTrigger>
   );
 }
 

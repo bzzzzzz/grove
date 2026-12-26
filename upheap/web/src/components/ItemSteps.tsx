@@ -1,31 +1,23 @@
 import { linkClass, Markdown } from "@grove/web-shared/Markdown";
 import { Link } from "@tanstack/react-router";
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronRight,
-  CircleMinus,
-  Ellipsis,
-  GripVertical,
-  Minus,
-  Plus,
-  Undo2,
-} from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Menu, MenuTrigger } from "react-aria-components";
+import { ArrowDown, ArrowUp, Check, ChevronRight, CircleMinus, GripVertical, Minus, Plus, Undo2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { Button, Checkbox } from "react-aria-components";
 
-import type { HeapRef } from "../api/client";
+import { heapOf, type HeapRef } from "../api/client";
 import type { Item, Step, StepPatch } from "../api/schema";
 import { useAddStep, useUpdateStep } from "../api/queries/steps";
-import { compactButtonClass, editorBoxClass } from "./buttons";
+import { compactButtonClass, editorBoxClass, focusClass, textButtonClass, iconButtonClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
-import { MenuEntry, MenuPopover } from "./Menu";
+import { MenuEntry, MoreMenu } from "./Menu";
 import { useOverListLink } from "./overList";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 import { useDragToReorder, type GripProps } from "./useDragToReorder";
+import { titleKeys } from "./titleKeys";
+import { useReturnFocus } from "./useConfirmation";
+import { DropLine } from "./DropLine";
 
 /**
  * A task's steps (ux.md, The item point 11): a checklist, inline at every width, each step saving as it's changed. An
@@ -130,13 +122,7 @@ export function ItemSteps({ heapRef, item }: { heapRef: HeapRef; item: Item }) {
               }
             />
           ))}
-          {drag.lineY !== null && (
-            <li
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 h-0.5 bg-accent"
-              style={{ top: drag.lineY - 1 }}
-            />
-          )}
+          {drag.lineY !== null && <DropLine y={drag.lineY} />}
         </ul>
       )}
       <span role="status" className="sr-only">
@@ -160,8 +146,7 @@ export function ItemSteps({ heapRef, item }: { heapRef: HeapRef; item: Item }) {
 }
 
 const slotClass = "flex size-9 shrink-0 items-center justify-center pointer-coarse:size-11";
-const iconButtonClass =
-  "flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-soft outline-none hover:bg-sunken data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent pointer-coarse:size-11";
+const stepButtonClass = `${iconButtonClass} shrink-0 ${focusClass}`;
 
 function StepRow({
   step,
@@ -287,18 +272,7 @@ function StepRow({
               defaultValue={step.title}
               rows={1}
               onBlur={(e) => saveTitle(e.target)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.currentTarget.blur();
-                } else if (e.key === "Escape") {
-                  // Undoes the typing, and keeps the item open.
-                  e.preventDefault();
-                  e.stopPropagation();
-                  e.currentTarget.value = step.title;
-                  e.currentTarget.blur();
-                }
-              }}
+              onKeyDown={titleKeys(step.title)}
               className={`field-sizing-content min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-snug outline-none ${
                 dropped ? "text-muted line-through" : ""
               }`}
@@ -319,7 +293,7 @@ function StepRow({
             onPress={onToggleContext}
             aria-label={contextShown ? "Hide context" : "Show context"}
             aria-expanded={contextShown}
-            className={iconButtonClass}
+            className={stepButtonClass}
           >
             <ChevronRight
               aria-hidden="true"
@@ -328,34 +302,27 @@ function StepRow({
           </Button>
         )}
         {canEdit && (
-          <MenuTrigger>
-            <Button aria-label="Step actions" className={iconButtonClass}>
-              <Ellipsis aria-hidden="true" className="size-4" />
-            </Button>
-            <MenuPopover placement="bottom end">
-              <Menu aria-label="Step actions" className="outline-none">
-                {canMoveUp && (
-                  <MenuEntry id="move-up" icon={ArrowUp} onAction={() => onMove(-1)}>
-                    Move up
-                  </MenuEntry>
-                )}
-                {canMoveDown && (
-                  <MenuEntry id="move-down" icon={ArrowDown} onAction={() => onMove(1)}>
-                    Move down
-                  </MenuEntry>
-                )}
-                {dropped ? (
-                  <MenuEntry id="restore" icon={Undo2} onAction={() => onSave({ state: "open" })}>
-                    Restore
-                  </MenuEntry>
-                ) : (
-                  <MenuEntry id="drop" icon={CircleMinus} onAction={() => onSave({ state: "dropped" })}>
-                    Drop
-                  </MenuEntry>
-                )}
-              </Menu>
-            </MenuPopover>
-          </MenuTrigger>
+          <MoreMenu label="Step actions" className={stepButtonClass}>
+            {canMoveUp && (
+              <MenuEntry id="move-up" icon={ArrowUp} onAction={() => onMove(-1)}>
+                Move up
+              </MenuEntry>
+            )}
+            {canMoveDown && (
+              <MenuEntry id="move-down" icon={ArrowDown} onAction={() => onMove(1)}>
+                Move down
+              </MenuEntry>
+            )}
+            {dropped ? (
+              <MenuEntry id="restore" icon={Undo2} onAction={() => onSave({ state: "open" })}>
+                Restore
+              </MenuEntry>
+            ) : (
+              <MenuEntry id="drop" icon={CircleMinus} onAction={() => onSave({ state: "dropped" })}>
+                Drop
+              </MenuEntry>
+            )}
+          </MoreMenu>
         )}
       </div>
       {contextShown && (
@@ -407,7 +374,7 @@ function StepRow({
                     setFocusContext(true);
                     setEditingContext(true);
                   }}
-                  className={`${compactButtonClass.quiet} -ml-3 min-h-9 outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent`}
+                  className={`${compactButtonClass.quiet} -ml-3 min-h-9 ${focusClass}`}
                 >
                   Edit
                 </Button>
@@ -419,8 +386,8 @@ function StepRow({
               From:{" "}
               <Link
                 to="/teams/$team/heaps/$heap/items/$item"
-                params={{ team: step.origin.heap.team_slug, heap: step.origin.heap.slug, item: step.origin.key }}
-                {...overList({ team: step.origin.heap.team_slug, heap: step.origin.heap.slug }, step.origin.key)}
+                params={{ ...heapOf(step.origin), item: step.origin.key }}
+                {...overList(heapOf(step.origin), step.origin.key)}
                 className={linkClass}
               >
                 “{step.origin.title}”, a {step.origin.kind}
@@ -443,17 +410,9 @@ function StepRow({
 function AddStep({ saving, onAdd }: { saving: boolean; onAdd: (title: string) => Promise<boolean> }) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
-  const buttonRef = useRef<HTMLButtonElement>(null);
+  const { ref: buttonRef, returnFocus } = useReturnFocus<HTMLButtonElement>(adding);
   // Escape closes the field, and the blur that may follow it must not add what was typed.
   const cancelled = useRef(false);
-  const returnFocus = useRef(false);
-
-  useEffect(() => {
-    if (!adding && returnFocus.current) {
-      returnFocus.current = false;
-      buttonRef.current?.focus();
-    }
-  }, [adding]);
 
   if (!adding) {
     return (
@@ -463,7 +422,7 @@ function AddStep({ saving, onAdd }: { saving: boolean; onAdd: (title: string) =>
           cancelled.current = false;
           setAdding(true);
         }}
-        className="-ml-1 flex min-h-9 items-center gap-2 self-start rounded-lg px-1 text-sm text-ink-soft outline-none hover:text-ink data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent pointer-coarse:min-h-11"
+        className={`${textButtonClass} gap-2 ${focusClass}`}
       >
         {saving ? <Saving pending /> : <Plus aria-hidden="true" className="size-4" />}
         Add a step
@@ -499,7 +458,7 @@ function AddStep({ saving, onAdd }: { saving: boolean; onAdd: (title: string) =>
             e.preventDefault();
             e.stopPropagation();
             cancelled.current = true;
-            returnFocus.current = true;
+            returnFocus();
             setDraft("");
             setAdding(false);
           }

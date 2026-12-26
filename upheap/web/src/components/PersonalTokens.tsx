@@ -6,11 +6,12 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { API_ROOT } from "../api/address";
 import type { PersonalToken, PersonalTokenExpiry } from "../api/schema";
 import { useMakePersonalToken, usePersonalTokens, useRevokePersonalToken } from "../api/queries/signIns";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, fieldLabelClass } from "./buttons";
 import { useCopyText } from "./copyLink";
 import { ProblemText } from "./ProblemText";
 import { useReturnFocus } from "./useConfirmation";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
+import { AccountCard } from "./AccountCard";
 
 const code = (text: string) => <code className="font-mono text-[0.92em]">{text}</code>;
 
@@ -44,10 +45,7 @@ export function PersonalTokensSection() {
   const revoke = useRevokePersonalToken();
 
   return (
-    <section aria-labelledby="tokens" className="rounded-[14px] border border-line bg-surface p-5">
-      <h2 id="tokens" ref={heading} tabIndex={-1} className="text-base font-semibold">
-        Tokens
-      </h2>
+    <AccountCard id="tokens" title="Tokens" heading={heading}>
       <p className="mt-1 text-sm text-ink-soft">
         For a machine with no browser or keychain, such as CI or a container: give it a token in {code("UPHEAP_TOKEN")}.
         A token can do anything you can.
@@ -78,7 +76,7 @@ export function PersonalTokensSection() {
       )}
       <MakeToken />
       <div role="status">{notice !== null && <p className="mt-3 text-sm text-ink-soft">{notice}</p>}</div>
-    </section>
+    </AccountCard>
   );
 }
 
@@ -124,17 +122,9 @@ function TokenRow({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            autoFocus
-            onClick={onConfirm}
-            disabled={pending}
-            aria-busy={pending || undefined}
-            className={compactButtonClass.danger}
-          >
-            <Saving pending={pending} />
+          <SavingButton pending={pending} autoFocus onClick={onConfirm} className={compactButtonClass.danger}>
             Revoke
-          </button>
+          </SavingButton>
         </div>
         <ProblemText error={error} className="text-overdue-ink" />
       </div>
@@ -258,7 +248,7 @@ function MakeForm({
       className="mt-3 flex flex-wrap items-end gap-x-3 gap-y-3"
     >
       <label className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
-        <span className="text-xs font-medium text-ink-soft">Name</span>
+        <span className={fieldLabelClass}>Name</span>
         <input
           autoFocus
           required
@@ -270,7 +260,7 @@ function MakeForm({
         />
       </label>
       <label className="flex min-w-0 basis-36 flex-col gap-1.5">
-        <span className="text-xs font-medium text-ink-soft">Expires</span>
+        <span className={fieldLabelClass}>Expires</span>
         <select
           value={expires}
           onChange={(event) => setExpires(event.target.value as PersonalTokenExpiry)}
@@ -284,15 +274,14 @@ function MakeForm({
         </select>
       </label>
       <div className="flex items-center gap-2">
-        <button
+        <SavingButton
+          pending={pending}
           type="submit"
-          disabled={pending || name.trim() === ""}
-          aria-busy={pending || undefined}
+          disabled={name.trim() === ""}
           className={compactButtonClass.primary}
         >
-          <Saving pending={pending} />
           Make token
-        </button>
+        </SavingButton>
         <button type="button" onClick={onCancel} className={compactButtonClass.quiet}>
           Cancel
         </button>

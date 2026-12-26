@@ -1,4 +1,4 @@
-import { addItem, expect, markDoneFromList, row, test } from "./fixtures";
+import { addItem, expect, markDoneFromList, row, teamIn, test } from "./fixtures";
 
 // Not-found pages, the connection banner and the request ID on server errors (ux.md, Conflicts and errors).
 
@@ -17,7 +17,7 @@ test("a missing team shows its own page with a link to the teams", async ({ page
 });
 
 test("a missing heap shows its own page", async ({ page, heapPath }) => {
-  const team = /\/teams\/([^/]+)\//.exec(heapPath)?.[1];
+  const team = teamIn(heapPath);
   await page.goto(`/teams/${team}/heaps/no-such-heap`);
   await expect(page.getByRole("heading", { name: "This heap isn't here", level: 1 })).toBeVisible();
 });

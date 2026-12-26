@@ -1,6 +1,6 @@
 // A document's Show changes view: the version on screen against an older one, each block marked in place. Published
 // through the API as the CLI does. Server build only.
-import { expect, headers, isPhone, test } from "./fixtures";
+import { addNote, create, expect, isPhone, test } from "./fixtures";
 
 const STEADY = ["Steady one.", "Steady two.", "Steady three.", "Steady four."];
 const FLOW = (start: string, end: string) =>
@@ -25,23 +25,14 @@ const SOURCE_V3 = [
 ].join("\n\n");
 
 test("the document page shows the changes since an older version, block by block", async ({ page, heapPath }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Rotate the certs", need: "expected" },
-  });
-  const { key } = (await created.json()) as { key: string };
+  const { key } = await addNote(page, heapPath, "Rotate the certs");
   const documents = `/api/v1${heapPath}/items/${key}/documents`;
-  const first = await page.request.post(documents, {
-    headers,
-    data: { title: "The rollout plan", source: "Only a start.\n" },
-  });
-  expect(first.status()).toBe(201);
+  await create(page, documents, { title: "The rollout plan", source: "Only a start.\n" });
   for (const [title, source] of [
     ["The rollout plan", SOURCE_V2],
     ["The rollout plan, final", SOURCE_V3],
   ]) {
-    const published = await page.request.post(`${documents}/1/versions`, { headers, data: { title, source } });
-    expect(published.status()).toBe(201);
+    await create(page, `${documents}/1/versions`, { title, source });
   }
   const address = `${heapPath}/items/${key}/d1`;
   const row = (text: string) => page.locator("[data-diff-row]").filter({ hasText: text });
@@ -119,23 +110,17 @@ test("a paragraph that moves shows as removed where it was and added where it is
   page,
   heapPath,
 }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Move a paragraph", need: "expected" },
-  });
-  const { key } = (await created.json()) as { key: string };
+  const { key } = await addNote(page, heapPath, "Move a paragraph");
   const documents = `/api/v1${heapPath}/items/${key}/documents`;
   const moved = "The paragraph that moves to the end.";
-  const first = await page.request.post(documents, {
-    headers,
-    data: { title: "Moves", source: [moved, ...STEADY, "Steady five.", ""].join("\n\n") },
+  await create(page, documents, {
+    title: "Moves",
+    source: [moved, ...STEADY, "Steady five.", ""].join("\n\n"),
   });
-  expect(first.status()).toBe(201);
-  const second = await page.request.post(`${documents}/1/versions`, {
-    headers,
-    data: { title: "Moves", source: [...STEADY, "Steady five.", moved, ""].join("\n\n") },
+  await create(page, `${documents}/1/versions`, {
+    title: "Moves",
+    source: [...STEADY, "Steady five.", moved, ""].join("\n\n"),
   });
-  expect(second.status()).toBe(201);
 
   await page.goto(`${heapPath}/items/${key}/d1?from=1`);
   const rows = page.locator("[data-diff-row]").filter({ hasText: moved });

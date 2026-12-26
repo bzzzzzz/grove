@@ -1,10 +1,11 @@
 // The graphs the classifier is on for, each with what waits in it.
+import { leaveIfSignedOut } from "@grove/web-shared/http";
 import { Centred, ErrorText } from "@grove/web-shared/states";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 
-import { graphsQuery, leaveIfSignedOut, type GraphEntry } from "../api";
+import { graphsQuery, type GraphEntry } from "../api";
 import { LastRun, Waiting } from "./Standing";
 
 function Entry({ graph }: { graph: GraphEntry }) {

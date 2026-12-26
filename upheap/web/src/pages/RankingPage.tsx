@@ -1,9 +1,8 @@
 import { useSettled } from "@grove/web-shared/useSettled";
 import { Centred } from "@grove/web-shared/states";
 import { Link } from "@tanstack/react-router";
-import { ArrowDown, ArrowUp, Ellipsis, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowUp, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Button, Menu, MenuTrigger } from "react-aria-components";
 
 import type { HeapRef } from "../api/client";
 import type { Heap, HeapWeightsPatchRequest, RankingPreview, Tag } from "../api/schema";
@@ -17,12 +16,12 @@ import {
 import { heapTags, useTags } from "../api/queries/tags";
 import { compactButtonClass } from "../components/buttons";
 import { PageError } from "../components/ErrorText";
-import { MenuEntry, MenuPopover } from "../components/Menu";
+import { MenuEntry, MoreMenu } from "../components/Menu";
 import { tagChipColor } from "../components/tagColor";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
 import { ProblemText } from "../components/ProblemText";
 import { cardClass, clampWeight, inputClass, introClass, labelClass } from "./settingsForm";
-import { Saving } from "../components/Saving";
+import { SavingButton } from "../components/Saving";
 
 /** What "Reset all to 10" sets: the weight new heaps start with. */
 const DEFAULT_WEIGHT = 10;
@@ -220,15 +219,13 @@ function RankingForm({ heapRef, heap, tags }: { heapRef: HeapRef; heap: Heap; ta
             >
               {dirty && (
                 <>
-                  <button
+                  <SavingButton
+                    pending={update.isPending}
                     type="submit"
-                    disabled={update.isPending}
-                    aria-busy={update.isPending || undefined}
                     className={`${compactButtonClass.primary} max-sm:order-3 max-sm:min-h-11`}
                   >
-                    <Saving pending={update.isPending} />
                     Save weights
-                  </button>
+                  </SavingButton>
                   <button
                     type="button"
                     onClick={cancel}
@@ -468,21 +465,14 @@ function TagOrder({
                     >
                       Remove
                     </button>
-                    <MenuTrigger>
-                      <Button
-                        aria-label={`More for ${tag.name}`}
-                        className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-soft outline-none hover:bg-sunken data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent sm:hidden"
-                      >
-                        <Ellipsis aria-hidden="true" className="size-4" />
-                      </Button>
-                      <MenuPopover placement="bottom end">
-                        <Menu aria-label={`More for ${tag.name}`} className="outline-none">
-                          <MenuEntry id="remove" onAction={() => remove(tag.id)}>
-                            Remove from the order
-                          </MenuEntry>
-                        </Menu>
-                      </MenuPopover>
-                    </MenuTrigger>
+                    <MoreMenu
+                      label={`More for ${tag.name}`}
+                      className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-soft outline-none hover:bg-sunken data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent sm:hidden"
+                    >
+                      <MenuEntry id="remove" onAction={() => remove(tag.id)}>
+                        Remove from the order
+                      </MenuEntry>
+                    </MoreMenu>
                   </>
                 )}
               </li>
@@ -527,7 +517,7 @@ function TagOrder({
   );
 }
 
-/** A tag's place in the order, in grey. */
+/** A place in an order, in grey: a tag's, or an item's in the preview. */
 const rankClass =
   "inline-flex size-[22px] shrink-0 items-center justify-center rounded-md bg-sunken text-xs font-semibold text-ink-soft max-sm:size-6";
 
@@ -614,9 +604,7 @@ function PreviewItems({
     <ol className={`flex flex-col gap-0.5 ${dimmed ? "opacity-60" : ""}`}>
       {preview.items.map(({ item, position, current_position: current }) => (
         <li key={item.id} className="flex min-h-9 items-center gap-2.5 max-sm:min-h-10">
-          <span className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-md bg-sunken text-xs font-semibold text-ink-soft max-sm:size-6">
-            {position}
-          </span>
+          <span className={rankClass}>{position}</span>
           <Link
             to="/teams/$team/heaps/$heap/items/$item"
             params={{ ...heapRef, item: item.key }}

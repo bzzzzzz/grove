@@ -1,8 +1,7 @@
 import { Centred } from "@grove/web-shared/states";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, Ellipsis } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useState, type Ref } from "react";
-import { Button, Menu, MenuTrigger } from "react-aria-components";
 
 import { isNotFound } from "../api/client";
 import type { Heap, Team } from "../api/schema";
@@ -14,7 +13,7 @@ import { AuditHistory } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { InlineError, PageError } from "../components/ErrorText";
 import { PHONE, useMedia } from "../components/media";
-import { MenuEntry, MenuPopover } from "../components/Menu";
+import { MenuEntry, MoreMenu } from "../components/Menu";
 import { NameAndLinkForm } from "../components/NameAndLinkForm";
 import { NameForm, type NameFormClasses } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";
@@ -24,6 +23,7 @@ import { useTeamName } from "../components/teamName";
 import { NewTagForm, TagRow, tagCardClass, type TagSettings } from "./TagSettings";
 import { cardClass, moreButtonClass, sectionTitleClass } from "./teamStyles";
 import { TeamNotFound } from "../components/NotFound";
+import { pageTitleClass } from "../components/sectionHeading";
 
 /** Name and link name forms in the design tokens, as on Account. */
 const nameFormClasses: NameFormClasses = {
@@ -109,21 +109,20 @@ function TeamHeader({ team }: { team: Team }) {
             />
           </>
         ) : (
-          <h1 className="min-w-0 text-[22px] font-semibold tracking-[-0.015em] break-words">{label}</h1>
+          <h1 className={`min-w-0 ${pageTitleClass} break-words`}>{label}</h1>
         )}
         {editing === null && (
-          <MenuTrigger>
-            <Button ref={moreButton} aria-label={`More for ${label}`} className={moreButtonClass}>
-              <Ellipsis aria-hidden="true" className="size-4" />
-            </Button>
-            <MenuPopover placement="bottom start">
-              <Menu aria-label={`More for ${label}`} className="outline-none" onAction={act}>
-                {can("rename") ? <MenuEntry id="rename">Rename</MenuEntry> : null}
-                {can("change_slug") ? <MenuEntry id="slug">Link name</MenuEntry> : null}
-                <MenuEntry id="activity">Activity</MenuEntry>
-              </Menu>
-            </MenuPopover>
-          </MenuTrigger>
+          <MoreMenu
+            label={`More for ${label}`}
+            buttonRef={moreButton}
+            className={moreButtonClass}
+            placement="bottom start"
+            onAction={act}
+          >
+            {can("rename") ? <MenuEntry id="rename">Rename</MenuEntry> : null}
+            {can("change_slug") ? <MenuEntry id="slug">Link name</MenuEntry> : null}
+            <MenuEntry id="activity">Activity</MenuEntry>
+          </MoreMenu>
         )}
       </div>
       {editing === "slug" && (
@@ -388,19 +387,17 @@ function HeapActions({
 }) {
   const label = `Actions for ${heap.name}`;
   return (
-    <MenuTrigger>
-      <Button ref={buttonRef} aria-label={label} className={moreButtonClass}>
-        <Ellipsis aria-hidden="true" className="size-4" />
-      </Button>
-      <MenuPopover placement="bottom end">
-        <Menu aria-label={label} className="outline-none" onAction={(key) => onAction(key as HeapAction)}>
-          {actions.map(({ id, label }) => (
-            <MenuEntry key={id} id={id}>
-              {label}
-            </MenuEntry>
-          ))}
-        </Menu>
-      </MenuPopover>
-    </MenuTrigger>
+    <MoreMenu
+      label={label}
+      buttonRef={buttonRef}
+      className={moreButtonClass}
+      onAction={(key) => onAction(key as HeapAction)}
+    >
+      {actions.map(({ id, label }) => (
+        <MenuEntry key={id} id={id}>
+          {label}
+        </MenuEntry>
+      ))}
+    </MoreMenu>
   );
 }

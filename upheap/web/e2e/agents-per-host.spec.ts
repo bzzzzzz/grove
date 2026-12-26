@@ -2,16 +2,23 @@
 // agent. Nothing in the web app runs a loop, so the claims are made through the API, as a loop would. Server build only.
 import type { Page } from "@playwright/test";
 
-import { expect, headers, openAgents, refOf, seed, test } from "./fixtures";
-
-/** A claim by the agent named `agent`: the first one makes it. */
-async function claim(page: Page, heapPath: string, agent: string) {
-  const claimed = await page.request.post("/api/v1/work/runs", { headers, data: { heaps: [refOf(heapPath)], agent } });
-  expect(claimed.ok()).toBe(true);
-}
+import { claimRun, expect, headers, openAgents, refOf, seed, test } from "./fixtures";
 
 const defaults = (page: Page) => page.getByRole("region", { name: "Default heaps" });
 const agentSection = (page: Page, name: string) => page.getByRole("region", { name });
+
+/** Makes the agent `laptop`, by its first claim. Nothing is there to take, so it gets no run. */
+async function makeLaptop(page: Page, heapPath: string) {
+  const data = { heaps: [refOf(heapPath)], agent: "laptop" };
+  expect((await page.request.post("/api/v1/work/runs", { headers, data })).status()).toBe(200);
+}
+
+/** Makes the test's heap the own heap of the agent `laptop`, not a Default one, and sends it "Rotate the certs". */
+async function sendToLaptop(page: Page, heapPath: string) {
+  expect((await page.request.delete(`/api/v1${heapPath}/agent`, { headers })).status()).toBe(200);
+  expect((await page.request.put(`/api/v1${heapPath}/agent?agent=laptop`, { headers })).status()).toBe(200);
+  await seed(page, heapPath, "Rotate the certs", true);
+}
 
 test("with no agent the page has only the Default heaps, with no group heading", async ({ page }) => {
   await openAgents(page);
@@ -21,7 +28,7 @@ test("with no agent the page has only the Default heaps, with no group heading",
 });
 
 test("an agent that claimed is listed, and heaps added to it become its own", async ({ page, heapPath }) => {
-  await claim(page, heapPath, "laptop");
+  await makeLaptop(page, heapPath);
   await openAgents(page);
 
   await expect(page.getByRole("heading", { name: "Where agents take work from", level: 2 })).toBeVisible();
@@ -54,7 +61,7 @@ test("taking an agent's only heap out puts it back on the Default heaps, and Und
   page,
   heapPath,
 }) => {
-  await claim(page, heapPath, "laptop");
+  await makeLaptop(page, heapPath);
   const added = await page.request.put(`/api/v1${heapPath}/agent?agent=laptop`, { headers });
   expect(added.status()).toBe(200);
   await openAgents(page);
@@ -75,10 +82,8 @@ test("removing an agent that holds items names them after the first try, then re
   heapPath,
 }) => {
   // The test's heap is the agent's own only: the Default heaps don't reach it, so the agent's item is its alone.
-  expect((await page.request.delete(`/api/v1${heapPath}/agent`, { headers })).status()).toBe(200);
-  expect((await page.request.put(`/api/v1${heapPath}/agent?agent=laptop`, { headers })).status()).toBe(200);
-  await seed(page, heapPath, "Rotate the certs", true);
-  await claim(page, heapPath, "laptop");
+  await sendToLaptop(page, heapPath);
+  await claimRun(page, heapPath, "laptop");
   await openAgents(page);
   const laptop = agentSection(page, "laptop");
   await laptop.getByRole("button", { name: "laptop · 1 heap of its own" }).click();
@@ -109,16 +114,9 @@ test("removing an agent that holds items names them after the first try, then re
 
 /** Sends a note to `laptop`, whose own heap is the test's, and ends its run at the usage limit with `limit`. */
 async function hitLimit(page: Page, heapPath: string, limit: Record<string, unknown>) {
-  expect((await page.request.delete(`/api/v1${heapPath}/agent`, { headers })).status()).toBe(200);
-  expect((await page.request.put(`/api/v1${heapPath}/agent?agent=laptop`, { headers })).status()).toBe(200);
-  await seed(page, heapPath, "Rotate the certs", true);
-  const claimed = await page.request.post("/api/v1/work/runs", {
-    headers,
-    data: { heaps: [refOf(heapPath)], agent: "laptop" },
-  });
-  expect(claimed.status()).toBe(201);
-  const { run } = await claimed.json();
-  const finished = await page.request.post(`/api/v1/work/runs/${run.id}/finish`, {
+  await sendToLaptop(page, heapPath);
+  const run = await claimRun(page, heapPath, "laptop");
+  const finished = await page.request.post(`/api/v1/work/runs/${run}/finish`, {
     headers,
     data: { limited: true, ...limit },
   });

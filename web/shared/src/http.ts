@@ -16,6 +16,19 @@ export class ApiError extends Error {
 export const messageOf = (error: unknown, otherwise = "Something went wrong.") =>
   error instanceof ApiError ? error.message : otherwise;
 
+/**
+ * Whether a query that failed asks again. What the server refused it refuses again; only one that can't be reached
+ * might come back.
+ */
+export const retryUnreachable = (failures: number, error: Error) =>
+  (!(error instanceof ApiError) || error.status === 0) && failures < 2;
+
+/** Loads the page again when the session has ended: the server then says how to get back in, and Grove.app does it. */
+export function leaveIfSignedOut(error: unknown) {
+  // In development the app comes from Vite, which has no session, so it would load for ever.
+  if (import.meta.env.PROD && error instanceof ApiError && error.status === 401) window.location.reload();
+}
+
 /** The address of a graph in the API. */
 export const graphBase = (graph: string) => `/api/graphs/${encodeURIComponent(graph)}`;
 

@@ -5,7 +5,7 @@ import { createSocket } from "node:dgram";
 import type { Page } from "@playwright/test";
 
 import { expectSandboxed } from "../../../web/shared/e2e/sandbox";
-import { expect, fillEditor, headers, isPhone, itemPane, openItem, test } from "./fixtures";
+import { addNote, create, expect, fillEditor, isPhone, itemPane, openItem, headers, test } from "./fixtures";
 
 const FIRST = "# The first plan\n\nOnly a paragraph.\n";
 const SECOND = [
@@ -24,20 +24,10 @@ const SECOND = [
 ].join("\n");
 
 test("a document is listed on its item, read on its page and switched between versions", async ({ page, heapPath }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Rotate the certs", need: "expected" },
-  });
-  expect(created.status()).toBe(201);
-  const { key } = (await created.json()) as { key: string };
+  const { key } = await addNote(page, heapPath, "Rotate the certs");
   const documents = `/api/v1${heapPath}/items/${key}/documents`;
-  const first = await page.request.post(documents, { headers, data: { title: "The first plan", source: FIRST } });
-  expect(first.status()).toBe(201);
-  const second = await page.request.post(`${documents}/1/versions`, {
-    headers,
-    data: { title: "The second plan", source: SECOND },
-  });
-  expect(second.status()).toBe(201);
+  await create(page, documents, { title: "The first plan", source: FIRST });
+  await create(page, `${documents}/1/versions`, { title: "The second plan", source: SECOND });
 
   // The item lists it with its latest title and version, and the link opens its page.
   await page.goto(heapPath);
@@ -96,34 +86,20 @@ test("comments on a document show beside their block, among the other versions' 
   page,
   heapPath,
 }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Rotate the certs", need: "expected" },
-  });
-  expect(created.status()).toBe(201);
-  const { key } = (await created.json()) as { key: string };
+  const { key } = await addNote(page, heapPath, "Rotate the certs");
   const documents = `/api/v1${heapPath}/items/${key}/documents`;
-  const first = await page.request.post(documents, {
-    headers,
-    data: { title: "The plan", source: "Block A.\n\nBlock B.\n" },
+  const first = await create(page, documents, { title: "The plan", source: "Block A.\n\nBlock B.\n" });
+  const [keyA, keyB] = (first as { blocks: { key: string }[] }).blocks.map((block) => block.key);
+  const second = await create(page, `${documents}/1/versions`, {
+    title: "The plan",
+    source: "Block A.\n\nBlock B, edited.\n",
   });
-  expect(first.status()).toBe(201);
-  const [keyA, keyB] = ((await first.json()) as { blocks: { key: string }[] }).blocks.map((block) => block.key);
-  const second = await page.request.post(`${documents}/1/versions`, {
-    headers,
-    data: { title: "The plan", source: "Block A.\n\nBlock B, edited.\n" },
-  });
-  expect(second.status()).toBe(201);
-  const keyEdited = ((await second.json()) as { blocks: { key: string }[] }).blocks[1]?.key;
+  const keyEdited = (second as { blocks: { key: string }[] }).blocks[1]?.key;
   for (const [block, body] of [
     [keyA, "About block A."],
     [keyB, "About the old B."],
   ]) {
-    const commented = await page.request.post(`${documents}/1/comments`, {
-      headers,
-      data: { body, version: 1, block },
-    });
-    expect(commented.status()).toBe(201);
+    await create(page, `${documents}/1/comments`, { body, version: 1, block });
   }
 
   // The page at v2: the kept block has its count, and the other comment is among the other versions', with v1's text.
@@ -200,11 +176,7 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
   page,
   heapPath,
 }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Draw the flow", need: "expected" },
-  });
-  const { key } = (await created.json()) as { key: string };
+  const { key } = await addNote(page, heapPath, "Draw the flow");
   const upload = await page.request.post(`/api/v1${heapPath}/items/${key}/images`, {
     headers: { ...headers, "content-type": "application/octet-stream" },
     data: PNG,
@@ -228,11 +200,7 @@ test("a document draws its Mermaid diagrams and shows its own images, and nothin
     "```",
     "",
   ].join("\n");
-  const published = await page.request.post(`/api/v1${heapPath}/items/${key}/documents`, {
-    headers,
-    data: { title: "The flow", source },
-  });
-  expect(published.status()).toBe(201);
+  await create(page, `/api/v1${heapPath}/items/${key}/documents`, { title: "The flow", source });
 
   await page.addInitScript(() => {
     (window as unknown as { pwn: () => void }).pwn = () => {
@@ -272,11 +240,7 @@ test("a Mermaid diagram can't make its readers fetch an outside address", async 
   baseURL,
   cspViolations,
 }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Track the readers", need: "expected" },
-  });
-  const { key } = (await created.json()) as { key: string };
+  const { key } = await addNote(page, heapPath, "Track the readers");
   // Each way a diagram could load an address, with an address of its own. Mermaid draws one diagram at a time, in
   // order, so the image shape goes last: once the policy has blocked it, the others have been drawn.
   const source = [
@@ -307,11 +271,7 @@ test("a Mermaid diagram can't make its readers fetch an outside address", async 
     "```",
     "",
   ].join("\n");
-  const published = await page.request.post(`/api/v1${heapPath}/items/${key}/documents`, {
-    headers,
-    data: { title: "Track the readers", source },
-  });
-  expect(published.status()).toBe(201);
+  await create(page, `/api/v1${heapPath}/items/${key}/documents`, { title: "Track the readers", source });
 
   // Every request for another origin, but those the policy blocked before they were sent: with the policy as it is,
   // this only fails if the policy is loosened.
@@ -335,14 +295,9 @@ test("a Mermaid diagram can't make its readers fetch an outside address", async 
 
 /** Publishes a document of `source` on a new item and answers its key and the addresses of each of its blocks. */
 async function publishBlocks(page: Page, heapPath: string, title: string, source: string) {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, { headers, data: { title, need: "expected" } });
-  const { key } = (await created.json()) as { key: string };
-  const published = await page.request.post(`/api/v1${heapPath}/items/${key}/documents`, {
-    headers,
-    data: { title, source },
-  });
-  expect(published.status()).toBe(201);
-  const { blocks } = (await published.json()) as { blocks: { key: string }[] };
+  const { key } = await addNote(page, heapPath, title);
+  const published = await create(page, `/api/v1${heapPath}/items/${key}/documents`, { title, source });
+  const { blocks } = published as { blocks: { key: string }[] };
   const addresses = blocks.map((block) => `/api/v1${heapPath}/items/${key}/documents/1/versions/1/blocks/${block.key}`);
   // The web app's page showing each block alone, full width.
   const pages = blocks.map((block) => `${heapPath}/items/${key}/d1/versions/1/blocks/${block.key}`);

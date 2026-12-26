@@ -4,6 +4,7 @@ import { Dialog, Heading, Popover } from "react-aria-components";
 
 import { PHONE, useMedia } from "./media";
 import { Sheet } from "./Sheet";
+import { iconButtonClass } from "./buttons";
 
 /**
  * A panel that opens from a button (ux.md, The list §7): a popover under the button on a tablet or wide screen,
@@ -72,12 +73,7 @@ export function PopoverSheet({
               {title}
             </Heading>
             <span className="ml-auto">{action}</span>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="-my-1 flex size-9 items-center justify-center rounded-lg text-ink-soft hover:bg-sunken pointer-coarse:size-11"
-            >
+            <button type="button" onClick={onClose} aria-label="Close" className={`-my-1 ${iconButtonClass}`}>
               <X aria-hidden="true" className="size-4" />
             </button>
           </div>

@@ -63,7 +63,7 @@ export const test = base.extend<{ heapPath: string; server: string }>({
   heapPath: [
     async ({ page }, use) => {
       const team = await signInAsOwner(page);
-      const heapPath = await makeHeap(page, team, `e2e ${crypto.randomUUID().slice(0, 8)}`);
+      const { path: heapPath } = await makeHeap(page, team, `e2e ${crypto.randomUUID().slice(0, 8)}`);
       await page.goto(`.${heapPath}`);
       await expect(page).toHaveURL(HEAP_URL);
       // A send is refused in a heap outside the account's agent heaps, so the test's own heap is among them.
@@ -99,19 +99,33 @@ export async function signInAsOwner(page: Page): Promise<string> {
   return team.slug;
 }
 
-/** Makes a heap in `team` through the API and returns its path. */
-async function makeHeap(page: Page, team: string, name: string): Promise<string> {
-  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, { headers, data: { name } });
-  expect(created.status()).toBe(201);
-  const heap: { slug: string } = await created.json();
-  return `/teams/${team}/heaps/${heap.slug}`;
+/**
+ * Makes what `data` says with a POST to `url` in the API, which must answer that it was made, and returns the answer.
+ * With `run`, an agent makes it in that run.
+ */
+export async function create(page: Page, url: string, data: object, run?: string) {
+  const made = await page.request.post(url, { headers: run ? { ...headers, "upheap-run": run } : headers, data });
+  expect(made.status(), `POST ${url}`).toBe(201);
+  return made.json();
 }
 
-/** The team of the heap the page is on. */
-function teamOf(page: Page): string {
-  const { pathname } = new URL(page.url());
-  const team = /\/teams\/([^/]+)\//.exec(pathname)?.[1];
-  if (!team) throw new Error(`not on a heap: ${pathname}`);
+type Made = { id: string; slug: string; path: string; version: number };
+
+/** Makes a heap in `team` through the API, under the heap `parent_id` if given, and returns it with its path. */
+export async function makeHeap(
+  page: Page,
+  team: string,
+  name: string,
+  fields: { parent_id?: string; origin_id?: string } = {},
+): Promise<Made> {
+  const { id, slug, version } = await create(page, `/api/v1/teams/${team}/heaps`, { name, ...fields });
+  return { id, slug, version, path: `/teams/${team}/heaps/${slug}` };
+}
+
+/** The team in the path of a page of its own or of a heap's. */
+export function teamIn(path: string): string {
+  const team = /\/teams\/([^/]+)/.exec(path)?.[1];
+  if (!team) throw new Error(`not in a team: ${path}`);
   return team;
 }
 
@@ -436,7 +450,7 @@ export const dayFromToday = (days: number) => new Date(Date.now() + days * 86_40
  */
 export async function addHeaps(page: Page, names: string[]) {
   const start = new URL(page.url()).pathname;
-  const team = teamOf(page);
+  const team = teamIn(page.url());
   for (const name of names) await makeHeap(page, team, name);
   await page.goto(start);
   await expect(page).toHaveURL(HEAP_URL);
@@ -447,7 +461,7 @@ export async function addHeaps(page: Page, names: string[]) {
  * and returns its path. For tests that rename or archive the heap, which the team's root heap can't be.
  */
 export async function openChildHeap(page: Page, name = "Work") {
-  const path = await makeHeap(page, teamOf(page), name);
+  const { path } = await makeHeap(page, teamIn(page.url()), name);
   await addToAgentHeaps(page, path);
   await page.goto(path);
   await expect(page).toHaveURL(HEAP_URL);
@@ -477,28 +491,150 @@ export async function heapTagOnNewItem(page: Page, path: string, title: string, 
 }
 
 /** Adds the heap to the account's agent heaps, so a claim that names it finds the turns the account sent there. */
-export async function addToAgentHeaps(page: Page, heapPath: string) {
+async function addToAgentHeaps(page: Page, heapPath: string) {
   const added = await page.request.put(`/api/v1${heapPath}/agent`, { headers });
   expect(added.status()).toBe(200);
 }
 
-/** Adds a note through the API and returns its key and its address in the API. */
+type Note = { key: string; id: string; version: number; item: string };
+
+/**
+ * Adds a note to the heap at `heapPath` through the API, as expected unless `fields` says otherwise. Returns it, with
+ * its address in the API as `item`.
+ */
+export async function addNote(page: Page, heapPath: string, title: string, fields: object = {}): Promise<Note> {
+  const items = `/api/v1${heapPath}/items`;
+  const { key, id, version } = await create(page, items, { title, need: "expected", ...fields });
+  return { key, id, version, item: `${items}/${key}` };
+}
+
+/** Adds a note as `addNote` does, and with `sendToAgent` sends it to an agent with a line. */
 export async function seed(page: Page, heapPath: string, title: string, sendToAgent = false) {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title, need: "expected" },
-  });
-  expect(created.status()).toBe(201);
-  const { key, id } = await created.json();
-  const item = `/api/v1${heapPath}/items/${key}`;
-  if (sendToAgent) {
-    const sent = await page.request.post(`${item}/turn`, {
-      headers,
-      data: { reach: "one", line: "Use the new CA." },
-    });
-    expect(sent.status()).toBe(201);
+  const note = await addNote(page, heapPath, title);
+  if (sendToAgent) await create(page, `${note.item}/turn`, { reach: "one", line: "Use the new CA." });
+  return note;
+}
+
+/** Opens the item with `key` by its address, over the list, and waits for it to show. */
+export async function openByKey(page: Page, heapPath: string, key: string, title: string) {
+  await page.goto(`${heapPath}/items/${key}`);
+  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue(title);
+}
+
+/** Makes the new note at `item` in the API a defined task. */
+export async function defineTask(page: Page, item: string, steps: string[] = []) {
+  const { version } = await (await page.request.get(item)).json();
+  await patch(page, item, version, { kind: "task" });
+  for (const title of steps) await create(page, `${item}/steps`, { title });
+  const current = await (await page.request.get(item)).json();
+  await patch(page, item, current.version, { stage: "defined" });
+}
+
+/** Claims the next item of the heap for an agent, as a loop would, and returns the run's ID. */
+export async function claimRun(page: Page, heapPath: string, agent?: string): Promise<string> {
+  const { run } = await create(page, "/api/v1/work/runs", { heaps: [refOf(heapPath)], agent });
+  return run.id;
+}
+
+/** Sends the item at `item` in the API to an agent, one step, and claims it. Returns the run's ID. */
+export async function sendAndClaim(page: Page, heapPath: string, item: string) {
+  await create(page, `${item}/turn`, { reach: "one" });
+  return claimRun(page, heapPath);
+}
+
+/** What a question or a request is asked with. */
+export type QuestionSeed = {
+  kind: "question" | "request";
+  text: string;
+  details?: string;
+  choices?: string[];
+  many?: boolean;
+  step?: number;
+};
+
+/**
+ * Adds a note with these questions in order, as an agent would ask them. As a `task` it has one step, "Pick the CA".
+ */
+export async function noteWithQuestions(
+  page: Page,
+  heapPath: string,
+  title: string,
+  questions: QuestionSeed[],
+  { task = false, ...fields }: { task?: boolean; need?: string; description?: string } = {},
+) {
+  const note = await addNote(page, heapPath, title, fields);
+  if (task) {
+    await patch(page, note.item, note.version, { kind: "task" });
+    await create(page, `${note.item}/steps`, { title: "Pick the CA" });
   }
-  return { key, id, item };
+  for (const question of questions) await create(page, `${note.item}/questions`, question);
+  return note;
+}
+
+/** The navigation entry: "Waiting for me" on a wide screen, "Waiting" on a tablet and a phone, then its count. */
+export const waitingEntry = (page: Page) => page.getByRole("link", { name: /^Waiting( for me)?( \d+)?$/ });
+
+/** The rows of the page. */
+export const mainRows = (page: Page) => page.getByRole("main").getByRole("listitem");
+
+/** The agent chip in the status line, and Who has it, which it opens. */
+export const agentChip = (page: Page): Locator => itemPane(page).getByRole("button", { name: /^Who has it: / });
+export const whoHasIt = (page: Page): Locator => page.getByRole("dialog", { name: "Who has it", exact: true });
+
+/** The toast or the live line that says `text`. */
+export const statusWith = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
+
+/** Expects a control to be at least 44 px tall, rounded: layout can land one a hair short, such as 43.99997. */
+export async function expectTouchSize(control: Locator) {
+  const box = await control.boundingBox();
+  expect(Math.round(box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+}
+
+/** Opens the heap switcher from whichever button the width shows, and returns its panel. */
+export async function openSwitcher(page: Page) {
+  await page.getByRole("button", { name: /^Switch heap/ }).click();
+  const heaps = page.getByRole("dialog", { name: "Heaps" });
+  await expect(heaps).toBeVisible();
+  return heaps;
+}
+
+/** Opens the Filters panel: Filters on a tablet or wide screen, Filters & sort on a phone. */
+export async function openFilters(page: Page) {
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  const panel = page.getByRole("dialog", { name: isPhone(page) ? "Filters & sort" : "Filters" });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** Filters the list to `option` of the Filters panel's `group`. */
+export async function filterBy(page: Page, group: string, option: string) {
+  const filters = await openFilters(page);
+  await filters.getByRole("group", { name: group }).getByRole("button", { name: option, exact: true }).click();
+  await filters.getByRole("button", { name: "Close" }).click();
+  await expect(filters).toHaveCount(0);
+}
+
+/** On a team's page, adds the heap `name`. */
+export async function addHeapOnTeamPage(page: Page, name: string) {
+  await page.getByRole("button", { name: "+ New heap" }).click();
+  await page.getByLabel("New heap name").fill(name);
+  await page.getByRole("button", { name: "Add heap" }).click();
+}
+
+/** Makes a team "Acme", with a link name of its own, through the API, and returns the link name. */
+export async function makeAcme(page: Page): Promise<string> {
+  const { slug } = await create(page, "/api/v1/teams", { name: "Acme", slug: `t-${crypto.randomUUID().slice(0, 8)}` });
+  return slug;
+}
+
+/** Expects the link name typed in `link` to be taken: the error is under it, it has the focus, and typing clears it. */
+export async function expectTaken(link: Locator) {
+  await expect(link).toHaveAttribute("aria-invalid", "true");
+  await expect(link).toHaveAccessibleDescription("That's taken. Pick another.");
+  await expect(link).toBeFocused();
+  await link.press("End");
+  await link.pressSequentially("-2");
+  await expect(link).not.toHaveAttribute("aria-invalid");
 }
 
 /** `team/heap`, as the queue names a heap. */
@@ -528,29 +664,36 @@ export async function seedLongList(page: Page, heapPath: string) {
   for (let i = 1; i <= 40; i++) await seed(page, heapPath, `Item ${String(i).padStart(2, "0")}`);
 }
 
+/** How far the page is scrolled. */
+export const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
+
+/** Scrolls the long list of `seedLongList` to "Item 30", and returns how far that is. */
+export async function scrollToItem30(page: Page) {
+  await row(page, "Item 30")
+    .locator("[data-row-link]")
+    .evaluate((link) => link.scrollIntoView({ block: "center" }));
+  const scrolled = await scrollY(page);
+  expect(scrolled).toBeGreaterThan(200);
+  return scrolled;
+}
+
 /** Expects the browser's Back from an item to leave the page `list`, of 40 items added to the heap, where it was. */
 export async function expectBackKeepsScroll(page: Page, heapPath: string, list: string) {
   await seedLongList(page, heapPath);
   await page.goto(list);
-  const scrollY = () => page.evaluate(() => window.scrollY);
-  await row(page, "Item 30")
-    .locator("[data-row-link]")
-    .evaluate((link) => link.scrollIntoView({ block: "center" }));
-  const opened = await scrollY();
-  expect(opened).toBeGreaterThan(200);
-
+  const opened = await scrollToItem30(page);
   await openItem(page, "Item 30");
-  await expect.poll(scrollY).toBe(opened);
+  await expect.poll(() => scrollY(page)).toBe(opened);
   await page.evaluate(() => window.scrollBy(0, -100));
-  await expect.poll(scrollY).toBe(opened - 100);
+  await expect.poll(() => scrollY(page)).toBe(opened - 100);
   await page.goBack();
   await expect(itemPane(page)).toHaveCount(0);
   // Beside the item, the list stays where it is now, as ✕ leaves it; on a phone, where the item covers the list, the
   // list goes back to where it was when the item opened.
-  await expect.poll(scrollY).toBe(isPhone(page) ? opened : opened - 100);
+  await expect.poll(() => scrollY(page)).toBe(isPhone(page) ? opened : opened - 100);
 
   // Forward opens the item again, and the browser puts the list back where it was when the item was left.
   await page.goForward();
   await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Item 30");
-  await expect.poll(scrollY).toBe(opened - 100);
+  await expect.poll(() => scrollY(page)).toBe(opened - 100);
 }

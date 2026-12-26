@@ -1,15 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import {
-  Button,
-  Menu,
-  MenuSection,
-  MenuTrigger,
-  ToggleButtonGroup,
-  type Key,
-  type Selection,
-} from "react-aria-components";
+import { MenuSection, ToggleButtonGroup, type Key, type Selection } from "react-aria-components";
 
 import type { HeapRef } from "../api/client";
 import type { Item, ItemPatchRequest, ItemState, Stage } from "../api/schema";
@@ -22,7 +14,7 @@ import { BlockReasonEditor } from "./BlockReasonEditor";
 import { blockerCandidatesFor } from "./blockerCandidates";
 import { ConfirmModal } from "./ConfirmDialog";
 import { changeLabel, isClosed, NEXT_STATES, STAGE_LABELS } from "./labels";
-import { MenuChoice, MenuEntry, MenuHeading, MenuPopover } from "./Menu";
+import { MenuChoice, MenuEntry, MenuHeading, MoreMenu } from "./Menu";
 import { MoveToHeap } from "./MoveToHeap";
 import { PopoverSheet } from "./PopoverSheet";
 import { Saving } from "./Saving";
@@ -30,6 +22,7 @@ import { isToCome } from "./reminders";
 import { Sheet, SheetChoice, sheetRowClass } from "./Sheet";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
+import { iconButtonClass, focusClass } from "./buttons";
 
 /** The main state button is filled with the accent, the next action's colour, with dark text for contrast in both themes. */
 const stateButtonClass =
@@ -249,77 +242,66 @@ export function ItemActions({
       onStage={changeStage}
     />
   ) : (
-    <MenuTrigger>
-      <Button
-        ref={moreRef}
-        aria-label="More"
-        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-soft outline-none hover:bg-sunken data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent pointer-coarse:size-11"
-      >
-        <Ellipsis aria-hidden="true" className="size-4" />
-      </Button>
-      <MenuPopover placement="bottom end">
-        <Menu aria-label="More" className="outline-none">
-          {actions.others.map((state) => (
-            <MenuEntry key={state} id={state} onAction={() => onState(state)}>
-              {changeLabel(item.state, state)}
-            </MenuEntry>
+    <MoreMenu label="More" buttonRef={moreRef} className={`${iconButtonClass} shrink-0 ${focusClass}`}>
+      {actions.others.map((state) => (
+        <MenuEntry key={state} id={state} onAction={() => onState(state)}>
+          {changeLabel(item.state, state)}
+        </MenuEntry>
+      ))}
+      {actions.wontDo && (
+        <MenuEntry id="wont_do" onAction={() => onState("wont_do")}>
+          {changeLabel(item.state, "wont_do")}
+        </MenuEntry>
+      )}
+      {actions.makeTask && (
+        <MenuEntry id="make_task" onAction={openers.makeTask}>
+          Make it a task…
+        </MenuEntry>
+      )}
+      {actions.split && (
+        <MenuEntry id="split" onAction={openers.split}>
+          Split…
+        </MenuEntry>
+      )}
+      {actions.changeBlocker && (
+        <MenuEntry id="change_blocker" onAction={openers.changeBlocker}>
+          Change blocker…
+        </MenuEntry>
+      )}
+      {actions.changeBlocker && (
+        <MenuEntry id="edit_reason" onAction={openers.editReason}>
+          {actions.reasonLabel}
+        </MenuEntry>
+      )}
+      {actions.stages.length > 0 && (
+        <MenuSection
+          aria-label="Stage"
+          selectionMode="single"
+          disallowEmptySelection
+          selectedKeys={item.stage ? [item.stage] : []}
+          onSelectionChange={changeStage}
+        >
+          <MenuHeading>Stage</MenuHeading>
+          {actions.stages.map((stage) => (
+            <MenuChoice key={stage} id={stage}>
+              {STAGE_LABELS[stage]}
+            </MenuChoice>
           ))}
-          {actions.wontDo && (
-            <MenuEntry id="wont_do" onAction={() => onState("wont_do")}>
-              {changeLabel(item.state, "wont_do")}
+          {!actions.stages.includes("defined") && (
+            <MenuEntry id="defined_needs_task" isDisabled>
+              Defined needs a task
             </MenuEntry>
           )}
-          {actions.makeTask && (
-            <MenuEntry id="make_task" onAction={openers.makeTask}>
-              Make it a task…
-            </MenuEntry>
-          )}
-          {actions.split && (
-            <MenuEntry id="split" onAction={openers.split}>
-              Split…
-            </MenuEntry>
-          )}
-          {actions.changeBlocker && (
-            <MenuEntry id="change_blocker" onAction={openers.changeBlocker}>
-              Change blocker…
-            </MenuEntry>
-          )}
-          {actions.changeBlocker && (
-            <MenuEntry id="edit_reason" onAction={openers.editReason}>
-              {actions.reasonLabel}
-            </MenuEntry>
-          )}
-          {actions.stages.length > 0 && (
-            <MenuSection
-              aria-label="Stage"
-              selectionMode="single"
-              disallowEmptySelection
-              selectedKeys={item.stage ? [item.stage] : []}
-              onSelectionChange={changeStage}
-            >
-              <MenuHeading>Stage</MenuHeading>
-              {actions.stages.map((stage) => (
-                <MenuChoice key={stage} id={stage}>
-                  {STAGE_LABELS[stage]}
-                </MenuChoice>
-              ))}
-              {!actions.stages.includes("defined") && (
-                <MenuEntry id="defined_needs_task" isDisabled>
-                  Defined needs a task
-                </MenuEntry>
-              )}
-            </MenuSection>
-          )}
-          {actions.move && (
-            <MenuSection aria-label="Move">
-              <MenuEntry id="move" onAction={openers.move}>
-                Move to another heap…
-              </MenuEntry>
-            </MenuSection>
-          )}
-        </Menu>
-      </MenuPopover>
-    </MenuTrigger>
+        </MenuSection>
+      )}
+      {actions.move && (
+        <MenuSection aria-label="Move">
+          <MenuEntry id="move" onAction={openers.move}>
+            Move to another heap…
+          </MenuEntry>
+        </MenuSection>
+      )}
+    </MoreMenu>
   );
 
   return (

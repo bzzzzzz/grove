@@ -1,5 +1,5 @@
 import { compactButtonClass } from "./buttons";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 import { Field } from "./Field";
 import { itemProblem } from "./itemProblems";
 import { RequestId } from "./RequestId";
@@ -94,15 +94,14 @@ export function BlockReasonEditor({
         <button type="button" disabled={saving} onClick={onDone} className={compactButtonClass.quiet}>
           Cancel
         </button>
-        <button
+        <SavingButton
+          pending={saving}
           type="submit"
-          disabled={unchanged || tooLong || saving}
-          aria-busy={saving || undefined}
+          disabled={unchanged || tooLong}
           className={compactButtonClass.primary}
         >
-          <Saving pending={saving} />
           Save
-        </button>
+        </SavingButton>
       </div>
     </form>
   );

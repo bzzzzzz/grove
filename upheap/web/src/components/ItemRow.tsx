@@ -15,7 +15,7 @@ import { MenuEntry, MenuPopover } from "./Menu";
 import { TOUCH, useMedia } from "./media";
 import type { RowPlace } from "./placeRows";
 import { formatDate } from "./reminders";
-import { Saving } from "./Saving";
+import { Saving, SavingButton } from "./Saving";
 import { TagChips } from "./TagChips";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 
@@ -54,6 +54,28 @@ function focusRow(from: HTMLElement, step: number) {
   const row = links[links.indexOf(from) + step];
   row?.focus();
   return row;
+}
+
+/** Says at the end of a row that the item waits for the person. Hidden, as the words are in the link's name too. */
+function WaitsWords() {
+  return (
+    <span aria-hidden="true" className="hidden shrink-0 text-xs font-semibold text-accent-ink sm:inline">
+      waits for you
+    </span>
+  );
+}
+
+/** Says the same where the end of the row is tight. */
+function WaitsDot() {
+  return <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />;
+}
+
+/** The arrow keys on a row's link: they move the focus to the row beside it. */
+function moveOnArrow(event: KeyboardEvent<HTMLAnchorElement>) {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  focusRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
 }
 
 /** Focuses the first row, for the arrow keys when nothing is focused yet. */
@@ -167,10 +189,8 @@ export function ItemRow({
       }
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      focusRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "x" && canChangeState) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") moveOnArrow(event);
+    else if (event.key === "x" && canChangeState) {
       event.preventDefault();
       // The row goes away, so the next one takes the focus.
       focusRow(event.currentTarget, 1);
@@ -305,10 +325,7 @@ export function ItemRow({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {/* Where the end of the row is tight, a dot says it; the words are in the link's name. */}
-            {item.waits_for_you && (
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
-            )}
+            {item.waits_for_you && <WaitsDot />}
             {/* The same slot says an agent has the item, with a mark: the two never show together. */}
             {item.turn && agentWorks && <PhoneMark item={item} turn={item.turn} />}
             {/* The link covers the whole row, under the buttons and tags. */}
@@ -388,11 +405,7 @@ export function ItemRow({
             <Kbd title="Mark done">X</Kbd>
           </span>
         )}
-        {item.waits_for_you && (
-          <span aria-hidden="true" className="hidden shrink-0 text-xs font-semibold text-accent-ink sm:inline">
-            waits for you
-          </span>
-        )}
+        {item.waits_for_you && <WaitsWords />}
         {/* Quiet marks at the end, in fixed slots so they line up: the kind (a note has none) and the stage. */}
         <span className="flex shrink-0 items-center gap-1.5">
           <span className="flex w-3.5 justify-center">
@@ -504,13 +517,6 @@ export function ComingRow({
   link?: LinkProps;
   heapLabel?: HeapLabel;
 }) {
-  const onKeyDown = (event: KeyboardEvent<HTMLAnchorElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      focusRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
-    }
-  };
   return (
     // Its own stacking context, as ItemRow's.
     <li className="relative isolate rounded-lg has-[[data-row-link]:focus-visible]:outline-2 lg:pointer-fine:scroll-mb-12 has-[[data-row-link]:focus-visible]:outline-accent">
@@ -524,15 +530,13 @@ export function ComingRow({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {item.waits_for_you && (
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
-            )}
+            {item.waits_for_you && <WaitsDot />}
             <Link
               {...link}
               replace={itemOpen}
               state={(prev) => ({ ...prev, selecting: undefined, closesBack: itemOpen ? prev.closesBack : true })}
               resetScroll={false}
-              onKeyDown={onKeyDown}
+              onKeyDown={moveOnArrow}
               {...{ [ROW_LINK]: item.key }}
               aria-current={selected ? "true" : undefined}
               className="min-w-0 font-medium break-words outline-none after:absolute after:inset-0 after:content-['']"
@@ -553,11 +557,7 @@ export function ComingRow({
             {heapLabel && <HeapLink label={heapLabel} />}
           </div>
         </div>
-        {item.waits_for_you && (
-          <span aria-hidden="true" className="hidden shrink-0 text-xs font-semibold text-accent-ink sm:inline">
-            waits for you
-          </span>
-        )}
+        {item.waits_for_you && <WaitsWords />}
       </div>
     </li>
   );
@@ -858,18 +858,15 @@ function DoneButton({ item, onPress }: { item: Item; onPress: () => void }) {
 /** The way to send an item to an agent, one step at once. Quiet until the row is hovered or focused, with a mouse. */
 function RobotButton({ item, sending, onPress }: { item: Item; sending: boolean; onPress: () => void }) {
   return (
-    <button
-      type="button"
+    <SavingButton
+      pending={sending}
       onClick={onPress}
-      disabled={sending}
-      aria-busy={sending || undefined}
       aria-label={`Send ${item.title} to an agent`}
       title="Send to an agent"
       className={`${BUTTON} ${ROBOT_QUIET} hover:bg-sunken`}
     >
-      <Saving pending={sending} />
       {!sending && <Bot aria-hidden="true" className="size-5" />}
-    </button>
+    </SavingButton>
   );
 }
 

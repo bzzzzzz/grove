@@ -1,8 +1,8 @@
 // The parts of a tag's settings that a heap's Tags tab and the Team page's Tags section share: the New tag card, a tag
 // as a row, and the form that edits it. What differs between a heap's tags and a team's comes in as `TagSettings`.
-import { Ellipsis, Pencil, Users } from "lucide-react";
+import { Pencil, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { Button, Label, Menu, MenuTrigger, Radio, RadioGroup } from "react-aria-components";
+import { Label, Radio, RadioGroup } from "react-aria-components";
 
 import { ApiProblem } from "../api/client";
 import type { HeapSummary, MergeReach, Tag, TagColor } from "../api/schema";
@@ -11,14 +11,14 @@ import { useCreateTagIn, useUpdateTagIn, type TagScope } from "../api/queries/ta
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { InlineError } from "../components/ErrorText";
-import { MenuEntry, MenuPopover } from "../components/Menu";
+import { MenuEntry, MoreMenu } from "../components/Menu";
 import { tagChipColor, tagColors, tagDotColor } from "../components/tagColor";
 import { useToast } from "../components/UndoToast";
 import { useReturnFocus } from "../components/useConfirmation";
 import { problemMessage } from "../components/ProblemText";
 import { carriedBy, madeTeamTag, MergeConfirm } from "./MergeConfirm";
 import { cardClass, cardTitleClass, inputClass } from "./settingsForm";
-import { Saving } from "../components/Saving";
+import { SavingButton } from "../components/Saving";
 
 const chipShape =
   "inline-flex h-6 max-w-full shrink-0 items-center truncate rounded-full border px-[9px] text-[13px] font-medium max-sm:h-[26px] max-sm:px-2.5 max-sm:text-sm";
@@ -96,15 +96,14 @@ export function NewTagForm({ settings }: { settings: TagSettings }) {
             className={`${inputClass} font-normal`}
           />
         </label>
-        <button
+        <SavingButton
+          pending={create.isPending}
           type="submit"
-          disabled={create.isPending || name.trim() === ""}
-          aria-busy={create.isPending || undefined}
+          disabled={name.trim() === ""}
           className={compactButtonClass.primary}
         >
-          <Saving pending={create.isPending} />
           Add tag
-        </button>
+        </SavingButton>
         {!reach && <TagProblem error={create.error} typed={name} settings={settings} />}
       </form>
       {reach && (
@@ -208,18 +207,11 @@ function MakeTeamTag({ tag, heap, team, teamName }: { tag: Tag; heap: HeapSummar
 
   return (
     <>
-      <MenuTrigger>
-        <Button aria-label={`More for ${tag.name}`} className={compactButtonClass.icon}>
-          <Ellipsis aria-hidden="true" className="size-4" />
-        </Button>
-        <MenuPopover placement="bottom end">
-          <Menu aria-label={`More for ${tag.name}`} className="outline-none">
-            <MenuEntry id="make-team-tag" icon={Users} onAction={make}>
-              Make a team tag
-            </MenuEntry>
-          </Menu>
-        </MenuPopover>
-      </MenuTrigger>
+      <MoreMenu label={`More for ${tag.name}`} className={compactButtonClass.icon}>
+        <MenuEntry id="make-team-tag" icon={Users} onAction={make}>
+          Make a team tag
+        </MenuEntry>
+      </MoreMenu>
       {reach && (
         <MergeConfirm
           mutation={create}
@@ -315,15 +307,14 @@ function TagForm({ tag, settings, onClose }: { tag: Tag; settings: TagSettings; 
         />
         <ColorPicker color={color} onChange={setColor} name={name.trim() || tag.name} />
         <div className="flex gap-2">
-          <button
+          <SavingButton
+            pending={update.isPending}
             type="submit"
-            disabled={update.isPending || name.trim() === ""}
-            aria-busy={update.isPending || undefined}
+            disabled={name.trim() === ""}
             className={`${compactButtonClass.primary} max-sm:flex-1`}
           >
-            <Saving pending={update.isPending} />
             Save
-          </button>
+          </SavingButton>
           <button type="button" onClick={onClose} className={compactButtonClass.quiet}>
             Cancel
           </button>

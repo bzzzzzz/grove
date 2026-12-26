@@ -4,19 +4,24 @@ import type { Locator, Page } from "@playwright/test";
 
 import { expectThemeKept } from "../../../web/shared/e2e/theme";
 import {
+  addHeapOnTeamPage,
+  type AppPage,
+  HEAP_URL,
   addHeaps,
   addItem,
-  type AppPage,
+  addNote,
   closeItem,
+  create,
   createTeam,
   expect,
   expectFitsWidth,
+  expectTaken,
   goTo,
-  headers,
-  HEAP_URL,
+  isPhone,
   itemPane,
   markDoneFromList,
   openItem,
+  openSwitcher,
   row,
   test,
 } from "./fixtures";
@@ -101,18 +106,9 @@ test("the sidebar's Open count follows adding an item and closing one", async ({
   await expect(open).toHaveText(/^Open\s*1$/);
 });
 
-/** Opens the heap switcher from whichever button the width shows, and returns its panel. */
-async function openSwitcher(page: Page) {
-  await page.getByRole("button", { name: /^Switch heap/ }).click();
-  const heaps = page.getByRole("dialog", { name: "Heaps" });
-  await expect(heaps).toBeVisible();
-  return heaps;
-}
-
 /** Heaps that, with the one the test starts on, make the list long enough (8) for search and Recent. */
 const MORE_HEAPS = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"];
 
-const isNarrow = (page: Page) => (page.viewportSize()?.width ?? 0) < 640;
 const isCoarse = (page: Page) => page.evaluate(() => matchMedia("(pointer: coarse)").matches);
 
 test("the heap switcher opens another heap", async ({ page }) => {
@@ -153,11 +149,7 @@ test("the open counts follow items added elsewhere every 30 s", async ({ page, h
 
   // An item added through the API, as an agent or a teammate would, reaches the count on the next poll, with no
   // reload, focus or write of the person's own.
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Water the plants", need: "expected" },
-  });
-  expect(created.ok()).toBe(true);
+  await addNote(page, heapPath, "Water the plants");
   await page.clock.fastForward(30_000);
   const heaps = await openSwitcher(page);
   await expect(heaps.getByRole("menuitem", { name: /, 1 open\s*, current$/ })).toBeVisible();
@@ -174,30 +166,39 @@ test("a modifier-click on a heap opens it in a new tab", async ({ page }) => {
   await expect(tab).toHaveURL(/\/heaps\/garden$/);
 });
 
-test("the heap switcher starts a new heap in the heap's team", async ({ page }) => {
+/** Starts a heap called `name` in the heap switcher, and returns the switcher with the form open. */
+async function startHeap(page: Page, name: string) {
   const heaps = await openSwitcher(page);
   await heaps.getByRole("button", { name: /^New heap in / }).click();
-  await heaps.getByLabel(/^Name of the new heap in /).fill("Garden");
+  await heaps.getByLabel(/^Name of the new heap in /).fill(name);
+  return heaps;
+}
+
+test("the heap switcher starts a new heap in the heap's team", async ({ page }) => {
+  const heaps = await startHeap(page, "Garden");
   await heaps.getByRole("button", { name: "Add heap" }).click();
   await expect(heaps).toHaveCount(0);
   await expect(page).toHaveURL(/\/heaps\/garden$/);
   await expect(page.getByRole("button", { name: "Switch heap: Garden" })).toBeVisible();
 });
 
-test("the key hints stay whole under the New heap button when the team's name is long", async ({ page }) => {
-  await createTeam(page, "The Department of Long Names");
-  await page.getByRole("button", { name: "+ New heap" }).click();
-  await page.getByLabel("New heap name").fill("Launch");
-  await page.getByRole("button", { name: "Add heap" }).click();
+/** Makes a team called `team` with a heap "Launch" as a person does, and opens the heap. */
+async function openLaunchOf(page: Page, team: string) {
+  await createTeam(page, team);
+  await addHeapOnTeamPage(page, "Launch");
   await page
     .getByRole("region", { name: "Heaps" })
     .getByRole("link", { name: /Launch/ })
     .click();
   await expect(page).toHaveURL(/\/heaps\/launch$/);
+}
+
+test("the key hints stay whole under the New heap button when the team's name is long", async ({ page }) => {
+  await openLaunchOf(page, "The Department of Long Names");
   const heaps = await openSwitcher(page);
   await expect(heaps.getByRole("button", { name: /^New heap in / })).toBeVisible();
   // The hints are for a keyboard: a phone, or a finger on a tablet, has none.
-  test.skip(isNarrow(page) || (await isCoarse(page)), "no key hints without a keyboard");
+  test.skip(isPhone(page) || (await isCoarse(page)), "no key hints without a keyboard");
 
   const hints = heaps.getByText("↑↓ move · ↵ open · esc");
   await expect(hints).toBeVisible();
@@ -214,9 +215,7 @@ test("the key hints stay whole under the New heap button when the team's name is
 });
 
 test("a heap made from the switcher takes the link name given", async ({ page }) => {
-  const heaps = await openSwitcher(page);
-  await heaps.getByRole("button", { name: /^New heap in / }).click();
-  await heaps.getByLabel(/^Name of the new heap in /).fill("Garden");
+  const heaps = await startHeap(page, "Garden");
   await heaps.getByLabel(/^Link name of the new heap in /).fill("veg");
   await expect(heaps.getByText(/\/heaps\/veg$/)).toBeVisible();
   await heaps.getByRole("button", { name: "Add heap" }).click();
@@ -224,18 +223,11 @@ test("a heap made from the switcher takes the link name given", async ({ page })
   await expect(page.getByRole("button", { name: "Switch heap: Garden" })).toBeVisible();
 
   // The same link name again is taken: the error is under Link name, which gets focus, and typing clears it.
-  const again = await openSwitcher(page);
-  await again.getByRole("button", { name: /^New heap in / }).click();
-  await again.getByLabel(/^Name of the new heap in /).fill("Allotment");
+  const again = await startHeap(page, "Allotment");
   const link = again.getByLabel(/^Link name of the new heap in /);
   await link.fill("veg");
   await again.getByRole("button", { name: "Add heap" }).click();
-  await expect(link).toHaveAttribute("aria-invalid", "true");
-  await expect(link).toHaveAccessibleDescription("That's taken. Pick another.");
-  await expect(link).toBeFocused();
-  await link.press("End");
-  await link.pressSequentially("-2");
-  await expect(link).not.toHaveAttribute("aria-invalid");
+  await expectTaken(link);
 });
 
 test("a short list of heaps has no search and no Recent", async ({ page }) => {
@@ -277,7 +269,7 @@ test("searching for a heap that isn't there offers to make it, named as typed", 
 });
 
 test("the arrow keys move through the heaps from the search field", async ({ page }) => {
-  test.skip(isNarrow(page), "A phone has no keyboard.");
+  test.skip(isPhone(page), "A phone has no keyboard.");
   test.skip(await isCoarse(page), "A coarse pointer doesn't focus the search field, so as not to raise a keyboard.");
   await addHeaps(page, MORE_HEAPS);
   const start = page.url();
@@ -294,7 +286,7 @@ test("the arrow keys move through the heaps from the search field", async ({ pag
 });
 
 test("Escape clears the search first and then closes the switcher, with focus back on its button", async ({ page }) => {
-  test.skip(isNarrow(page), "A phone has no keyboard.");
+  test.skip(isPhone(page), "A phone has no keyboard.");
   await addHeaps(page, MORE_HEAPS);
   const opener = page.getByRole("button", { name: /^Switch heap/ });
   const heaps = await openSwitcher(page);
@@ -353,7 +345,7 @@ test("Recent lists the heaps opened last, without the one on screen", async ({ p
   // A Recent shortcut has no open count.
   await expect(recent.getByRole("menuitem", { name: "Alpha", exact: true })).toBeVisible();
   await expect(recent.getByRole("menuitem", { name: "Bravo" })).toHaveCount(0);
-  if (isNarrow(page)) {
+  if (isPhone(page)) {
     // Chips at least 44 px tall.
     const box = await recent.getByRole("menuitem", { name: "Alpha" }).boundingBox();
     expect(Math.round(box?.height ?? 0)).toBeGreaterThanOrEqual(44);
@@ -480,10 +472,6 @@ function viewsBar(page: Page) {
     : page.getByRole("complementary", { name: "Heaps and views" });
 }
 
-function isPhone(page: Page) {
-  return (page.viewportSize()?.width ?? 0) < 640;
-}
-
 /** `entry` is the active one, and its fill shows against the bar it's in. */
 async function expectToStandOut(entry: Locator, bar: Locator) {
   const backgroundOf = (target: Locator) => target.evaluate((element) => getComputedStyle(element).backgroundColor);
@@ -513,15 +501,7 @@ test("on a phone, More shows as active on the pages it holds", async ({ page }) 
 });
 
 test("the heap's team shows in its title and links from the navigation", async ({ page }) => {
-  await createTeam(page, "Acme");
-  await page.getByRole("button", { name: "+ New heap" }).click();
-  await page.getByLabel("New heap name").fill("Launch");
-  await page.getByRole("button", { name: "Add heap" }).click();
-  await page
-    .getByRole("region", { name: "Heaps" })
-    .getByRole("link", { name: /Launch/ })
-    .click();
-  await expect(page).toHaveURL(/\/heaps\/launch$/);
+  await openLaunchOf(page, "Acme");
 
   // The title names the team; on a phone the heap switcher at the top carries it and the heading is for readers.
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Launch · Acme");
@@ -576,20 +556,11 @@ test("on a phone, the rows' chips and buttons scroll under the top bar and the t
   heapPath,
 }) => {
   test.skip(!isPhone(page), "Only a phone has the sticky top bar and the tabs.");
-  const tag = await page.request.post(`/api/v1${heapPath}/tags`, { headers, data: { name: "infra" } });
-  expect(tag.status()).toBe(201);
-  const tagId = (await tag.json()).id as string;
+  const tag = await create(page, `/api/v1${heapPath}/tags`, { name: "infra" });
+  const tagId = tag.id as string;
   // Enough rows for the list to scroll past both bars.
   for (let n = 1; n <= 20; n++) {
-    const made = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers,
-      data: {
-        title: `Item ${n}`,
-        need: "expected",
-        tag_ids: [tagId],
-      },
-    });
-    expect(made.status()).toBe(201);
+    await addNote(page, heapPath, `Item ${n}`, { tag_ids: [tagId] });
   }
   await page.goto(heapPath);
   await expect(row(page, "Item 20")).toBeVisible();

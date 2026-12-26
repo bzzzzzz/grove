@@ -3,6 +3,7 @@
 // record in place, Esc closes.
 import { messageOf } from "@grove/web-shared/http";
 import { MAC, useWindowKeys } from "@grove/web-shared/keys";
+import { paletteClass, SEARCH_DELAY_MS } from "@grove/web-shared/palette";
 import { useSettled } from "@grove/web-shared/useSettled";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -10,9 +11,6 @@ import { Search, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { searchQuery, type Found } from "../api";
-
-/** How long after the last keystroke the search is sent. */
-const DEBOUNCE_MS = 150;
 
 const rowClass =
   "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-base sm:min-h-9 sm:text-sm";
@@ -29,7 +27,7 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
   const field = useRef<HTMLInputElement>(null);
   const words = text.trim();
   // The words the search is sent for, once typing has stopped.
-  const settled = useSettled(words, DEBOUNCE_MS);
+  const settled = useSettled(words, SEARCH_DELAY_MS);
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     field.current?.focus();
@@ -78,7 +76,7 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
 
   const optionId = (index: number) => `${listId}-${index}`;
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center px-2 pt-[max(env(safe-area-inset-top),0.5rem)] pb-2 sm:px-4 sm:pt-[10vh]">
+    <div className={`${paletteClass.overlay} inset-0`}>
       <button
         type="button"
         aria-label="Close the search"
@@ -86,14 +84,9 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
         onClick={onClose}
         className="absolute inset-0 cursor-default bg-black/40"
       />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Search"
-        className="relative flex max-h-full w-full max-w-[560px] flex-col overflow-hidden rounded-2xl bg-surface text-ink shadow-xl sm:max-h-[80dvh]"
-      >
-        <div className="relative flex shrink-0 items-center border-b border-line p-2.5">
-          <Search aria-hidden="true" className="pointer-events-none absolute left-5 size-4 text-muted" />
+      <div role="dialog" aria-modal="true" aria-label="Search" className={`${paletteClass.panel} relative`}>
+        <div className={paletteClass.head}>
+          <Search aria-hidden="true" className={paletteClass.icon} />
           <input
             ref={field}
             type="search"
@@ -109,31 +102,30 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={onKeyDown}
-            className="h-10 w-full rounded-[9px] border-2 border-transparent bg-sunken pr-10 pl-9 text-base outline-none placeholder:text-muted focus:border-accent sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+            className={paletteClass.input}
           />
-          {/* A phone has no Escape, so ✕ closes the palette once the field is empty. */}
           <button
             type="button"
             aria-label={text === "" ? "Close" : "Clear"}
             onClick={() => (text === "" ? onClose() : (setText(""), field.current?.focus()))}
-            className={`${text === "" ? "sm:hidden" : ""} absolute right-2.5 flex size-10 items-center justify-center rounded-xl text-ink-soft hover:text-ink`}
+            className={paletteClass.clear(text === "")}
           >
             <X aria-hidden="true" className="size-4" />
           </button>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pt-1 pb-2">
+        <div className={paletteClass.body}>
           {words === "" && (
-            <p className="px-2.5 py-2 text-sm text-muted">
+            <p className={paletteClass.note}>
               Find a record by words of its title, fields or text, documents included.
             </p>
           )}
-          {pending && <p className="px-2.5 py-2 text-sm text-muted">Searching…</p>}
+          {pending && <p className={paletteClass.note}>Searching…</p>}
           {error && (
             <p role="alert" className="px-2.5 py-2 text-sm text-overdue-ink">
               {messageOf(error, "The search failed.")}
             </p>
           )}
-          {current && rows.length === 0 && <p className="px-2.5 py-2 text-sm text-muted">Nothing matches “{words}”.</p>}
+          {current && rows.length === 0 && <p className={paletteClass.note}>Nothing matches “{words}”.</p>}
           <ul id={listId} role="listbox" aria-label="Results" className={rows.length === 0 ? "hidden" : ""}>
             {rows.map((row, index) => (
               <li
@@ -162,13 +154,10 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
             ))}
           </ul>
           {current && search.data.truncated && (
-            <p className="px-2.5 py-2 text-[13px] text-muted">More records match. Keep typing to narrow them.</p>
+            <p className={paletteClass.more}>More records match. Keep typing to narrow them.</p>
           )}
         </div>
-        <p
-          aria-hidden="true"
-          className="hidden shrink-0 border-t border-line bg-canvas px-3 py-2 text-[11px] text-muted lg:pointer-fine:block"
-        >
+        <p aria-hidden="true" className={`${paletteClass.keys} hidden lg:pointer-fine:block`}>
           ↑↓ move · ↵ open · esc
         </p>
       </div>

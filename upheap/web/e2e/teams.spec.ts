@@ -1,7 +1,7 @@
 // The Teams and Team pages (ux.md, Teams and Team): making a team and managing its heaps.
 import type { Page } from "@playwright/test";
 
-import { addItem, createTeam, expect, expectFitsWidth, test } from "./fixtures";
+import { addHeapOnTeamPage, addItem, createTeam, expect, expectFitsWidth, expectTaken, test } from "./fixtures";
 
 const heaps = (page: Page) => page.getByRole("region", { name: "Heaps" });
 
@@ -34,12 +34,7 @@ test("a team is created with or without a link name, and a taken one is said und
   const link = page.getByLabel("Link name");
   await link.fill(linkName);
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(link).toHaveAttribute("aria-invalid", "true");
-  await expect(link).toHaveAccessibleDescription("That's taken. Pick another.");
-  await expect(link).toBeFocused();
-  await link.press("End");
-  await link.pressSequentially("-2");
-  await expect(link).not.toHaveAttribute("aria-invalid");
+  await expectTaken(link);
 
   // Escape closes the form, and focus goes back to Create team.
   await link.press("Escape");
@@ -82,19 +77,12 @@ test("a heap is added with or without a link name, and a taken one is said under
   const link = page.getByLabel("Link name");
   await link.fill("rot");
   await page.getByRole("button", { name: "Add heap" }).click();
-  await expect(link).toHaveAttribute("aria-invalid", "true");
-  await expect(link).toHaveAccessibleDescription("That's taken. Pick another.");
-  await expect(link).toBeFocused();
-  await link.press("End");
-  await link.pressSequentially("-2");
-  await expect(link).not.toHaveAttribute("aria-invalid");
+  await expectTaken(link);
 });
 
 test("the counts come from the server: open items per heap, heaps per team", async ({ page }) => {
   await createTeam(page, "Counting");
-  await page.getByRole("button", { name: "+ New heap" }).click();
-  await page.getByLabel("New heap name").fill("Ledger");
-  await page.getByRole("button", { name: "Add heap" }).click();
+  await addHeapOnTeamPage(page, "Ledger");
   await expect(heaps(page).getByText("0 open")).toBeVisible();
 
   // Two items in the new heap; the team's page counts them.
@@ -115,9 +103,7 @@ test("the counts come from the server: open items per heap, heaps per team", asy
 test("a heap's ⋯ renames it, archives and unarchives it, and shows its history", async ({ page, heapPath }) => {
   // The team's page.
   await page.goto(heapPath.replace(/\/heaps\/[^/]+$/, ""));
-  await page.getByRole("button", { name: "+ New heap" }).click();
-  await page.getByLabel("New heap name").fill("Garden");
-  await page.getByRole("button", { name: "Add heap" }).click();
+  await addHeapOnTeamPage(page, "Garden");
 
   const choose = async (heap: string, action: string) => {
     await heaps(page)

@@ -1,3 +1,5 @@
+import { Centred } from "@grove/web-shared/states";
+
 import { itemProblem } from "./itemProblems";
 import { RequestId } from "./RequestId";
 
@@ -19,6 +21,11 @@ export function PageError({
       <RequestId error={error} className="justify-center" />
     </>
   );
+}
+
+/** In place of what hasn't loaded: why not, or that it is on its way. */
+export function NotLoaded({ error }: { error: Error | null }) {
+  return error ? <PageError error={error} /> : <Centred>Loading…</Centred>;
 }
 
 /** Why a change to an item failed, or with `message` anything else, beside what was pressed. */

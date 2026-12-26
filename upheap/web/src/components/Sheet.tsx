@@ -56,7 +56,7 @@ export function Sheet({
           role={role}
           className={`flex flex-col gap-1 outline-none ${scrollBody ? "min-h-0 flex-1" : ""}`}
         >
-          {!aboveTabs && <span aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-line" />}
+          {!aboveTabs && <SheetHandle />}
           {showTitle && (
             <div className="flex items-center gap-2 pt-1 pb-1">
               <Heading slot="title" className="min-w-0 text-[17px] font-semibold break-words">
@@ -135,4 +135,9 @@ export function SheetChoice({
       )}
     </ToggleButton>
   );
+}
+
+/** The short bar at the top of a sheet, which says it can be put away. */
+export function SheetHandle() {
+  return <span aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-line" />;
 }

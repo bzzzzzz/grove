@@ -1,4 +1,3 @@
-import { ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 
@@ -6,11 +5,13 @@ import { ApiProblem, type HeapRef } from "../api/client";
 import type { WaitingStuck } from "../api/schema";
 import { useRetryTurn, useTakeBack } from "../api/queries/turns";
 import { TAKE_BACK_QUESTION } from "./agentConfirm";
-import { compactButtonClass, focusClass } from "./buttons";
+import { buttonPairClass, compactButtonClass, focusClass } from "./buttons";
 import { InlineError } from "./ErrorText";
+import { FoldButton } from "./FoldButton";
 import { InlineConfirm } from "./InlineConfirm";
 import { useConfirmation } from "./useConfirmation";
 import { Saving } from "./Saving";
+import { waitRowClass } from "./waitNotes";
 
 const isNotStuck = (error: Error) => error instanceof ApiProblem && error.code === "turn_not_stuck";
 
@@ -52,7 +53,7 @@ export function StuckRow({
   const error = retry.error && !isNotStuck(retry.error) ? retry.error : null;
 
   return (
-    <li data-item={item.id} data-stuck="" className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
+    <li data-item={item.id} data-stuck="" className={waitRowClass}>
       {line}
       <Reason failedRuns={stuck.failed_runs} reason={stuck.reason ?? null} />
       {confirming ? (
@@ -66,7 +67,7 @@ export function StuckRow({
         />
       ) : (
         (canRetry || canTakeBack) && (
-          <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">
+          <div className={buttonPairClass}>
             {canRetry && (
               <Button
                 isPending={retry.isPending}
@@ -127,18 +128,9 @@ function Reason({ failedRuns, reason }: { failedRuns: number; reason: string | n
         {`${failedRuns} runs in a row failed${reason ? `: ${reason}` : ""}`}
       </p>
       {(overflowing || shown) && (
-        <Button
-          onPress={() => setShown((current) => !current)}
-          aria-expanded={shown}
-          data-details=""
-          className={`-ml-1 flex min-h-9 items-center gap-1 self-start rounded-lg px-1 text-sm text-ink-soft hover:text-ink ${focusClass} pointer-coarse:min-h-11`}
-        >
-          <ChevronRight
-            aria-hidden="true"
-            className={`size-3.5 transition-transform motion-reduce:transition-none ${shown ? "rotate-90" : ""}`}
-          />
+        <FoldButton open={shown} onToggle={() => setShown((current) => !current)}>
           {shown ? "Show less" : "Show all"}
-        </Button>
+        </FoldButton>
       )}
     </>
   );

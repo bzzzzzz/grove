@@ -14,6 +14,14 @@ async function press(page: Page, name: string, key: string) {
   await page.keyboard.press(key);
 }
 
+/** Opens the correction of "Apron pattern", and returns its field with the text it starts from. */
+async function correctApron(page: Page) {
+  await press(page, "Apron pattern", "c");
+  const text = page.getByRole("textbox", { name: "Correction" });
+  await expect(text).toBeFocused();
+  return { text, draft: await text.inputValue() };
+}
+
 test("a link signs in, once, and the graphs are listed with what waits", async ({ page, site }) => {
   const link = site.link("/");
   await page.goto(link);
@@ -87,10 +95,7 @@ test("a correction that is refused keeps its text, and one that is right settles
   site,
 }) => {
   await page.goto(site.link());
-  await press(page, "Apron pattern", "c");
-  const text = page.getByRole("textbox", { name: "Correction" });
-  await expect(text).toBeFocused();
-  const draft = await text.inputValue();
+  const { text, draft } = await correctApron(page);
 
   await text.press("Escape");
   await expect(text).toHaveCount(0);
@@ -118,10 +123,7 @@ for (const [what, slip] of [
 ] as const) {
   test(`a correction ${what} never writes over a change made elsewhere`, async ({ page, site }) => {
     await page.goto(site.link());
-    await press(page, "Apron pattern", "c");
-    const text = page.getByRole("textbox", { name: "Correction" });
-    await expect(text).toBeFocused();
-    const draft = await text.inputValue();
+    const { text, draft } = await correctApron(page);
     site.apply({ set: { path: "Crafts/Apron pattern" }, field: "material", value: "felt" });
 
     await text.fill(draft.replace('"Apron pattern"', slip));

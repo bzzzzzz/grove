@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { fenceContent } from "./fence";
+import { FRAME_SANDBOX } from "./HtmlFrame";
 import { Markdown } from "./Markdown";
-
-/** What a frame is sandboxed with: scripts run, and nothing else is allowed, so the frame has an opaque origin. */
-const FRAME_SANDBOX = "allow-scripts";
 
 let renderer: { frame: HTMLIFrameElement; loaded: Promise<void> } | undefined;
 let diagramsShown = 0;

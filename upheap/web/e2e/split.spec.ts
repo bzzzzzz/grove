@@ -9,6 +9,13 @@ async function openSplit(page: Page, title: string) {
   return dialog;
 }
 
+/** Adds the note `title` and opens its Split. */
+async function splitNew(page: Page, title: string) {
+  await addItem(page, title);
+  await openItem(page, title);
+  return openSplit(page, title);
+}
+
 /** Fills the row `number` of the dialog: its title, a need and an age. */
 async function fillRow(dialog: Locator, number: number, title: string, need: string, age: string) {
   const fields = dialog.getByRole("group", { name: `Row ${number}` });
@@ -45,9 +52,7 @@ test("a note splits into a step of a task", async ({ page }) => {
   await openItem(page, "Write the report");
   await makeTask(page, "Write the report");
   await closeItem(page);
-  await addItem(page, "Check the figures");
-  await openItem(page, "Check the figures");
-  const dialog = await openSplit(page, "Check the figures");
+  const dialog = await splitNew(page, "Check the figures");
 
   await dialog.getByRole("radio", { name: "A step", exact: true }).click();
   await dialog.getByLabel("Filter by title or key").fill("report");
@@ -63,9 +68,7 @@ test("a note splits into a step of a task", async ({ page }) => {
 });
 
 test("a note splits into a heap", async ({ page }) => {
-  await addItem(page, "Start a side project");
-  await openItem(page, "Start a side project");
-  const dialog = await openSplit(page, "Start a side project");
+  const dialog = await splitNew(page, "Start a side project");
 
   await dialog.getByRole("radio", { name: "A heap", exact: true }).click();
   const name = dialog.getByLabel("Name", { exact: true });
@@ -83,9 +86,7 @@ test("a note splits into a heap", async ({ page }) => {
 });
 
 test("a note splits into a heap under the note's heap", async ({ page, heapPath }) => {
-  await addItem(page, "Start a side project");
-  await openItem(page, "Start a side project");
-  const dialog = await openSplit(page, "Start a side project");
+  const dialog = await splitNew(page, "Start a side project");
 
   await dialog.getByRole("radio", { name: "A heap", exact: true }).click();
   await dialog.getByLabel("Name", { exact: true }).fill("Side project");

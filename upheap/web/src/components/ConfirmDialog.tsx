@@ -3,7 +3,7 @@ import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 
 import { compactButtonClass } from "./buttons";
 import { PHONE, useMedia } from "./media";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 import { Sheet } from "./Sheet";
 
 type Question = {
@@ -60,16 +60,9 @@ export function ConfirmModal({
             <button type="button" autoFocus disabled={pending} onClick={onCancel} className={compactButtonClass.quiet}>
               Cancel
             </button>
-            <button
-              type="button"
-              disabled={pending}
-              aria-busy={pending || undefined}
-              onClick={onConfirm}
-              className={compactButtonClass.primary}
-            >
-              <Saving pending={pending} />
+            <SavingButton pending={pending} onClick={onConfirm} className={compactButtonClass.primary}>
               {confirmLabel}
-            </button>
+            </SavingButton>
           </div>
         </Dialog>
       </Modal>
@@ -114,17 +107,14 @@ export function ConfirmSheet({
           </p>
         )}
         <div className="flex flex-col gap-2">
-          <button
-            type="button"
+          <SavingButton
+            pending={pending}
             autoFocus
-            disabled={pending}
-            aria-busy={pending || undefined}
             onClick={onConfirm}
             className={`flex min-h-13 items-center justify-center gap-2 rounded-xl text-[15px] font-semibold disabled:not-aria-busy:opacity-40 ${danger ? "bg-overdue-ink text-surface" : "bg-accent text-stone-950"}`}
           >
-            <Saving pending={pending} />
             {confirmLabel}
-          </button>
+          </SavingButton>
           <button
             type="button"
             disabled={!canCancel}

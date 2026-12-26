@@ -1,14 +1,13 @@
 // What the Vite configurations of the apps share. Imported by its path, so that Vite bundles it.
 import { join } from "node:path";
-import type { Plugin, ServerOptions } from "vite";
+import type { HtmlTagDescriptor, Plugin, ServerOptions } from "vite";
 
 /**
  * Applies the theme that the app keeps under `key` (src/theme.ts) before the first paint, so a dark choice on a light
  * device doesn't flash light while the app loads. The server allows this script by its hash
  * (crates/local/src/web_app.rs), so it stays inline, and any change to it is picked up by the next build.
  */
-export function keptTheme(key: string): Plugin {
-  const script = `
+const keptTheme = (key: string) => `
       try {
         const theme = localStorage.getItem(${JSON.stringify(key)});
         if (theme === "light" || theme === "dark") {
@@ -19,14 +18,42 @@ export function keptTheme(key: string): Plugin {
         // Storage is blocked or unavailable: System, which theme.css follows on its own.
       }
     `;
+
+/**
+ * What the heads of the apps' `index.html` share. `name` is what a phone's home screen calls the app, `themeKey` is
+ * where it keeps its theme, and `viewport` is what it adds to the viewport's settings.
+ */
+export function appHead({ name, themeKey, viewport = "" }: AppHead): Plugin {
+  const meta = (attrs: Record<string, string>): HtmlTagDescriptor => ({ tag: "meta", attrs, injectTo: "head-prepend" });
+  const link = (attrs: Record<string, string>): HtmlTagDescriptor => ({ tag: "link", attrs, injectTo: "head-prepend" });
+  const tags: HtmlTagDescriptor[] = [
+    meta({ charset: "UTF-8" }),
+    meta({ name: "viewport", content: `width=device-width, initial-scale=1.0, viewport-fit=cover${viewport}` }),
+    meta({ name: "color-scheme", content: "light dark" }),
+    link({ rel: "icon", href: "/favicon.svg", type: "image/svg+xml" }),
+    // For a phone's home screen: iOS ignores the icons and the title of a manifest.
+    link({ rel: "apple-touch-icon", href: "/apple-touch-icon.png" }),
+    meta({ name: "apple-mobile-web-app-title", content: name }),
+    // The browser's bar, and an installed app's status bar, take the canvas colour (--canvas in src/theme.css) of the
+    // device's theme.
+    meta({ name: "theme-color", media: "(prefers-color-scheme: light)", content: "#fafaf9" }),
+    meta({ name: "theme-color", media: "(prefers-color-scheme: dark)", content: "#0c0a09" }),
+    { tag: "script", children: keptTheme(themeKey), injectTo: "head" },
+  ];
   return {
-    name: "kept-theme",
+    name: "app-head",
     transformIndexHtml: {
       // Before Vite adds the app's CSS, which a script after it would wait for.
       order: "pre",
-      handler: (_, { path }) => (path === FRAME_PAGE ? [] : [{ tag: "script", children: script, injectTo: "head" }]),
+      handler: (_, { path }) => (path === FRAME_PAGE ? [] : tags),
     },
   };
+}
+
+interface AppHead {
+  name: string;
+  themeKey: string;
+  viewport?: string;
 }
 
 const FRAME_PAGE = "/mermaid-frame.html";
@@ -89,13 +116,13 @@ export function mermaidFrame(app: string): Plugin {
 }
 
 /**
- * In development, the forwarding of API calls, and of the link that signs in, to the server that `grove <page> serve`
- * runs separately at `port`, which its configuration may change, or at API_PROXY_TARGET: open the path and code of
- * `grove <page> url` on the dev server at 127.0.0.1. The server's guard asks for its own address as the `Host` and the
- * `Origin`.
+ * In development, the forwarding of `paths`, API calls and the link that signs in, to the server that
+ * `grove <page> serve` runs separately at `port`, which its configuration may change, or at API_PROXY_TARGET: open the
+ * path and code of `grove <page> url` on the dev server at 127.0.0.1. The server's guard asks for its own address as
+ * the `Host` and the `Origin`.
  */
-export function localServer(port: number): ServerOptions {
+export function localServer(port: number, paths = ["/api", "/sign-in"]): ServerOptions {
   const target = process.env.API_PROXY_TARGET ?? `http://127.0.0.1:${port}`;
-  const api = { target, changeOrigin: true, headers: { origin: target } };
-  return { host: "127.0.0.1", proxy: { "/api": api, "/sign-in": api } };
+  const forwarded = { target, changeOrigin: true, headers: { origin: target } };
+  return { host: "127.0.0.1", proxy: Object.fromEntries(paths.map((path) => [path, forwarded])) };
 }

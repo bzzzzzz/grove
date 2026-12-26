@@ -1,43 +1,30 @@
 // "Heaps under it" in a heap's Filters panel (ux.md, The list): the list also holds the items of the heaps directly
 // under it, each named by its heap, at each width.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
-import { closeItem, expect, headers, isPhone, itemPane, markDoneFromList, row, test } from "./fixtures";
-
-/** Makes a heap in the team of `heapPath`, under `parent` if given, and returns its ID and address in the app. */
-async function makeHeap(page: Page, heapPath: string, name: string, parent?: { id: string }) {
-  const team = /\/teams\/([^/]+)\//.exec(heapPath)?.[1];
-  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, {
-    headers,
-    data: { name, ...(parent && { parent_id: parent.id }) },
-  });
-  expect(created.status()).toBe(201);
-  const heap: { id: string; slug: string } = await created.json();
-  return { id: heap.id, slug: heap.slug, path: `/teams/${team}/heaps/${heap.slug}` };
-}
-
-/** Adds an item to the heap at `path` through the API and returns its key. */
-async function addTo(page: Page, path: string, title: string) {
-  const created = await page.request.post(`/api/v1${path}/items`, { headers, data: { title, need: "expected" } });
-  expect(created.status()).toBe(201);
-  return ((await created.json()) as { key: string }).key;
-}
+import {
+  addNote,
+  closeItem,
+  expect,
+  isPhone,
+  itemPane,
+  makeHeap,
+  markDoneFromList,
+  openFilters,
+  patch,
+  row,
+  statusWith,
+  teamIn,
+  test,
+} from "./fixtures";
 
 /** A heap "Kernel" with the item "Own task", and under it "Scheduler" with the item "Fair queues". */
 async function seedHeaps(page: Page, heapPath: string) {
-  const kernel = await makeHeap(page, heapPath, "Kernel");
-  const scheduler = await makeHeap(page, heapPath, "Scheduler", kernel);
-  await addTo(page, kernel.path, "Own task");
-  const key = await addTo(page, scheduler.path, "Fair queues");
+  const kernel = await makeHeap(page, teamIn(heapPath), "Kernel");
+  const scheduler = await makeHeap(page, teamIn(heapPath), "Scheduler", { parent_id: kernel.id });
+  await addNote(page, kernel.path, "Own task");
+  const { key } = await addNote(page, scheduler.path, "Fair queues");
   return { kernel, scheduler, key };
-}
-
-/** Opens the Filters panel: Filters on a tablet or wide screen, Filters & sort on a phone. */
-async function openFilters(page: Page) {
-  await page.getByRole("button", { name: /^Filters/ }).click();
-  const panel = page.getByRole("dialog", { name: isPhone(page) ? "Filters & sort" : "Filters" });
-  await expect(panel).toBeVisible();
-  return panel;
 }
 
 const heapsUnder = (panel: ReturnType<Page["getByRole"]>) => panel.getByRole("radiogroup", { name: "Heaps under it" });
@@ -88,7 +75,7 @@ test("the chip takes the setting off", async ({ page, heapPath }) => {
 test("rows can't be placed by hand while the heaps under it are listed", async ({ page, heapPath, isMobile }) => {
   test.skip(isMobile, "A wide screen drags by the grip.");
   const { kernel } = await seedHeaps(page, heapPath);
-  await addTo(page, kernel.path, "Second own task");
+  await addNote(page, kernel.path, "Second own task");
 
   await page.goto(kernel.path);
   await expect(row(page, "Own task").locator("[data-row-grip]")).toHaveCount(1);
@@ -172,16 +159,25 @@ test("a child's row is selected and marked done in its own heap with this heap's
   await expect(page.getByText("Nothing here yet.")).toBeVisible();
 });
 
+/** Opens Move to for the selected rows, and returns its picker. */
+async function openMoveTo(page: Page) {
+  await page.getByRole("button", { name: "Move to…" }).click();
+  return page.getByRole("dialog", { name: "Move to", exact: true });
+}
+
+/** Moves the `count` selected rows to `heap` in the picker, and waits for the toast that says they went. */
+async function moveSelected(page: Page, picker: Locator, count: number, heap: string) {
+  await picker.getByRole("menuitem", { name: heap }).click();
+  await picker.getByRole("button", { name: `Move ${count}`, exact: true }).click();
+  await expect(statusWith(page, `Moved ${count} ${count === 1 ? "item" : "items"} to ${heap}.`)).toBeVisible();
+}
+
 test("a selection across this heap and a child moves to another heap at once", async ({ page, heapPath }) => {
   const { kernel } = await seedHeaps(page, heapPath);
-  const elsewhere = await makeHeap(page, heapPath, "Elsewhere");
+  const elsewhere = await makeHeap(page, teamIn(heapPath), "Elsewhere");
   await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);
 
-  await page.getByRole("button", { name: "Move to…" }).click();
-  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
-  await picker.getByRole("menuitem", { name: "Elsewhere" }).click();
-  await picker.getByRole("button", { name: "Move 2", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Moved 2 items to Elsewhere." })).toBeVisible();
+  await moveSelected(page, await openMoveTo(page), 2, "Elsewhere");
   await expect(row(page, "Fair queues")).toHaveCount(0);
 
   await page.goto(elsewhere.path);
@@ -191,14 +187,10 @@ test("a selection across this heap and a child moves to another heap at once", a
 
 test("a selection of only a child's rows leaves this heap's list once moved", async ({ page, heapPath }) => {
   const { kernel } = await seedHeaps(page, heapPath);
-  await makeHeap(page, heapPath, "Elsewhere");
+  await makeHeap(page, teamIn(heapPath), "Elsewhere");
   await selectWithChildren(page, kernel.path, ["Fair queues"]);
 
-  await page.getByRole("button", { name: "Move to…" }).click();
-  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
-  await picker.getByRole("menuitem", { name: "Elsewhere" }).click();
-  await picker.getByRole("button", { name: "Move 1", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Moved 1 item to Elsewhere." })).toBeVisible();
+  await moveSelected(page, await openMoveTo(page), 1, "Elsewhere");
   await expect(row(page, "Fair queues")).toHaveCount(0);
   await expect(row(page, "Own task")).toBeVisible();
 });
@@ -207,12 +199,9 @@ test("a child's rows move up into this heap, and this heap's own stay", async ({
   const { kernel, scheduler } = await seedHeaps(page, heapPath);
   await selectWithChildren(page, kernel.path, ["Own task", "Fair queues"]);
 
-  await page.getByRole("button", { name: "Move to…" }).click();
-  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  const picker = await openMoveTo(page);
   await expect(picker.getByRole("menuitem", { name: "Scheduler" })).toBeEnabled();
-  await picker.getByRole("menuitem", { name: "Kernel" }).click();
-  await picker.getByRole("button", { name: "Move 1", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Moved 1 item to Kernel." })).toBeVisible();
+  await moveSelected(page, picker, 1, "Kernel");
 
   await page.goto(scheduler.path);
   await expect(page.getByText("Nothing here yet.")).toBeVisible();
@@ -225,8 +214,7 @@ test("a heap that holds every selected item is offered as here", async ({ page, 
   const { kernel } = await seedHeaps(page, heapPath);
   await selectWithChildren(page, kernel.path, ["Fair queues"]);
 
-  await page.getByRole("button", { name: "Move to…" }).click();
-  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  const picker = await openMoveTo(page);
   await expect(picker.getByRole("menuitem", { name: "Scheduler (here)" })).toBeDisabled();
   await expect(picker.getByRole("menuitem", { name: "Kernel" })).toBeEnabled();
 });
@@ -238,11 +226,7 @@ test("a child's item the server refuses is listed and stays selected", async ({ 
   // Another edit makes the page's copy of the child's item stale.
   const current = await page.request.get(`/api/v1${scheduler.path}/items/${key}`);
   const { version } = (await current.json()) as { version: number };
-  const edited = await page.request.patch(`/api/v1${scheduler.path}/items/${key}`, {
-    headers: { ...headers, "if-match": `"${version}"` },
-    data: { effort: "l" },
-  });
-  expect(edited.status()).toBe(200);
+  await patch(page, `/api/v1${scheduler.path}/items/${key}`, version, { effort: "l" });
 
   await page.getByRole("button", { name: "Won't do", exact: true }).click();
   await page

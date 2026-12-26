@@ -1,5 +1,9 @@
 import { useId, type ReactNode } from "react";
 import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
+import { fieldLabelClass } from "./buttons";
+
+/** The one row of chips on a phone's Add sheet, which scrolls sideways. */
+export const chipRowClass = "-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]";
 
 /**
  * A pickable button: outlined, filled with ink once picked. 44 px tall on touch screens, 36 px with a mouse. Without a
@@ -11,7 +15,7 @@ export const choiceButtonClass =
 /** A labelled field above its control, as the Add dialog and the item pane lay them out. */
 export function FieldLabel({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <span id={id} className="text-xs font-medium text-ink-soft">
+    <span id={id} className={fieldLabelClass}>
       {children}
     </span>
   );

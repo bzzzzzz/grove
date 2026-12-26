@@ -1,4 +1,4 @@
-import { addItem, expect, itemPane, openItem, row, test } from "./fixtures";
+import { addItem, expect, filterBy, itemPane, openItem, row, test } from "./fixtures";
 
 // One step ahead in the list and the item (ux.md, The list and The item), with a mouse: the rows' state
 // button and Done, quiet until the row is hovered, and a phone swipes instead.
@@ -30,10 +30,7 @@ test("the play button starts an item, and Done offers to start the next one", as
   // Slog counts even while a filter leaves it out of the list.
   await addItem(page, "Tidy up", { effort: "S" });
   await addItem(page, "Quick fix", { effort: "S" });
-  await page.getByRole("button", { name: "Filters" }).click();
-  const filters = page.getByRole("dialog", { name: "Filters" });
-  await filters.getByRole("group", { name: "Effort" }).getByRole("button", { name: "S", exact: true }).click();
-  await filters.getByRole("button", { name: "Close" }).click();
+  await filterBy(page, "Effort", "S");
   await expect(row(page, "Slog")).toHaveCount(0);
   await row(page, "Tidy up").getByRole("button", { name: "Mark Tidy up done" }).click();
   await expect(page.getByRole("status").filter({ hasText: "“Tidy up” is done." })).toBeVisible();
@@ -108,10 +105,7 @@ test("filters show as chips with what they leave out, and each chip takes its fi
   await addItem(page, "Quick win", { effort: "S", impact: "XL" });
   await addItem(page, "Slog", { effort: "XL", impact: "S" });
 
-  await page.getByRole("button", { name: "Filters" }).click();
-  const filters = page.getByRole("dialog", { name: "Filters" });
-  await filters.getByRole("group", { name: "Effort" }).getByRole("button", { name: "S", exact: true }).click();
-  await filters.getByRole("button", { name: "Close" }).click();
+  await filterBy(page, "Effort", "S");
 
   const on = page.getByRole("group", { name: "Filters on" });
   await expect(on).toContainText("1 of 2");

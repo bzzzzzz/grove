@@ -40,3 +40,18 @@ export const fieldLabelClass = "text-xs font-medium text-ink-soft";
 
 /** The box around a Markdown editor for a comment, a step's text or a question. */
 export const editorBoxClass = "min-h-14 w-full rounded-lg border border-line bg-surface focus-within:border-accent";
+
+/** Two buttons beside each other, on a phone each half the width. */
+export const buttonPairClass = "flex gap-2 max-sm:grid max-sm:grid-cols-2";
+
+/** A quiet button that reads as a line of text, often with an icon before it; each use picks the gap to that. */
+export const textButtonClass =
+  "-ml-1 flex min-h-9 items-center self-start rounded-lg px-1 text-sm text-ink-soft hover:text-ink pointer-coarse:min-h-11";
+
+/** A plain text field that grows with its text; each use picks the least height. */
+export const textAreaClass =
+  "field-sizing-content w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-base outline-none focus:border-accent";
+
+/** A square button with only an icon, softer cornered than `compactButtonClass.icon`: in the pane and a popover. */
+export const iconButtonClass =
+  "flex size-9 items-center justify-center rounded-lg text-ink-soft hover:bg-sunken pointer-coarse:size-11";

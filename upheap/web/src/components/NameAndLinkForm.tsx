@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { compactButtonClass } from "./buttons";
 import { Field } from "./Field";
 import { ProblemText } from "./ProblemText";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 import { useNameAndLinkFields } from "./useNameAndLinkFields";
 
 type NameAndLink = { name: string; slug?: string };
@@ -83,15 +83,13 @@ export function NameAndLinkForm<T>({
         >
           Cancel
         </button>
-        <button
+        <SavingButton
+          pending={create.isPending}
           type="submit"
-          disabled={create.isPending}
-          aria-busy={create.isPending || undefined}
           className={`${compactButtonClass.primary} max-sm:min-h-11`}
         >
-          <Saving pending={create.isPending} />
           {submitLabel}
-        </button>
+        </SavingButton>
       </div>
     </form>
   );

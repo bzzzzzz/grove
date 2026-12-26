@@ -1,10 +1,9 @@
 import { Centred } from "@grove/web-shared/states";
-import { Link } from "@tanstack/react-router";
 import { ChevronDown, Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { Button, Menu, MenuSection, MenuTrigger } from "react-aria-components";
 
-import { requestIdOf, type HeapRef } from "../api/client";
+import { heapOf, requestIdOf, type HeapRef } from "../api/client";
 import type { Agent, AgentHeap, AgentHeapChange, AgentLimit, Me, ResultRow } from "../api/schema";
 import {
   useAddAgentHeap,
@@ -14,7 +13,8 @@ import {
   useRemoveAgentHeap,
 } from "../api/queries/agentHeaps";
 import { useMe, useResults } from "../api/queries/me";
-import { compactButtonClass, textLinkClass } from "../components/buttons";
+import { compactButtonClass, fieldLabelClass, focusClass } from "../components/buttons";
+import { ItemLink } from "../components/ItemLink";
 import { PageError } from "../components/ErrorText";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { itemProblem } from "../components/itemProblems";
@@ -25,31 +25,7 @@ import { teamName, titleTeam } from "../components/teamName";
 import { useToast } from "../components/UndoToast";
 import { useConfirmation } from "../components/useConfirmation";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
-
-const heapOf = (row: { heap: { team_slug: string; slug: string } }): HeapRef => ({
-  team: row.heap.team_slug,
-  heap: row.heap.slug,
-});
-
-/** "Rotate the certs" link: opens the item over the page, and closing it comes back here. */
-function ItemLink({
-  row,
-}: {
-  row: { heap: { team_slug: string; slug: string }; item: { key: string; title: string } };
-}) {
-  return (
-    <Link
-      to="/teams/$team/heaps/$heap/items/$item"
-      params={{ ...heapOf(row), item: row.item.key }}
-      state={(prev) => ({ ...prev, closesBack: true })}
-      data-row-link={row.item.key}
-      // A finger gets a 44 px target: padding on an inline link grows what it catches without changing the line.
-      className={`font-medium ${textLinkClass} pointer-coarse:py-4`}
-    >
-      {row.item.title}
-    </Link>
-  );
-}
+import { pageTitleClass, pageSubtitleClass } from "../components/sectionHeading";
 
 /** The heap's name, with its team's when the person is in more than one team (as Waiting for me names it). */
 function heapName(row: ResultRow, me: Me): string {
@@ -80,8 +56,8 @@ export function AgentsPage() {
   return (
     <main className="flex flex-col gap-3.5 text-sm max-sm:text-[15px]">
       <div className="mt-6 flex flex-col gap-1">
-        <h1 className="text-[22px] font-semibold tracking-[-0.015em]">Agents</h1>
-        <p className="text-[13px] text-ink-soft max-sm:text-sm">What agents finished, across your heaps.</p>
+        <h1 className={pageTitleClass}>Agents</h1>
+        <p className={pageSubtitleClass}>What agents finished, across your heaps.</p>
       </div>
       {hasAgents && <h2 className="text-base font-semibold">Where agents take work from</h2>}
       <HeapSetSection
@@ -159,9 +135,7 @@ function HistorySection({
       <h2 className="text-base font-semibold">History</h2>
       {days.map((group) => (
         <div key={group.day} className="flex flex-col">
-          <h3 className="text-xs font-medium text-ink-soft">
-            {group.label.charAt(0).toUpperCase() + group.label.slice(1)}
-          </h3>
+          <h3 className={fieldLabelClass}>{group.label.charAt(0).toUpperCase() + group.label.slice(1)}</h3>
           <ul className="flex flex-col divide-y divide-line">
             {group.rows.map((row) => (
               <li key={row.run_id} data-run={row.run_id} className="flex flex-col gap-0.5 py-2">
@@ -241,10 +215,7 @@ function AddHeapMenu({
 
   return (
     <MenuTrigger>
-      <Button
-        isPending={pending}
-        className={`${compactButtonClass.bordered} self-start outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent`}
-      >
+      <Button isPending={pending} className={`${compactButtonClass.bordered} self-start ${focusClass}`}>
         <Saving pending={pending} />
         <Plus aria-hidden="true" className="size-4" />
         Add a heap
@@ -525,7 +496,7 @@ function AgentHeapRow({
             isDisabled={remove.isPending}
             aria-label={`Remove ${agentHeap.name}`}
             onPress={press}
-            className={`${compactButtonClass.bordered} outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent`}
+            className={`${compactButtonClass.bordered} ${focusClass}`}
           >
             <Saving pending={remove.isPending && !confirming} />
             Remove
@@ -575,7 +546,7 @@ function RemoveAgent({ agent, onRemoved }: { agent: Agent; onRemoved: () => void
           setPreview(null);
           ask();
         }}
-        className={`${compactButtonClass.bordered} ml-auto outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent max-sm:ml-0`}
+        className={`${compactButtonClass.bordered} ml-auto ${focusClass} max-sm:ml-0`}
       >
         Remove agent
       </Button>

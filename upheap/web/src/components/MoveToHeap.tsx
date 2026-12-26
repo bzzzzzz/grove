@@ -1,4 +1,3 @@
-import { Check } from "lucide-react";
 import { useState } from "react";
 import { Autocomplete, Menu, MenuItem, MenuSection } from "react-aria-components";
 
@@ -6,9 +5,9 @@ import { ApiProblem, type HeapRef } from "../api/client";
 import type { Me } from "../api/schema";
 import { compactButtonClass } from "./buttons";
 import { InlineError } from "./ErrorText";
-import { Saving } from "./Saving";
+import { SavingButton } from "./Saving";
 import { FindField } from "./FindField";
-import { currentRowClass, LONG_LIST, rowClass, SectionTitle } from "./HeapSwitcher";
+import { currentRowClass, LONG_LIST, rowClass, SectionTitle, CheckColumn } from "./HeapSwitcher";
 import { itemProblem } from "./itemProblems";
 import { teamName } from "./teamName";
 
@@ -113,11 +112,10 @@ export function MoveToHeap({
           >
             Cancel
           </button>
-          <button
-            type="button"
+          <SavingButton
+            pending={pending}
             autoFocus
-            disabled={pending || moving === 0}
-            aria-busy={pending || undefined}
+            disabled={moving === 0}
             onClick={() =>
               onMove(
                 { team: picked.team.slug, heap: picked.heap.slug, id: picked.heap.id },
@@ -126,9 +124,8 @@ export function MoveToHeap({
             }
             className={compactButtonClass.primary}
           >
-            <Saving pending={pending} />
             {moving === undefined ? "Move" : `Move ${moving}`}
-          </button>
+          </SavingButton>
         </div>
       </div>
     );
@@ -158,9 +155,7 @@ export function MoveToHeap({
                     {heap.name}
                     {here && <span className="font-normal text-muted"> (here)</span>}
                   </span>
-                  <span aria-hidden="true" className="w-5 shrink-0 text-accent-ink sm:w-4">
-                    {here && <Check className="size-4" strokeWidth={3} />}
-                  </span>
+                  <CheckColumn checked={here} />
                 </MenuItem>
               );
             })}

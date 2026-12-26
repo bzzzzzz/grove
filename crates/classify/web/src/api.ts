@@ -1,5 +1,5 @@
 // The review's API (crates/classify/src/page/serve.rs): the graphs, what there is to go over in one, and the steps.
-import { ApiError, askJson, graphBase, sending } from "@grove/web-shared/http";
+import { askJson, graphBase, sending } from "@grove/web-shared/http";
 import type { TextPart } from "@grove/web-shared/RecordText";
 import { queryOptions } from "@tanstack/react-query";
 
@@ -105,9 +105,3 @@ export const thumbnailUrl = (graph: string, path: string) =>
 /** A text's `block`th `html` block, served to frames only. */
 export const frameUrl = (graph: string, path: string, block: number) =>
   `${graphBase(graph)}/frame?path=${encodeURIComponent(path)}&block=${block}`;
-
-/** Loads the page again when the session has ended: the server then says how to get back in, and Grove.app does it. */
-export function leaveIfSignedOut(error: unknown) {
-  // In development the app comes from Vite, which has no session, so it would load for ever.
-  if (import.meta.env.PROD && error instanceof ApiError && error.status === 401) window.location.reload();
-}

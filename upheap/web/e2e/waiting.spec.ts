@@ -3,72 +3,29 @@
 // build only.
 import type { Locator, Page } from "@playwright/test";
 
-import { closeItem, expect, headers, isPhone, itemPane, row, test } from "./fixtures";
+import {
+  addNote,
+  closeItem,
+  expect,
+  isPhone,
+  itemPane,
+  mainRows,
+  makeAcme,
+  makeHeap,
+  noteWithQuestions,
+  patch,
+  row,
+  teamIn,
+  test,
+  waitingEntry,
+} from "./fixtures";
 
-type Seed = {
-  kind: "question" | "request";
-  text: string;
-  details?: string;
-  choices?: string[];
-  many?: boolean;
-  step?: number;
-};
-
-type Entry = {
-  title: string;
-  need?: "idea" | "nice_to_have" | "expected" | "critical";
-  description?: string;
-  questions: Seed[];
-  task?: boolean;
-};
-
-/** Adds an item to the heap at `heapPath` through the API with these questions in order. Returns its API address. */
-async function seed(page: Page, heapPath: string, entry: Entry) {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: entry.title, need: entry.need ?? "expected", description: entry.description },
-  });
-  expect(created.status()).toBe(201);
-  const { key, version } = await created.json();
-  const item = `/api/v1${heapPath}/items/${key}`;
-  if (entry.task) {
-    const made = await page.request.patch(item, {
-      headers: { ...headers, "If-Match": `"${version}"` },
-      data: { kind: "task" },
-    });
-    expect(made.status()).toBe(200);
-    const step = await page.request.post(`${item}/steps`, { headers, data: { title: "Pick the CA" } });
-    expect(step.status()).toBe(201);
-  }
-  for (const body of entry.questions) {
-    const asked = await page.request.post(`${item}/questions`, { headers, data: body });
-    expect(asked.status()).toBe(201);
-  }
-  return { item, key };
-}
-
-/** Makes a heap in the team of `heapPath` and returns its path. */
+/** Makes a heap in `team`, with this context if given, and returns its path. */
 async function newHeap(page: Page, team: string, name: string, context?: string) {
-  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, { headers, data: { name } });
-  expect(created.status()).toBe(201);
-  const heap = await created.json();
-  if (context) {
-    const patched = await page.request.patch(`/api/v1/teams/${team}/heaps/${heap.slug}`, {
-      headers: { ...headers, "If-Match": `"${heap.version}"` },
-      data: { context },
-    });
-    expect(patched.status()).toBe(200);
-  }
-  return `/teams/${team}/heaps/${heap.slug}`;
+  const heap = await makeHeap(page, team, name);
+  if (context) await patch(page, `/api/v1${heap.path}`, heap.version, { context });
+  return heap.path;
 }
-
-const teamOf = (heapPath: string) => heapPath.split("/")[2] ?? "";
-
-/** The navigation entry: "Waiting for me" on a wide screen, "Waiting" on a tablet and a phone, then its count. */
-const entry = (page: Page) => page.getByRole("link", { name: /^Waiting( for me)?( \d+)?$/ });
-
-/** The page's rows, each an open question. */
-const rows = (page: Page) => page.getByRole("main").getByRole("listitem");
 
 const waitingPath = (page: Page) => new URL(page.url()).pathname;
 
@@ -76,28 +33,29 @@ test("on a phone an open question is found in the Waiting tab and answered witho
   page,
   heapPath,
 }) => {
-  const other = await newHeap(page, teamOf(heapPath), "Launch");
-  const certs = await seed(page, heapPath, {
-    title: "Rotate the certs",
-    questions: [{ kind: "question", text: "Which CA do we use?" }],
-  });
-  await seed(page, other, {
-    title: "Plan the launch",
-    need: "critical",
-    questions: [{ kind: "question", text: "Which date?", choices: ["Monday", "Friday"] }],
-  });
+  const other = await newHeap(page, teamIn(heapPath), "Launch");
+  const certs = await noteWithQuestions(page, heapPath, "Rotate the certs", [
+    { kind: "question", text: "Which CA do we use?" },
+  ]);
+  await noteWithQuestions(
+    page,
+    other,
+    "Plan the launch",
+    [{ kind: "question", text: "Which date?", choices: ["Monday", "Friday"] }],
+    { need: "critical" },
+  );
   await page.reload();
 
   // No count at zero was the state before; now it shows 2.
-  await expect(entry(page)).toHaveAccessibleName(/ 2$/);
-  await entry(page).click();
+  await expect(waitingEntry(page)).toHaveAccessibleName(/ 2$/);
+  await waitingEntry(page).click();
   await expect(page.getByRole("heading", { name: "Waiting for me · 2", level: 1 })).toBeVisible();
-  await expect(rows(page)).toHaveCount(2);
+  await expect(mainRows(page)).toHaveCount(2);
   const waiting = waitingPath(page);
   expect(waiting.endsWith("/waiting")).toBe(true);
 
   // The more important one is first: answer it in its row.
-  const first = rows(page).first();
+  const first = mainRows(page).first();
   await expect(first).toContainText("Which date?");
   const reply = first.getByRole("button", { name: "Reply", exact: true });
   await expect(reply).toBeDisabled();
@@ -107,9 +65,9 @@ test("on a phone an open question is found in the Waiting tab and answered witho
 
   // The row leaves, the count drops, the next row's first control has the focus, a screen reader is told, and the
   // item was never opened.
-  await expect(rows(page)).toHaveCount(1);
+  await expect(mainRows(page)).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "Waiting for me · 1", level: 1 })).toBeVisible();
-  await expect(entry(page)).toHaveAccessibleName(/ 1$/);
+  await expect(waitingEntry(page)).toHaveAccessibleName(/ 1$/);
   await expect(page.getByLabel("Answer")).toBeFocused();
   await expect(page.getByRole("status").filter({ hasText: "Replied to" })).toHaveText("Replied to “Which date?”.");
   expect(waitingPath(page)).toBe(waiting);
@@ -118,14 +76,14 @@ test("on a phone an open question is found in the Waiting tab and answered witho
   // The server has the reply, and the other question still waits.
   const asked = await (await page.request.get(certs.item)).json();
   expect(asked.questions[0].state).toBe("open");
-  await rows(page).first().getByLabel("Answer").fill("Let's Encrypt");
-  await rows(page).first().getByRole("button", { name: "Reply", exact: true }).click();
+  await mainRows(page).first().getByLabel("Answer").fill("Let's Encrypt");
+  await mainRows(page).first().getByRole("button", { name: "Reply", exact: true }).click();
 
   // The last reply: the empty state, no count anywhere, and the focus on the heading.
   await expect(page.getByText("Nothing waits for you.")).toBeVisible();
   await expect(page.getByText("Questions from agents, and work whose blocker was closed, show up here.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Waiting for me", level: 1, exact: true })).toBeFocused();
-  await expect(entry(page)).toHaveAccessibleName(/^Waiting( for me)?$/);
+  await expect(waitingEntry(page)).toHaveAccessibleName(/^Waiting( for me)?$/);
   expect((await (await page.request.get(certs.item)).json()).questions[0].reply.comment).toBe("Let's Encrypt");
 });
 
@@ -134,40 +92,38 @@ test("rows follow the score across heaps, with their item, heap, team and step, 
   heapPath,
 }) => {
   // A second team, so the team names show.
-  const made = await page.request.post("/api/v1/teams", {
-    headers,
-    data: { name: "Acme", slug: `t-${crypto.randomUUID().slice(0, 8)}` },
-  });
-  expect(made.status()).toBe(201);
-  const acme = await newHeap(page, (await made.json()).slug, "Launch", "Ship by **June**. Reviews happen on Fridays.");
-  const certs = await seed(page, heapPath, {
-    title: "Rotate the certs",
-    description: "The certs expire on the **3rd**.",
-    task: true,
-    questions: [
+  const acme = await newHeap(page, await makeAcme(page), "Launch", "Ship by **June**. Reviews happen on Fridays.");
+  const certs = await noteWithQuestions(
+    page,
+    heapPath,
+    "Rotate the certs",
+    [
       { kind: "question", text: "Which CA do we use?", details: "Internal or public.", step: 1 },
       { kind: "request", text: "Put a token in the vault." },
     ],
-  });
-  await seed(page, acme, {
-    title: "Plan the launch",
-    need: "critical",
-    questions: [{ kind: "question", text: "Which regions?", choices: ["EU", "US"], many: true }],
-  });
-  await seed(page, acme, { title: "Quiet", need: "idea", questions: [{ kind: "question", text: "Any plans?" }] });
+    { description: "The certs expire on the **3rd**.", task: true },
+  );
+  await noteWithQuestions(
+    page,
+    acme,
+    "Plan the launch",
+    [{ kind: "question", text: "Which regions?", choices: ["EU", "US"], many: true }],
+    { need: "critical" },
+  );
+  await noteWithQuestions(page, acme, "Quiet", [{ kind: "question", text: "Any plans?" }], { need: "idea" });
   await page.goto("/waiting");
 
-  await expect(rows(page)).toHaveCount(4);
+  await expect(mainRows(page)).toHaveCount(4);
   // Highest score first; the two questions of one item are next to each other, by number.
-  const texts = await rows(page).locator("p[id^='question-text-']").allTextContents();
+  const texts = await mainRows(page).locator("p[id^='question-text-']").allTextContents();
   expect(texts).toEqual(["Which regions?", "Which CA do we use?", "Put a token in the vault.", "Any plans?"]);
 
   // The head line: what it is, the item as a link, the heap, the team (the user is in two), the step.
-  const regions = rows(page).filter({ hasText: "Which regions?" });
+  const regions = mainRows(page).filter({ hasText: "Which regions?" });
   await expect(regions).toContainText("Question · pick any");
   await expect(regions.getByRole("link", { name: "Plan the launch", exact: true })).toBeVisible();
   await expect(regions).toContainText("Launch · Acme");
-  const ca = rows(page).filter({ hasText: "Which CA do we use?" });
+  const ca = mainRows(page).filter({ hasText: "Which CA do we use?" });
   // A personal heap names no team, a shared one does; and a step shows by its title.
   const head = (locator: Locator) => locator.locator("p", { has: page.getByRole("link") }).first();
   await expect(head(ca)).toHaveText(/^Question · Rotate the certs · e2e [0-9a-f]{8} · step “Pick the CA”$/);
@@ -177,7 +133,7 @@ test("rows follow the score across heaps, with their item, heap, team and step, 
     const link = await ca.getByRole("link", { name: "Rotate the certs", exact: true }).boundingBox();
     expect(Math.round(link?.height ?? 0)).toBeGreaterThanOrEqual(44);
   }
-  await expect(rows(page).filter({ hasText: "Put a token in the vault." })).toContainText("Request");
+  await expect(mainRows(page).filter({ hasText: "Put a token in the vault." })).toContainText("Request");
 
   // Details holds the details as Markdown text, and Context under it the item's and the heap's, fetched when opened.
   const contextRequests: string[] = [];
@@ -216,7 +172,7 @@ test("rows follow the score across heaps, with their item, heap, team and step, 
 
 test("a long item title wraps in its row without running over the words after it", async ({ page, heapPath }) => {
   const title = "Rotate the certificates of every internal service before the old root expires in March";
-  await seed(page, heapPath, { title, questions: [{ kind: "question", text: "Which CA do we use?" }] });
+  await noteWithQuestions(page, heapPath, title, [{ kind: "question", text: "Which CA do we use?" }]);
   await page.goto("/waiting");
   const link = page.getByRole("link", { name: title, exact: true });
   await expect(link).toBeVisible();
@@ -245,17 +201,14 @@ test("a request is answered with Done or Can't be done, and an answered-first ro
   page,
   heapPath,
 }) => {
-  const { item } = await seed(page, heapPath, {
-    title: "Rotate the certs",
-    questions: [
-      { kind: "request", text: "Put a token in the vault." },
-      { kind: "question", text: "Which CA do we use?" },
-    ],
-  });
+  const { item } = await noteWithQuestions(page, heapPath, "Rotate the certs", [
+    { kind: "request", text: "Put a token in the vault." },
+    { kind: "question", text: "Which CA do we use?" },
+  ]);
   await page.goto("/waiting");
-  await expect(rows(page)).toHaveCount(2);
+  await expect(mainRows(page)).toHaveCount(2);
 
-  const request = rows(page).filter({ hasText: "Put a token in the vault." });
+  const request = mainRows(page).filter({ hasText: "Put a token in the vault." });
   const done = request.getByRole("button", { name: "Done", exact: true });
   const cannot = request.getByRole("button", { name: "Can't be done", exact: true });
   if (isPhone(page)) {
@@ -268,12 +221,10 @@ test("a request is answered with Done or Can't be done, and an answered-first ro
   // Someone replies to the other question meanwhile: sending our reply gets the note, and the row leaves.
   const current = await (await page.request.get(item)).json();
   const second = current.questions[1];
-  const replied = await page.request.patch(`${item}/questions/${second.number}`, {
-    headers: { ...headers, "If-Match": `"${second.version}"` },
-    data: { reply: { picked: [], comment: "Let's Encrypt" } },
+  await patch(page, `${item}/questions/${second.number}`, second.version, {
+    reply: { picked: [], comment: "Let's Encrypt" },
   });
-  expect(replied.ok()).toBe(true);
-  const ca = rows(page).filter({ hasText: "Which CA do we use?" });
+  const ca = mainRows(page).filter({ hasText: "Which CA do we use?" });
   await ca.getByLabel("Answer").fill("Sam's pick");
   await ca.getByRole("button", { name: "Reply", exact: true }).click();
   await expect(ca).toHaveCount(0);
@@ -283,11 +234,7 @@ test("a request is answered with Done or Can't be done, and an answered-first ro
 
   // The request is closed meanwhile: the item closes under it.
   const fresh = await (await page.request.get(item)).json();
-  const closed = await page.request.patch(item, {
-    headers: { ...headers, "If-Match": `"${fresh.version}"` },
-    data: { state: "wont_do" },
-  });
-  expect(closed.ok()).toBe(true);
+  await patch(page, item, fresh.version, { state: "wont_do" });
   await request.getByLabel("Comment, optional").fill("Done by hand");
   await done.click();
   await expect(request).toHaveCount(0);
@@ -302,25 +249,17 @@ test("an item whose blocker was closed as won't do waits in its row and in the i
   heapPath,
 }) => {
   // "Ship the feed" waits for "Pick a host", which is closed as won't do; "Write the post" is freed by "Draft it" done.
-  const host = await seed(page, heapPath, { title: "Pick a host", questions: [] });
-  const feed = await seed(page, heapPath, { title: "Ship the feed", questions: [] });
-  const draft = await seed(page, heapPath, { title: "Draft it", questions: [] });
-  const post = await seed(page, heapPath, { title: "Write the post", questions: [] });
+  const host = await addNote(page, heapPath, "Pick a host");
+  const feed = await addNote(page, heapPath, "Ship the feed");
+  const draft = await addNote(page, heapPath, "Draft it");
+  const post = await addNote(page, heapPath, "Write the post");
   const block = async (item: string, blocker: string) => {
     const [current, by] = [await (await page.request.get(item)).json(), await (await page.request.get(blocker)).json()];
-    const blocked = await page.request.patch(item, {
-      headers: { ...headers, "If-Match": `"${current.version}"` },
-      data: { state: "blocked", blocked_by_item_id: by.id },
-    });
-    expect(blocked.status()).toBe(200);
+    await patch(page, item, current.version, { state: "blocked", blocked_by_item_id: by.id });
   };
   const close = async (item: string, state: "done" | "wont_do") => {
     const current = await (await page.request.get(item)).json();
-    const closed = await page.request.patch(item, {
-      headers: { ...headers, "If-Match": `"${current.version}"` },
-      data: { state },
-    });
-    expect(closed.status()).toBe(200);
+    await patch(page, item, current.version, { state });
   };
   await block(feed.item, host.item);
   await block(post.item, draft.item);
@@ -329,8 +268,8 @@ test("an item whose blocker was closed as won't do waits in its row and in the i
   expect((await (await page.request.get(post.item)).json()).state).toBe("open");
 
   await page.goto("/waiting");
-  await expect(rows(page)).toHaveCount(1);
-  const waiting = rows(page).first();
+  await expect(mainRows(page)).toHaveCount(1);
+  const waiting = mainRows(page).first();
   await expect(waiting).toContainText("Blocker closed · Ship the feed");
   await expect(waiting).toContainText("Waits for “Pick a host”, closed as won't do");
   await expect(waiting.getByRole("link", { name: "Open Ship the feed" })).toBeVisible();
@@ -344,18 +283,17 @@ test("an item whose blocker was closed as won't do waits in its row and in the i
   await expect(page).toHaveURL(/\/waiting$/);
 
   // Unblock in the row: it leaves, the item is open, and nothing waits.
-  await rows(page).first().getByRole("button", { name: "Unblock Ship the feed" }).click();
+  await mainRows(page).first().getByRole("button", { name: "Unblock Ship the feed" }).click();
   await expect(page.getByText("Nothing waits for you.")).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Unblocked" })).toHaveText("Unblocked “Ship the feed”.");
   expect((await (await page.request.get(feed.item)).json()).state).toBe("open");
 });
 
 test("a list row says it waits for you until the question is answered", async ({ page, heapPath }) => {
-  const { item } = await seed(page, heapPath, {
-    title: "Rotate the certs",
-    questions: [{ kind: "question", text: "Which CA do we use?" }],
-  });
-  await seed(page, heapPath, { title: "Write the notes", questions: [] });
+  const { item } = await noteWithQuestions(page, heapPath, "Rotate the certs", [
+    { kind: "question", text: "Which CA do we use?" },
+  ]);
+  await addNote(page, heapPath, "Write the notes");
   await page.reload();
 
   // The row's link says it waits, so its name is no longer the bare title.
@@ -386,11 +324,11 @@ test("the count follows questions asked elsewhere every 30 s, on a list and on a
   // A faked clock, so 30 s pass at once; installed before the page loads, so the app's timers use it.
   await page.clock.install();
   await page.reload();
-  await expect(entry(page)).toHaveAccessibleName(/^Waiting( for me)?$/);
+  await expect(waitingEntry(page)).toHaveAccessibleName(/^Waiting( for me)?$/);
 
   // On the list: a question asked through the API, as an agent would, reaches the row and the count on the next poll,
   // with no reload, focus or write of the person's own.
-  await seed(page, heapPath, { title: "Rotate the certs", questions: [{ kind: "question", text: "Which CA?" }] });
+  await noteWithQuestions(page, heapPath, "Rotate the certs", [{ kind: "question", text: "Which CA?" }]);
   await page.clock.fastForward(30_000);
   await expect(
     page
@@ -398,14 +336,14 @@ test("the count follows questions asked elsewhere every 30 s, on a list and on a
       .filter({ hasText: "Rotate the certs" })
       .getByRole("link", { name: /waits for you/ }),
   ).toBeVisible();
-  await expect(entry(page)).toHaveAccessibleName(/ 1$/);
+  await expect(waitingEntry(page)).toHaveAccessibleName(/ 1$/);
 
   // On a page without the ranked list, the count still follows.
   await page.goto(`${heapPath}/closed`);
-  await expect(entry(page)).toHaveAccessibleName(/ 1$/);
-  await seed(page, heapPath, { title: "Plan the launch", questions: [{ kind: "question", text: "Which date?" }] });
+  await expect(waitingEntry(page)).toHaveAccessibleName(/ 1$/);
+  await noteWithQuestions(page, heapPath, "Plan the launch", [{ kind: "question", text: "Which date?" }]);
   await page.clock.fastForward(30_000);
-  await expect(entry(page)).toHaveAccessibleName(/ 2$/);
+  await expect(waitingEntry(page)).toHaveAccessibleName(/ 2$/);
 });
 
 test("the phone's tabs are Open, Waiting, Add, Agents and More, with Closed and Settings in More", async ({ page }) => {
@@ -432,10 +370,10 @@ test("the phone's tabs are Open, Waiting, Add, Agents and More, with Closed and 
 });
 
 test("on the Waiting page the shell keeps the heap opened last, and marks no view", async ({ page, heapPath }) => {
-  const other = await newHeap(page, teamOf(heapPath), "Launch");
+  const other = await newHeap(page, teamIn(heapPath), "Launch");
   await page.goto(other);
   await expect(page.getByRole("button", { name: /^Switch heap: Launch/ })).toBeVisible();
-  await entry(page).click();
+  await waitingEntry(page).click();
   await expect(page.getByRole("heading", { name: "Waiting for me", level: 1 })).toBeVisible();
   expect(waitingPath(page).endsWith("/waiting")).toBe(true);
 
@@ -446,7 +384,7 @@ test("on the Waiting page the shell keeps the heap opened last, and marks no vie
   await expect(open).toHaveAttribute("href", new RegExp(`${other}$`));
   await expect(open).not.toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: /^Agents/ })).not.toHaveAttribute("aria-current", "page");
-  await expect(entry(page)).toHaveAttribute("aria-current", "page");
+  await expect(waitingEntry(page)).toHaveAttribute("aria-current", "page");
 
   // On a phone Add adds to that heap.
   if (isPhone(page)) {
@@ -461,17 +399,17 @@ test("the navigation entry has the width's form: with the count on the right, or
 }) => {
   const width = page.viewportSize()?.width ?? 0;
   // No count at zero; the entry stays.
-  await expect(entry(page)).toBeVisible();
-  await expect(entry(page)).toHaveAccessibleName(/^Waiting( for me)?$/);
+  await expect(waitingEntry(page)).toBeVisible();
+  await expect(waitingEntry(page)).toHaveAccessibleName(/^Waiting( for me)?$/);
   if (width >= 640) {
     // Above the heap switcher.
-    const wait = await entry(page).boundingBox();
+    const wait = await waitingEntry(page).boundingBox();
     const heap = await page.getByRole("button", { name: /^Switch heap/ }).boundingBox();
     expect((wait?.y ?? 0) + (wait?.height ?? 0)).toBeLessThanOrEqual(heap?.y ?? 0);
   }
 
-  await seed(page, heapPath, { title: "Rotate the certs", questions: [{ kind: "question", text: "Which CA?" }] });
+  await noteWithQuestions(page, heapPath, "Rotate the certs", [{ kind: "question", text: "Which CA?" }]);
   await page.reload();
-  if (width >= 1024) await expect(entry(page)).toHaveAccessibleName(/^Waiting for me 1$/);
-  else await expect(entry(page)).toHaveAccessibleName(/^Waiting 1$/);
+  if (width >= 1024) await expect(waitingEntry(page)).toHaveAccessibleName(/^Waiting for me 1$/);
+  else await expect(waitingEntry(page)).toHaveAccessibleName(/^Waiting 1$/);
 });

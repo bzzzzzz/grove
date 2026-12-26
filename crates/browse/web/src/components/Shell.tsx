@@ -46,6 +46,9 @@ function Brand() {
   );
 }
 
+/** A button with only an icon, on a phone. */
+const iconButtonClass = "flex size-11 items-center justify-center rounded-lg text-ink-soft hover:bg-line/60";
+
 /** The button that opens the search, with its key on a wide screen. */
 function SearchButton({ onSearch }: { onSearch: () => void }) {
   return (
@@ -119,17 +122,12 @@ export function Shell({ graph, path, or }: { graph: string; path: string; or?: s
               aria-label="Open the tree"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerAt(`${graph}/${path}`)}
-              className="flex size-11 items-center justify-center rounded-lg text-ink-soft hover:bg-line/60"
+              className={iconButtonClass}
             >
               <Menu aria-hidden="true" className="size-5" />
             </button>
             <span className="min-w-0 flex-1 truncate font-semibold">{graph}</span>
-            <button
-              type="button"
-              aria-label="Search"
-              onClick={openSearch}
-              className="flex size-11 items-center justify-center rounded-lg text-ink-soft hover:bg-line/60"
-            >
+            <button type="button" aria-label="Search" onClick={openSearch} className={iconButtonClass}>
               <Search aria-hidden="true" className="size-5" />
             </button>
           </header>
@@ -160,7 +158,7 @@ export function Shell({ graph, path, or }: { graph: string; path: string; or?: s
                   type="button"
                   aria-label="Close the tree"
                   onClick={() => setDrawerAt(null)}
-                  className="flex size-11 items-center justify-center rounded-lg text-ink-soft hover:bg-line/60"
+                  className={iconButtonClass}
                 >
                   <X aria-hidden="true" className="size-5" />
                 </button>

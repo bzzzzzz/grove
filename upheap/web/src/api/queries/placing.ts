@@ -1,11 +1,7 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef, type ListViewQuery } from "../client";
 import type { Item, ListSort, PlaceSide, RankedList } from "../schema";
-import { invalidateHeap, itemEditsScope, itemKey, placingKey, rankedKey, writeSavedItem } from "./keys";
-
-/** The newest version of `item` known: the one given, or the cached one if a save has landed since. */
-const newestVersion = (queryClient: QueryClient, heap: HeapRef, item: Item) =>
-  Math.max(item.version, queryClient.getQueryData<Item>(itemKey(heap, item.key))?.version ?? 0);
+import { invalidateHeap, itemEditsScope, placingKey, rankedKey, writeSavedItem, newestVersion } from "./keys";
 
 /**
  * Puts the ranked row `id` on `side` of the row `anchor`, in a list that has both in its ranked group. The rest of

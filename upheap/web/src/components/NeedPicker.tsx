@@ -2,7 +2,7 @@ import { useId } from "react";
 import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 
 import type { Need } from "../api/schema";
-import { choiceButtonClass, FieldFrame, FieldLabel, type FieldLayout } from "./ChoiceButtons";
+import { choiceButtonClass, FieldFrame, FieldLabel, type FieldLayout, chipRowClass } from "./ChoiceButtons";
 import { NEED_HINTS, NEED_LABELS, NEEDS } from "./labels";
 
 /**
@@ -35,7 +35,7 @@ export function NeedPicker({
   const groupClass = {
     stack: "grid grid-cols-2 gap-1 sm:grid-cols-4",
     grid: "grid grid-cols-4 gap-1",
-    chips: "-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]",
+    chips: chipRowClass,
   }[layout];
   return (
     <FieldFrame

@@ -4,9 +4,11 @@ import {
   addDialog,
   addHeaps,
   addItem,
+  addNote,
   changeState,
   closeField,
   closeItem,
+  create,
   createTeam,
   dayFromToday,
   editContext,
@@ -20,17 +22,23 @@ import {
   headers,
   isPhone,
   itemPane,
+  makeHeap,
   makeTask,
   markDoneFromList,
   moreEntry,
+  openByKey,
   openChildHeap,
   openHistory,
   openItem,
   openMore,
+  patch,
   pick,
   row,
   saveContext,
+  scrollY,
   seedLongList,
+  statusWith,
+  teamIn,
   test,
 } from "./fixtures";
 
@@ -935,11 +943,7 @@ test("an item is moved to another heap of its team from ⋯, after a confirm ste
 test("an item is moved to a heap of another team from ⋯", async ({ page, heapPath }) => {
   await createTeam(page, "Acme");
   const acme = new URL(page.url()).pathname.split("/")[2] ?? "";
-  const made = await page.request.post(`/api/v1/teams/${acme}/heaps`, {
-    headers,
-    data: { name: "Roadmap" },
-  });
-  expect(made.status()).toBe(201);
+  await makeHeap(page, acme, "Roadmap");
   await page.goto(heapPath);
   await addItem(page, "Water the plants");
   await openItem(page, "Water the plants");
@@ -963,15 +967,14 @@ test("an item is moved to a heap of another team from ⋯", async ({ page, heapP
 test("a note heaps were made from moves only within its team", async ({ page, heapPath }) => {
   await createTeam(page, "Acme");
   const acme = new URL(page.url()).pathname.split("/")[2] ?? "";
-  const made = await page.request.post(`/api/v1/teams/${acme}/heaps`, { headers, data: { name: "Roadmap" } });
-  expect(made.status()).toBe(201);
+  await makeHeap(page, acme, "Roadmap");
   await page.goto(heapPath);
   await addItem(page, "Plan the garden");
   await openItem(page, "Plan the garden");
   const key = new URL(page.url()).pathname.split("/").at(-1) ?? "";
   const note = await page.request.get(`/api/v1${heapPath}/items/${key}`);
   const { id } = (await note.json()) as { id: string };
-  const team = /\/teams\/([^/]+)\//.exec(heapPath)?.[1] ?? "";
+  const team = teamIn(heapPath);
   for (const name of ["Garden", "Beds"]) {
     const created = await page.request.post(`/api/v1/teams/${team}/heaps`, {
       headers,
@@ -1035,18 +1038,7 @@ async function selectItems(page: Page, titles: string[]) {
   await expect(page.getByRole("status").filter({ hasText: `${titles.length} selected` })).toBeVisible();
 }
 
-/** Adds an item through the API and returns its key and version. */
-async function seedItem(page: Page, heapPath: string, title: string) {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title, need: "expected" },
-  });
-  expect(created.status()).toBe(201);
-  return (await created.json()) as { key: string; version: number };
-}
-
 const bulkButton = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-const toastWith = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
 test("selected items are marked done at once, after asking", async ({ page }) => {
   await addHeaps(page, ["Garden"]);
@@ -1061,7 +1053,7 @@ test("selected items are marked done at once, after asking", async ({ page }) =>
 
   await bulkButton(page, "Done").click();
   await question.getByRole("button", { name: "Mark 2 done", exact: true }).click();
-  await expect(toastWith(page, "Marked 2 items done.")).toBeVisible();
+  await expect(statusWith(page, "Marked 2 items done.")).toBeVisible();
   await expect(page.getByRole("link", { name: /^Water the plants/ })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /^Pull the weeds/ })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /^Rotate the certs/ })).toBeVisible();
@@ -1076,7 +1068,7 @@ test("selected items are closed as won't do at once, after asking", async ({ pag
   await bulkButton(page, "Won't do").click();
   const question = page.getByRole("alertdialog", { name: "Close 2 items as won't do?" });
   await question.getByRole("button", { name: "Close 2", exact: true }).click();
-  await expect(toastWith(page, "Closed 2 items as won't do.")).toBeVisible();
+  await expect(statusWith(page, "Closed 2 items as won't do.")).toBeVisible();
   await expect(page.getByRole("link", { name: /^Water the plants/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
 });
@@ -1087,49 +1079,44 @@ test("selected items are started and paused at once, and select mode ends", asyn
   await selectItems(page, ["Water the plants", "Pull the weeds"]);
 
   await bulkButton(page, "Start").click();
-  await expect(toastWith(page, "Started 2 items.")).toBeVisible();
+  await expect(statusWith(page, "Started 2 items.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Leave select mode" })).toHaveCount(0);
 
   await selectItems(page, ["Water the plants", "Pull the weeds"]);
   await expect(bulkButton(page, "Pause")).toBeVisible();
   await bulkButton(page, "Pause").click();
-  await expect(toastWith(page, "Paused 2 items.")).toBeVisible();
+  await expect(statusWith(page, "Paused 2 items.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Leave select mode" })).toHaveCount(0);
 });
 
 test("a blocked item starts with the others, without a question", async ({ page, heapPath }) => {
   await addHeaps(page, ["Garden"]);
-  const blocked = await seedItem(page, heapPath, "Water the plants");
-  await seedItem(page, heapPath, "Pull the weeds");
-  const patched = await page.request.patch(`/api/v1${heapPath}/items/${blocked.key}`, {
-    headers: { ...headers, "if-match": `"${blocked.version}"` },
-    data: { state: "blocked", blocked_reason: "Waiting for the hose" },
+  const blocked = await addNote(page, heapPath, "Water the plants");
+  await addNote(page, heapPath, "Pull the weeds");
+  await patch(page, `/api/v1${heapPath}/items/${blocked.key}`, blocked.version, {
+    state: "blocked",
+    blocked_reason: "Waiting for the hose",
   });
-  expect(patched.status()).toBe(200);
   await page.goto(heapPath);
   await page.getByRole("button", { name: "Show it" }).click();
   await selectItems(page, ["Water the plants", "Pull the weeds"]);
 
   await bulkButton(page, "Start").click();
-  await expect(toastWith(page, "Started 2 items.")).toBeVisible();
+  await expect(statusWith(page, "Started 2 items.")).toBeVisible();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });
 
 test("an item the server refuses is listed and stays selected", async ({ page, heapPath }) => {
   await addHeaps(page, ["Garden"]);
-  await seedItem(page, heapPath, "Water the plants");
-  const stale = await seedItem(page, heapPath, "Pull the weeds");
+  await addNote(page, heapPath, "Water the plants");
+  const stale = await addNote(page, heapPath, "Pull the weeds");
   await page.goto(heapPath);
   await selectItems(page, ["Water the plants", "Pull the weeds"]);
 
   // Another edit makes the page's copy of one item stale.
-  const edited = await page.request.patch(`/api/v1${heapPath}/items/${stale.key}`, {
-    headers: { ...headers, "if-match": `"${stale.version}"` },
-    data: { effort: "l" },
-  });
-  expect(edited.status()).toBe(200);
+  await patch(page, `/api/v1${heapPath}/items/${stale.key}`, stale.version, { effort: "l" });
 
   await bulkButton(page, "Done").click();
   await page
@@ -1155,7 +1142,7 @@ test("selected items are sent to an agent at once, and select mode ends", async 
   await expect(form.getByRole("radio", { name: "One step" })).toBeChecked();
   await form.locator("label").filter({ hasText: "All the way" }).click();
   await form.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(toastWith(page, "Sent 2 items to an agent.")).toBeVisible();
+  await expect(statusWith(page, "Sent 2 items to an agent.")).toBeVisible();
   await expect(form).toHaveCount(0);
   // On a phone too: the bars of select mode are gone and the list is back.
   await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
@@ -1201,7 +1188,7 @@ test("closing the selection's send form keeps its line and choice, and Cancel an
 
   await typeDraft();
   await form.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(toastWith(page, "Sent 2 items to an agent.")).toBeVisible();
+  await expect(statusWith(page, "Sent 2 items to an agent.")).toBeVisible();
   await expect(form).toHaveCount(0);
   await selectItems(page, ["Water the plants", "Pull the weeds"]);
   await openForm();
@@ -1213,13 +1200,9 @@ test("Start on a selection where an agent has an item asks first, and confirming
   heapPath,
 }) => {
   await addHeaps(page, ["Garden"]);
-  const held = await seedItem(page, heapPath, "Water the plants");
-  await seedItem(page, heapPath, "Pull the weeds");
-  const sent = await page.request.post(`/api/v1${heapPath}/items/${held.key}/turn`, {
-    headers,
-    data: { reach: "one", line: null },
-  });
-  expect(sent.status()).toBe(201);
+  const held = await addNote(page, heapPath, "Water the plants");
+  await addNote(page, heapPath, "Pull the weeds");
+  await create(page, `/api/v1${heapPath}/items/${held.key}/turn`, { reach: "one", line: null });
   await page.goto(heapPath);
   await selectItems(page, ["Water the plants", "Pull the weeds"]);
 
@@ -1227,7 +1210,7 @@ test("Start on a selection where an agent has an item asks first, and confirming
   const question = page.getByRole("alertdialog", { name: "Start 2 items?" });
   await expect(question).toContainText("An agent has 1 of them. This takes them back.");
   await question.getByRole("button", { name: "Start 2", exact: true }).click();
-  await expect(toastWith(page, "Started 2 items.")).toBeVisible();
+  await expect(statusWith(page, "Started 2 items.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
 });
 
@@ -1309,17 +1292,13 @@ test("a task is worked through its steps from the item", async ({ page }) => {
 });
 
 /** Changes the open item the way another member would, through the API, and returns once the server has it. */
-async function changeElsewhere(page: Page, heapPath: string, patch: Record<string, unknown>) {
+async function changeElsewhere(page: Page, heapPath: string, fields: Record<string, unknown>) {
   const key = new URL(page.url()).pathname.split("/").at(-1) ?? "";
   const address = `/api/v1${heapPath}/items/${key}`;
   const current = await page.request.get(address);
   expect(current.ok()).toBe(true);
   const { version } = await current.json();
-  const changed = await page.request.patch(address, {
-    headers: { ...headers, "If-Match": `"${version}"` },
-    data: patch,
-  });
-  expect(changed.ok()).toBe(true);
+  await patch(page, address, version, fields);
 }
 
 /** Makes the open pane fetch the item again, as coming back to the window does, and waits for the new title to show. */
@@ -1480,20 +1459,9 @@ test("on a phone the sheet of an item closed elsewhere shows the draft and still
 
 /** Makes a task through the API with one step, which has this context, and opens it. */
 async function openTaskWithStep(page: Page, heapPath: string, context?: string) {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Rotate the certs", need: "expected" },
-  });
-  expect(created.status()).toBe(201);
-  const { key, version } = await created.json();
-  const item = `/api/v1${heapPath}/items/${key}`;
-  const made = await page.request.patch(item, {
-    headers: { ...headers, "If-Match": `"${version}"` },
-    data: { kind: "task" },
-  });
-  expect(made.status()).toBe(200);
-  const step = await page.request.post(`${item}/steps`, { headers, data: { title: "Inventory the certs", context } });
-  expect(step.status()).toBe(201);
+  const { key, version, item } = await addNote(page, heapPath, "Rotate the certs");
+  await patch(page, item, version, { kind: "task" });
+  await create(page, `${item}/steps`, { title: "Inventory the certs", context });
   await page.goto(`${heapPath}/items/${key}`);
   const steps = itemPane(page).getByRole("region", { name: "Steps" });
   await expect(steps.getByRole("textbox", { name: "Step title" })).toHaveValue("Inventory the certs");
@@ -1595,14 +1563,13 @@ test("the list keeps its place while items open, switch, walk and close over it"
   // Far down the list, with the row in the middle of the screen.
   const far = rows.nth(30);
   await far.evaluate((element) => element.scrollIntoView({ block: "center" }));
-  const scrolled = await page.evaluate(() => window.scrollY);
+  const scrolled = await scrollY(page);
   expect(scrolled).toBeGreaterThan(200);
-  const scrollY = () => page.evaluate(() => window.scrollY);
   const title = (locator: typeof far) =>
     locator.locator("[data-row-link]").evaluate((link) => link.firstChild?.textContent ?? "");
 
   await openItem(page, await title(far));
-  await expect.poll(scrollY).toBe(scrolled);
+  await expect.poll(() => scrollY(page)).toBe(scrolled);
   await expect(far).toBeInViewport();
 
   if (!isPhone(page)) {
@@ -1612,33 +1579,33 @@ test("the list keeps its place while items open, switch, walk and close over it"
     await next.locator("[data-row-link]").evaluate((link: HTMLElement) => link.focus({ preventScroll: true }));
     await page.keyboard.press("Enter");
     await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue(await title(next));
-    await expect.poll(scrollY).toBe(scrolled);
+    await expect.poll(() => scrollY(page)).toBe(scrolled);
 
     // The pane's ↑ walks back to the row before.
     await itemPane(page).getByRole("link", { name: "Previous item" }).click();
     await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue(await title(far));
-    await expect.poll(scrollY).toBe(scrolled);
+    await expect.poll(() => scrollY(page)).toBe(scrolled);
   }
 
   // Scrolled a little while the item is open, closing goes Back to the list where it is now. With Escape, as a click
   // on ✕ retried while the pane still slides in scrolls the window to bring it into view.
   await page.evaluate(() => window.scrollBy(0, -100));
   const moved = scrolled - 100;
-  await expect.poll(scrollY).toBe(moved);
+  await expect.poll(() => scrollY(page)).toBe(moved);
   await page.keyboard.press("Escape");
   await expect(itemPane(page)).toHaveCount(0);
-  await expect.poll(scrollY).toBe(moved);
+  await expect.poll(() => scrollY(page)).toBe(moved);
 
   // Opened from a link, the item closes to the list, which stays where it was scrolled to meanwhile.
   await openItem(page, await title(far));
   await page.goto(page.url());
   await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue(await title(far));
   await far.evaluate((element) => element.scrollIntoView({ block: "center" }));
-  const reloaded = await scrollY();
+  const reloaded = await scrollY(page);
   expect(reloaded).toBeGreaterThan(200);
   await page.keyboard.press("Escape");
   await expect(itemPane(page)).toHaveCount(0);
-  await expect.poll(scrollY).toBe(reloaded);
+  await expect.poll(() => scrollY(page)).toBe(reloaded);
 });
 
 test("the browser's Back from an item leaves the list where it was scrolled beside it", async ({ page, heapPath }) => {
@@ -1650,19 +1617,14 @@ test("the browser's Back and Forward between two items over the list leave it wh
   heapPath,
 }) => {
   const post = async (data: object) => {
-    const response = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers,
-      data,
-    });
-    expect(response.status()).toBe(201);
-    return (await response.json()) as { id: string };
+    const response = await create(page, `/api/v1${heapPath}/items`, data);
+    return response as { id: string };
   };
   await seedLongList(page, heapPath);
   // A note at the bottom of the list, and a task made from it at the top, whose From link opens the note.
   const note = await post({ title: "The note far down", kind: "note", need: "idea" });
   await post({ title: "Made from the note", kind: "task", need: "critical", origin: { item_id: note.id, age: "new" } });
   await page.goto(heapPath);
-  const scrollY = () => page.evaluate(() => window.scrollY);
   const title = itemPane(page).getByLabel("Title", { exact: true });
 
   await openItem(page, "Made from the note");
@@ -1670,27 +1632,27 @@ test("the browser's Back and Forward between two items over the list leave it wh
     .getByRole("link", { name: /The note far down/ })
     .click();
   await expect(title).toHaveValue("The note far down");
-  await expect.poll(scrollY).toBeGreaterThan(200);
-  const opened = await scrollY();
+  await expect.poll(() => scrollY(page)).toBeGreaterThan(200);
+  const opened = await scrollY(page);
 
   // Scrolled while the second item is open, Back to the first leaves the list where it is now beside it; on a phone,
   // where the item covers the list, the browser puts it back where it was when the first item was left.
   await page.evaluate(() => window.scrollBy(0, -100));
-  await expect.poll(scrollY).toBe(opened - 100);
+  await expect.poll(() => scrollY(page)).toBe(opened - 100);
   await page.goBack();
   await expect(title).toHaveValue("Made from the note");
   if (isPhone(page)) {
-    await expect.poll(scrollY).toBe(opened);
+    await expect.poll(() => scrollY(page)).toBe(opened);
     return;
   }
-  await expect.poll(scrollY).toBe(opened - 100);
+  await expect.poll(() => scrollY(page)).toBe(opened - 100);
 
   // Scrolled again, Forward to the second item does the same.
   await page.evaluate(() => window.scrollBy(0, -50));
-  await expect.poll(scrollY).toBe(opened - 150);
+  await expect.poll(() => scrollY(page)).toBe(opened - 150);
   await page.goForward();
   await expect(title).toHaveValue("The note far down");
-  await expect.poll(scrollY).toBe(opened - 150);
+  await expect.poll(() => scrollY(page)).toBe(opened - 150);
 });
 
 test("a link in the item to another in its heap brings that row into view, selected; another heap's starts at the top", async ({
@@ -1716,7 +1678,6 @@ test("a link in the item to another in its heap brings that row into view, selec
   });
   await page.goto(heapPath);
   const rowLink = (title: string) => row(page, title).locator("[data-row-link]");
-  const scrollY = () => page.evaluate(() => window.scrollY);
 
   await openItem(page, "Made from the note");
   await expect(rowLink("The note far down")).not.toBeInViewport();
@@ -1728,7 +1689,7 @@ test("a link in the item to another in its heap brings that row into view, selec
   await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("The note far down");
   await expect(rowLink("The note far down")).toHaveAttribute("aria-current", "page");
   await expect(rowLink("The note far down")).toBeInViewport();
-  await expect.poll(scrollY).toBeGreaterThan(200);
+  await expect.poll(() => scrollY(page)).toBeGreaterThan(200);
 
   // Became: back to the task, at the top of the list.
   await itemPane(page).getByRole("link", { name: "Made from the note" }).click();
@@ -1740,53 +1701,36 @@ test("a link in the item to another in its heap brings that row into view, selec
   // A target that isn't a row on screen, as the note once closed, leaves the list where it is.
   const current = await page.request.get(`/api/v1${heapPath}/items/${note.key}`);
   const { version } = (await current.json()) as { version: number };
-  const closed = await page.request.patch(`/api/v1${heapPath}/items/${note.key}`, {
-    headers: { ...headers, "if-match": `"${version}"` },
-    data: { state: "done" },
-  });
-  expect(closed.ok()).toBe(true);
-  await page.goto(`${heapPath}/items/${task.key}`);
-  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Made from the note");
+  await patch(page, `/api/v1${heapPath}/items/${note.key}`, version, { state: "done" });
+  await openByKey(page, heapPath, task.key, "Made from the note");
   await rowLink("Item 30").evaluate((link) => link.scrollIntoView({ block: "center" }));
-  await expect.poll(scrollY).toBeGreaterThan(200);
-  const kept = await scrollY();
+  await expect.poll(() => scrollY(page)).toBeGreaterThan(200);
+  const kept = await scrollY(page);
   await itemPane(page)
     .getByRole("link", { name: /The note far down/ })
     .click();
   await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("The note far down");
-  await expect.poll(scrollY).toBe(kept);
+  await expect.poll(() => scrollY(page)).toBe(kept);
 
   // Moved to another heap, the task's link leads to that heap's list, which starts at the top.
   const team = heapPath.split("/")[2];
   const other = await post(`/teams/${team}/heaps`, { name: "Elsewhere" });
   await post(`${heapPath}/items/${task.key}/move`, { heap_id: other.id }, { "if-match": `"${task.version}"` });
-  await page.goto(`${heapPath}/items/${note.key}`);
-  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("The note far down");
+  await openByKey(page, heapPath, note.key, "The note far down");
   await rowLink("Item 30").evaluate((link) => link.scrollIntoView({ block: "center" }));
-  await expect.poll(scrollY).toBeGreaterThan(200);
+  await expect.poll(() => scrollY(page)).toBeGreaterThan(200);
   await itemPane(page).getByRole("link", { name: "Made from the note" }).click();
   await expect(page).toHaveURL(new RegExp(`/heaps/${other.slug}/items/${task.key}`));
   await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Made from the note");
-  await expect.poll(scrollY).toBe(0);
+  await expect.poll(() => scrollY(page)).toBe(0);
 });
 
 /** Makes a task through the API with these steps, in order, and opens it. Returns the Steps region and the item's URL. */
 async function openTaskWithSteps(page: Page, heapPath: string, titles: string[]) {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Rotate the certs", need: "expected" },
-  });
-  expect(created.status()).toBe(201);
-  const { key, version } = await created.json();
-  const item = `/api/v1${heapPath}/items/${key}`;
-  const made = await page.request.patch(item, {
-    headers: { ...headers, "If-Match": `"${version}"` },
-    data: { kind: "task" },
-  });
-  expect(made.status()).toBe(200);
+  const { key, version, item } = await addNote(page, heapPath, "Rotate the certs");
+  await patch(page, item, version, { kind: "task" });
   for (const title of titles) {
-    const step = await page.request.post(`${item}/steps`, { headers, data: { title } });
-    expect(step.status()).toBe(201);
+    await create(page, `${item}/steps`, { title });
   }
   await page.goto(`${heapPath}/items/${key}`);
   const steps = itemPane(page).getByRole("region", { name: "Steps" });
@@ -1876,11 +1820,7 @@ test("a move the server refuses goes back, and the reason shows under the steps"
   // Someone else edits "Two" after the page loaded, so the page's version of it is stale.
   const current = await page.request.get(item);
   const two = (await current.json()).steps.find((step: { number: number }) => step.number === 2);
-  const edited = await page.request.patch(`${item}/steps/2`, {
-    headers: { ...headers, "If-Match": `"${two.version}"` },
-    data: { context: "Changed meanwhile" },
-  });
-  expect(edited.status()).toBe(200);
+  await patch(page, `${item}/steps/2`, two.version, { context: "Changed meanwhile" });
 
   await steps.getByRole("button", { name: "Step actions" }).nth(1).click();
   await page.getByRole("menuitem", { name: "Move up" }).click();

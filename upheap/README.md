@@ -86,7 +86,7 @@ pnpm install && bazelisk build //packaging:programs
 export GROVE_UPHEAP_TOKEN=dev-token PATH="$PWD/bazel-bin/packaging/programs:$PATH" HOME=$(mktemp -d)
 mkdir -p ~/.config/typed-graph && printf '[upheap]\ngraph = "~/Tasks"\n' > ~/.config/typed-graph/config.toml
 mkdir ~/Tasks && grove init ~/Tasks && grove upheap serve
-(cd upheap/web && pnpm run dev)         # in another terminal: http://localhost:5173, proxies /api to the server
+(cd upheap/web && pnpm run dev)         # in another terminal: http://127.0.0.1:5173, proxies /api to the server
 ```
 
 The CLI's tests write each test's database to a graph and rebuild it (`crates/graph`), with the `grove` that Bazel gives

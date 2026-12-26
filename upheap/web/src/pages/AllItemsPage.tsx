@@ -3,7 +3,7 @@ import { type NavigateOptions } from "@tanstack/react-router";
 import { AnimatePresence } from "motion/react";
 import { useMemo, useState } from "react";
 
-import type { HeapRef } from "../api/client";
+import { heapOf, type HeapRef } from "../api/client";
 import type { AcrossHeapsItem, AcrossHeapsList, RankedList } from "../api/schema";
 import { useAcrossHeapsList, useMe } from "../api/queries/me";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
@@ -28,6 +28,8 @@ import { teamName, titleTeam } from "../components/teamName";
 import { useCloseItem } from "../components/useCloseItem";
 import { keptHeap } from "./AppLayout";
 import { HiddenNote, Section, useChangeState } from "./HeapPage";
+import { pageTitleClass, pageSubtitleClass } from "../components/sectionHeading";
+import { MatchCount } from "../components/MatchCount";
 
 /** The list the open item closes to: this page, without the item. */
 /** Without the item, and without full screen (ux.md, The item §23), which would carry on to the next item opened. */
@@ -36,7 +38,6 @@ const ALL_ITEMS: NavigateOptions = { to: "/all", search: (prev) => ({ ...prev, i
 /** What Add is for while the person has no heap: it is disabled then, and never opens. */
 const NO_HEAP: HeapRef = { team: "", heap: "" };
 
-const heapOf = (row: AcrossHeapsItem): HeapRef => ({ team: row.heap.team_slug, heap: row.heap.slug });
 const addressOf = (row: AcrossHeapsItem) => itemAddress(heapOf(row), row.entry.item.key);
 
 /**
@@ -143,11 +144,9 @@ export function AllItemsPage({
         <main>
           <div className="mt-6 flex items-center justify-between gap-4 sm:mb-4">
             <div className="flex min-w-0 flex-col gap-1">
-              <h1 className="text-[22px] font-semibold tracking-[-0.015em]">
-                All items{data && data.count > 0 && ` · ${data.count}`}
-              </h1>
+              <h1 className={pageTitleClass}>All items{data && data.count > 0 && ` · ${data.count}`}</h1>
               {!unknownTeam && (
-                <p className="text-[13px] text-ink-soft max-sm:text-sm">
+                <p className={pageSubtitleClass}>
                   {chosen
                     ? `${chosen.personal ? "Your personal team" : teamName(chosen, me)}'s heaps, most important first.`
                     : "All your heaps, most important first."}
@@ -189,11 +188,7 @@ export function AllItemsPage({
                 <FilterChips view={view} onChange={onViewChange} shown={data.count} total={undefined} team={team} />
               )}
 
-              {search.trim() !== "" && (
-                <p role="status" className="sr-only">
-                  {shown === 1 ? "1 item matches" : `${shown} items match`}
-                </p>
-              )}
+              <MatchCount search={search} shown={shown} />
 
               {/* While another view loads, the previous one stays on screen, dimmed. */}
               <div aria-busy={list.isPlaceholderData} className={list.isPlaceholderData ? "opacity-60" : undefined}>

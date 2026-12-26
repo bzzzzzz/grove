@@ -1,4 +1,4 @@
-import { expect, expectOrder, headers, itemPane, openItem, row, seed, test } from "./fixtures";
+import { expect, expectOrder, itemPane, openItem, row, seed, statusWith, headers, test } from "./fixtures";
 import type { Locator, Page } from "@playwright/test";
 
 // Placing an item by hand in the priority list (ux.md, The list): the grip, Alt+↑/↓ and a long press on a phone.
@@ -14,8 +14,33 @@ async function listOfThree(page: Page, heapPath: string) {
 }
 
 const grip = (page: Page, title: string): Locator => row(page, title).locator("[data-row-grip]");
-const toast = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 const placed = (page: Page) => page.waitForResponse((r) => /\/place$/.test(r.url()) && r.request().method() !== "GET");
+
+/** Six steps from `from` to `to`. */
+const steps = (from: number, to: number) => [1, 2, 3, 4, 5, 6].map((i) => from + ((to - from) * i) / 6);
+
+/** Takes the last of the three rows by its grip and drags it over the top of the first, without letting go. */
+async function dragLastToTop(page: Page) {
+  await grip(page, "Water the plants").hover();
+  const start = await grip(page, "Water the plants").boundingBox();
+  const top = await row(page, "Rotate the certs").boundingBox();
+  const fromY = (start?.y ?? 0) + (start?.height ?? 0) / 2;
+  await page.mouse.down();
+  for (const at of steps(fromY, (top?.y ?? 0) + 2)) await page.mouse.move((start?.x ?? 0) + 4, at);
+}
+
+/**
+ * A finger for the last of the three rows: `touch` acts at a height, `y` is the row's middle and `toY` the first's top.
+ */
+async function fingerOnLast(page: Page) {
+  const box = await row(page, "Water the plants").boundingBox();
+  const top = await row(page, "Rotate the certs").boundingBox();
+  const x = (box?.x ?? 0) + 40;
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", at: number) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: at }] });
+  return { touch, y: (box?.y ?? 0) + (box?.height ?? 0) / 2, toY: (top?.y ?? 0) + 2 };
+}
 
 test.describe("with a mouse", () => {
   test.beforeEach(({ isMobile }) => {
@@ -24,19 +49,13 @@ test.describe("with a mouse", () => {
 
   test("a row is dragged by its grip to the top, and the server keeps it", async ({ page, heapPath }) => {
     const { third } = await listOfThree(page, heapPath);
-    await grip(page, "Water the plants").hover();
-    const start = await grip(page, "Water the plants").boundingBox();
-    const top = await row(page, "Rotate the certs").boundingBox();
-    const fromY = (start?.y ?? 0) + (start?.height ?? 0) / 2;
-    const toY = (top?.y ?? 0) + 2;
-    await page.mouse.down();
-    for (let i = 1; i <= 6; i++) await page.mouse.move((start?.x ?? 0) + 4, fromY + ((toY - fromY) * i) / 6);
+    await dragLastToTop(page);
     // The menu never opens for a press that goes on to drag, not even for a moment.
     await expect(page.getByRole("menu")).toHaveCount(0);
     const saved = placed(page);
     await page.mouse.up();
     await saved;
-    await expect(toast(page, "Moved “Water the plants” up.")).toBeVisible();
+    await expect(statusWith(page, "Moved “Water the plants” up.")).toBeVisible();
     await expectOrder(page, ["Water the plants", "Rotate the certs", "Call the bank"]);
     await expect(page.getByRole("menu")).toHaveCount(0);
 
@@ -50,13 +69,7 @@ test.describe("with a mouse", () => {
 
   test("Escape puts a dragged row back and saves nothing", async ({ page, heapPath }) => {
     await listOfThree(page, heapPath);
-    await grip(page, "Water the plants").hover();
-    const start = await grip(page, "Water the plants").boundingBox();
-    const top = await row(page, "Rotate the certs").boundingBox();
-    const fromY = (start?.y ?? 0) + (start?.height ?? 0) / 2;
-    const toY = (top?.y ?? 0) + 2;
-    await page.mouse.down();
-    for (let i = 1; i <= 6; i++) await page.mouse.move((start?.x ?? 0) + 4, fromY + ((toY - fromY) * i) / 6);
+    await dragLastToTop(page);
     await page.keyboard.press("Escape");
     await page.mouse.up();
     await expectOrder(page, ["Rotate the certs", "Call the bank", "Water the plants"]);
@@ -68,7 +81,7 @@ test.describe("with a mouse", () => {
     const link = row(page, "Rotate the certs").getByRole("link", { name: /^Rotate the certs/ });
     await link.focus();
     await page.keyboard.press("Alt+ArrowDown");
-    await expect(toast(page, "Moved “Rotate the certs” down.")).toBeVisible();
+    await expect(statusWith(page, "Moved “Rotate the certs” down.")).toBeVisible();
     await expectOrder(page, ["Call the bank", "Rotate the certs", "Water the plants"]);
     await expect(link).toBeFocused();
 
@@ -155,7 +168,7 @@ test.describe("with a mouse", () => {
     const saved = placed(page);
     await page.getByRole("menuitem", { name: "Move down" }).click();
     await saved;
-    await expect(toast(page, "Moved “Rotate the certs” down.")).toBeVisible();
+    await expect(statusWith(page, "Moved “Rotate the certs” down.")).toBeVisible();
     await expectOrder(page, ["Call the bank", "Rotate the certs", "Water the plants"]);
 
     const undone = placed(page);
@@ -182,7 +195,7 @@ test.describe("with a mouse", () => {
     const reset = placed(page);
     await pane.getByRole("button", { name: "Reset" }).click();
     await reset;
-    await expect(toast(page, "Reset its place.")).toBeVisible();
+    await expect(statusWith(page, "Reset its place.")).toBeVisible();
     await expect(pane.getByText("Moved down in the list")).toHaveCount(0);
     await page.reload();
     await expectOrder(page, ["Rotate the certs", "Call the bank", "Water the plants"]);
@@ -216,36 +229,25 @@ test.describe("with a finger", () => {
     test.skip(!isMobile, "A touch screen lifts a row by a long press.");
   });
 
-  test("a long press lifts a row, and dragging it up places it", async ({ page, heapPath, context }) => {
+  test("a long press lifts a row, and dragging it up places it", async ({ page, heapPath }) => {
     await listOfThree(page, heapPath);
     await expect(page.locator("[data-row-grip]")).toHaveCount(0);
     const target = row(page, "Water the plants");
-    const box = await target.boundingBox();
-    const top = await row(page, "Rotate the certs").boundingBox();
-    const x = (box?.x ?? 0) + 40;
-    const y = (box?.y ?? 0) + (box?.height ?? 0) / 2;
-    const cdp = await context.newCDPSession(page);
-    const touch = (type: "touchStart" | "touchMove" | "touchEnd", at: number) =>
-      cdp.send("Input.dispatchTouchEvent", {
-        type,
-        touchPoints: type === "touchEnd" ? [] : [{ x, y: at }],
-      });
+    const { touch, y, toY } = await fingerOnLast(page);
     await touch("touchStart", y);
     // Lifted once the finger has stayed put for the press.
     await expect(target).toHaveCSS("z-index", "10");
-    const toY = (top?.y ?? 0) + 2;
-    for (let i = 1; i <= 6; i++) await touch("touchMove", y + ((toY - y) * i) / 6);
+    for (const at of steps(y, toY)) await touch("touchMove", at);
     const saved = placed(page);
     await touch("touchEnd", toY);
     await saved;
-    await expect(toast(page, "Moved “Water the plants” up.")).toBeVisible();
+    await expect(statusWith(page, "Moved “Water the plants” up.")).toBeVisible();
     await expectOrder(page, ["Water the plants", "Rotate the certs", "Call the bank"]);
   });
 
   test("a move before the press is over leaves the row where it is, however far the finger goes", async ({
     page,
     heapPath,
-    context,
   }) => {
     // The page loads on a running clock, then the clock is paused: the press's time passes only by `runFor`, so
     // neither a stall nor a wait can reach it.
@@ -257,17 +259,10 @@ test.describe("with a finger", () => {
       if (/\/place$/.test(request.url())) placings++;
     });
     const target = row(page, "Water the plants");
-    const box = await target.boundingBox();
-    const top = await row(page, "Rotate the certs").boundingBox();
-    const x = (box?.x ?? 0) + 40;
-    const y = (box?.y ?? 0) + (box?.height ?? 0) / 2;
-    const cdp = await context.newCDPSession(page);
-    const touch = (type: "touchStart" | "touchMove" | "touchEnd", at: number) =>
-      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: at }] });
+    const { touch, y, toY } = await fingerOnLast(page);
     await touch("touchStart", y);
     // Past the slop of the press, and on up to where a lift would have dropped the row first.
-    const toY = (top?.y ?? 0) + 2;
-    for (let i = 1; i <= 6; i++) await touch("touchMove", y + ((toY - y) * i) / 6);
+    for (const at of steps(y, toY)) await touch("touchMove", at);
     // The finger is still down when the press's time passes.
     await page.clock.runFor(1000);
     await expect(target).not.toHaveCSS("z-index", "10");

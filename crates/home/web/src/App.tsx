@@ -3,6 +3,7 @@
 //
 // Which page is shown is in the address, and the page's own path after its name. Going on inside a page makes an entry of
 // the browser's history by itself, in the frame, so here the address only follows it; switching makes one here.
+import { leaveIfSignedOut } from "@grove/web-shared/http";
 import type { FromPage, FromShell } from "@grove/web-shared/shell";
 import type { Theme } from "@grove/web-shared/theme";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
@@ -83,8 +84,7 @@ export function App() {
           return found;
         },
         (error: unknown) => {
-          // Its server says how to get back in.
-          if (error instanceof Error && "status" in error && error.status === 401) location.reload();
+          leaveIfSignedOut(error);
           setProblem(error instanceof Error ? error.message : "Something went wrong.");
           return undefined;
         },
