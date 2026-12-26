@@ -48,8 +48,8 @@ async function makeLaunchHeap(page: Page) {
 }
 
 /**
- * Opens All items with "Rotate the certs" in the test's heap and "Plan the launch" in the heap "Launch" of another team.
- * Returns the path of that heap.
+ * Opens All items with "Rotate the certs" in the test's heap and "Plan the launch" in the heap "Launch" of another
+ * team. Returns the path of that heap.
  */
 async function openTwoTeams(page: Page, heapPath: string, certs: object = {}, launched: object = {}) {
   const launch = await makeLaunchHeap(page);

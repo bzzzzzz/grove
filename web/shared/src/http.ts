@@ -16,8 +16,10 @@ export class ApiError extends Error {
 export const messageOf = (error: unknown, otherwise = "Something went wrong.") =>
   error instanceof ApiError ? error.message : otherwise;
 
-/** Whether a query that failed asks again. What the server refused it refuses again; only one that can't be reached might
- * come back. */
+/**
+ * Whether a query that failed asks again. What the server refused it refuses again; only one that can't be reached
+ * might come back.
+ */
 export const retryUnreachable = (failures: number, error: Error) =>
   (!(error instanceof ApiError) || error.status === 0) && failures < 2;
 

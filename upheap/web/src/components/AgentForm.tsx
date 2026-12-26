@@ -32,8 +32,8 @@ export function HowFar<T extends string>({
 }
 
 /**
- * A form that sends work to an agent with a line for it, whose draft the caller holds: `children`, the field, what there
- * is to say about the send (`note`) and the buttons. A `required` line can't be sent empty.
+ * A form that sends work to an agent with a line for it, whose draft the caller holds: `children`, the field, what
+ * there is to say about the send (`note`) and the buttons. A `required` line can't be sent empty.
  */
 export function AgentForm({
   children,

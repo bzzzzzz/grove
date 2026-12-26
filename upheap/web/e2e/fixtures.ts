@@ -552,7 +552,9 @@ export type QuestionSeed = {
   step?: number;
 };
 
-/** Adds a note with these questions in order, as an agent would ask them. As a `task` it has one step, "Pick the CA". */
+/**
+ * Adds a note with these questions in order, as an agent would ask them. As a `task` it has one step, "Pick the CA".
+ */
 export async function noteWithQuestions(
   page: Page,
   heapPath: string,

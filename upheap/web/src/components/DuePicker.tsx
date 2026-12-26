@@ -10,7 +10,7 @@ import { dateInputClass } from "./DateField";
 const EXACT = "exact";
 const NONE = "none";
 
-/** The date of the rough choice that `value` is, or none for an exact date and for a loose one that matches no choice. */
+/** The date of the rough choice that `value` is, or none for an exact date and for one that matches no choice. */
 const roughDate = (choices: { date: string }[] | undefined, value: DueInput | null) =>
   value && !value.firm ? choices?.find((choice) => choice.date === value.date)?.date : undefined;
 

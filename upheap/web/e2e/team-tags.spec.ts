@@ -46,7 +46,9 @@ async function filterByTeamTag(page: Page, name: string, shown: string, hidden: 
   await expect(row(page, hidden)).toHaveCount(0);
 }
 
-/** Makes the team tag "security" on the Team page, where its row shows once the server has answered, and returns Tags. */
+/**
+ * Makes the team tag "security" on the Team page, where its row shows once the server has answered, and returns Tags.
+ */
 async function makeSecurityTag(page: Page, team: string, description?: string) {
   await page.goto(`/teams/${team}`);
   const tags = page.getByRole("region", { name: "Tags", exact: true });

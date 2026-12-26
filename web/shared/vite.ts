@@ -118,8 +118,8 @@ export function mermaidFrame(app: string): Plugin {
 /**
  * In development, the forwarding of `paths`, API calls and the link that signs in, to the server that
  * `grove <page> serve` runs separately at `port`, which its configuration may change, or at API_PROXY_TARGET: open the
- * path and code of `grove <page> url` on the dev server at 127.0.0.1. The server's guard asks for its own address as the
- * `Host` and the `Origin`.
+ * path and code of `grove <page> url` on the dev server at 127.0.0.1. The server's guard asks for its own address as
+ * the `Host` and the `Origin`.
  */
 export function localServer(port: number, paths = ["/api", "/sign-in"]): ServerOptions {
   const target = process.env.API_PROXY_TARGET ?? `http://127.0.0.1:${port}`;

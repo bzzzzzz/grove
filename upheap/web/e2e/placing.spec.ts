@@ -29,7 +29,9 @@ async function dragLastToTop(page: Page) {
   for (const at of steps(fromY, (top?.y ?? 0) + 2)) await page.mouse.move((start?.x ?? 0) + 4, at);
 }
 
-/** A finger for the last of the three rows: `touch` acts at a height, `y` is the row's middle and `toY` the first's top. */
+/**
+ * A finger for the last of the three rows: `touch` acts at a height, `y` is the row's middle and `toY` the first's top.
+ */
 async function fingerOnLast(page: Page) {
   const box = await row(page, "Water the plants").boundingBox();
   const top = await row(page, "Rotate the certs").boundingBox();

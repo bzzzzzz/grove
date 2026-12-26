@@ -52,6 +52,6 @@ export const textButtonClass =
 export const textAreaClass =
   "field-sizing-content w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-base outline-none focus:border-accent";
 
-/** A square button with only an icon, softer cornered than `compactButtonClass.icon`: in the item's pane and a popover. */
+/** A square button with only an icon, softer cornered than `compactButtonClass.icon`: in the pane and a popover. */
 export const iconButtonClass =
   "flex size-9 items-center justify-center rounded-lg text-ink-soft hover:bg-sunken pointer-coarse:size-11";
