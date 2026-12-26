@@ -3,8 +3,8 @@
 mod common;
 
 use anyhow::Result;
-use axum::http::{Method, StatusCode};
-use common::TestApp;
+use axum::http::StatusCode;
+use common::registered;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -12,13 +12,10 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn an_item_due_at_a_choice_reads_back_with_its_label() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     // Act
-    let response = app
-        .send(Method::GET, "/api/v1/due-choices", Some(&session), None)
-        .await?;
+    let response = app.get(&session, "/api/v1/due-choices").await?;
     let choices = response.body["choices"].as_array().cloned().unwrap_or_default();
     let mut read_back = Vec::new();
     for choice in &choices {

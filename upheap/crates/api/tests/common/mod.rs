@@ -3,6 +3,10 @@
 //! Each test binary uses a different part of the harness, so unused items are expected.
 #![allow(dead_code)]
 
+mod held;
+mod ops;
+mod own_note;
+mod people;
 mod world;
 
 use std::sync::Arc;
@@ -13,33 +17,27 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use domain::team::Membership;
-use domain::{Duration, TeamId, Timestamp, UserId};
+use domain::{TeamId, UserId};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use service::auth::NewAccount;
-use service::{Clock, RandomSource, Services, Settings, SystemRandom};
+use service::{Clock, RandomSource, Services, SystemRandom};
 use store::{ConnectionTrait, DatabaseConnection, Statement};
 use tower::ServiceExt;
-use upheap_testing::{ManualClock, ScriptedKeys};
-#[allow(unused_imports)] // Not every test file uses it.
-pub use world::{World, world};
+use upheap_testing::{ManualClock, ScriptedKeys, TestServices};
+// Not every test file uses all of these.
+#[allow(unused_imports)]
+pub use {
+    held::{Held, held},
+    ops::{HEAP_ACTIONS, actions, diff_of, id_of, question, texts},
+    own_note::{OwnNote, own_note},
+    people::{TwoHeaps, TwoPeople, two_heaps, two_people},
+    upheap_testing::START,
+    world::{World, world},
+};
 
 /// The header every write from the app carries.
 pub const CSRF: (&str, &str) = ("x-csrf-protection", "1");
-
-/// 2027-01-01T12:00:00Z.
-pub const START: i64 = 1_798_804_800_000;
-
-/// Initialises tracing once per test binary; the level comes from `RUST_LOG`.
-fn init_tracing() {
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-            .with_test_writer()
-            .try_init();
-    });
-}
 
 pub struct TestApp {
     router: Router,
@@ -60,6 +58,14 @@ pub struct TestResponse {
     pub raw: Vec<u8>,
 }
 
+impl TestResponse {
+    /// The response, which must have `status`: a step of a test's set-up, named by `what` when it fails.
+    pub fn ensure(self, status: StatusCode, what: &str) -> Result<Self> {
+        anyhow::ensure!(self.status == status, "{what} failed: {}", self.body);
+        Ok(self)
+    }
+}
+
 impl TestApp {
     pub async fn start() -> Result<Self> {
         Self::start_drawing(Arc::new(SystemRandom)).await
@@ -71,16 +77,7 @@ impl TestApp {
     }
 
     async fn start_drawing(random: Arc<dyn RandomSource>) -> Result<Self> {
-        init_tracing();
-        let db = store::open().await?;
-        let clock = Arc::new(ManualClock::new(
-            Timestamp::from_millis(START).context("start in range")?,
-        ));
-        let settings = Settings {
-            session_ttl: Duration::from_days(30),
-            base_url: "https://upheap.example".to_owned(),
-        };
-        let services = Services::new(db.clone(), clock.clone(), random, settings);
+        let TestServices { services, clock, db } = TestServices::new(random, "https://upheap.example").await?;
         Ok(Self {
             router: api::router(AppState {
                 services: services.clone(),
@@ -202,6 +199,34 @@ impl TestApp {
         self.send_with(method, path, session, body, &[CSRF]).await
     }
 
+    /// [`TestApp::send`] of a `GET`, as the user of `session`.
+    pub async fn get(&self, session: &str, path: &str) -> Result<TestResponse> {
+        self.send(Method::GET, path, Some(session), None).await
+    }
+
+    /// [`TestApp::send`] of a `POST` with `body`, as the user of `session`.
+    pub async fn post(&self, session: &str, path: &str, body: Value) -> Result<TestResponse> {
+        self.send(Method::POST, path, Some(session), Some(body)).await
+    }
+
+    pub async fn post_empty(&self, session: &str, path: &str) -> Result<TestResponse> {
+        self.send(Method::POST, path, Some(session), None).await
+    }
+
+    /// [`TestApp::send`] of a `PUT` with `body`, as the user of `session`.
+    pub async fn put(&self, session: &str, path: &str, body: Value) -> Result<TestResponse> {
+        self.send(Method::PUT, path, Some(session), Some(body)).await
+    }
+
+    pub async fn put_empty(&self, session: &str, path: &str) -> Result<TestResponse> {
+        self.send(Method::PUT, path, Some(session), None).await
+    }
+
+    /// [`TestApp::send`] of a `DELETE`, as the user of `session`.
+    pub async fn delete(&self, session: &str, path: &str) -> Result<TestResponse> {
+        self.send(Method::DELETE, path, Some(session), None).await
+    }
+
     pub async fn send_with(
         &self,
         method: Method,
@@ -295,45 +320,35 @@ impl TestApp {
         if let Value::Object(fields) = &mut body {
             fields.entry("need").or_insert_with(|| Value::from("expected"));
         }
-        self.send(
-            Method::POST,
-            &format!("{}/items", self.heap_url(heap).await?),
-            Some(session),
-            Some(body),
-        )
-        .await
+        self.post(session, &format!("{}/items", self.heap_url(heap).await?), body)
+            .await
     }
 
     /// Creates an item that must succeed, and returns its body.
     pub async fn new_item(&self, session: &str, heap: &str, body: Value) -> Result<Value> {
-        let created = self.create_item(session, heap, body).await?;
-        anyhow::ensure!(
-            created.status == StatusCode::CREATED,
-            "create item failed: {}",
-            created.body
-        );
+        let created = self
+            .create_item(session, heap, body)
+            .await?
+            .ensure(StatusCode::CREATED, "create item")?;
         Ok(created.body)
     }
 
     /// Creates a tag named `name` in `heap`, whatever the outcome.
     pub async fn create_tag(&self, session: &str, heap: &str, name: &str) -> Result<TestResponse> {
-        self.send(
-            Method::POST,
+        self.post(
+            session,
             &format!("{}/tags", self.heap_url(heap).await?),
-            Some(session),
-            Some(serde_json::json!({ "name": name })),
+            json!({ "name": name }),
         )
         .await
     }
 
     /// Creates a tag that must succeed, and returns its ID.
     pub async fn new_tag_id(&self, session: &str, heap: &str, name: &str) -> Result<String> {
-        let created = self.create_tag(session, heap, name).await?;
-        anyhow::ensure!(
-            created.status == StatusCode::CREATED,
-            "create tag failed: {}",
-            created.body
-        );
+        let created = self
+            .create_tag(session, heap, name)
+            .await?
+            .ensure(StatusCode::CREATED, "create tag")?;
         Ok(created.body["id"].as_str().context("tag has no id")?.to_owned())
     }
 
@@ -368,7 +383,7 @@ impl TestApp {
             })
             .await?;
         let session = self.services.start_session(user.id).await?.token.expose().to_owned();
-        let me = self.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+        let me = self.get(&session, "/api/v1/me").await?;
         let heap = me.body["teams"][0]["heaps"][0]["id"]
             .as_str()
             .context("no heap")?
@@ -387,8 +402,7 @@ impl TestApp {
         if let Some(expires_in) = expires_in {
             body["expires_in"] = json!(expires_in);
         }
-        self.send(Method::POST, "/api/v1/me/personal-tokens", Some(session), Some(body))
-            .await
+        self.post(session, "/api/v1/me/personal-tokens", body).await
     }
 
     /// Sends a request authenticated by `token` alone, as the CLI does: no cookie and no CSRF header.
@@ -408,24 +422,18 @@ impl TestApp {
     /// their IDs. Personal teams take no members, so tests that share a heap use one of these.
     pub async fn shared_heap(&self, session: &str) -> Result<(String, String)> {
         let team = self
-            .send(
-                Method::POST,
-                "/api/v1/teams",
-                Some(session),
-                Some(serde_json::json!({ "name": "Shared" })),
-            )
-            .await?;
-        anyhow::ensure!(team.status == StatusCode::CREATED, "create team failed: {}", team.body);
+            .post(session, "/api/v1/teams", json!({ "name": "Shared" }))
+            .await?
+            .ensure(StatusCode::CREATED, "create team")?;
         let slug = team.body["slug"].as_str().context("team has no slug")?;
         let heap = self
-            .send(
-                Method::POST,
+            .post(
+                session,
                 &format!("/api/v1/teams/{slug}/heaps"),
-                Some(session),
-                Some(serde_json::json!({ "name": "Shared" })),
+                json!({ "name": "Shared" }),
             )
-            .await?;
-        anyhow::ensure!(heap.status == StatusCode::CREATED, "create heap failed: {}", heap.body);
+            .await?
+            .ensure(StatusCode::CREATED, "create heap")?;
         let team_id = team.body["id"].as_str().context("team has no id")?.to_owned();
         let heap_id = heap.body["id"].as_str().context("heap has no id")?.to_owned();
         Ok((team_id, heap_id))
@@ -437,51 +445,40 @@ impl TestApp {
         let url = self.heap_url(beside).await?;
         let team = url.split("/heaps/").next().context("heap url")?;
         let heap = self
-            .send(
-                Method::POST,
-                &format!("{team}/heaps"),
-                Some(session),
-                Some(serde_json::json!({ "name": name })),
-            )
-            .await?;
-        anyhow::ensure!(heap.status == StatusCode::CREATED, "create heap failed: {}", heap.body);
+            .post(session, &format!("{team}/heaps"), json!({ "name": name }))
+            .await?
+            .ensure(StatusCode::CREATED, "create heap")?;
         Ok(heap.body["id"].as_str().context("heap has no id")?.to_owned())
     }
 
     /// `PUT …/priority` on the heap with `heap_id`, as the user of `session`.
     pub async fn set_priority(&self, session: &str, heap_id: &str, priority: i64) -> Result<TestResponse> {
         let path = format!("{}/priority", self.heap_url(heap_id).await?);
-        self.send(
-            Method::PUT,
-            &path,
-            Some(session),
-            Some(serde_json::json!({ "priority": priority })),
-        )
-        .await
+        self.put(session, &path, json!({ "priority": priority })).await
     }
 
     /// `PUT …/default` on the heap with `heap_id`, as the user of `session`.
     pub async fn set_default(&self, session: &str, heap_id: &str) -> Result<TestResponse> {
         let path = format!("{}/default", self.heap_url(heap_id).await?);
-        self.send(Method::PUT, &path, Some(session), None).await
+        self.put_empty(session, &path).await
     }
 
     /// `DELETE …/default` on the heap with `heap_id`, as the user of `session`.
     pub async fn clear_default(&self, session: &str, heap_id: &str) -> Result<TestResponse> {
         let path = format!("{}/default", self.heap_url(heap_id).await?);
-        self.send(Method::DELETE, &path, Some(session), None).await
+        self.delete(session, &path).await
     }
 
     /// `PUT …/agent` on the heap with `heap_id`, as the user of `session`.
     pub async fn accept_heap(&self, session: &str, heap_id: &str) -> Result<TestResponse> {
         let path = format!("{}/agent", self.heap_url(heap_id).await?);
-        self.send(Method::PUT, &path, Some(session), None).await
+        self.put_empty(session, &path).await
     }
 
     /// `DELETE …/agent` on the heap with `heap_id`, as the user of `session`.
     pub async fn leave_heap(&self, session: &str, heap_id: &str) -> Result<TestResponse> {
         let path = format!("{}/agent", self.heap_url(heap_id).await?);
-        self.send(Method::DELETE, &path, Some(session), None).await
+        self.delete(session, &path).await
     }
 
     /// `/api/v1/teams/{team}` for the team with `team_id`, from its slug in the database.
@@ -513,7 +510,7 @@ impl TestApp {
     /// The item with `key` in the heap with `heap_id`.
     pub async fn get_item(&self, session: &str, heap_id: &str, key: &str) -> Result<Value> {
         let path = self.item_path(heap_id, key).await?;
-        Ok(self.send(Method::GET, &path, Some(session), None).await?.body)
+        Ok(self.get(session, &path).await?.body)
     }
 
     /// `team/heap` by slug, as the queue and the CLI name the heap with `heap_id`.
@@ -527,15 +524,17 @@ impl TestApp {
 
     /// The ID of the user of `session`.
     pub async fn user_id(&self, session: &str) -> Result<String> {
-        let me = self.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+        let me = self.get(session, "/api/v1/me").await?;
         Ok(me.body["user"]["id"].as_str().context("no user id")?.to_owned())
     }
 
     /// Changes `item` with `body`, which must succeed, and returns it as it is now.
     pub async fn change_item(&self, session: &str, item: &Value, body: Value) -> Result<Value> {
         let path = self.item_url(item["id"].as_str().context("id")?).await?;
-        let saved = self.patch(session, &path, &item["version"], body).await?;
-        anyhow::ensure!(saved.status == StatusCode::OK, "patch failed: {}", saved.body);
+        let saved = self
+            .patch(session, &path, &item["version"], body)
+            .await?
+            .ensure(StatusCode::OK, "patch")?;
         Ok(saved.body)
     }
 
@@ -747,23 +746,12 @@ pub fn allowed_actions(value: &Value) -> Vec<&str> {
 
 /// The actions of the entries of a history, in its order.
 pub fn history_actions(log: &Value) -> Vec<&str> {
-    log["entries"]
-        .as_array()
-        .map(|entries| entries.iter().filter_map(|e| e["action"].as_str()).collect())
-        .unwrap_or_default()
+    texts(&log["entries"], "/action")
 }
 
 /// The titles of one group of a heap's list.
 pub fn titles(group: &Value) -> Vec<String> {
-    group
-        .as_array()
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|entry| entry["item"]["title"].as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    texts(group, "/item/title").into_iter().map(str::to_owned).collect()
 }
 
 pub fn key_of(item: &Value) -> &str {
@@ -772,19 +760,21 @@ pub fn key_of(item: &Value) -> &str {
 
 /// The names of the tags in `field`.
 pub fn names<'a>(list: &'a Value, field: &str) -> Vec<&'a str> {
-    list[field]
-        .as_array()
-        .map(|tags| tags.iter().filter_map(|t| t["name"].as_str()).collect())
-        .unwrap_or_default()
+    texts(&list[field], "/name")
+}
+
+/// Ada, registered in a new app. Returns the app, her session and her personal heap's ID.
+pub async fn registered() -> Result<(TestApp, String, String)> {
+    let app = TestApp::start().await?;
+    let (session, heap) = app.register("ada@example.test").await?;
+    Ok((app, session, heap))
 }
 
 /// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
 pub async fn note() -> Result<(TestApp, String, String, String)> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let item = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
+    let (app, session, heap) = registered().await?;
+    let key = app
+        .new_item_key(&session, &heap, json!({ "title": "Rotate the certs" }))
         .await?;
-    let key = item["key"].as_str().context("no key")?.to_owned();
     Ok((app, session, heap, key))
 }

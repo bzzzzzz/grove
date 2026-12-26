@@ -4,36 +4,29 @@
 mod common;
 
 use anyhow::{Context as _, Result};
-use common::{World, at, note, world};
+use common::{World, at, new_question, note, open_turn, question_fields, world};
 use domain::item::Item;
+use domain::question::{QuestionKind, ReviewInput};
 use domain::run::{Run, RunEnd, RunLink, RunResult};
-use domain::turn::{Reach, Turn, TurnSource, goal_for};
-use domain::{HeapId, RunId, TurnId};
+use domain::turn::{Reach, Turn};
+use domain::{HeapId, RunId};
 use googletest::prelude::*;
 use uuid::Uuid;
+
+/// A run on `turn` of `item`, started at `started`.
+async fn start_run(world: &World, item: &Item, turn: &Turn, started: i64) -> Result<Run> {
+    let id = RunId::from_uuid(Uuid::now_v7());
+    let run = Run::start(id, item, turn.id, world.user, at(started)?);
+    store::runs::insert_run(&world.db, &run).await?;
+    Ok(run)
+}
 
 /// An item with an open turn, and a run started on it at `started`.
 async fn run_on_new_item(world: &World, key: &str, started: i64) -> Result<(Item, Turn, Run)> {
     let item = world.add(key, note("Rotate the certs")?).await?;
-    let turn = Turn::open(
-        TurnId::from_uuid(Uuid::now_v7()),
-        &item,
-        Reach::One,
-        goal_for(&item),
-        None,
-        TurnSource::GoAhead,
-        world.user,
-        at(1_000)?,
-    );
+    let turn = open_turn(&item, world.user, Reach::One, None)?;
     store::turns::insert_turn(&world.db, &turn).await?;
-    let run = Run::start(
-        RunId::from_uuid(Uuid::now_v7()),
-        &item,
-        turn.id,
-        world.user,
-        at(started)?,
-    );
-    store::runs::insert_run(&world.db, &run).await?;
+    let run = start_run(world, &item, &turn, started).await?;
     Ok((item, turn, run))
 }
 
@@ -197,10 +190,8 @@ async fn runs_are_counted_by_turn_and_the_latest_failure_is_found() -> Result<()
     let world = world().await?;
     let (item, turn, first) = run_on_new_item(&world, "k3x9a", 5_000).await?;
     let (_, quiet, _) = run_on_new_item(&world, "m4y8b", 5_000).await?;
-    let second = Run::start(RunId::from_uuid(Uuid::now_v7()), &item, turn.id, world.user, at(7_000)?);
-    let third = Run::start(RunId::from_uuid(Uuid::now_v7()), &item, turn.id, world.user, at(9_000)?);
-    store::runs::insert_run(&world.db, &second).await?;
-    store::runs::insert_run(&world.db, &third).await?;
+    let second = start_run(&world, &item, &turn, 7_000).await?;
+    let third = start_run(&world, &item, &turn, 9_000).await?;
     for (run, end, at_ms, failure) in [
         (&first, RunEnd::Failed, 6_000, Some("first failure")),
         (&second, RunEnd::Failed, 8_000, Some("second failure")),
@@ -234,16 +225,8 @@ async fn a_turn_is_last_limited_only_while_its_latest_run_ended_limited() -> Res
     let (item, turn, first) = run_on_new_item(&world, "k3x9a", 5_000).await?;
     let (other_item, other, other_first) = run_on_new_item(&world, "m4y8b", 5_000).await?;
     let (_, idle, _) = run_on_new_item(&world, "p5z7c", 5_000).await?;
-    let later = Run::start(RunId::from_uuid(Uuid::now_v7()), &item, turn.id, world.user, at(7_000)?);
-    let other_later = Run::start(
-        RunId::from_uuid(Uuid::now_v7()),
-        &other_item,
-        other.id,
-        world.user,
-        at(7_000)?,
-    );
-    store::runs::insert_run(&world.db, &later).await?;
-    store::runs::insert_run(&world.db, &other_later).await?;
+    let later = start_run(&world, &item, &turn, 7_000).await?;
+    let other_later = start_run(&world, &other_item, &other, 7_000).await?;
     for (run, end, at_ms) in [
         (&first, RunEnd::Failed, 6_000),
         (&later, RunEnd::Limited, 8_000),
@@ -295,36 +278,12 @@ async fn a_turns_failed_runs_are_stored_and_only_an_open_turn_takes_them() -> Re
 #[gtest]
 #[tokio::test]
 async fn a_question_remembers_the_run_it_was_asked_in() -> Result<()> {
-    use domain::QuestionId;
-    use domain::question::{NewQuestion, Question, QuestionKind, QuestionNumber, QuestionText, ReviewInput};
-
     // Arrange
     let world = world().await?;
     let (item, turn, run) = run_on_new_item(&world, "k3x9a", 5_000).await?;
-    let fields = |text: &str| -> Result<NewQuestion> {
-        Ok(NewQuestion::new(
-            QuestionKind::Question,
-            QuestionText::parse(text)?,
-            None,
-            &[],
-            false,
-            None,
-            ReviewInput::default(),
-        )?)
-    };
-    let new_question = |number: u32, text: &str, run: Option<RunId>| -> Result<Question> {
-        Ok(Question::new(
-            QuestionId::from_uuid(Uuid::now_v7()),
-            item.id,
-            QuestionNumber::new(number).context("number")?,
-            fields(text)?,
-            world.user,
-            at(6_000).context("time")?,
-        )
-        .asked_in(run))
-    };
-    let agents = new_question(1, "Which CA?", Some(run.id))?;
-    let person = new_question(2, "Mine", None)?;
+    let fields = |text| question_fields(QuestionKind::Question, text, ReviewInput::default());
+    let agents = new_question(item.id, world.user, 1, fields("Which CA?")?)?.asked_in(Some(run.id));
+    let person = new_question(item.id, world.user, 2, fields("Mine")?)?;
     store::questions::insert_question(&world.db, &agents).await?;
     store::questions::insert_question(&world.db, &person).await?;
 

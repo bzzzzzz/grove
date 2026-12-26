@@ -1,6 +1,6 @@
 [package]
 name = "upheap-testing"
-description = "What the tests of Upheap's crates share: a clock and item keys that a test chooses, and a new graph."
+description = "What the tests of Upheap's crates share: a clock, item keys, services on a new database, and a new graph."
 version = "0.16.0"
 edition.workspace = true
 license.workspace = true
@@ -12,7 +12,9 @@ domain.workspace = true
 grove-testing.workspace = true
 serde_json.workspace = true
 service.workspace = true
+store.workspace = true
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

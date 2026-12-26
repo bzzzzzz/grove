@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ async fn put(app: &TestApp, session: Option<&str>, body: Value) -> Result<TestRe
 }
 
 async fn me(app: &TestApp, session: &str) -> Result<Value> {
-    Ok(app.send(Method::GET, "/api/v1/me", Some(session), None).await?.body)
+    Ok(app.get(session, "/api/v1/me").await?.body)
 }
 
 /// The `item_opening_changed` diffs about the user, oldest first.
@@ -36,8 +36,7 @@ async fn entries(app: &TestApp, session: &str) -> Result<Vec<Value>> {
 #[gtest]
 #[tokio::test]
 async fn a_new_user_opens_items_in_the_pane() -> Result<()> {
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
 
     expect_that!(me(&app, &session).await?["item_opening"], eq(&json!("pane")));
     Ok(())
@@ -47,8 +46,7 @@ async fn a_new_user_opens_items_in_the_pane() -> Result<()> {
 #[tokio::test]
 async fn setting_full_screen_shows_on_me_and_setting_it_again_writes_no_second_entry() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
 
     // Act
     let set = put(&app, Some(&session), json!({ "item_opening": "full_screen" })).await?;
@@ -71,8 +69,7 @@ async fn setting_full_screen_shows_on_me_and_setting_it_again_writes_no_second_e
 #[tokio::test]
 async fn setting_the_pane_again_works_and_writes_a_second_entry() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     put(&app, Some(&session), json!({ "item_opening": "full_screen" })).await?;
 
     // Act
@@ -95,8 +92,7 @@ async fn setting_the_pane_again_works_and_writes_a_second_entry() -> Result<()> 
 #[tokio::test]
 async fn the_entry_is_in_the_personal_teams_log() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let (shared, _) = app.shared_heap(&session).await?;
 
     // Act
@@ -116,8 +112,7 @@ async fn the_entry_is_in_the_personal_teams_log() -> Result<()> {
 #[tokio::test]
 async fn an_unknown_value_is_refused_and_signed_out_is_unauthenticated() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
 
     // Act
     let unknown = put(&app, Some(&session), json!({ "item_opening": "sideways" })).await?;

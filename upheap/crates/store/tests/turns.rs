@@ -3,26 +3,26 @@
 mod common;
 
 use anyhow::Result;
-use common::{at, note, world};
+use common::{World, at, note, open_turn, world};
+use domain::HeapId;
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::run::PullRequestLink;
-use domain::turn::{Reach, Turn, TurnLine, TurnSource, Watch, goal_for};
-use domain::{HeapId, TurnId, UserId};
+use domain::turn::{Reach, Turn, Watch};
 use googletest::prelude::*;
 use uuid::Uuid;
 
-fn turn(item: &Item, user: UserId, line: Option<&str>) -> Result<Turn> {
-    Ok(Turn::open(
-        TurnId::from_uuid(Uuid::now_v7()),
-        item,
-        Reach::AllTheWay,
-        goal_for(item),
-        line.map(TurnLine::parse).transpose()?.flatten(),
-        TurnSource::GoAhead,
-        user,
-        at(1_000)?,
-    ))
+/// A new database with an item that has an open turn.
+async fn world_with_a_turn() -> Result<(World, Item, Turn)> {
+    let world = world().await?;
+    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
+    let opened = open_turn(&item, world.user, Reach::AllTheWay, None)?;
+    store::turns::insert_turn(&world.db, &opened).await?;
+    Ok((world, item, opened))
+}
+
+fn watch(url: PullRequestLink) -> Result<Watch> {
+    Ok(Watch { url, since: at(1_000)? })
 }
 
 #[gtest]
@@ -31,7 +31,7 @@ async fn an_open_turn_reads_back_as_written() -> Result<()> {
     // Arrange
     let world = world().await?;
     let item = world.add("k3x9a", note("Rotate the certs")?).await?;
-    let opened = turn(&item, world.user, Some("Use the new CA.\nPlease."))?;
+    let opened = open_turn(&item, world.user, Reach::AllTheWay, Some("Use the new CA.\nPlease."))?;
 
     // Act
     store::turns::insert_turn(&world.db, &opened).await?;
@@ -50,14 +50,8 @@ async fn an_open_turn_reads_back_as_written() -> Result<()> {
 #[tokio::test]
 async fn a_watch_is_set_and_cleared_on_an_open_turn_only() -> Result<()> {
     // Arrange
-    let world = world().await?;
-    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
-    let opened = turn(&item, world.user, None)?;
-    store::turns::insert_turn(&world.db, &opened).await?;
-    let watch = Watch {
-        url: PullRequestLink::parse("https://github.com/acme/app/pull/12")?,
-        since: at(1_000)?,
-    };
+    let (world, item, opened) = world_with_a_turn().await?;
+    let watch = watch(PullRequestLink::parse("https://github.com/acme/app/pull/12")?)?;
 
     // Act
     let set = store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
@@ -80,14 +74,10 @@ async fn a_watch_is_set_and_cleared_on_an_open_turn_only() -> Result<()> {
 #[tokio::test]
 async fn a_watch_stored_with_an_at_sign_in_its_authority_still_reads() -> Result<()> {
     // Arrange: an address the parse now refuses, as rows written before the rule may hold.
-    let world = world().await?;
-    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
-    let opened = turn(&item, world.user, None)?;
-    store::turns::insert_turn(&world.db, &opened).await?;
-    let watch = Watch {
-        url: PullRequestLink::from_stored("https://github.com@evil.example/acme/app/pull/12")?,
-        since: at(1_000)?,
-    };
+    let (world, item, opened) = world_with_a_turn().await?;
+    let watch = watch(PullRequestLink::from_stored(
+        "https://github.com@evil.example/acme/app/pull/12",
+    )?)?;
     store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
 
     // Act
@@ -102,14 +92,8 @@ async fn a_watch_stored_with_an_at_sign_in_its_authority_still_reads() -> Result
 #[tokio::test]
 async fn a_turn_that_ends_while_watching_keeps_no_watch() -> Result<()> {
     // Arrange
-    let world = world().await?;
-    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
-    let opened = turn(&item, world.user, None)?;
-    store::turns::insert_turn(&world.db, &opened).await?;
-    let watch = Watch {
-        url: PullRequestLink::parse("https://github.com/acme/app/pull/12")?,
-        since: at(1_000)?,
-    };
+    let (world, _, opened) = world_with_a_turn().await?;
+    let watch = watch(PullRequestLink::parse("https://github.com/acme/app/pull/12")?)?;
     store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
 
     // Act
@@ -125,10 +109,7 @@ async fn a_turn_that_ends_while_watching_keeps_no_watch() -> Result<()> {
 #[tokio::test]
 async fn a_turn_ends_once_and_is_then_not_open_but_stays() -> Result<()> {
     // Arrange
-    let world = world().await?;
-    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
-    let opened = turn(&item, world.user, None)?;
-    store::turns::insert_turn(&world.db, &opened).await?;
+    let (world, item, opened) = world_with_a_turn().await?;
     let ended = opened.take_back(world.user, at(1_000)?);
 
     // Act
@@ -153,9 +134,9 @@ async fn the_open_turns_of_a_heap_are_listed_and_ended_ones_are_not() -> Result<
     let first = world.add("k3x9a", note("Rotate the certs")?).await?;
     let second = world.add("m4y8b", note("Rotate the certs")?).await?;
     let third = world.add("p5z7c", note("Rotate the certs")?).await?;
-    let open = turn(&first, world.user, None)?;
-    let other = turn(&second, world.user, Some("A line"))?;
-    let past = turn(&third, world.user, None)?;
+    let open = open_turn(&first, world.user, Reach::AllTheWay, None)?;
+    let other = open_turn(&second, world.user, Reach::AllTheWay, Some("A line"))?;
+    let past = open_turn(&third, world.user, Reach::AllTheWay, None)?;
     for turn in [&open, &other, &past] {
         store::turns::insert_turn(&world.db, turn).await?;
     }

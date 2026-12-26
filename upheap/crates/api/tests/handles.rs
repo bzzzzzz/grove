@@ -6,7 +6,7 @@ mod common;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use domain::ValidationError;
 use domain::user::User;
@@ -29,7 +29,7 @@ async fn create(app: &TestApp, email: &str, username: &str) -> Result<User, Serv
 }
 
 async fn post(app: &TestApp, session: &str, path: &str, body: Value) -> Result<common::TestResponse> {
-    app.send(Method::POST, path, Some(session), Some(body)).await
+    app.post(session, path, body).await
 }
 
 #[gtest]
@@ -40,22 +40,15 @@ async fn a_new_user_gets_a_personal_team_named_by_their_username_and_a_personal_
     let (session, _) = app.register_as("ada@example.test", "Ada").await?;
 
     // Act
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
-    let list = app
-        .send(
-            Method::GET,
-            "/api/v1/teams/ada/heaps/personal/items",
-            Some(&session),
-            None,
-        )
-        .await?;
+    let me = app.me(&session).await?;
+    let list = app.get(&session, "/api/v1/teams/ada/heaps/personal/items").await?;
 
     // Assert
-    expect_that!(me.body["user"]["username"], eq(&json!("ada")));
-    expect_that!(me.body["teams"][0]["slug"], eq(&json!("ada")));
-    expect_that!(me.body["teams"][0]["personal"], eq(&json!(true)));
-    expect_that!(me.body["teams"][0]["heaps"][0]["slug"], eq(&json!("personal")));
-    expect_that!(me.body["teams"][0]["heaps"][0]["name"], eq(&json!("Personal")));
+    expect_that!(me["user"]["username"], eq(&json!("ada")));
+    expect_that!(me["teams"][0]["slug"], eq(&json!("ada")));
+    expect_that!(me["teams"][0]["personal"], eq(&json!(true)));
+    expect_that!(me["teams"][0]["heaps"][0]["slug"], eq(&json!("personal")));
+    expect_that!(me["teams"][0]["heaps"][0]["name"], eq(&json!("Personal")));
     expect_that!(list.status, eq(StatusCode::OK));
     Ok(())
 }
@@ -174,7 +167,7 @@ async fn a_malformed_team_or_heap_handle_is_not_found() -> Result<()> {
         "/api/v1/teams/ada/heaps/Personal",
         "/api/v1/teams/ada/heaps/-personal/items",
     ] {
-        answers.push((path, app.send(Method::GET, path, Some(&ada), None).await?));
+        answers.push((path, app.get(&ada, path).await?));
     }
 
     // Assert
@@ -223,8 +216,8 @@ async fn an_id_from_another_heap_of_the_team_is_not_found_under_this_one() -> Re
         tagged_item.body
     );
     expect_that!(tagged_item.body["code"], eq(&json!("tag_not_in_heap")));
-    let tags = app.send(Method::GET, &format!("{work}/tags"), Some(&ada), None).await?;
-    expect_that!(tags.body["tags"][0]["name"], eq(&json!("ops")));
+    let tags = app.read(&ada, &format!("{work}/tags")).await?;
+    expect_that!(tags["tags"][0]["name"], eq(&json!("ops")));
     Ok(())
 }
 
@@ -263,12 +256,8 @@ async fn a_new_slug_moves_the_team_or_heap_to_a_new_path() -> Result<()> {
             json!({ "slug": "ideas" }),
         )
         .await?;
-    let old = app
-        .send(Method::GET, "/api/v1/teams/platform/heaps/backlog", Some(&ada), None)
-        .await?;
-    let new = app
-        .send(Method::GET, "/api/v1/teams/infra/heaps/todo", Some(&ada), None)
-        .await?;
+    let old = app.get(&ada, "/api/v1/teams/platform/heaps/backlog").await?;
+    let new = app.read(&ada, "/api/v1/teams/infra/heaps/todo").await?;
 
     // Assert
     expect_that!(renamed_team.body["slug"], eq(&json!("infra")));
@@ -278,7 +267,7 @@ async fn a_new_slug_moves_the_team_or_heap_to_a_new_path() -> Result<()> {
     expect_that!(clash.body["code"], eq(&json!("handle_taken")));
     expect_that!(clash.body["field"], eq(&json!("slug")));
     expect_that!(old.status, eq(StatusCode::NOT_FOUND));
-    expect_that!(new.body["id"], eq(&heap.body["id"]));
+    expect_that!(new["id"], eq(&heap.body["id"]));
     let id = heap.body["id"].as_str().context("no id")?;
     expect_that!(
         app.audit_entries(id).await?.last().map(|(_, diff)| diff.clone()),
@@ -327,42 +316,20 @@ async fn items_are_found_by_their_key_within_their_heap() -> Result<()> {
 
     // Act
     let found = app
-        .send(
-            Method::GET,
-            &format!("/api/v1/teams/ada/heaps/personal/items/{key}"),
-            Some(&ada),
-            None,
-        )
+        .read(&ada, &format!("/api/v1/teams/ada/heaps/personal/items/{key}"))
         .await?;
     let elsewhere = app
-        .send(
-            Method::GET,
-            &format!("/api/v1/teams/grace/heaps/personal/items/{key}"),
-            Some(&grace),
-            None,
-        )
+        .get(&grace, &format!("/api/v1/teams/grace/heaps/personal/items/{key}"))
         .await?;
     let outsider = app
-        .send(
-            Method::GET,
-            &format!("/api/v1/teams/ada/heaps/personal/items/{key}"),
-            Some(&grace),
-            None,
-        )
+        .get(&grace, &format!("/api/v1/teams/ada/heaps/personal/items/{key}"))
         .await?;
-    let malformed = app
-        .send(
-            Method::GET,
-            "/api/v1/teams/ada/heaps/personal/items/NOPE!",
-            Some(&ada),
-            None,
-        )
-        .await?;
+    let malformed = app.get(&ada, "/api/v1/teams/ada/heaps/personal/items/NOPE!").await?;
 
     // Assert
     expect_that!(key.len(), eq(5));
     expect_that!(key.chars().any(|c| c.is_ascii_digit()), eq(true));
-    expect_that!(found.body["id"], eq(&item["id"]));
+    expect_that!(found["id"], eq(&item["id"]));
     for missing in [&elsewhere, &outsider, &malformed] {
         expect_that!(missing.status, eq(StatusCode::NOT_FOUND));
     }

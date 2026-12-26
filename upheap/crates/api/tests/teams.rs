@@ -5,30 +5,20 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, id_of, names, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
 async fn create_team(app: &TestApp, session: &str, name: &str) -> Result<Value> {
     let created = app
-        .send(
-            Method::POST,
-            "/api/v1/teams",
-            Some(session),
-            Some(json!({ "name": name })),
-        )
-        .await?;
-    anyhow::ensure!(
-        created.status == StatusCode::CREATED,
-        "create team failed: {}",
-        created.body
-    );
+        .post(session, "/api/v1/teams", json!({ "name": name }))
+        .await?
+        .ensure(StatusCode::CREATED, "create team")?;
     Ok(created.body)
 }
 
 async fn get_team(app: &TestApp, session: &str, team: &str) -> Result<TestResponse> {
-    app.send(Method::GET, &app.team_url(&team).await?, Some(session), None)
-        .await
+    app.get(session, &app.team_url(&team).await?).await
 }
 
 #[gtest]
@@ -40,7 +30,7 @@ async fn a_new_team_has_a_root_heap() -> Result<()> {
 
     // Act
     let team = create_team(&app, &session, "  Platform  ").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.me(&session).await?;
 
     // Assert
     expect_that!(team["name"], eq(&json!("Platform")));
@@ -64,11 +54,7 @@ async fn a_new_team_has_a_root_heap() -> Result<()> {
         team["allowed_actions"],
         eq(&json!(["rename", "change_slug", "create_heap"]))
     );
-    let names: Vec<&str> = me.body["teams"]
-        .as_array()
-        .map(|teams| teams.iter().filter_map(|t| t["name"].as_str()).collect())
-        .unwrap_or_default();
-    expect_that!(names, elements_are![eq(&"Ada"), eq(&"Platform")]);
+    expect_that!(names(&me, "teams"), elements_are![eq(&"Ada"), eq(&"Platform")]);
     Ok(())
 }
 
@@ -82,24 +68,15 @@ async fn heaps_of(app: &TestApp, session: &str, team: &str) -> Result<Vec<Value>
 #[tokio::test]
 async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let team = create_team(&app, &ada, "Platform").await?;
-    let id = team["id"].as_str().context("no id")?.to_owned();
+    let id = id_of(&team).to_owned();
     let path = app.team_url(&id).await?;
     let root = heaps_of(&app, &ada, &id).await?[0]["id"]
         .as_str()
         .context("no root")?
         .to_owned();
-    let child = app
-        .send(
-            Method::POST,
-            &format!("{path}/heaps"),
-            Some(&ada),
-            Some(json!({ "name": "Infra" })),
-        )
-        .await?;
-    anyhow::ensure!(child.status == StatusCode::CREATED, "child: {}", child.body);
+    app.new_heap(&ada, &id, json!({ "name": "Infra" })).await?;
 
     // Act
     let renamed = app
@@ -142,10 +119,9 @@ async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() 
 #[tokio::test]
 async fn renaming_a_team_needs_its_current_version() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let team = create_team(&app, &ada, "Platform").await?;
-    let id = team["id"].as_str().context("no id")?.to_owned();
+    let id = id_of(&team).to_owned();
     let path = app.team_url(&id).await?;
 
     // Act
@@ -183,7 +159,7 @@ async fn changing_the_display_name_shows_in_every_team() -> Result<()> {
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
     create_team(&app, &ada, "Platform").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+    let me = app.get(&ada, "/api/v1/me").await?;
     let version = me.body["user"]["version"].clone();
     let ada_id = app.user_id(&ada).await?;
 
@@ -261,7 +237,7 @@ async fn a_field_the_team_requests_do_not_have_is_refused() -> Result<()> {
         )
         .await?;
     let after = get_team(&app, &admin, &id).await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&admin), None).await?;
+    let me = app.me(&admin).await?;
 
     // Assert
     expect_that!(new_team.status, eq(StatusCode::BAD_REQUEST));
@@ -271,7 +247,7 @@ async fn a_field_the_team_requests_do_not_have_is_refused() -> Result<()> {
     // Only the team's root heap: the refused heap request made none.
     expect_that!(after.body["heaps"].as_array().map(Vec::len), some(eq(1)));
     // Her personal team and Platform: the refused request made no team.
-    expect_that!(me.body["teams"].as_array().map(Vec::len), some(eq(2)));
+    expect_that!(me["teams"].as_array().map(Vec::len), some(eq(2)));
     Ok(())
 }
 
@@ -281,7 +257,7 @@ async fn a_field_the_profile_patch_does_not_have_is_refused_and_nothing_is_saved
     // Arrange
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+    let me = app.get(&ada, "/api/v1/me").await?;
     let version = me.body["user"]["version"].clone();
 
     // Act
@@ -293,11 +269,11 @@ async fn a_field_the_profile_patch_does_not_have_is_refused_and_nothing_is_saved
             json!({ "display_name": "Countess", "nickname": "Countess" }),
         )
         .await?;
-    let after = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+    let after = app.me(&ada).await?;
 
     // Assert
     expect_that!(changed.status, eq(StatusCode::BAD_REQUEST));
-    expect_that!(after.body["user"]["display_name"], eq(&json!("Ada")));
-    expect_that!(after.body["user"]["version"], eq(&version));
+    expect_that!(after["user"]["display_name"], eq(&json!("Ada")));
+    expect_that!(after["user"]["version"], eq(&version));
     Ok(())
 }

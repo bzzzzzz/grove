@@ -3,8 +3,8 @@
 mod common;
 
 use anyhow::Result;
-use axum::http::{Method, StatusCode};
-use common::TestApp;
+use axum::http::StatusCode;
+use common::{TestApp, registered};
 use googletest::prelude::*;
 use serde_json::json;
 
@@ -12,29 +12,16 @@ use serde_json::json;
 #[tokio::test]
 async fn a_new_item_must_say_how_much_it_is_needed() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let items = format!("{}/items", app.heap_url(&heap).await?);
 
     // Act
-    let missing = app
-        .send(Method::POST, &items, Some(&session), Some(json!({ "title": "Task" })))
-        .await?;
+    let missing = app.post(&session, &items, json!({ "title": "Task" })).await?;
     let unknown = app
-        .send(
-            Method::POST,
-            &items,
-            Some(&session),
-            Some(json!({ "title": "Task", "need": "urgent" })),
-        )
+        .post(&session, &items, json!({ "title": "Task", "need": "urgent" }))
         .await?;
     let created = app
-        .send(
-            Method::POST,
-            &items,
-            Some(&session),
-            Some(json!({ "title": "Task", "need": "nice_to_have" })),
-        )
+        .post(&session, &items, json!({ "title": "Task", "need": "nice_to_have" }))
         .await?;
 
     // Assert
@@ -51,8 +38,7 @@ async fn a_new_item_must_say_how_much_it_is_needed() -> Result<()> {
 #[tokio::test]
 async fn need_can_be_changed_but_not_cleared() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = app
         .new_item(&session, &heap, json!({ "title": "Task", "need": "idea" }))
         .await?;
@@ -78,8 +64,7 @@ async fn need_can_be_changed_but_not_cleared() -> Result<()> {
 #[tokio::test]
 async fn a_critical_item_ranks_above_an_idea_and_says_why() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.new_item(
         &session,
         &heap,
@@ -95,24 +80,21 @@ async fn a_critical_item_ranks_above_an_idea_and_says_why() -> Result<()> {
     .await?;
 
     // Act
-    let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
-        .await?;
+    let list = app.items(&session, &heap, "").await?;
 
     // Assert
+    expect_that!(list["ranked"][0]["item"]["title"], eq(&json!("Renew the certificate")));
     expect_that!(
-        list.body["ranked"][0]["item"]["title"],
-        eq(&json!("Renew the certificate"))
-    );
-    expect_that!(
-        list.body["ranked"][0]["contributors"][0],
+        list["ranked"][0]["contributors"][0],
         eq(&json!({ "factor": "need", "label": "Need: Critical", "share_percent": 100 }))
     );
+    Ok(())
+}
+
+/// Adds the item that comes first in the heap.
+async fn add_the_top_item(app: &TestApp, session: &str, heap: &str) -> Result<()> {
+    let top = json!({ "title": "Renew the certificate", "need": "critical", "effort": "s", "impact": "xl" });
+    app.new_item(session, heap, top).await?;
     Ok(())
 }
 
@@ -120,31 +102,18 @@ async fn a_critical_item_ranks_above_an_idea_and_says_why() -> Result<()> {
 #[tokio::test]
 async fn a_ranked_item_says_what_holds_it_back_and_the_first_one_says_nothing() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.new_item(
-        &session,
-        &heap,
-        json!({ "title": "Renew the certificate", "need": "critical", "effort": "s", "impact": "xl" }),
-    )
-    .await?;
+    let (app, session, heap) = registered().await?;
+    add_the_top_item(&app, &session, &heap).await?;
     app.new_item(&session, &heap, json!({ "title": "Dark mode", "need": "idea" }))
         .await?;
 
     // Act
-    let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
-        .await?;
+    let list = app.items(&session, &heap, "").await?;
 
     // Assert
-    expect_that!(list.body["ranked"][0]["held_back_by"], eq(&json!([])));
+    expect_that!(list["ranked"][0]["held_back_by"], eq(&json!([])));
     expect_that!(
-        list.body["ranked"][1]["held_back_by"],
+        list["ranked"][1]["held_back_by"],
         eq(&json!([
             { "gap": "need", "label": "Need: Idea" },
             { "gap": "due", "label": "No due date" },
@@ -158,14 +127,8 @@ async fn a_ranked_item_says_what_holds_it_back_and_the_first_one_says_nothing() 
 #[tokio::test]
 async fn the_first_item_listed_says_nothing_even_when_it_is_not_the_top_of_the_heap() -> Result<()> {
     // Arrange: a filter leaves out the heap's top item, so the two left are first and second in the list.
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.new_item(
-        &session,
-        &heap,
-        json!({ "title": "Renew the certificate", "need": "critical", "effort": "s", "impact": "xl" }),
-    )
-    .await?;
+    let (app, session, heap) = registered().await?;
+    add_the_top_item(&app, &session, &heap).await?;
     for title in ["Dark mode", "Export"] {
         app.new_item(
             &session,
@@ -176,20 +139,13 @@ async fn the_first_item_listed_says_nothing_even_when_it_is_not_the_top_of_the_h
     }
 
     // Act
-    let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items?effort=m", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
-        .await?;
+    let list = app.items(&session, &heap, "?effort=m").await?;
 
     // Assert
-    expect_that!(list.body["ranked"][0]["position"], eq(&json!(1)));
-    expect_that!(list.body["ranked"][0]["held_back_by"], eq(&json!([])));
+    expect_that!(list["ranked"][0]["position"], eq(&json!(1)));
+    expect_that!(list["ranked"][0]["held_back_by"], eq(&json!([])));
     expect_that!(
-        list.body["ranked"][1]["held_back_by"],
+        list["ranked"][1]["held_back_by"],
         eq(&json!([
             { "gap": "need", "label": "Need: Idea" },
             { "gap": "due", "label": "No due date" },
@@ -203,30 +159,17 @@ async fn the_first_item_listed_says_nothing_even_when_it_is_not_the_top_of_the_h
 #[tokio::test]
 async fn under_another_sort_nothing_holds_an_item_back() -> Result<()> {
     // Arrange: sorted by due date, the fields the gaps name don't move an item in the list.
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.new_item(
-        &session,
-        &heap,
-        json!({ "title": "Renew the certificate", "need": "critical", "effort": "s", "impact": "xl" }),
-    )
-    .await?;
+    let (app, session, heap) = registered().await?;
+    add_the_top_item(&app, &session, &heap).await?;
     app.new_item(&session, &heap, json!({ "title": "Dark mode", "need": "idea" }))
         .await?;
 
     // Act
-    let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items?sort=due", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
-        .await?;
+    let list = app.items(&session, &heap, "?sort=due").await?;
 
     // Assert
-    expect_that!(list.body["ranked"].as_array().map(Vec::len), some(eq(2)));
-    expect_that!(list.body["ranked"][0]["held_back_by"], eq(&json!([])));
-    expect_that!(list.body["ranked"][1]["held_back_by"], eq(&json!([])));
+    expect_that!(list["ranked"].as_array().map(Vec::len), some(eq(2)));
+    expect_that!(list["ranked"][0]["held_back_by"], eq(&json!([])));
+    expect_that!(list["ranked"][1]["held_back_by"], eq(&json!([])));
     Ok(())
 }

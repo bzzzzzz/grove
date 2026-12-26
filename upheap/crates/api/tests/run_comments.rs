@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, texts};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -18,57 +18,22 @@ struct Scene {
     run: String,
 }
 
-/// `session` claims the next item of `heap` and returns the run's ID.
-async fn claim(app: &TestApp, session: &str, heap: &str) -> Result<String> {
-    let url = app.heap_url(heap).await?;
-    let heap_ref = url
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/");
-    let claimed = app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(session),
-            Some(json!({ "heaps": [heap_ref] })),
-        )
-        .await?;
-    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
-    Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
-}
-
 /// Adds an item to `heap` as `session`, sends it to an agent, and claims it. `earlier` comments come first.
 async fn started(app: &TestApp, session: &str, heap: &str, earlier: &[&str]) -> Result<(String, String)> {
     app.accept_heap(session, heap).await?;
-    let item = app
-        .new_item(session, heap, json!({ "title": "Rotate the certs" }))
+    let key = app
+        .new_item_key(session, heap, json!({ "title": "Rotate the certs" }))
         .await?;
-    let path = format!(
-        "{}/items/{}",
-        app.heap_url(heap).await?,
-        item["key"].as_str().context("key")?
-    );
+    let path = app.item_path(heap, &key).await?;
     for body in earlier {
-        let added = app
-            .send(
-                Method::POST,
-                &format!("{path}/comments"),
-                Some(session),
-                Some(json!({ "body": body })),
-            )
-            .await?;
-        anyhow::ensure!(added.status == StatusCode::CREATED, "comment failed: {}", added.body);
+        app.post(session, &format!("{path}/comments"), json!({ "body": body }))
+            .await?
+            .ensure(StatusCode::CREATED, "comment")?;
     }
-    let sent = app
-        .send(
-            Method::POST,
-            &format!("{path}/turn"),
-            Some(session),
-            Some(json!({ "reach": "one" })),
-        )
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
-    let run = claim(app, session, heap).await?;
+    app.send_turn(session, heap, &key, json!({ "reach": "one" }))
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
+    let run = app.claimed(session, heap).await?;
     Ok((path, run))
 }
 
@@ -97,8 +62,7 @@ impl Scene {
             headers.push(("upheap-run", run));
         }
         let path = format!("{}/comments", self.path);
-        let added = self
-            .app
+        self.app
             .send_with(
                 Method::POST,
                 &path,
@@ -106,8 +70,8 @@ impl Scene {
                 Some(json!({ "body": body })),
                 &headers,
             )
-            .await?;
-        anyhow::ensure!(added.status == StatusCode::CREATED, "comment failed: {}", added.body);
+            .await?
+            .ensure(StatusCode::CREATED, "comment")?;
         Ok(())
     }
 
@@ -117,12 +81,12 @@ impl Scene {
 
     async fn call_in(&self, run: &str, action: &str, body: Option<Value>) -> Result<TestResponse> {
         self.app
-            .send_with(
+            .send_in_run(
+                &self.session,
+                run,
                 Method::POST,
                 &format!("/api/v1/work/runs/{run}/{action}"),
-                Some(&self.session),
                 body,
-                &[CSRF, ("upheap-run", run)],
             )
             .await
     }
@@ -134,34 +98,24 @@ impl Scene {
     /// POSTs `action` of the item in the run, the way an agent's `upheap item` command does.
     async fn item_write(&self, action: &str, body: Option<Value>) -> Result<TestResponse> {
         self.app
-            .send_with(
+            .send_in_run(
+                &self.session,
+                &self.run,
                 Method::POST,
                 &format!("{}/{action}", self.path),
-                Some(&self.session),
                 body,
-                &[CSRF, ("upheap-run", &self.run)],
             )
             .await
     }
 
     async fn ask(&self, kind: &str) -> Result<TestResponse> {
-        self.app
-            .send_with(
-                Method::POST,
-                &format!("{}/questions", self.path),
-                Some(&self.session),
-                Some(json!({ "kind": kind, "text": "Which CA?" })),
-                &[CSRF, ("upheap-run", &self.run)],
-            )
+        self.item_write("questions", Some(json!({ "kind": kind, "text": "Which CA?" })))
             .await
     }
 }
 
 fn bodies(response: &TestResponse) -> Vec<&str> {
-    response.body["comments"]
-        .as_array()
-        .map(|comments| comments.iter().filter_map(|comment| comment["body"].as_str()).collect())
-        .unwrap_or_default()
+    texts(&response.body["comments"], "/body")
 }
 
 #[gtest]
@@ -224,12 +178,7 @@ async fn a_run_that_ended_gets_none_and_the_run_is_the_callers() -> Result<()> {
     let after = s.new_comments().await?;
     let other = s
         .app
-        .send(
-            Method::POST,
-            &format!("/api/v1/work/runs/{}/new-comments", s.run),
-            Some(&bob),
-            None,
-        )
+        .post_empty(&bob, &format!("/api/v1/work/runs/{}/new-comments", s.run))
         .await?;
 
     // Assert
@@ -303,8 +252,8 @@ async fn a_question_in_the_run_is_refused_while_a_comment_is_unshown_and_goes_th
             contains_substring("Check the CA first")
         );
         expect_that!(again.status, eq(StatusCode::CREATED), "{kind}: {}", again.body);
-        let item = s.app.send(Method::GET, &s.path, Some(&s.session), None).await?;
-        expect_that!(item.body["questions"].as_array().map(Vec::len), some(eq(1)), "{kind}");
+        let item = s.app.read(&s.session, &s.path).await?;
+        expect_that!(item["questions"].as_array().map(Vec::len), some(eq(1)), "{kind}");
     }
     Ok(())
 }
@@ -332,9 +281,7 @@ async fn a_teammates_run_is_shown_the_teammates_comment() -> Result<()> {
     let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
     let (bob, _) = app.register_as("bob@example.test", "Bob").await?;
     let (team_id, heap) = app.shared_heap(&ada).await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&bob), None).await?;
-    app.add_member(&team_id, me.body["user"]["id"].as_str().context("id")?)
-        .await?;
+    app.add_member(&team_id, &app.user_id(&bob).await?).await?;
     let (path, run) = started(&app, &bob, &heap, &[]).await?;
     let s = Scene {
         app,
@@ -356,19 +303,31 @@ async fn a_teammates_run_is_shown_the_teammates_comment() -> Result<()> {
     Ok(())
 }
 
+/// The write was refused with the unshown `comment`, and went through the second time.
+fn expect_refused_once(refused: &TestResponse, again: &TestResponse, comment: &str) {
+    expect_that!(refused.status, eq(StatusCode::CONFLICT), "{}", refused.body);
+    expect_that!(refused.body["code"], eq(&json!("unshown_comments")));
+    expect_that!(
+        refused.body["title"].as_str().unwrap_or_default(),
+        contains_substring(comment)
+    );
+    expect_that!(again.status, eq(StatusCode::OK), "{}", again.body);
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_note_that_became_in_the_run_is_refused_while_a_comment_is_unshown_and_goes_through_after() -> Result<()> {
     // Arrange
     let s = scene(&[]).await?;
     let (items, _) = s.path.rsplit_once("/items/").context("item path")?;
-    let note = s.app.send(Method::GET, &s.path, Some(&s.session), None).await?;
+    let note = s.app.get(&s.session, &s.path).await?;
     let task = s
         .app
-        .send_with(
+        .send_in_run(
+            &s.session,
+            &s.run,
             Method::POST,
             &format!("{items}/items"),
-            Some(&s.session),
             Some(json!({
                 "title": "Renew the certs",
                 "need": "expected",
@@ -376,34 +335,26 @@ async fn a_note_that_became_in_the_run_is_refused_while_a_comment_is_unshown_and
                 "description": "Done when: it works.",
                 "origin": { "item_id": note.body["id"], "age": "keep" },
             })),
-            &[CSRF, ("upheap-run", &s.run)],
         )
-        .await?;
-    anyhow::ensure!(task.status == StatusCode::CREATED, "task failed: {}", task.body);
-    let step = s
-        .app
-        .send_with(
+        .await?
+        .ensure(StatusCode::CREATED, "task")?;
+    s.app
+        .send_in_run(
+            &s.session,
+            &s.run,
             Method::POST,
             &format!("{items}/items/{}/steps", task.body["key"].as_str().context("key")?),
-            Some(&s.session),
             Some(json!({ "title": "Do it" })),
-            &[CSRF, ("upheap-run", &s.run)],
         )
-        .await?;
-    anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
+        .await?
+        .ensure(StatusCode::CREATED, "step")?;
     s.comment("Wait, keep it a note").await?;
     // Act
     let refused = s.item_write("became", None).await?;
     let again = s.item_write("became", None).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT), "{}", refused.body);
-    expect_that!(refused.body["code"], eq(&json!("unshown_comments")));
-    expect_that!(
-        refused.body["title"].as_str().unwrap_or_default(),
-        contains_substring("Wait, keep it a note")
-    );
-    expect_that!(again.status, eq(StatusCode::OK), "{}", again.body);
+    expect_refused_once(&refused, &again, "Wait, keep it a note");
     Ok(())
 }
 
@@ -415,14 +366,13 @@ async fn a_note_made_a_step_in_the_run_is_refused_while_a_comment_is_unshown_and
     let (items, _) = s.path.rsplit_once("/items/").context("item path")?;
     let task = s
         .app
-        .send(
-            Method::POST,
+        .post(
+            &s.session,
             &format!("{items}/items"),
-            Some(&s.session),
-            Some(json!({ "title": "Renew the certs", "kind": "task", "need": "expected" })),
+            json!({ "title": "Renew the certs", "kind": "task", "need": "expected" }),
         )
-        .await?;
-    anyhow::ensure!(task.status == StatusCode::CREATED, "task failed: {}", task.body);
+        .await?
+        .ensure(StatusCode::CREATED, "task")?;
     s.comment("Not a step, a task of its own").await?;
     // Act
     let body = json!({ "task_id": task.body["id"] });
@@ -430,12 +380,6 @@ async fn a_note_made_a_step_in_the_run_is_refused_while_a_comment_is_unshown_and
     let again = s.item_write("to-step", Some(body)).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT), "{}", refused.body);
-    expect_that!(refused.body["code"], eq(&json!("unshown_comments")));
-    expect_that!(
-        refused.body["title"].as_str().unwrap_or_default(),
-        contains_substring("Not a step, a task of its own")
-    );
-    expect_that!(again.status, eq(StatusCode::OK), "{}", again.body);
+    expect_refused_once(&refused, &again, "Not a step, a task of its own");
     Ok(())
 }

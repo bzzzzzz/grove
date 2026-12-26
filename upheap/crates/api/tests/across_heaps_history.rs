@@ -3,16 +3,10 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
-use common::TestApp;
+use axum::http::StatusCode;
+use common::{TestApp, id_of, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
-    let response = app.send(Method::GET, path, Some(session), None).await?;
-    anyhow::ensure!(response.status == StatusCode::OK, "{path} failed: {}", response.body);
-    Ok(response.body)
-}
 
 /// Makes an item called `title` in `heap`, closes it as done a minute later, and returns it.
 async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<Value> {
@@ -21,12 +15,12 @@ async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> R
     let saved = app
         .patch(
             session,
-            &app.item_url(item["id"].as_str().context("id")?).await?,
+            &app.item_url(id_of(&item)).await?,
             &item["version"],
             json!({ "state": "done" }),
         )
-        .await?;
-    anyhow::ensure!(saved.status == StatusCode::OK, "close failed: {}", saved.body);
+        .await?
+        .ensure(StatusCode::OK, "close")?;
     Ok(saved.body)
 }
 
@@ -73,10 +67,9 @@ fn row(heap: &str, title: &str) -> (String, String) {
 #[tokio::test]
 async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_its_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
-    let personal_name = get(&app, &session, &app.heap_url(&personal).await?).await?["name"]
+    let personal_name = app.read(&session, &app.heap_url(&personal).await?).await?["name"]
         .as_str()
         .context("name")?
         .to_owned();
@@ -87,14 +80,11 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
         .await?;
 
     // Act
-    let all = get(&app, &session, "/api/v1/me/items/closed").await?;
-    let scoped = get(&app, &session, "/api/v1/me/items/closed?team=shared").await?;
-    let own = get(
-        &app,
-        &session,
-        &format!("{}/items/closed", app.heap_url(&shared).await?),
-    )
-    .await?;
+    let all = app.read(&session, "/api/v1/me/items/closed").await?;
+    let scoped = app.read(&session, "/api/v1/me/items/closed?team=shared").await?;
+    let own = app
+        .read(&session, &format!("{}/items/closed", app.heap_url(&shared).await?))
+        .await?;
 
     // Assert
     expect_that!(
@@ -117,8 +107,7 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
 #[tokio::test]
 async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     closed_item(&app, &session, &personal, "One").await?;
     let two = closed_item(&app, &session, &shared, "Two").await?;
@@ -126,12 +115,12 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     closed_item(&app, &session, &personal, "Three").await?;
 
     // Act
-    let first = get(&app, &session, "/api/v1/me/items/closed").await?;
+    let first = app.read(&session, "/api/v1/me/items/closed").await?;
     let cursor = first["next_cursor"].as_str().context("no cursor")?;
-    let second = get(&app, &session, &format!("/api/v1/me/items/closed?cursor={cursor}")).await?;
-    let bad = app
-        .send(Method::GET, "/api/v1/me/items/closed?cursor=nope", Some(&session), None)
+    let second = app
+        .read(&session, &format!("/api/v1/me/items/closed?cursor={cursor}"))
         .await?;
+    let bad = app.get(&session, "/api/v1/me/items/closed?cursor=nope").await?;
 
     // Assert
     let titles = |page: &Value| -> Vec<String> { closed_rows(page).into_iter().map(|(_, title)| title).collect() };
@@ -149,8 +138,7 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
 #[tokio::test]
 async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_here() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     let archived = app.child_heap(&session, &shared, "Old stuff").await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
@@ -160,8 +148,8 @@ async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_
     app.set_heap_archived(&archived, true).await?;
 
     // Act
-    let closed = get(&app, &session, "/api/v1/me/items/closed").await?;
-    let history = get(&app, &session, "/api/v1/me/audit").await?;
+    let closed = app.read(&session, "/api/v1/me/items/closed").await?;
+    let history = app.read(&session, "/api/v1/me/audit").await?;
 
     // Assert
     let titles: Vec<String> = closed_rows(&closed).into_iter().map(|(_, title)| title).collect();
@@ -178,8 +166,7 @@ async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_
 #[tokio::test]
 async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     app.register("bob@example.test").await?;
 
     // Act and assert
@@ -189,7 +176,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
         "/api/v1/me/audit?team=bob",
         "/api/v1/me/audit?team=Not%20A%20Handle",
     ] {
-        let response = app.send(Method::GET, path, Some(&session), None).await?;
+        let response = app.get(&session, path).await?;
         expect_that!(response.status, eq(StatusCode::NOT_FOUND));
         expect_that!(response.body["code"], eq(&json!("not_found")));
     }
@@ -200,8 +187,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     for n in 0..50 {
         app.new_item(&session, &personal, json!({ "title": format!("Earlier {n}") }))
@@ -213,11 +199,13 @@ async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> 
     closed_item(&app, &session, &shared, "Plan the launch").await?;
 
     // Act
-    let all = get(&app, &session, "/api/v1/me/audit").await?;
+    let all = app.read(&session, "/api/v1/me/audit").await?;
     let cursor = all["next_cursor"].as_str().context("no cursor")?;
-    let next = get(&app, &session, &format!("/api/v1/me/audit?cursor={cursor}")).await?;
-    let scoped = get(&app, &session, "/api/v1/me/audit?team=shared").await?;
-    let own = get(&app, &session, &format!("{}/audit", app.heap_url(&shared).await?)).await?;
+    let next = app.read(&session, &format!("/api/v1/me/audit?cursor={cursor}")).await?;
+    let scoped = app.read(&session, "/api/v1/me/audit?team=shared").await?;
+    let own = app
+        .read(&session, &format!("{}/audit", app.heap_url(&shared).await?))
+        .await?;
 
     // Assert
     let entry = |heap: &str, action: &str, label: &str| (heap.to_owned(), action.to_owned(), label.to_owned());

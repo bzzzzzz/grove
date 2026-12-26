@@ -5,7 +5,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{START, TestResponse, World, code, world};
 use domain::Duration;
 use googletest::prelude::*;
@@ -30,15 +30,12 @@ impl World {
     async fn list(&self, query: &str) -> Result<Value> {
         let list = self
             .app
-            .send(
-                Method::GET,
+            .read(
+                &self.session,
                 &format!("{}/items?{query}", self.app.heap_url(&self.heap).await?),
-                Some(&self.session),
-                None,
             )
             .await?;
-        anyhow::ensure!(list.status == StatusCode::OK, "list failed: {}", list.body);
-        Ok(list.body)
+        Ok(list)
     }
 
     /// The row of the item with `key` among the ranked groups.
@@ -54,21 +51,13 @@ impl World {
 
     /// The heap's `open_count` as `/me` and the heap itself report it.
     async fn open_counts(&self) -> Result<[Value; 2]> {
-        let me = self
-            .app
-            .send(Method::GET, "/api/v1/me", Some(&self.session), None)
-            .await?;
-        let in_me = me.body["teams"][0]["heaps"][0]["open_count"].clone();
+        let me = self.app.me(&self.session).await?;
+        let in_me = me["teams"][0]["heaps"][0]["open_count"].clone();
         let own = self
             .app
-            .send(
-                Method::GET,
-                &self.app.heap_url(&self.heap).await?,
-                Some(&self.session),
-                None,
-            )
+            .read(&self.session, &self.app.heap_url(&self.heap).await?)
             .await?;
-        Ok([in_me, own.body["open_count"].clone()])
+        Ok([in_me, own["open_count"].clone()])
     }
 }
 
@@ -366,25 +355,9 @@ async fn a_reminder_cant_be_sent_to_an_agent_until_it_is_a_task() -> Result<()> 
         .collect();
 
     // Act
-    let refused = w
-        .app
-        .send(
-            Method::POST,
-            &turn_path,
-            Some(&w.session),
-            Some(json!({ "reach": "one" })),
-        )
-        .await?;
+    let refused = w.app.post(&w.session, &turn_path, json!({ "reach": "one" })).await?;
     w.edit(key, json!({ "kind": "task" })).await?;
-    let sent = w
-        .app
-        .send(
-            Method::POST,
-            &turn_path,
-            Some(&w.session),
-            Some(json!({ "reach": "one" })),
-        )
-        .await?;
+    let sent = w.app.post(&w.session, &turn_path, json!({ "reach": "one" })).await?;
 
     // Assert
     expect_that!(actions, contains(eq(&"make_task")));
@@ -403,15 +376,10 @@ async fn a_heap_that_prepares_gives_a_new_reminder_no_turn_and_the_queue_skips_i
     // Arrange
     let w = world().await?;
     let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.send(Method::GET, &path, Some(&w.session), None).await?;
+    let heap = w.app.read(&w.session, &path).await?;
     let on = w
         .app
-        .patch(
-            &w.session,
-            &path,
-            &heap.body["version"],
-            json!({ "agents_prepare": true }),
-        )
+        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
         .await?;
     expect_that!(on.status, eq(StatusCode::OK));
 
@@ -427,12 +395,7 @@ async fn a_heap_that_prepares_gives_a_new_reminder_no_turn_and_the_queue_skips_i
         .replace("/heaps/", "/");
     let queue = w
         .app
-        .send(
-            Method::GET,
-            &format!("/api/v1/work/next?heaps={heap_ref}"),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("/api/v1/work/next?heaps={heap_ref}"))
         .await?;
 
     // Assert

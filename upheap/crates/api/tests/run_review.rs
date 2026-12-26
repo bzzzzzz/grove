@@ -2,75 +2,20 @@
 
 mod common;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, code};
+use common::{CSRF, Held, TestResponse, code, held, id_of};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// A user with an item (`held`, a key) in their personal heap, and a run on it that has ended as failed.
-struct Scene {
-    app: TestApp,
-    session: String,
-    heap: String,
-    held: String,
-    run: String,
-}
-
-async fn scene() -> Result<Scene> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.accept_heap(&session, &heap).await?;
-    let held = app.new_item(&session, &heap, json!({ "title": "Held" })).await?;
-    let held = held["key"].as_str().context("no key")?.to_owned();
-    let path = format!("{}/items/{held}/turn", app.heap_url(&heap).await?);
-    let sent = app
-        .send(Method::POST, &path, Some(&session), Some(json!({ "reach": "one" })))
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
-    let heap_ref = app
-        .heap_url(&heap)
-        .await?
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/");
-    let claimed = app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(&session),
-            Some(json!({ "heaps": [heap_ref] })),
-        )
-        .await?;
-    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
-    let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
-    Ok(Scene {
-        app,
-        session,
-        heap,
-        held,
-        run,
-    })
-}
-
-impl Scene {
+impl Held {
     /// Ends the run, as the loop does when the agent tool exits.
     async fn end_run(&self) -> Result<()> {
-        let finished = self
-            .post(&self.run_path("finish"), Some(json!({ "failure": "Gave up" })), &[])
-            .await?;
-        anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+        self.post(&self.run_path("finish"), Some(json!({ "failure": "Gave up" })), &[])
+            .await?
+            .ensure(StatusCode::OK, "finish")?;
         Ok(())
-    }
-
-    /// A scene whose run has ended and whose review has started.
-    async fn reviewing() -> Result<Self> {
-        let s = scene().await?;
-        s.end_run().await?;
-        let started = s.start_review().await?;
-        anyhow::ensure!(started.status == StatusCode::OK, "start failed: {}", started.body);
-        Ok(s)
     }
 
     fn run_path(&self, verb: &str) -> String {
@@ -106,11 +51,19 @@ impl Scene {
     }
 }
 
+/// An item whose run has ended and whose review has started.
+async fn reviewing() -> Result<Held> {
+    let s = held().await?;
+    s.end_run().await?;
+    s.start_review().await?.ensure(StatusCode::OK, "start")?;
+    Ok(s)
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_run_that_ended_is_reviewed_an_item_is_added_in_its_name_and_the_review_finishes() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
     s.end_run().await?;
 
     // Act
@@ -132,7 +85,7 @@ async fn a_run_that_ended_is_reviewed_an_item_is_added_in_its_name_and_the_revie
     expect_that!(added.body["added_in_run"], eq(&json!(true)));
     expect_that!(added.body["origin"]["key"], eq(&json!(s.held)));
     expect_that!(added.body["turn"], eq(&Value::Null));
-    let id = added.body["id"].as_str().context("id")?;
+    let id = id_of(&added.body);
     let runs = s.app.audit_runs(id).await?;
     expect_that!(runs, eq(&vec![("item_created".to_owned(), Some(s.run.clone()))]));
     expect_that!(finished.status, eq(StatusCode::OK));
@@ -148,19 +101,17 @@ async fn a_run_that_ended_is_reviewed_an_item_is_added_in_its_name_and_the_revie
 #[tokio::test]
 async fn an_items_run_shows_its_review_and_the_items_cost_counts_it() -> Result<()> {
     // Arrange: a run that cost 0.5 and ended, and a review of it that cost 0.09 and left a link.
-    let s = scene().await?;
-    let ended = s
-        .post(
-            &s.run_path("finish"),
-            Some(json!({ "failure": "Gave up", "cost_usd": 0.5 })),
-            &[],
-        )
-        .await?;
-    anyhow::ensure!(ended.status == StatusCode::OK, "finish failed: {}", ended.body);
-    let started = s.start_review().await?;
-    anyhow::ensure!(started.status == StatusCode::OK, "start failed: {}", started.body);
-    let url = format!("{}/items/{}", s.app.heap_url(&s.heap).await?, s.held);
-    let running = s.app.send(Method::GET, &url, Some(&s.session), None).await?;
+    let s = held().await?;
+    s.post(
+        &s.run_path("finish"),
+        Some(json!({ "failure": "Gave up", "cost_usd": 0.5 })),
+        &[],
+    )
+    .await?
+    .ensure(StatusCode::OK, "finish")?;
+    s.start_review().await?.ensure(StatusCode::OK, "start")?;
+    let url = s.item_path(&s.held).await?;
+    let running = s.app.get(&s.session, &url).await?;
     s.finish_review(json!({
         "cost_usd": 0.09,
         "model": "sonnet",
@@ -169,7 +120,7 @@ async fn an_items_run_shows_its_review_and_the_items_cost_counts_it() -> Result<
     .await?;
 
     // Act
-    let item = s.app.send(Method::GET, &url, Some(&s.session), None).await?;
+    let item = s.app.get(&s.session, &url).await?;
 
     // Assert
     expect_that!(item.status, eq(StatusCode::OK));
@@ -192,12 +143,12 @@ async fn an_items_run_shows_its_review_and_the_items_cost_counts_it() -> Result<
 #[tokio::test]
 async fn a_review_starts_only_on_a_run_that_ended_within_the_hour_once_and_for_its_user() -> Result<()> {
     // Arrange
-    let live = scene().await?;
-    let late = scene().await?;
+    let live = held().await?;
+    let late = held().await?;
     late.end_run().await?;
     late.app.clock.advance(Duration::from_minutes(61));
-    let twice = Scene::reviewing().await?;
-    let other = scene().await?;
+    let twice = reviewing().await?;
+    let other = held().await?;
     other.end_run().await?;
     let (stranger, _) = other.app.register("bob@example.test").await?;
 
@@ -205,10 +156,7 @@ async fn a_review_starts_only_on_a_run_that_ended_within_the_hour_once_and_for_i
     let not_ended = live.start_review().await?;
     let too_late = late.start_review().await?;
     let second = twice.start_review().await?;
-    let not_theirs = other
-        .app
-        .send_with(Method::POST, &other.run_path("review"), Some(&stranger), None, &[CSRF])
-        .await?;
+    let not_theirs = other.app.post_empty(&stranger, &other.run_path("review")).await?;
     let in_run = other
         .post(&other.run_path("review"), None, &[("upheap-run", &other.run)])
         .await?;
@@ -230,8 +178,8 @@ async fn a_review_starts_only_on_a_run_that_ended_within_the_hour_once_and_for_i
 #[tokio::test]
 async fn under_the_review_header_a_write_outside_the_list_is_refused() -> Result<()> {
     // Arrange
-    let s = Scene::reviewing().await?;
-    let comments = format!("{}/items/{}/comments", s.app.heap_url(&s.heap).await?, s.held);
+    let s = reviewing().await?;
+    let comments = format!("{}/comments", s.item_path(&s.held).await?);
 
     // Act
     let comment = s
@@ -261,9 +209,9 @@ async fn under_the_review_header_a_write_outside_the_list_is_refused() -> Result
 #[tokio::test]
 async fn an_add_is_refused_after_thirty_minutes_and_after_the_review_finished() -> Result<()> {
     // Arrange
-    let lapsed = Scene::reviewing().await?;
+    let lapsed = reviewing().await?;
     lapsed.app.clock.advance(Duration::from_minutes(30));
-    let finished = Scene::reviewing().await?;
+    let finished = reviewing().await?;
     finished.finish_review(json!({})).await?;
 
     // Act
@@ -285,7 +233,7 @@ async fn an_add_is_refused_after_thirty_minutes_and_after_the_review_finished() 
 #[tokio::test]
 async fn a_review_adds_no_reminder_no_item_without_context_and_no_need_above_its_runs_item() -> Result<()> {
     // Arrange
-    let s = Scene::reviewing().await?;
+    let s = reviewing().await?;
 
     // Act
     let reminder = s
@@ -318,7 +266,7 @@ async fn a_review_adds_no_reminder_no_item_without_context_and_no_need_above_its
 #[tokio::test]
 async fn a_review_finishes_with_up_to_three_https_links() -> Result<()> {
     // Arrange
-    let s = Scene::reviewing().await?;
+    let s = reviewing().await?;
 
     // Act
     let four = s
@@ -341,7 +289,7 @@ async fn a_review_finishes_with_up_to_three_https_links() -> Result<()> {
 #[tokio::test]
 async fn finishing_a_review_that_is_not_started_or_is_finished_is_over() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
     s.end_run().await?;
 
     // Act

@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, code};
+use common::{CSRF, TestApp, TestResponse, code, registered};
 use domain::item::MAX_HEAP_OPEN_ITEMS;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -17,8 +17,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
     Ok(World { app, session, heap })
 }
@@ -53,8 +52,7 @@ impl World {
 
     async fn close(&self, item: &Value) -> Result<()> {
         let url = self.app.item_url(id(item)).await?;
-        let closed = self
-            .app
+        self.app
             .send_with(
                 Method::PATCH,
                 &url,
@@ -62,35 +60,35 @@ impl World {
                 Some(json!({ "state": "done" })),
                 &[CSRF, ("if-match", &item["version"].to_string())],
             )
-            .await?;
-        anyhow::ensure!(closed.status == StatusCode::OK, "close failed: {}", closed.body);
+            .await?
+            .ensure(StatusCode::OK, "close")?;
         Ok(())
     }
 
     async fn reopen(&self, item: &Value) -> Result<TestResponse> {
         let url = self.app.item_url(id(item)).await?;
-        let current = self.app.send(Method::GET, &url, Some(&self.session), None).await?;
+        let current = self.app.read(&self.session, &url).await?;
         self.app
             .send_with(
                 Method::POST,
                 &format!("{url}/reopen"),
                 Some(&self.session),
                 None,
-                &[CSRF, ("if-match", &current.body["version"].to_string())],
+                &[CSRF, ("if-match", &current["version"].to_string())],
             )
             .await
     }
 
     async fn move_to(&self, item: &Value, heap: &str) -> Result<TestResponse> {
         let url = self.app.item_url(id(item)).await?;
-        let current = self.app.send(Method::GET, &url, Some(&self.session), None).await?;
+        let current = self.app.read(&self.session, &url).await?;
         self.app
             .send_with(
                 Method::POST,
                 &format!("{url}/move"),
                 Some(&self.session),
                 Some(json!({ "heap_id": heap })),
-                &[CSRF, ("if-match", &current.body["version"].to_string())],
+                &[CSRF, ("if-match", &current["version"].to_string())],
             )
             .await
     }
@@ -144,15 +142,12 @@ async fn moving_into_a_full_heap_is_refused_and_the_item_stays() -> Result<()> {
 
     // Act
     let refused = w.move_to(&item, &target).await?;
-    let read = w
-        .app
-        .send(Method::GET, &w.app.item_url(id(&item)).await?, Some(&w.session), None)
-        .await?;
+    let read = w.app.read(&w.session, &w.app.item_url(id(&item)).await?).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
     expect_that!(code(&refused), some(eq("heap_full")));
-    expect_that!(read.body["heap_id"], eq(&json!(w.heap)));
+    expect_that!(read["heap_id"], eq(&json!(w.heap)));
     Ok(())
 }
 

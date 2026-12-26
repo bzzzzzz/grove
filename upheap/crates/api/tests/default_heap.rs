@@ -3,58 +3,22 @@
 
 mod common;
 
-use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
-use common::TestApp;
+use anyhow::Result;
+use axum::http::StatusCode;
+use common::{TwoHeaps, two_heaps};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// A signed-in user with two heaps in one team: `first` and `second`.
-struct Setup {
-    app: TestApp,
-    session: String,
-    team: String,
-    first: String,
-    second: String,
-}
-
-async fn setup() -> Result<Setup> {
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
-    let (team, first) = app.shared_heap(&session).await?;
-    let second = app.child_heap(&session, &first, "Second").await?;
-    Ok(Setup {
-        app,
-        session,
-        team,
-        first,
-        second,
-    })
-}
-
-impl Setup {
-    async fn me(&self) -> Result<Value> {
-        let me = self
-            .app
-            .send(Method::GET, "/api/v1/me", Some(&self.session), None)
-            .await?;
-        Ok(me.body)
-    }
-
-    async fn user_id(&self) -> Result<String> {
-        Ok(self.me().await?["user"]["id"].as_str().context("no user")?.to_owned())
+impl TwoHeaps {
+    /// `default_heap` of `GET /me`.
+    async fn default(&self) -> Result<Value> {
+        Ok(self.app.me(&self.session).await?["default_heap"].clone())
     }
 
     /// The `default_heap_changed` entries in the user's personal team, oldest first.
     async fn entries(&self) -> Result<Vec<Value>> {
-        Ok(self
-            .app
-            .audit_entries(&self.user_id().await?)
-            .await?
-            .into_iter()
-            .filter(|(action, _)| action == "default_heap_changed")
-            .map(|(_, diff)| diff)
-            .collect())
+        let user = self.app.user_id(&self.session).await?;
+        self.app.audit_diffs(&user, "default_heap_changed").await
     }
 }
 
@@ -62,18 +26,18 @@ impl Setup {
 #[tokio::test]
 async fn setting_a_default_shows_on_me_and_repeating_it_writes_no_second_entry() -> Result<()> {
     // Arrange
-    let s = setup().await?;
-    let fresh = s.me().await?;
+    let s = two_heaps().await?;
+    let fresh = s.default().await?;
 
     // Act
     let set = s.app.set_default(&s.session, &s.first).await?;
     let again = s.app.set_default(&s.session, &s.first).await?;
 
     // Assert
-    expect_that!(fresh["default_heap"], eq(&json!(null)));
+    expect_that!(fresh, eq(&json!(null)));
     expect_that!(set.status, eq(StatusCode::NO_CONTENT));
     expect_that!(again.status, eq(StatusCode::NO_CONTENT));
-    expect_that!(s.me().await?["default_heap"], eq(&json!(s.first)));
+    expect_that!(s.default().await?, eq(&json!(s.first)));
     expect_that!(
         s.entries().await?,
         elements_are![eq(
@@ -87,7 +51,7 @@ async fn setting_a_default_shows_on_me_and_repeating_it_writes_no_second_entry()
 #[tokio::test]
 async fn setting_another_heap_replaces_the_default_and_writes_a_second_entry() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
     s.app.set_default(&s.session, &s.first).await?;
 
     // Act
@@ -95,7 +59,7 @@ async fn setting_another_heap_replaces_the_default_and_writes_a_second_entry() -
 
     // Assert
     expect_that!(moved.status, eq(StatusCode::NO_CONTENT));
-    expect_that!(s.me().await?["default_heap"], eq(&json!(s.second)));
+    expect_that!(s.default().await?, eq(&json!(s.second)));
     expect_that!(
         s.entries().await?,
         elements_are![
@@ -114,12 +78,12 @@ async fn setting_another_heap_replaces_the_default_and_writes_a_second_entry() -
 #[tokio::test]
 async fn clearing_the_default_empties_it_and_clearing_another_heap_changes_nothing() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
     s.app.set_default(&s.session, &s.first).await?;
 
     // Act
     let other = s.app.clear_default(&s.session, &s.second).await?;
-    let after_other = s.me().await?["default_heap"].clone();
+    let after_other = s.default().await?;
     let entries_after_other = s.entries().await?.len();
     let cleared = s.app.clear_default(&s.session, &s.first).await?;
     let none_left = s.app.clear_default(&s.session, &s.first).await?;
@@ -130,7 +94,7 @@ async fn clearing_the_default_empties_it_and_clearing_another_heap_changes_nothi
     expect_that!(entries_after_other, eq(1));
     expect_that!(cleared.status, eq(StatusCode::NO_CONTENT));
     expect_that!(none_left.status, eq(StatusCode::NO_CONTENT));
-    expect_that!(s.me().await?["default_heap"], eq(&json!(null)));
+    expect_that!(s.default().await?, eq(&json!(null)));
     expect_that!(
         s.entries().await?,
         elements_are![
@@ -149,17 +113,13 @@ async fn clearing_the_default_empties_it_and_clearing_another_heap_changes_nothi
 #[tokio::test]
 async fn the_entry_is_in_the_personal_teams_log_and_not_the_heaps_team() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
 
     // Act
     s.app.set_default(&s.session, &s.first).await?;
 
     // Assert
     expect_that!(s.entries().await?.len(), eq(1));
-    let team_log = s.app.audit_entries(&s.team).await?;
-    expect_that!(
-        team_log.iter().any(|(action, _)| action == "default_heap_changed"),
-        eq(false)
-    );
+    expect_that!(s.app.audit_diffs(&s.team, "default_heap_changed").await?, is_empty());
     Ok(())
 }
