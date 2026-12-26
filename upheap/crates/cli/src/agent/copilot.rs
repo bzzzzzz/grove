@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::process::{self, Exit, MAX_COST_USD, Output, StopTracker, last_line};
+use super::process::{self, Exit, MAX_COST_USD, Output, StopTracker};
 use super::{Access, ToolError, ToolReport, ToolStart};
 
 /// US dollars in one nano AI unit, the unit of the usage Copilot reports: a billion of them make an AI credit, and 100
@@ -69,17 +69,9 @@ fn read_report(exit: Exit, nano_aiu: Option<f64>, stderr: &str) -> ToolReport {
     let cost_usd = nano_aiu
         .map(|nano| nano * USD_PER_NANO_AIU)
         .filter(|cost| (0.0..=MAX_COST_USD).contains(cost));
-    let failure = match exit {
-        Exit::Code(0) => None,
-        Exit::Code(code) => Some(match last_line(stderr) {
-            Some(line) => format!("copilot exited with code {code}: {line}"),
-            None => format!("copilot exited with code {code}."),
-        }),
-        Exit::Signal => Some("copilot was stopped by a signal.".to_owned()),
-    };
     ToolReport {
         cost_usd,
-        failure,
+        failure: exit.failure("copilot", stderr),
         ..ToolReport::default()
     }
 }

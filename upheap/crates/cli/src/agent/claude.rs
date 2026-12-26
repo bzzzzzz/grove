@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::process::{self, Exit, MAX_COST_USD, Output, StopTracker, last_line};
+use super::process::{self, Exit, MAX_COST_USD, Output, StopTracker};
 use super::{Access, ToolError, ToolReport, ToolStart, UsageLimit};
 use crate::output::shorten;
 
@@ -144,11 +144,7 @@ pub(super) fn read_report(
         }
         _ if is_error && subtype.is_some() => subtype.map(|subtype| format!("claude ended with {subtype}.")),
         Exit::Code(0) => Some("claude reported an error.".to_owned()),
-        Exit::Code(code) => Some(match last_line(stderr) {
-            Some(line) => format!("claude exited with code {code}: {line}"),
-            None => format!("claude exited with code {code}."),
-        }),
-        Exit::Signal => Some("claude was stopped by a signal.".to_owned()),
+        Exit::Code(_) | Exit::Signal => exit.failure("claude", stderr),
     };
     let limit = failure.is_some().then(|| {
         let rejected: Option<Value> = rejected_line.and_then(|line| serde_json::from_str(line.trim()).ok());

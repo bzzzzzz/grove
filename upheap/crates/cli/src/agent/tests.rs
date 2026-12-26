@@ -69,6 +69,14 @@ mod processes {
         stand_in(dir, "claude", body)
     }
 
+    /// A start that may do anything in `dir`.
+    fn start_in(dir: &Path) -> ToolStart {
+        ToolStart {
+            dir: Some(dir.to_owned()),
+            ..start(Access::Do)
+        }
+    }
+
     /// A program called `name` in `dir` that runs `body` with `sh`. It is a link to the one launcher every stand-in
     /// shares, and `body` sits beside it in a plain file. A script written fresh for each test would be a new
     /// executable each time, and macOS checks a new executable at its first start, which takes seconds when many
@@ -214,12 +222,7 @@ mod processes {
         let run_dir = dir.path().join("root").join("ada").join("work").join("k3x9a");
 
         // Act
-        let report = tools
-            .run(ToolStart {
-                dir: Some(run_dir.clone()),
-                ..start(Access::Do)
-            })
-            .await;
+        let report = tools.run(start_in(&run_dir)).await;
 
         // Assert
         verify_that!(report?.failure, none())?;
@@ -288,12 +291,7 @@ mod processes {
         std::fs::write(run_dir.join("CLAUDE.md"), "old instructions")?;
 
         // Act
-        let result = tools
-            .run(ToolStart {
-                dir: Some(run_dir.clone()),
-                ..start(Access::Do)
-            })
-            .await;
+        let result = tools.run(start_in(&run_dir)).await;
 
         // Assert
         verify_that!(result?.failure, none())?;
@@ -323,12 +321,7 @@ mod processes {
         std::fs::write(&in_the_way, "a file")?;
 
         // Act
-        let result = tools
-            .run(ToolStart {
-                dir: Some(in_the_way.clone()),
-                ..start(Access::Do)
-            })
-            .await;
+        let result = tools.run(start_in(&in_the_way)).await;
 
         // Assert
         verify_that!(result, err(matches_pattern!(ToolError::NoDirectory { .. })))?;
@@ -355,17 +348,7 @@ mod processes {
         let mut running = tools.run(start(Access::Do));
 
         // Act: poll it until the script has started, then drop it, and wait for both processes to be gone.
-        let waited = tokio::time::timeout(Duration::from_secs(10), async {
-            tokio::select! {
-                _ = &mut running => {}
-                () = async {
-                    while !pids.exists() {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                } => {}
-            }
-        })
-        .await;
+        let waited = is_running_until(&mut running, || pids.exists()).await;
         drop(running);
         let pids = std::fs::read_to_string(&pids)?;
         let mut gone = Vec::new();
@@ -374,7 +357,7 @@ mod processes {
         }
 
         // Assert
-        verify_that!(waited.is_ok(), eq(true))?;
+        verify_that!(waited, eq(true))?;
         verify_that!(gone, eq(&vec![true, true]))?;
         verify_that!(finished.exists(), eq(false))?;
         verify_that!(left_behind.exists(), eq(false))
@@ -397,17 +380,7 @@ mod processes {
 
         // Act: poll it until the script has started, then drop it. The drop returns at once; the script ends soon
         // after, on a thread of its own.
-        let waited = tokio::time::timeout(Duration::from_secs(10), async {
-            tokio::select! {
-                _ = &mut running => {}
-                () = async {
-                    while !started.exists() {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                } => {}
-            }
-        })
-        .await;
+        let waited = is_running_until(&mut running, || started.exists()).await;
         drop(running);
         let cleaned_in_time = tokio::time::timeout(Duration::from_secs(10), async {
             while !cleaned.exists() {
@@ -417,7 +390,7 @@ mod processes {
         .await;
 
         // Assert
-        verify_that!(waited.is_ok(), eq(true))?;
+        verify_that!(waited, eq(true))?;
         verify_that!(cleaned_in_time.is_ok(), eq(true))
     }
 
@@ -438,16 +411,8 @@ mod processes {
             runs.push(Box::pin(tools.run(start(Access::Do))));
             dirs.push(dir);
         }
-        let started = tokio::time::timeout(Duration::from_secs(10), async {
-            let mut polled = Box::pin(futures_util::future::join_all(runs.iter_mut()));
-            tokio::select! {
-                _ = &mut polled => {}
-                () = async {
-                    while !dirs.iter().all(|dir| dir.path().join("pid").exists()) {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                } => {}
-            }
+        let started = is_running_until(Box::pin(futures_util::future::join_all(runs.iter_mut())), || {
+            dirs.iter().all(|dir| dir.path().join("pid").exists())
         })
         .await;
 
@@ -457,23 +422,13 @@ mod processes {
         let took = before.elapsed();
 
         // Assert: the thread was free at once, and both were killed after the grace.
-        verify_that!(started.is_ok(), eq(true))?;
+        verify_that!(started, eq(true))?;
         // Dropping takes microseconds; one that waited for the kill would take the whole grace. Two thirds of the grace
         // tells those apart with room for a loaded runner.
         verify_that!(took, lt(process::STOP_GRACE * 2 / 3))?;
         for dir in &dirs {
             let pid = std::fs::read_to_string(dir.path().join("pid"))?.trim().to_owned();
-            let gone = tokio::time::timeout(Duration::from_secs(10), async {
-                while std::process::Command::new("kill")
-                    .args(["-0", &pid])
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-                {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            })
-            .await;
-            verify_that!(gone.is_ok(), eq(true))?;
+            verify_that!(is_gone_soon(&pid).await, eq(true))?;
         }
         Ok(())
     }
@@ -490,17 +445,7 @@ mod processes {
         );
         let tools = SystemTools::beside(script(dir.path(), &body)?);
         let mut running = Box::pin(tools.run(start(Access::Do)));
-        let started = tokio::time::timeout(Duration::from_secs(10), async {
-            tokio::select! {
-                _ = &mut running => {}
-                () = async {
-                    while !pid_file.exists() {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                } => {}
-            }
-        })
-        .await;
+        let started = is_running_until(&mut running, || pid_file.exists()).await;
         let pid = std::fs::read_to_string(&pid_file)?.trim().to_owned();
 
         // Act: stop it, and wait for it to settle.
@@ -508,16 +453,26 @@ mod processes {
         let before = std::time::Instant::now();
         let settled = tokio::time::timeout(Duration::from_secs(10), tools.settled()).await;
         let took = before.elapsed();
-        let alive = std::process::Command::new("kill")
-            .args(["-0", &pid])
-            .output()
-            .is_ok_and(|o| o.status.success());
+        let alive = is_alive(&pid);
 
         // Assert: it waited for the kill after the grace, and the process is gone.
-        verify_that!(started.is_ok(), eq(true))?;
+        verify_that!(started, eq(true))?;
         verify_that!(settled.is_ok(), eq(true))?;
         verify_that!(took, ge(process::STOP_GRACE / 2))?;
         verify_that!(alive, eq(false))
+    }
+
+    /// Runs `tool` until `seen`, for up to 20 seconds. False when it ended first or the time ran out.
+    async fn is_running_until(tool: impl Future, seen: impl Fn() -> bool) -> bool {
+        tokio::select! {
+            _ = tool => false,
+            () = async {
+                while !seen() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            } => true,
+            () = tokio::time::sleep(Duration::from_secs(20)) => false,
+        }
     }
 
     /// Whether the process `pid` is still there.
@@ -538,6 +493,11 @@ mod processes {
         })
         .await
         .is_ok()
+    }
+
+    /// Tools that run the script `body` as `claude`, and stop it after 3 seconds without output.
+    fn with_silence_limit(dir: &Path, body: &str) -> std::io::Result<SystemTools> {
+        Ok(SystemTools::beside(script(dir, body)?).with_silence_limit(Duration::from_secs(3)))
     }
 
     const RESULT: &str = r#"{"type":"result","is_error":false,"total_cost_usd":0.25,"result":"fine"}"#;
@@ -584,7 +544,7 @@ mod processes {
             "echo '{{\"type\":\"system\"}}'\necho $$ > '{pids}'\nsleep 30 &\necho $! >> '{pids}'\nwait",
             pids = pids.display()
         );
-        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = with_silence_limit(dir.path(), &body)?;
 
         // Act
         let before = std::time::Instant::now();
@@ -622,27 +582,17 @@ mod processes {
             pids = pids.display(),
             asked = asked.display()
         );
-        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = with_silence_limit(dir.path(), &body)?;
 
         // Act: drop the run during the grace, which is what a second Ctrl-C does: once the script has been asked to
         // end, a whole grace before it would be killed.
         let mut running = Box::pin(tools.run(start(Access::Do)));
-        let still_stopping = tokio::time::timeout(Duration::from_secs(20), async {
-            tokio::select! {
-                _ = &mut running => false,
-                () = async {
-                    while !asked.exists() {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                } => true,
-            }
-        })
-        .await;
+        let still_stopping = is_running_until(&mut running, || asked.exists()).await;
         drop(running);
         let settled = tokio::time::timeout(Duration::from_secs(10), tools.settled()).await;
 
         // Assert: the script and its command are gone.
-        verify_that!(still_stopping, ok(eq(&true)))?;
+        verify_that!(still_stopping, eq(true))?;
         verify_that!(settled.is_ok(), eq(true))?;
         let pids = std::fs::read_to_string(&pids)?;
         verify_that!(pids.split_whitespace().count(), eq(2))?;
@@ -662,7 +612,7 @@ mod processes {
             "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
             pid_file.display()
         );
-        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = with_silence_limit(dir.path(), &body)?;
 
         // Act
         let before = std::time::Instant::now();
@@ -683,8 +633,7 @@ mod processes {
     async fn a_script_that_printed_its_result_and_then_hangs_is_stopped_and_reported_as_having_ended()
     -> googletest::Result<()> {
         let dir = tempfile::tempdir()?;
-        let tools = SystemTools::beside(script(dir.path(), &format!("echo '{RESULT}'\nsleep 30"))?)
-            .with_silence_limit(Duration::from_secs(3));
+        let tools = with_silence_limit(dir.path(), &format!("echo '{RESULT}'\nsleep 30"))?;
 
         let report = tools.run(start(Access::Do)).await?;
 
@@ -700,7 +649,7 @@ mod processes {
         let dir = tempfile::tempdir()?;
         let body =
             format!("for i in 1 2 3 4 5 6 7 8; do echo '{{\"type\":\"assistant\"}}'; sleep 0.5; done\necho '{RESULT}'");
-        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = with_silence_limit(dir.path(), &body)?;
 
         // Act
         let report = tools.run(start(Access::Do)).await?;
@@ -715,7 +664,7 @@ mod processes {
     async fn a_script_that_only_writes_to_stderr_is_not_silent() -> googletest::Result<()> {
         let dir = tempfile::tempdir()?;
         let body = format!("for i in 1 2 3 4 5 6 7 8; do echo working >&2; sleep 0.5; done\necho '{RESULT}'");
-        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = with_silence_limit(dir.path(), &body)?;
 
         let report = tools.run(start(Access::Do)).await?;
 
