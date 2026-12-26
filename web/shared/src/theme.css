@@ -92,6 +92,14 @@
   }
 }
 
+/* iOS zooms in on a focused field whose text is under 16 px. Unlayered, so it wins over the `text-sm` utilities. */
+@media (pointer: coarse) {
+  select,
+  textarea {
+    font-size: max(1rem, 1em);
+  }
+}
+
 /* What says that something loads shows only when that takes a while, so that a quick answer doesn't flash. */
 .late {
   animation: late 0s 300ms both;

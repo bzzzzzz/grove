@@ -105,14 +105,9 @@
   --color-tag-grey-ink-hover: var(--tag-grey-ink-hover);
 }
 
-/*
- * iOS zooms in on a focused field whose text is under 16 px. Unlayered, so it wins over the `text-sm` utilities on
- * today's fields.
- */
+/* As theme.css has it for the other fields. */
 @media (pointer: coarse) {
   input,
-  select,
-  textarea,
   .cm-content {
     font-size: max(1rem, 1em);
   }

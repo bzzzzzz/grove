@@ -1,5 +1,7 @@
 // A record's text, edited as it is written and saved only when asked, by the button or by ⌘S. It is saved at the revision
 // it was read at, so a change made elsewhere meanwhile is never written over without the person saying so.
+import { Button } from "@grove/web-shared/Button";
+import { CodeField } from "@grove/web-shared/CodeField";
 import { ApiError, messageOf } from "@grove/web-shared/http";
 import { MAC, useWindowKeys } from "@grove/web-shared/keys";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
@@ -13,9 +15,7 @@ import { recordQuery, saveText, sessionQuery, type RecordAnswer } from "../api";
 const toField = (text: string) => text.replaceAll("\r\n", "\n");
 const toFile = (field: string, like: string) => (like.includes("\r\n") ? field.replaceAll("\n", "\r\n") : field);
 
-const buttonClass =
-  "flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm font-medium disabled:cursor-default disabled:opacity-50 pointer-coarse:h-11";
-const quietClass = `${buttonClass} border-line-strong bg-surface text-ink-soft hover:text-ink`;
+const buttonClass = "cursor-pointer disabled:cursor-default";
 
 function Notice({ children }: { children: ReactNode }) {
   return (
@@ -83,26 +83,23 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
   return (
     <section aria-label="Edit the text" className="flex flex-col gap-3">
       <div className="sticky top-[calc(2.75rem+env(safe-area-inset-top))] z-5 flex items-center gap-2 border-y border-line bg-canvas py-2 sm:top-0">
-        <button
-          type="button"
+        <Button
+          main
+          keys={MAC ? "⌘S" : "Ctrl S"}
           disabled={!canSave}
           onClick={() => save.mutate()}
-          className={`${buttonClass} border-accent bg-accent/20 text-accent-ink enabled:hover:bg-accent/30`}
+          className={buttonClass}
         >
           Save
-          <kbd aria-hidden="true" className="font-sans text-[11px] opacity-70 pointer-coarse:hidden">
-            {MAC ? "⌘S" : "Ctrl S"}
-          </kbd>
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           onClick={() => {
             if (!isDirty || window.confirm(DISCARD)) onClose();
           }}
-          className={quietClass}
+          className={buttonClass}
         >
           {isDirty ? "Discard" : "Close"}
-        </button>
+        </Button>
         <span role="status" className="text-sm text-muted">
           {status}
         </span>
@@ -120,9 +117,8 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
           <span className="min-w-60 flex-1">
             This file was changed elsewhere while you were editing. Your text isn't saved.
           </span>
-          <button
-            type="button"
-            className={quietClass}
+          <Button
+            className={buttonClass}
             onClick={() => {
               if (!window.confirm(DISCARD)) return;
               setBase(inFile);
@@ -130,10 +126,10 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
             }}
           >
             Take the file's text
-          </button>
-          <button type="button" className={quietClass} disabled={isSignedOut} onClick={() => save.mutate()}>
+          </Button>
+          <Button className={buttonClass} disabled={isSignedOut} onClick={() => save.mutate()}>
             Save mine over it
-          </button>
+          </Button>
         </Notice>
       )}
       {save.isError && problem?.code !== "conflict" && problem?.code !== "signed_out" && (
@@ -150,17 +146,12 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
           className="min-h-[50dvh] w-full rounded-lg border border-line bg-surface p-1 text-ink focus-within:outline-2 focus-within:outline-accent"
         />
       ) : (
-        <textarea
+        <CodeField
           aria-label="Text"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          // In code or data a corrected word would be a mistake.
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoFocus
           rows={Math.max(16, draft.split("\n").length + 1)}
-          className="field-sizing-content min-h-[50dvh] w-full rounded-lg border border-line bg-surface p-3 font-mono text-[13px] leading-relaxed text-ink pointer-coarse:text-base"
+          className="field-sizing-content min-h-[50dvh] border-line text-ink"
         />
       )}
     </section>

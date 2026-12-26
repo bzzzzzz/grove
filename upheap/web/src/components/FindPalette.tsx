@@ -1,3 +1,4 @@
+import { paletteClass, SEARCH_DELAY_MS } from "@grove/web-shared/palette";
 import { useSettled } from "@grove/web-shared/useSettled";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, Search, X } from "lucide-react";
@@ -35,9 +36,6 @@ import { useToast } from "./UndoToast";
 type Team = Me["teams"][number];
 type Heap = Team["heaps"][number];
 
-/** How long after the last keystroke the search is sent. */
-const DEBOUNCE_MS = 150;
-
 const sectionClass = "flex flex-col not-first:mt-3";
 
 /**
@@ -65,9 +63,9 @@ export function FindPalette({
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       isDismissable
-      className="fixed inset-x-0 top-0 bottom-(--keyboard-inset) z-50 flex items-start justify-center bg-black/40 px-2 pt-[max(env(safe-area-inset-top),0.5rem)] pb-2 sm:bottom-0 sm:px-4 sm:pt-[10vh] sm:pb-0"
+      className={`${paletteClass.overlay} inset-x-0 top-0 bottom-(--keyboard-inset) bg-black/40 sm:bottom-0 sm:pb-0`}
     >
-      <Modal className="flex max-h-full w-full sm:max-h-[80dvh] max-w-[560px] flex-col overflow-hidden rounded-2xl bg-surface text-ink shadow-xl outline-none">
+      <Modal className={`${paletteClass.panel} outline-none`}>
         <Dialog aria-label="Find" className="flex min-h-0 flex-1 flex-col outline-none">
           <FindBody me={me} shellHeap={shellHeap} close={() => onOpenChange(false)} onAdd={onAdd} />
         </Dialog>
@@ -95,7 +93,7 @@ function FindBody({
   const query = text.trim();
   const searching = query !== "";
   // The text the search is sent for, once typing has stopped.
-  const settled = useSettled(query, DEBOUNCE_MS);
+  const settled = useSettled(query, SEARCH_DELAY_MS);
   const search = useSearch(searching ? settled : "");
   // The results are the answer to what is typed now, not the previous text's rows that stay while the next load. Until
   // then Enter and Tab do nothing, so they never act on a row the person didn't see for this text.
@@ -148,26 +146,25 @@ function FindBody({
   return (
     <>
       <Autocomplete inputValue={text} onInputChange={setText}>
-        <SearchField autoFocus className="relative flex shrink-0 items-center border-b border-line p-2.5">
+        <SearchField autoFocus className={paletteClass.head}>
           <Label className="sr-only">Find</Label>
-          <Search aria-hidden="true" className="pointer-events-none absolute left-5 size-4 text-muted" />
+          <Search aria-hidden="true" className={paletteClass.icon} />
           <Input
             placeholder="Find an item, or go to a heap"
             onKeyDownCapture={holdKeys}
             onKeyDown={onKeyDown}
-            className="h-10 w-full rounded-[9px] border-2 border-transparent bg-sunken pr-10 pl-9 text-base outline-none placeholder:text-muted focus:border-accent sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+            className={paletteClass.input}
           />
-          {/* A phone has no Escape, so there ✕ stays and closes the palette once the field is empty. */}
           <Button
             aria-label={text === "" ? "Close" : "Clear"}
             onPress={text === "" ? close : undefined}
-            className={`${text === "" ? "sm:hidden" : ""} absolute right-2.5 flex size-10 items-center justify-center rounded-xl text-ink-soft outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-accent`}
+            className={`${paletteClass.clear(text === "")} outline-none focus-visible:outline-2 focus-visible:outline-accent`}
           >
             <X aria-hidden="true" className="size-4" />
           </Button>
         </SearchField>
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pt-1 pb-2">
-          {pending && <p className="px-2.5 py-2 text-sm text-muted">Searching…</p>}
+        <div className={paletteClass.body}>
+          {pending && <p className={paletteClass.note}>Searching…</p>}
           {error && (
             <div className="px-2.5 py-1">
               <ProblemText error={error} />
@@ -179,9 +176,7 @@ function FindBody({
             autoFocus="first"
             aria-label="Results"
             className="outline-none"
-            renderEmptyState={() =>
-              current ? <p className="px-2.5 py-2 text-sm text-muted">Nothing matches “{query}”.</p> : null
-            }
+            renderEmptyState={() => (current ? <p className={paletteClass.note}>Nothing matches “{query}”.</p> : null)}
           >
             {/* Open hits, then closed ones, each in the server's order; each keeps its place in `rows` for Tab. */}
             {[
@@ -242,14 +237,11 @@ function FindBody({
             )}
           </Menu>
           {current && search.data.truncated && (
-            <p className="px-2.5 py-2 text-[13px] text-muted">More items match. Keep typing to narrow them.</p>
+            <p className={paletteClass.more}>More items match. Keep typing to narrow them.</p>
           )}
         </div>
       </Autocomplete>
-      <p
-        className={`${WIDE_HINT} shrink-0 border-t border-line bg-canvas px-3 py-2 text-[11px] text-muted`}
-        aria-hidden="true"
-      >
+      <p className={`${WIDE_HINT} ${paletteClass.keys}`} aria-hidden="true">
         ↑↓ move · ↵ open · ⇥ actions · esc
       </p>
     </>
@@ -334,7 +326,7 @@ function Actions({ row, me, close, onBack }: { row: SearchRow; me: Me; close: ()
         {error ? (
           <ProblemText error={error} />
         ) : !item ? (
-          <p className="px-2.5 py-2 text-sm text-muted">Loading…</p>
+          <p className={paletteClass.note}>Loading…</p>
         ) : due ? (
           <DuePanel item={item} heapRef={heapRef} close={close} />
         ) : (

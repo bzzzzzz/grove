@@ -1,13 +1,13 @@
 // Going over one graph, a record at a time: the list at the side, the record large, and the steps by buttons and keys.
-import { messageOf } from "@grove/web-shared/http";
+import { Button } from "@grove/web-shared/Button";
+import { leaveIfSignedOut, messageOf } from "@grove/web-shared/http";
 import { useWindowKeys } from "@grove/web-shared/keys";
 import { Centred, ErrorText } from "@grove/web-shared/states";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
-import { correct, leaveIfSignedOut, listQuery, readDraft, take, type Choice, type Item, type List } from "../api";
-import { Button } from "./Button";
+import { correct, listQuery, readDraft, take, type Choice, type Item, type List } from "../api";
 import { Correction } from "./Correction";
 import { Details } from "./Details";
 import { LastRun, Waiting } from "./Standing";

@@ -1,9 +1,10 @@
 // The colour theme the user picked: System, the default, follows the device; Light and Dark set `data-theme` on <html>,
 // which theme.css reads. Remembered per browser, in localStorage, since it's about the screen in front of the user. The
-// inline script that `keptTheme` (../vite.ts) puts in each app's index.html applies it before the first paint, so it
+// inline script that `appHead` (../vite.ts) puts in each app's index.html applies it before the first paint, so it
 // reads the app's key and sets the same attribute and colour scheme; keep the two in step. Storage can be blocked or
 // unavailable, so every read and write is guarded, and then the theme is System. What's picked is read back from
 // <html>, not storage, so the setting shows what's applied even when storage couldn't keep it.
+import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { hearTheme, tellTheme } from "./shell";
@@ -11,10 +12,10 @@ import { hearTheme, tellTheme } from "./shell";
 export type Theme = "system" | "light" | "dark";
 
 /** The themes to pick from, in this order. */
-export const THEMES: readonly { id: Theme; label: string }[] = [
-  { id: "system", label: "System" },
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
+export const THEMES: readonly { id: Theme; label: string; Icon: LucideIcon }[] = [
+  { id: "system", label: "System", Icon: Monitor },
+  { id: "light", label: "Light", Icon: Sun },
+  { id: "dark", label: "Dark", Icon: Moon },
 ];
 
 const listeners = new Set<() => void>();
