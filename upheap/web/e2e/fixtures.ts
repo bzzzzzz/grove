@@ -522,9 +522,15 @@ export async function openAgents(page: Page) {
   await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
 }
 
+/** Adds the items "Item 01" to "Item 40", so that the list scrolls. Each is a write of its own, which takes a while. */
+export async function seedLongList(page: Page, heapPath: string) {
+  test.slow();
+  for (let i = 1; i <= 40; i++) await seed(page, heapPath, `Item ${String(i).padStart(2, "0")}`);
+}
+
 /** Expects the browser's Back from an item to leave the page `list`, of 40 items added to the heap, where it was. */
 export async function expectBackKeepsScroll(page: Page, heapPath: string, list: string) {
-  for (let i = 1; i <= 40; i++) await seed(page, heapPath, `Item ${String(i).padStart(2, "0")}`);
+  await seedLongList(page, heapPath);
   await page.goto(list);
   const scrollY = () => page.evaluate(() => window.scrollY);
   await row(page, "Item 30")

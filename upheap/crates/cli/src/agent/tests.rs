@@ -8,7 +8,6 @@ fn a_program_is_found_on_the_path_only_when_it_is_runnable() -> googletest::Resu
     let other = tempfile::tempdir()?;
     let program = dir.path().join("claude");
     std::fs::write(&program, "#!/bin/sh\n")?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         // Not executable yet: a file called claude is not a tool.
@@ -45,7 +44,6 @@ async fn copilot_that_is_not_there_is_not_installed() {
     );
 }
 
-#[cfg(unix)]
 mod processes {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;

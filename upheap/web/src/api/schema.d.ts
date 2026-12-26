@@ -330,14 +330,12 @@ export interface paths {
         /**
          * What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is
          *     stuck, and the blocked items whose blocker was closed (as won't do, or as done before it could free them) or moved
-         *     to another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the item's
-         *     ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),
-         *     then by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's
-         *     number.
-         *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An
-         *     item whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`
-         *     is the true total. At most 200 heaps are ranked, those with your highest heap priority; `heaps_left_out` says how
-         *     many more had something waiting. Read-only.
+         *     to another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the
+         *     item's ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance
+         *     included), then by heap name, the item's position, a stuck or blocker row before the item's questions, and the
+         *     question's number. Questions on reminders to come have no score and come after the rest, by the reminder's date,
+         *     soonest first. At most 500 rows come back; `count` is the true total. At most 200 heaps are ranked, those with your
+         *     highest heap priority; `heaps_left_out` says how many more had something waiting. Read-only.
          */
         get: operations["get_waiting"];
         put?: never;
@@ -1046,9 +1044,8 @@ export interface paths {
          *     item. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks
          *     a `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent
          *     `all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's
-         *     `version` doesn't change. It takes a `changed_at` instead, the item's as the sender read it: the send is refused as
-         *     `item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with
-         *     an open question may be sent: the turn opens, and the item waits as before.
+         *     `version` doesn't change. An item with an open question may be sent: the turn opens, and the
+         *     item waits as before.
          *     A blocked item can't be sent until it is unblocked.
          */
         post: operations["send_to_agent"];
@@ -1078,7 +1075,7 @@ export interface paths {
          *     stage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote
          *     stays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any
          *     member who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes
-         *     only when the stage does. It takes a `changed_at` as the send does, and is refused as `item_changed` the same way.
+         *     only when the stage does.
          *     An item with no reached turn to redo (one with an open turn, whose latest turn was taken back or was redone already,
          *     or a reminder) is `nothing_to_redo`.
          */
@@ -1355,11 +1352,11 @@ export interface paths {
         put?: never;
         /**
          * Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET
-         *     /work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that
-         *     nobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets
-         *     `404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs
-         *     are their own record. A claim that names an `agent` makes it when it is new and sets when it last claimed, whether or
-         *     not a run starts, and the run is recorded as the agent's.
+         *     /work/next` chooses. Before choosing, it writes every run on those heaps that nobody has heard from for 30 minutes
+         *     as failed. The run belongs to the caller; another user who uses its ID gets `404`. `201` with the run, or `200` with
+         *     `run` `null` when nothing waits for an agent. A claim is not audited: runs are their own record. A claim that names
+         *     an `agent` makes it when it is new and sets when it last claimed, whether or not a run starts, and the run is
+         *     recorded as the agent's.
          */
         post: operations["claim_run"];
         delete?: never;
@@ -1585,9 +1582,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Fires the watch of a turn: under the heap's lock, when the turn is open and has a watch, clears it and adds a
-         *     comment on the item as the caller, outside any run: `Back from watching <url>:`, a blank line, then `what`. No audit
-         *     entry of its own: the comment's is recorded. The item is in the queue again at its ranked place.
+         * Fires the watch of a turn: when the turn is open and has a watch, clears it and adds a comment on the item as the
+         *     caller, outside any run: `Back from watching <url>:`, a blank line, then `what`. No audit entry of its own: the
+         *     comment's is recorded. The item is in the queue again at its ranked place.
          */
         post: operations["fire_watch"];
         delete?: never;
@@ -1788,7 +1785,7 @@ export interface components {
         AgentHeap: components["schemas"]["ItemHeap"] & {
             /**
              * Format: int32
-             * @description Open turns in this heap that the caller opened, with or without a run. A teammate's aren't counted.
+             * @description Open turns in this heap that the caller opened, with or without a run.
              */
             held: number;
         };
@@ -2293,8 +2290,6 @@ export interface components {
         DocumentImage: {
             /** @description What a document's Markdown names it by: `image:` and the SHA-256 of its bytes, in 64 lowercase hex characters. */
             address: string;
-            /** @description `image/png`, `image/jpeg`, `image/gif` or `image/webp`. */
-            content_type: string;
         };
         /** @description The documents of an item. */
         DocumentList: {
@@ -2688,13 +2683,6 @@ export interface components {
             team_slug: string;
             title: string;
         };
-        /** @description The open turn of the note an item was split from, which holds the item for the caller. */
-        HeldWithNote: {
-            /** @description The person whose agent has the note. */
-            holder: components["schemas"]["UserRef"];
-            /** @description How long ago the turn opened, as `turn.opened_label` says it. */
-            opened_label: string;
-        };
         Item: {
             /** @description Whether an agent run added the item. Unlike `origin`, it is set for a caller who can't see the origin. */
             added_in_run: boolean;
@@ -2733,14 +2721,6 @@ export interface components {
              */
             blocked_reason?: string | null;
             blocker_gone: null | components["schemas"]["BlockerGone"];
-            /**
-             * Format: int64
-             * @description The time of the newest entry of the item's history, its steps, comments, questions and documents included.
-             *     UTC milliseconds. Send it back as `changed_at` when sending the item to an agent or asking for
-             *     changes, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and
-             *     on an item with no history.
-             */
-            changed_at: number | null;
             /**
              * Format: int64
              * @description UTC milliseconds; set exactly when the item is closed.
@@ -2786,7 +2766,6 @@ export interface components {
             goal_choices: components["schemas"]["Goal"][];
             /** Format: uuid */
             heap_id: string;
-            held_with_note: null | components["schemas"]["HeldWithNote"];
             holder: null | components["schemas"]["UserRef"];
             /** Format: uuid */
             id: string;
@@ -2846,8 +2825,8 @@ export interface components {
              */
             version: number;
             /**
-             * @description Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,
-             *     and its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists
+             * @description Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone
+             *     blocker: it waits for the caller, and `GET /me/waiting` lists
              *     it. On every response, lists included; always `false` on a closed item and in an archived heap.
              */
             waits_for_you: boolean;
@@ -3245,11 +3224,6 @@ export interface components {
             created_at: number;
             /** @description The day it was made, in the request's timezone: "today", "yesterday", "3 Nov", or "3 Nov 2025". */
             created_label: string;
-            /**
-             * Format: int64
-             * @description UTC milliseconds. `null` for a token that never expires.
-             */
-            expires_at?: number | null;
             /** @description The day it stops working, worded like `created_label`. `null` for a token that never expires. */
             expires_label?: string | null;
             /**
@@ -3257,11 +3231,6 @@ export interface components {
              * @description Names the token in `DELETE /me/personal-tokens/{id}`.
              */
             id: string;
-            /**
-             * Format: int64
-             * @description UTC milliseconds, precise to a minute. `null` until it is first used.
-             */
-            last_used_at?: number | null;
             /**
              * @description How long ago it was last used, in calendar days in the request's timezone: "today", "2 days ago". `null`
              *     until it is first used.
@@ -3327,7 +3296,7 @@ export interface components {
             hint?: string | null;
             /**
              * @description The key of the item the error is about, when it is one other than the item asked for: the item a run holds,
-             *     for `run_wrong_item`; the held item, for `item_held`.
+             *     for `run_wrong_item`.
              */
             item_key?: string | null;
             merge_reach?: null | components["schemas"]["MergeReach"];
@@ -3639,13 +3608,6 @@ export interface components {
              *     such a heap are `heap_not_agents`.
              */
             accept_heap?: boolean;
-            /**
-             * Format: int64
-             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the
-             *     item (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and
-             *     its `hint` is the item's `changed_at` now. Absent or `null`: no check.
-             */
-            changed_at?: number | null;
             /** @description What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required. */
             line: string;
         };
@@ -3838,13 +3800,6 @@ export interface components {
              *     heap is `heap_not_agents`.
              */
             accept_heap?: boolean;
-            /**
-             * Format: int64
-             * @description The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the
-             *     item (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and
-             *     its `hint` is the item's `changed_at` now. Absent or `null`: no check.
-             */
-            changed_at?: number | null;
             goal?: null | components["schemas"]["Goal"];
             /**
              * @description Something to tell the agent: plain text, at most 2,000 characters, line breaks allowed; blank or `null` means
@@ -4330,8 +4285,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
-             *     and not held by someone else. An item counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker.
+             *     An item counts once.
              */
             waiting_count: number;
         };
@@ -4346,8 +4301,8 @@ export interface components {
             waiting?: components["schemas"]["WaitingInHeap"][];
             /**
              * Format: int32
-             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,
-             *     and not held by someone else. An item counts once.
+             * @description How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker.
+             *     An item counts once.
              */
             waiting_count: number;
         };
@@ -4440,7 +4395,6 @@ export type HeapWeightsResult = components['schemas']['HeapWeightsResult'];
 export type HeldBack = components['schemas']['HeldBack'];
 export type HeldBackGap = components['schemas']['HeldBackGap'];
 export type HeldItem = components['schemas']['HeldItem'];
-export type HeldWithNote = components['schemas']['HeldWithNote'];
 export type Item = components['schemas']['Item'];
 export type ItemAction = components['schemas']['ItemAction'];
 export type ItemHeap = components['schemas']['ItemHeap'];
@@ -4805,8 +4759,6 @@ export interface operations {
                 team?: string;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
-                /** @description Page size, 1 to 200. Defaults to 50. */
-                limit?: number;
             };
             header?: {
                 /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
@@ -4859,8 +4811,6 @@ export interface operations {
             query?: {
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
-                /** @description Page size, 1 to 200. Defaults to 50. */
-                limit?: number;
             };
             header?: {
                 /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
@@ -5031,8 +4981,6 @@ export interface operations {
                 team?: string;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
-                /** @description Page size, 1 to 200. Defaults to 50. */
-                limit?: number;
             };
             header?: {
                 /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
@@ -5486,8 +5434,6 @@ export interface operations {
                 entity_id?: string;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
-                /** @description Page size, 1 to 200. Defaults to 50. */
-                limit?: number;
             };
             header?: {
                 /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
@@ -5575,7 +5521,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, `heap_tree_too_deep`, `too_many_heaps`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, `heap_tree_too_deep`, `too_many_heaps`, or from inside a run `run_over` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5904,8 +5850,6 @@ export interface operations {
                 entity_id?: string;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
-                /** @description Page size, 1 to 200. Defaults to 50. */
-                limit?: number;
             };
             header?: {
                 /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
@@ -6181,7 +6125,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, from inside a review `review_over` (not started, finished or past its 30 minutes), or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, from inside a review `review_over` (not started, finished or past its 30 minutes), or `version_conflict` when the run's item moved meanwhile (try again) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6206,8 +6150,6 @@ export interface operations {
             query?: {
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
-                /** @description Page size, 1 to 200. Defaults to 50. */
-                limit?: number;
             };
             header?: {
                 /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
@@ -6352,7 +6294,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a full heap), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a full heap), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6434,7 +6376,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6511,7 +6453,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` or `too_many_comments`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived` or `too_many_comments` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6634,7 +6576,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `too_many_documents` (the item has 50), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `too_many_documents` (the item has 50) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6848,7 +6790,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6936,7 +6878,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7094,7 +7036,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `too_many_versions` (the document has 500), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `too_many_versions` (the document has 500) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7219,7 +7161,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), `too_many_item_images` or `item_images_too_large` (the item's stored images, whether a version names them or not, are at a server limit; re-uploading an image the item has still works), or `version_conflict` (the item moved while the upload waited) */
+            /** @description `heap_archived`, `too_many_item_images` or `item_images_too_large` (the item's stored images, whether a version names them or not, are at a server limit; re-uploading an image the item has still works), or `version_conflict` (the item moved while the upload waited) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7366,7 +7308,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap is full), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap is full), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7624,7 +7566,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), or `unshown_comments` (made in a run while the person's comment is unshown; the title shows it) */
+            /** @description `heap_archived`, `item_closed` or `too_many_questions`, or `unshown_comments` (made in a run while the person's comment is unshown; the title shows it) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7709,7 +7651,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `question_answered`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `version_conflict`, `question_answered`, `item_closed` or `heap_archived` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7784,7 +7726,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `reopen_window_expired`, `heap_full` (the heap is full) or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `reopen_window_expired`, `heap_full` (the heap is full) or `version_conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7852,7 +7794,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7937,7 +7879,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version_conflict`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `version_conflict`, `item_closed` or `heap_archived` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8024,7 +7966,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8101,7 +8043,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) or `item_changed` (someone else changed the item since `changed_at`; the title says what, and the `hint` is the item's `changed_at` now) */
+            /** @description `heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8233,7 +8175,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) or `item_changed` (someone else changed the item since `changed_at`; the `hint` is the item's `changed_at` now) */
+            /** @description `heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8297,7 +8239,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `heap_archived` or `turn_not_stuck`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `heap_archived` or `turn_not_stuck` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9739,7 +9681,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) */
+            /** @description `watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived` */
             409: {
                 headers: {
                     [name: string]: unknown;

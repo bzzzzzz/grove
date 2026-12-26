@@ -7,11 +7,6 @@ use store::ConnectionTrait;
 
 use crate::{Principal, ServiceError};
 
-/// A heap the caller may act on, because it is in a team of theirs.
-pub(crate) struct HeapAccess {
-    pub heap: Heap,
-}
-
 /// Resolves `heap_id` to its team and checks the heap is in a team of the caller.
 ///
 /// A heap of another team gets [`ServiceError::NotFound`], exactly like a missing heap, so IDs can't be probed.
@@ -19,12 +14,12 @@ pub(crate) async fn authorize_heap(
     db: &impl ConnectionTrait,
     principal: Principal,
     heap_id: HeapId,
-) -> Result<HeapAccess, ServiceError> {
+) -> Result<Heap, ServiceError> {
     let heap = store::heaps::find_heap(db, heap_id)
         .await?
         .ok_or(ServiceError::NotFound)?;
     authorize_team(db, principal, heap.team_id).await?;
-    Ok(HeapAccess { heap })
+    Ok(heap)
 }
 
 /// For writes to a heap's items and tags: [`authorize_heap`], and refuses the write if the heap is archived.
@@ -32,10 +27,10 @@ pub(crate) async fn authorize_heap_write(
     db: &impl ConnectionTrait,
     principal: Principal,
     heap_id: HeapId,
-) -> Result<HeapAccess, ServiceError> {
-    let access = authorize_heap(db, principal, heap_id).await?;
-    ensure_active(&access.heap)?;
-    Ok(access)
+) -> Result<Heap, ServiceError> {
+    let heap = authorize_heap(db, principal, heap_id).await?;
+    ensure_active(&heap)?;
+    Ok(heap)
 }
 
 /// For a write that reaches every heap of a team (its tags or its heap tree): checks the team is the caller's, and

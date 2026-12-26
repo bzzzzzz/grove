@@ -48,7 +48,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         if item.is_closed() {
             return Err(ItemError::Closed { item_id: item.id }.into());
         }
@@ -61,7 +61,7 @@ impl Services {
         let goal = pick_goal(&item, reach, goal)?;
 
         let now = self.now();
-        self.require_agent_heap(&txn, principal, access.heap.id, accept_heap, now)
+        self.require_agent_heap(&txn, principal, heap.id, accept_heap, now)
             .await?;
         let turn = Turn::open(
             TurnId::from_uuid(self.new_id(now)),
@@ -75,7 +75,7 @@ impl Services {
         );
         store::turns::insert_turn(&txn, &turn).await?;
         let entry = self.item_audit_entry(
-            &access.heap,
+            &heap,
             principal,
             AuditAction::TurnOpened,
             &item,
@@ -84,11 +84,11 @@ impl Services {
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             reach = turn.reach.code(),
             goal = turn.goal.code(),
@@ -106,14 +106,14 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
 
         let now = self.now();
         let taken = self
-            .take_back_open_turn(&txn, &access.heap, principal, item.id, TakeBackWhy::TakeBack, now)
+            .take_back_open_turn(&txn, &heap, principal, item.id, TakeBackWhy::TakeBack, now)
             .await?;
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         if !taken {
             // Nothing was written.
             return Ok(view);
@@ -121,7 +121,7 @@ impl Services {
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             user_id = %principal.user_id,
             "turn taken back"
@@ -139,7 +139,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         let now = self.now();
         let open = store::turns::find_open_turn(&txn, item.id)
             .await?
@@ -157,7 +157,7 @@ impl Services {
         // the reset.
         let mut taken_back = false;
         for run in &lapsed {
-            taken_back |= self.end_lapsed_run(&txn, &access.heap, run, now).await?;
+            taken_back |= self.end_lapsed_run(&txn, &heap, run, now).await?;
         }
         // A turn its holder's agent no longer takes work from is taken back by writing its lapse: nothing to retry.
         if !taken_back {
@@ -165,7 +165,7 @@ impl Services {
                 return Err(TurnError::NotStuck { item_id: item.id }.into());
             }
             let entry = self.item_audit_entry(
-                &access.heap,
+                &heap,
                 principal,
                 AuditAction::TurnRetried,
                 &item,
@@ -175,11 +175,11 @@ impl Services {
             store::audit::insert_audit_entry(&txn, &entry).await?;
         }
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             user_id = %principal.user_id,
             failed_runs = turn.failed_runs,
@@ -227,7 +227,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         let latest = store::turns::find_latest_turn(&txn, item.id).await?;
         let reached = check_redo(&item, latest.as_ref()).map_err(|error| match error {
             RedoError::Item(error) => ServiceError::Item(error),
@@ -235,7 +235,7 @@ impl Services {
         })?;
 
         let now = self.now();
-        self.require_agent_heap(&txn, principal, access.heap.id, accept_heap, now)
+        self.require_agent_heap(&txn, principal, heap.id, accept_heap, now)
             .await?;
         let earliest = store::runs::find_earliest_run_for_turn(&txn, reached.id).await?;
         let before = item.stage;
@@ -259,7 +259,7 @@ impl Services {
                 })?
         };
         let entry = self.item_audit_entry(
-            &access.heap,
+            &heap,
             principal,
             AuditAction::TurnRedone,
             &item,
@@ -270,7 +270,7 @@ impl Services {
         let next = reached.redo(TurnId::from_uuid(self.new_id(now)), line, principal.user_id, now);
         store::turns::insert_turn(&txn, &next).await?;
         let entry = self.item_audit_entry(
-            &access.heap,
+            &heap,
             principal,
             AuditAction::TurnOpened,
             &item,
@@ -279,11 +279,11 @@ impl Services {
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             goal = next.goal.code(),
             user_id = %principal.user_id,

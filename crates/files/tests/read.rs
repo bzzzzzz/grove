@@ -327,7 +327,6 @@ fn media_type_comes_from_the_place_that_is_read() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[gtest]
 fn symlinks_are_left_out() -> Result<()> {
     let dir = graph(&[("real.txt", "x")]);
@@ -522,7 +521,6 @@ fn what_the_settings_ignore_is_not_in_the_graph() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[gtest]
 fn an_ignored_folder_is_not_opened() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;

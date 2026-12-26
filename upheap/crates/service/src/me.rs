@@ -80,8 +80,7 @@ impl Services {
     /// Changes the caller's display name if their user is still at version `expected`. The same name succeeds
     /// without an audit entry.
     ///
-    /// The audit log is kept per team, so the change is recorded once in each team the user belongs to, where
-    /// teammates see the name. A user in no team has nowhere to record it, and the change goes unrecorded.
+    /// The audit log is kept per team, so the change is recorded once in each team the user belongs to.
     pub async fn update_display_name(
         &self,
         principal: Principal,

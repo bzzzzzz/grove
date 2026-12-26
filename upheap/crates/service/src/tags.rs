@@ -67,22 +67,22 @@ pub struct ReachEntry {
 
 impl Services {
     pub async fn list_tags(&self, principal: Principal, heap_id: HeapId) -> Result<TagList, ServiceError> {
-        let access = authorize_heap(&self.db, principal, heap_id).await?;
+        let heap = authorize_heap(&self.db, principal, heap_id).await?;
         let (tags, team_tags) = store::tags::list_tags(&self.db, heap_id)
             .await?
             .into_iter()
             .map(|tag| {
                 // A team's tag is edited on the team's path, even from an archived heap's list.
                 let allowed_actions = match tag.owner {
-                    TagOwner::Heap(_) => allowed_tag_actions(&access.heap),
+                    TagOwner::Heap(_) => allowed_tag_actions(&heap),
                     TagOwner::Team(_) => allowed_team_tag_actions(),
                 };
                 TagView { tag, allowed_actions }
             })
             .partition(|view| matches!(view.tag.owner, TagOwner::Heap(_)));
         Ok(TagList {
-            allowed_actions: allowed_tag_list_actions(&access.heap),
-            heap: access.heap,
+            allowed_actions: allowed_tag_list_actions(&heap),
+            heap,
             tags,
             team_tags,
         })
@@ -97,8 +97,8 @@ impl Services {
         fields: NewTag,
     ) -> Result<TagView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap_write(&txn, principal, heap_id).await?;
-        ensure_name_free(&txn, &access.heap, &fields.name, None).await?;
+        let heap = authorize_heap_write(&txn, principal, heap_id).await?;
+        ensure_name_free(&txn, &heap, &fields.name, None).await?;
 
         let color = match fields.color {
             Some(color) => color,
@@ -116,7 +116,7 @@ impl Services {
             .await
             .map_err(|e| name_taken_on_duplicate(e, &tag))?;
         let entry = self.tag_audit_entry(
-            access.heap.team_id,
+            heap.team_id,
             Some(heap_id),
             principal,
             AuditAction::TagCreated,
@@ -129,7 +129,7 @@ impl Services {
 
         tracing::info!(%heap_id, tag_id = %tag.id, user_id = %principal.user_id, "tag created");
         Ok(TagView {
-            allowed_actions: allowed_tag_actions(&access.heap),
+            allowed_actions: allowed_tag_actions(&heap),
             tag,
         })
     }
@@ -147,7 +147,7 @@ impl Services {
         expected: Version,
     ) -> Result<TagView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap_write(&txn, principal, heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, heap_id).await?;
         let current = store::tags::find_tag(&txn, tag_id)
             .await?
             .filter(|tag| tag.owner == TagOwner::Heap(heap_id))
@@ -159,14 +159,14 @@ impl Services {
             });
         }
 
-        let allowed_actions = allowed_tag_actions(&access.heap);
+        let allowed_actions = allowed_tag_actions(&heap);
         let Some(edited) = current.apply_patch(&patch) else {
             return Ok(TagView {
                 tag: current,
                 allowed_actions,
             });
         };
-        ensure_name_free(&txn, &access.heap, &edited.name, Some(tag_id)).await?;
+        ensure_name_free(&txn, &heap, &edited.name, Some(tag_id)).await?;
         let saved = store::tags::update_tag(&txn, &edited, expected)
             .await
             .map_err(|e| name_taken_on_duplicate(e, &edited))?
@@ -176,7 +176,7 @@ impl Services {
             })?;
         let now = self.now();
         let entry = self.tag_audit_entry(
-            access.heap.team_id,
+            heap.team_id,
             Some(heap_id),
             principal,
             AuditAction::TagUpdated,

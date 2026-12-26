@@ -940,7 +940,6 @@ fn a_file_is_renamed_only_in_case() -> Result<()> {
     expect_read_back(&dir, &applied)
 }
 
-#[cfg(unix)]
 #[gtest]
 fn something_outside_the_graph_where_a_record_goes_is_refused_and_nothing_is_written() -> Result<()> {
     let dir = graph(&[("a.md", b"a\n"), ("B/b.md", b"b\n")]);
@@ -1081,7 +1080,6 @@ fn a_path_two_records_would_be_written_at_is_refused_and_nothing_is_written() ->
     Ok(())
 }
 
-#[cfg(unix)]
 #[gtest]
 fn something_a_moved_folder_holds_where_a_record_is_made_in_it_is_refused() -> Result<()> {
     let dir = graph(&[("X/in.md", b"in\n")]);

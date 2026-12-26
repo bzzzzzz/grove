@@ -77,27 +77,6 @@ pub enum SortKey {
     Impact,
 }
 
-impl SortKey {
-    /// Every key.
-    pub const ALL: [Self; 5] = [Self::Priority, Self::Due, Self::Need, Self::Effort, Self::Impact];
-
-    /// Stable code used in the API. Never renamed.
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Priority => "priority",
-            Self::Due => "due",
-            Self::Need => "need",
-            Self::Effort => "effort",
-            Self::Impact => "impact",
-        }
-    }
-
-    /// The key with `code`, or `None` for an unknown code.
-    pub fn from_code(code: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|key| key.code() == code)
-    }
-}
-
 /// The groups of the ranked list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -295,16 +274,6 @@ mod tests {
             everything.listed_states(),
             eq(&vec![StateKind::Open, StateKind::InProgress, StateKind::Blocked])
         );
-    }
-
-    #[gtest]
-    fn sort_keys_read_back_from_their_codes() {
-        expect_that!(
-            SortKey::ALL.map(|k| SortKey::from_code(k.code())),
-            eq(SortKey::ALL.map(Some))
-        );
-        expect_that!(SortKey::from_code("parameter"), none());
-        expect_that!(SortKey::from_code("rank"), none());
     }
 
     #[gtest]

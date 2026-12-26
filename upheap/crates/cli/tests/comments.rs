@@ -334,7 +334,6 @@ async fn in_a_run_a_parent_directory_escape_is_refused() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[gtest]
 #[tokio::test]
 async fn in_a_run_a_symlink_to_a_file_outside_the_working_directory_is_refused() -> Result<()> {

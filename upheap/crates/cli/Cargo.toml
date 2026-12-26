@@ -23,8 +23,10 @@ getrandom = { workspace = true, features = ["std"] }
 jiff.workspace = true
 owo-colors.workspace = true
 reqwest.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sysinfo.workspace = true
 # Writing the config file whole: a temporary file in the same directory, renamed over it.
 tempfile.workspace = true
 thiserror.workspace = true
@@ -34,10 +36,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 whoami.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-rustix.workspace = true
-sysinfo.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true

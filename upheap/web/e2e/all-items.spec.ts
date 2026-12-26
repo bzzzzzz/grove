@@ -13,6 +13,7 @@ import {
   markDoneFromList,
   openItem,
   row,
+  seedLongList,
   test,
 } from "./fixtures";
 
@@ -464,7 +465,7 @@ test("the browser's Back from an item leaves the list where it was scrolled besi
 });
 
 test("a view change with an item open starts the list at the top", async ({ page, heapPath }) => {
-  for (let i = 1; i <= 40; i++) await seed(page, heapPath, `Item ${String(i).padStart(2, "0")}`);
+  await seedLongList(page, heapPath);
   await page.goto("/all?need=expected");
   const scrollY = () => page.evaluate(() => window.scrollY);
   await row(page, "Item 30")

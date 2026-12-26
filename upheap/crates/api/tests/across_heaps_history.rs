@@ -197,7 +197,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start_with_page_size(2).await?;
+    let app = TestApp::start_with_page_size(4).await?;
     let (session, personal) = app.register("ada@example.test").await?;
     let (_, shared) = app.shared_heap(&session).await?;
     app.clock.advance(domain::Duration::from_minutes(1));
@@ -219,9 +219,12 @@ async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> 
     expect_that!(first_page[0], eq(&entry("Shared", "item_updated", "Plan the launch")));
     expect_that!(first_page[1], eq(&entry("Shared", "item_created", "Plan the launch")));
     expect_that!(first_page[2].2.as_str(), eq("Rotate the certs"));
-    let second_page = history_rows(&next);
-    expect_that!(second_page, not(is_empty()));
-    expect_that!(second_page.iter().any(|row| first_page.contains(row)), eq(false));
+    let ids = |page: &Value| -> Vec<Value> {
+        let entries = page["entries"].as_array().into_iter().flatten();
+        entries.map(|row| row["entry"]["id"].clone()).collect()
+    };
+    expect_that!(ids(&next), not(is_empty()));
+    expect_that!(ids(&next).iter().any(|id| ids(&all).contains(id)), eq(false));
     // With a team, the entries are its heaps' own, each as the heap's history gives it.
     let scoped_entries: Vec<&Value> = scoped["entries"]
         .as_array()

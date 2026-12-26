@@ -32,20 +32,18 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id)
+        let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         let now = self.now();
-        let comment = self
-            .write_comment(&txn, &access.heap, principal, &item, body, now)
-            .await?;
+        let comment = self.write_comment(&txn, &heap, principal, &item, body, now).await?;
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             comment = comment.number.get(),
             user_id = %principal.user_id,

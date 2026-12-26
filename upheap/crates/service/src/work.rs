@@ -682,7 +682,7 @@ impl Services {
         let item = store::items::find_item(&txn, turn.item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         let watch = store::turns::find_open_turn(&txn, item.id)
             .await?
             .filter(|open| open.id == turn_id)
@@ -696,12 +696,11 @@ impl Services {
             watch.url.as_str(),
             what.as_str()
         ))?;
-        self.write_comment(&txn, &access.heap, principal, &item, body, now)
-            .await?;
+        self.write_comment(&txn, &heap, principal, &item, body, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item.id,
             turn_id = %turn_id,
             user_id = %principal.user_id,
@@ -1156,10 +1155,10 @@ impl Services {
             let mut kept = Vec::new();
             for (team, slug) in named {
                 let found = self.resolve_heap(principal, &team, &slug).await?;
-                let access = authorize_heap(&self.db, principal, found.heap_id).await?;
-                ensure_active(&access.heap)?;
+                let heap = authorize_heap(&self.db, principal, found.heap_id).await?;
+                ensure_active(&heap)?;
                 if counted.contains(&found.heap_id) {
-                    kept.push(access.heap);
+                    kept.push(heap);
                 }
             }
             with_made_heaps(&self.db, kept).await?
@@ -1421,6 +1420,6 @@ pub(crate) async fn find_own_run(
     let item = store::items::find_item(db, run.item_id)
         .await?
         .ok_or(ServiceError::NotFound)?;
-    let access = authorize_heap(db, principal, item.heap_id).await?;
-    Ok((run, access.heap))
+    let heap = authorize_heap(db, principal, item.heap_id).await?;
+    Ok((run, heap))
 }

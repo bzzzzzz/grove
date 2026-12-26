@@ -93,8 +93,6 @@ export const CLOSED_GROUP_LABELS: Record<ClosedGroup, string> = {
   earlier: "Earlier",
 };
 
-export const STATES: readonly ItemState[] = ["open", "in_progress", "blocked", "done", "wont_do", "became"];
-
 /** Done, won't do and became are the closed states. */
 export const isClosed = (state: ItemState) => state === "done" || state === "wont_do" || state === "became";
 

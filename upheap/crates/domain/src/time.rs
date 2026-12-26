@@ -79,8 +79,6 @@ impl fmt::Display for Timestamp {
 }
 
 impl Duration {
-    pub const ZERO: Self = Self(0);
-
     pub const fn from_millis(millis: i64) -> Self {
         Self(millis)
     }
@@ -106,11 +104,6 @@ impl Duration {
         (self.0 + 999).div_euclid(1000)
     }
 
-    /// Whole minutes, rounded up.
-    pub const fn as_minutes_ceil(self) -> i64 {
-        (self.0 + MILLIS_PER_MINUTE - 1).div_euclid(MILLIS_PER_MINUTE)
-    }
-
     /// Length in days, with fractions.
     pub fn as_days_f64(self) -> f64 {
         self.0 as f64 / MILLIS_PER_DAY as f64
@@ -125,7 +118,6 @@ mod tests {
 
     #[gtest]
     fn waits_round_up() {
-        expect_that!(Duration::from_millis(60_001).as_minutes_ceil(), eq(2));
         expect_that!(Duration::from_millis(1_001).as_seconds_ceil(), eq(2));
         expect_that!(Duration::from_minutes(14).as_seconds_ceil(), eq(840));
     }

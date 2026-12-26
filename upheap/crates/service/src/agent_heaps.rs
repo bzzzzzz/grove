@@ -109,7 +109,7 @@ pub(crate) async fn effective_agent_heaps(
     let mut counted = Vec::new();
     for &heap_id in stored {
         match authorize_heap(db, person, heap_id).await {
-            Ok(access) if !access.heap.is_archived() => counted.push(access.heap),
+            Ok(heap) if !heap.is_archived() => counted.push(heap),
             Ok(_) | Err(ServiceError::NotFound) => {}
             Err(error) => return Err(error),
         }
@@ -394,7 +394,7 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap(&txn, principal, heap_id).await?;
+        let heap = authorize_heap(&txn, principal, heap_id).await?;
         let agent_id = match agent {
             None => None,
             // An agent that was removed is not found: only a write brings it back.
@@ -417,9 +417,7 @@ impl Services {
         let mut held = Held::default();
         if in_set {
             remove_one(&mut rest, heap_id);
-            held = self
-                .read_leaving(&txn, principal.user_id, vec![access.heap], &rest)
-                .await?;
+            held = self.read_leaving(&txn, principal.user_id, vec![heap], &rest).await?;
         }
         let holds = !held.taken_back.is_empty() || !held.finishing.is_empty();
         if !take_back && holds {

@@ -131,30 +131,16 @@ fn lock_marker(root: &Path, dir: &Path) -> std::io::Result<Option<File>> {
 }
 
 /// Whether the file `file` has open has names other than the one it was opened by.
-#[cfg(unix)]
 fn has_other_names(file: &File) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     Ok(file.metadata()?.nlink() > 1)
 }
 
-/// Without link counts, never.
-#[cfg(not(unix))]
-fn has_other_names(_file: &File) -> std::io::Result<bool> {
-    Ok(false)
-}
-
 /// Whether `path` still names the file `file` has open.
-#[cfg(unix)]
 fn is_same_file(file: &File, path: &Path) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let (open, named) = (file.metadata()?, std::fs::symlink_metadata(path)?);
     Ok(open.dev() == named.dev() && open.ino() == named.ino())
-}
-
-/// Whether `path` still names the file `file` has open. Without inode numbers, whether a file is there at all.
-#[cfg(not(unix))]
-fn is_same_file(_file: &File, path: &Path) -> std::io::Result<bool> {
-    std::fs::symlink_metadata(path).map(|_| true)
 }
 
 /// The server a marker's text names, from its `server` line.
@@ -704,7 +690,6 @@ mod tests {
         verify_that!(kept[0].name(), eq("ada/work/k3x9a"))
     }
 
-    #[cfg(unix)]
     #[gtest]
     fn symlinks_are_never_kept() -> googletest::Result<()> {
         let root = tempfile::tempdir()?;
@@ -790,7 +775,6 @@ mod tests {
         )
     }
 
-    #[cfg(unix)]
     #[gtest]
     fn a_run_directory_through_a_symlink_is_refused() -> googletest::Result<()> {
         // Arrange: the team directory is a link to somewhere else.
@@ -806,7 +790,6 @@ mod tests {
         verify_that!(std::fs::read_dir(elsewhere.path())?.count(), eq(0))
     }
 
-    #[cfg(unix)]
     #[gtest]
     fn a_marker_that_is_a_hard_link_is_refused_and_the_other_name_left_alone() -> googletest::Result<()> {
         // Arrange: a run's marker is another name for a file outside the directory.
@@ -826,7 +809,6 @@ mod tests {
         verify_that!(std::fs::read_to_string(&other)?, eq("mine"))
     }
 
-    #[cfg(unix)]
     #[gtest]
     fn a_symlinked_leftover_is_unlinked_and_nothing_is_ended() -> googletest::Result<()> {
         // Arrange

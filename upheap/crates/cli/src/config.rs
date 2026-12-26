@@ -132,28 +132,21 @@ fn update_config_now<T>(dir: &Path, change: impl FnOnce(&mut ConfigFile) -> T) -
 
 const CONFIG_FILE: &str = "config.toml";
 
-/// Makes `dir` and its parents if they aren't there, readable by this user only on Unix. A directory an older version
+/// Makes `dir` and its parents if they aren't there, readable by this user only. A directory an older version
 /// made with wider permissions is tightened too.
 pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-    }
-    #[cfg(not(unix))]
-    std::fs::create_dir_all(dir)
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
-/// Opens the log at `path` for appending, making it if it isn't there, readable by this user only on Unix. A log an
+/// Opens the log at `path` for appending, making it if it isn't there, readable by this user only. A log an
 /// older version made with wider permissions is tightened too.
 pub fn open_private_log(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.create(true).append(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = options.open(path)?;
-    #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     Ok(file)
 }
@@ -374,7 +367,6 @@ mod tests {
         )
     }
 
-    #[cfg(unix)]
     #[gtest]
     fn a_new_log_and_directory_are_private_and_older_ones_are_tightened() -> googletest::Result<()> {
         use std::os::unix::fs::PermissionsExt;

@@ -1676,7 +1676,6 @@ async fn the_sweep_asks_nothing_about_another_servers_directory_and_removes_it_o
     Ok(())
 }
 
-#[cfg(unix)]
 #[gtest]
 #[tokio::test]
 async fn a_directory_that_fails_to_delete_is_named_where_it_was_left_and_cleared_by_the_next_sweep() -> Result<()> {
@@ -3071,7 +3070,6 @@ async fn an_empty_model_is_refused_before_any_request() -> Result<()> {
 /// What an agent run leaves behind is ended with the run. The leftovers are this test binary, started again to run
 /// [`stays_for_a_leftover`]: on macOS the environment of Apple's own programs, `sleep` among them, can't be read, so a
 /// run's mark would never be seen on them as it is on a dev server.
-#[cfg(unix)]
 mod leftovers {
     use std::os::unix::process::CommandExt;
     use std::path::Path;

@@ -399,7 +399,7 @@ pub struct ReviewFinishRequestDto {
 pub struct AgentHeapDto {
     #[serde(flatten)]
     pub heap: ItemHeapDto,
-    /// Open turns in this heap that the caller opened, with or without a run. A teammate's aren't counted.
+    /// Open turns in this heap that the caller opened, with or without a run.
     pub held: u32,
 }
 

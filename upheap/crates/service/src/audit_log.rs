@@ -125,7 +125,7 @@ impl Services {
         request: AuditRequest,
         tz: &TimeZone,
     ) -> Result<AuditPage, ServiceError> {
-        let access = authorize_heap(&self.db, principal, heap_id).await?;
+        let heap = authorize_heap(&self.db, principal, heap_id).await?;
         let actions = AuditAction::ALL;
         // An entity's history follows it between heaps and teams (an item that moved), so it is read from every team the
         // caller belongs to; the heap's own history is the heap's.
@@ -147,7 +147,7 @@ impl Services {
         let (entries, next) = self.read_page(scope, &actions, request).await?;
 
         let mut names = Names::default();
-        self.insert_heap_entry_names(&mut names, &entries, Some((heap_id, access.heap.team_id)))
+        self.insert_heap_entry_names(&mut names, &entries, Some((heap_id, heap.team_id)))
             .await?;
         self.insert_user_names(&mut names, &entries).await?;
         let runs = self.find_audit_runs(principal.user_id, &entries).await?;

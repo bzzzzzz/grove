@@ -57,7 +57,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id)
+        let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         let run = self.check_run_write(&txn, principal, item_id, self.now()).await?;
@@ -94,18 +94,16 @@ impl Services {
                         .ok_or_else(|| {
                             StoreError::corrupt("documents", &document.id.to_string(), "the document has no version")
                         })?;
-                    let team = store::teams::find_team(&txn, access.heap.team_id)
-                        .await?
-                        .ok_or_else(|| {
-                            StoreError::corrupt("heaps", &access.heap.id.to_string(), "the heap's team is missing")
-                        })?;
+                    let team = store::teams::find_team(&txn, heap.team_id).await?.ok_or_else(|| {
+                        StoreError::corrupt("heaps", &heap.id.to_string(), "the heap's team is missing")
+                    })?;
                     // The document's page, as the CLI's short link to it.
                     let link = RunLink::parse_as(
                         &format!(
                             "{}/h/{}/{}/{}/d{number}",
                             self.settings.base_url.trim_end_matches('/'),
                             team.slug,
-                            access.heap.slug,
+                            heap.slug,
                             item.key
                         ),
                         Field::Link,
@@ -147,7 +145,7 @@ impl Services {
         };
         store::questions::insert_question(&txn, &question).await?;
         let entry = self.item_audit_entry(
-            &access.heap,
+            &heap,
             principal,
             AuditAction::QuestionAsked,
             &item,
@@ -156,11 +154,11 @@ impl Services {
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             question = question.number.get(),
             kind = question.kind.code(),
@@ -194,7 +192,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         let questions = store::questions::list_questions(&txn, item.id).await?;
         let current = questions
             .iter()
@@ -217,7 +215,7 @@ impl Services {
 
         if current.is_same_reply(picked, comment.as_ref()) {
             let children = ItemChildren::read(&txn, item.id).await?;
-            let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, self.now()).await?;
+            let view = build_item_view(&txn, &heap, principal.user_id, item, children, self.now()).await?;
             txn.commit().await.map_err(StoreError::from)?;
             return Ok(view);
         }
@@ -241,21 +239,21 @@ impl Services {
         } else {
             (AuditAction::QuestionAnswered, describe_reply(&saved))
         };
-        let entry = self.item_audit_entry(&access.heap, principal, action, &item, diff, now);
+        let entry = self.item_audit_entry(&heap, principal, action, &item, diff, now);
         store::audit::insert_audit_entry(&txn, &entry).await?;
         let agreed_to_close = saved.kind == QuestionKind::DoneProposal
             && saved.reply.as_ref().is_some_and(|reply| reply.picked == [AGREE_PICK]);
         let item = if agreed_to_close {
-            self.close_on_proposal(&txn, &access.heap, principal, item, now).await?
+            self.close_on_proposal(&txn, &heap, principal, item, now).await?
         } else {
             item
         };
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             closed = agreed_to_close,
             question = number.get(),

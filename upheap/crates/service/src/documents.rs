@@ -118,7 +118,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id)
+        let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
@@ -138,12 +138,12 @@ impl Services {
             return Err(ValidationError::MissingImages { missing }.into());
         }
         let (document, version) = self
-            .write_document_version(&txn, &access.heap, principal, &item, existing, &new)
+            .write_document_version(&txn, &heap, principal, &item, existing, &new)
             .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             document = document.number.get(),
             version = version.number.get(),

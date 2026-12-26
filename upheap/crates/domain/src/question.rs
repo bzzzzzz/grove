@@ -1542,7 +1542,7 @@ mod tests {
             number: DocumentNumber::new(2).expect("positive"),
             version: Some(version(9)),
         });
-        let by_teammate = on(doc_review_asked(6, 1), 8)
+        let by_another = on(doc_review_asked(6, 1), 8)
             .reply(&[0], None, UserId::from_uuid(Uuid::from_u128(12)), Timestamp::EPOCH)
             .expect("valid");
         let questions = vec![
@@ -1551,7 +1551,7 @@ mod tests {
             answered(&on(doc_review_asked(3, 3), 2), 1),
             on(doc_review_asked(4, 4), 7),
             answered(&d2, 0),
-            by_teammate,
+            by_another,
             answered(&review_of(7, "v9", 1), 0),
         ];
         expect_that!(last_reviewed_version(&questions, d1, person), some(eq(version(3))));

@@ -30,6 +30,7 @@ import {
   pick,
   row,
   saveContext,
+  seedLongList,
   test,
 } from "./fixtures";
 
@@ -1586,13 +1587,7 @@ test("a step's context edit that fails to save stays in the field, and Escape ne
 
 test("the list keeps its place while items open, switch, walk and close over it", async ({ page, heapPath }) => {
   const titles = Array.from({ length: 40 }, (_, i) => `Item ${String(i + 1).padStart(2, "0")}`);
-  for (const title of titles) {
-    const created = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers,
-      data: { title, need: "expected" },
-    });
-    expect(created.status()).toBe(201);
-  }
+  await seedLongList(page, heapPath);
   await page.goto(heapPath);
   const rows = page.getByRole("listitem").filter({ has: page.locator("[data-row-link]") });
   await expect(rows).toHaveCount(titles.length);
@@ -1662,9 +1657,7 @@ test("the browser's Back and Forward between two items over the list leave it wh
     expect(response.status()).toBe(201);
     return (await response.json()) as { id: string };
   };
-  for (let i = 1; i <= 40; i++) {
-    await post({ title: `Item ${String(i).padStart(2, "0")}`, need: "expected" });
-  }
+  await seedLongList(page, heapPath);
   // A note at the bottom of the list, and a task made from it at the top, whose From link opens the note.
   const note = await post({ title: "The note far down", kind: "note", need: "idea" });
   await post({ title: "Made from the note", kind: "task", need: "critical", origin: { item_id: note.id, age: "new" } });
@@ -1712,9 +1705,7 @@ test("a link in the item to another in its heap brings that row into view, selec
     expect(response.ok()).toBe(true);
     return (await response.json()) as { id: string; key: string; slug: string; version: number };
   };
-  for (let i = 1; i <= 40; i++) {
-    await post(`${heapPath}/items`, { title: `Item ${String(i).padStart(2, "0")}`, need: "expected" });
-  }
+  await seedLongList(page, heapPath);
   // A note at the bottom of the list, and a task made from it at the top.
   const note = await post(`${heapPath}/items`, { title: "The note far down", kind: "note", need: "idea" });
   const task = await post(`${heapPath}/items`, {

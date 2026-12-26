@@ -4,7 +4,7 @@ import type { DocumentBlock, DocumentComment } from "../api/schema";
 export type Thread = { root: DocumentComment; replies: DocumentComment[] };
 
 /** The threads on one block of the shown version. */
-export type BlockThreads = { block: DocumentBlock; threads: Thread[] };
+type BlockThreads = { block: DocumentBlock; threads: Thread[] };
 
 /** Where each thread of a document shows, for the version whose blocks are `blocks`. */
 export type PlacedThreads = {

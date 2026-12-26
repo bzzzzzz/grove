@@ -57,7 +57,6 @@ fn set_up_directory(dir: &Path, instructions_file: Option<&str>) -> std::io::Res
 pub(super) const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long a killed tool has to be gone and reaped before it is counted out anyway.
-#[cfg(unix)]
 const REAP_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How many tools that were told to stop have not ended yet, shared by every run a [`super::SystemTools`] starts, so
@@ -70,12 +69,10 @@ impl StopTracker {
         Self(std::sync::Arc::new(tokio::sync::watch::channel(0).0))
     }
 
-    #[cfg(unix)]
     fn count_in(&self) {
         self.0.send_modify(|count| *count += 1);
     }
 
-    #[cfg(unix)]
     fn count_out(&self) {
         self.0.send_modify(|count| *count = count.saturating_sub(1));
     }
@@ -96,10 +93,8 @@ struct Running {
     /// Only `None` while a stop has taken it to see the tool out.
     child: Option<tokio::process::Child>,
     /// The process group the tool leads, which `process_group(0)` gave it, until the tool has ended.
-    #[cfg(unix)]
     group: Option<rustix::process::Pid>,
     /// Told when the tool is stopped, and again when it has ended.
-    #[cfg_attr(not(unix), allow(dead_code))]
     stops: StopTracker,
 }
 
@@ -107,7 +102,6 @@ impl Running {
     fn new(child: tokio::process::Child, stops: StopTracker) -> Self {
         Self {
             stops,
-            #[cfg(unix)]
             group: child
                 .id()
                 .and_then(|id| i32::try_from(id).ok())
@@ -132,7 +126,6 @@ impl Running {
         let Some(child) = self.child.as_mut() else {
             return;
         };
-        #[cfg(unix)]
         if let Some(group) = self.group {
             use rustix::process::{Signal, kill_process_group};
             // A group that is gone already is what was wanted.
@@ -148,8 +141,6 @@ impl Running {
             // Reaped, so its group's number may be given to another: no more signals.
             self.group = None;
         }
-        #[cfg(not(unix))]
-        let _ = child.kill().await;
         self.child = None;
     }
 
@@ -159,10 +150,7 @@ impl Running {
             return Err(std::io::Error::other("the tool was taken to be stopped"));
         };
         let status = child.wait().await;
-        #[cfg(unix)]
-        {
-            self.group = None;
-        }
+        self.group = None;
         status
     }
 }
@@ -176,7 +164,6 @@ type Pipes<'a> = (
 
 /// A tool that was asked to end and may not have yet. Killed with its group if it is dropped before it is seen out,
 /// which is what happens to one whose waiting task the runtime shut down before it ran.
-#[cfg(unix)]
 struct Stopping {
     child: tokio::process::Child,
     group: rustix::process::Pid,
@@ -184,7 +171,6 @@ struct Stopping {
     stops: StopTracker,
 }
 
-#[cfg(unix)]
 impl Stopping {
     /// Counts itself in; the count goes down again when it is dropped.
     fn new(child: tokio::process::Child, group: rustix::process::Pid, stops: StopTracker) -> Self {
@@ -211,7 +197,6 @@ impl Stopping {
     }
 }
 
-#[cfg(unix)]
 impl Drop for Stopping {
     fn drop(&mut self) {
         if !self.ended {
@@ -237,7 +222,6 @@ impl Drop for Stopping {
     }
 }
 
-#[cfg(unix)]
 impl Drop for Running {
     fn drop(&mut self) {
         use rustix::process::{Signal, kill_process_group};
@@ -314,7 +298,6 @@ pub(super) async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(unix)]
     command.process_group(0);
     let child = command.spawn().map_err(|source| ToolError::WouldNotStart {
         tool: start.tool,

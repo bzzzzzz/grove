@@ -40,7 +40,7 @@ impl Services {
             None => None,
         };
         // Only the run's own heap being archived means the run is over; another archived heap is just archived.
-        let access = authorize_heap_write(&txn, principal, item.heap_id)
+        let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| {
                 if run_heap == Some(item.heap_id) {
@@ -71,7 +71,7 @@ impl Services {
         );
         store::steps::insert_step(&txn, &step).await?;
         let entry = self.item_audit_entry(
-            &access.heap,
+            &heap,
             principal,
             AuditAction::StepAdded,
             &item,
@@ -80,11 +80,11 @@ impl Services {
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             step = step.number.get(),
             user_id = %principal.user_id,
@@ -115,7 +115,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id)
+        let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
@@ -161,7 +161,7 @@ impl Services {
                 runs: store::runs::list_runs_for_item(&txn, item.id).await?,
                 open_turn: store::turns::find_open_turn(&txn, item.id).await?,
             };
-            let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+            let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
@@ -180,7 +180,7 @@ impl Services {
             _ => (0, 0),
         };
         let entry = self.item_audit_entry(
-            &access.heap,
+            &heap,
             principal,
             AuditAction::StepUpdated,
             &item,
@@ -189,11 +189,11 @@ impl Services {
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
         let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, item, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             step = number.get(),
             user_id = %principal.user_id,

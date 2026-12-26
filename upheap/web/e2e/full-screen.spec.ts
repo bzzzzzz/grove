@@ -96,6 +96,8 @@ test("✕ from a full link leaves full screen behind, so the next item opens in 
 
 test("the list keeps its place through full screen", async ({ page, heapPath }) => {
   test.skip(isPhone(page), "a phone has no full screen button");
+  // It adds many items, each a write of its own.
+  test.slow();
   // Titles that wrap beside the pane, so a list that widened under full screen would get shorter.
   const title = (i: number) =>
     `Task ${String(i).padStart(2, "0")} ${"with a title long enough to wrap ".repeat(3).trim()}`;

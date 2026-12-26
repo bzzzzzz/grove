@@ -266,10 +266,10 @@ Display names, team names and heap names stay free text that can repeat. Only ha
 2. **Format.** Input is checked, never fixed silently: `My-Team` is refused with `my-team` as the hint. A team or
    heap created without a slug gets one derived from its name, with `-2`, `-3`… where that's taken. Only a slug the
    caller chose is ever refused as taken.
-3. **Item keys** are five random characters, easy to read aloud and type, that can't spell real words, and say
-   nothing about when an item was made or how many a heap has. The key is checked against the unique index, and a
-   clash is drawn again. The service draws the bytes from the random source it's given, like its clock, so tests can script them. An item that moves keeps its key unless the target
-   heap has an item with it.
+3. **Item keys** are five random characters, easy to read aloud and type, that can't spell real words, and say nothing
+   about when an item was made or how many a heap has. The key is checked against the unique index, and a clash is
+   drawn again. The service draws the bytes from the random source it's given, like its clock, so tests can script
+   them. An item that moves keeps its key unless the target heap has an item with it.
 4. **Nothing is reserved.** Every handle sits after a fixed word in the URL (`teams/`, `heaps/`, `items/`), so it
    can't clash with a page the app has now or adds later. Teams start at `/teams/` rather than at the root because
    the root holds the app's own pages and the server's paths (`/api`). API paths have the

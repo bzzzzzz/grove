@@ -294,7 +294,6 @@ fn outside_a_repository_the_files_stay_written_and_the_reason_is_given() -> Resu
     Ok(())
 }
 
-#[cfg(unix)]
 #[gtest]
 fn a_refusing_hook_leaves_the_files_written_and_its_words_are_the_reason() -> Result<()> {
     let repo = repository();

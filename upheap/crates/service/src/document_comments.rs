@@ -161,7 +161,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id)
+        let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
@@ -172,21 +172,12 @@ impl Services {
         let versions = store::documents::list_versions(&txn, document.id).await?;
         let placement = place(versions, &existing)?;
         let comment = self
-            .write_document_comment(
-                &txn,
-                &access.heap,
-                principal,
-                &item,
-                &document,
-                &existing,
-                placement,
-                body,
-            )
+            .write_document_comment(&txn, &heap, principal, &item, &document, &existing, placement, body)
             .await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             document = document.number.get(),
             comment = comment.number.get(),

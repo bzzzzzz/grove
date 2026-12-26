@@ -40,22 +40,22 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         check_placeable(&item, expected)?;
 
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
-        let ranked: Vec<Item> = store::items::list_items_in_states(&txn, access.heap.id, &StateKind::OPEN)
+        let ranked: Vec<Item> = store::items::list_items_in_states(&txn, heap.id, &StateKind::OPEN)
             .await?
             .into_iter()
             .filter(|open| !open.is_to_come(now))
             .collect();
-        let tags = store::tags::list_tags(&txn, access.heap.id).await?;
+        let tags = store::tags::list_tags(&txn, heap.id).await?;
         let inputs: Vec<ItemForRanking<'_>> = ranked.iter().map(ItemForRanking::from).collect();
         let placement = placement_for(
             CURRENT_FORMULA,
-            &access.heap.policy,
-            &ordered_tags(&access.heap.tag_order, &tags),
+            &heap.policy,
+            &ordered_tags(&heap.tag_order, &tags),
             &inputs,
             &ItemForRanking::from(&item),
             anchor,
@@ -67,15 +67,13 @@ impl Services {
             placement: Some(placement),
             ..item.clone()
         };
-        let saved = self
-            .save_placement(&txn, &access.heap, principal, &item, placed, now)
-            .await?;
+        let saved = self.save_placement(&txn, &heap, principal, &item, placed, now).await?;
         let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, saved, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             anchor_id = %anchor,
             above = side == PlaceSide::Above,
@@ -102,7 +100,7 @@ impl Services {
         let item = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         check_placeable(&item, expected)?;
 
         let now = self.now();
@@ -111,17 +109,16 @@ impl Services {
                 placement: None,
                 ..item.clone()
             };
-            self.save_placement(&txn, &access.heap, principal, &item, reset, now)
-                .await?
+            self.save_placement(&txn, &heap, principal, &item, reset, now).await?
         } else {
             item
         };
         let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, saved, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(
-            heap_id = %access.heap.id,
+            heap_id = %heap.id,
             item_id = %item_id,
             user_id = %principal.user_id,
             "item placement reset"

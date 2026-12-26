@@ -10,6 +10,7 @@ mod version;
 
 use std::ffi::OsString;
 use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Duration;
@@ -316,32 +317,20 @@ impl WorkDeps {
 /// closes.
 fn listen_for_signals() -> UnboundedReceiver<Interrupt> {
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        if let (Ok(mut ctrl_c), Ok(mut terminate)) = (signal(SignalKind::interrupt()), signal(SignalKind::terminate()))
-        {
-            tokio::spawn(async move {
-                loop {
-                    let interrupt = tokio::select! {
-                        _ = ctrl_c.recv() => Interrupt::CtrlC,
-                        _ = terminate.recv() => Interrupt::Now,
-                    };
-                    if sender.send(interrupt).is_err() {
-                        return;
-                    }
+    use tokio::signal::unix::{SignalKind, signal};
+    if let (Ok(mut ctrl_c), Ok(mut terminate)) = (signal(SignalKind::interrupt()), signal(SignalKind::terminate())) {
+        tokio::spawn(async move {
+            loop {
+                let interrupt = tokio::select! {
+                    _ = ctrl_c.recv() => Interrupt::CtrlC,
+                    _ = terminate.recv() => Interrupt::Now,
+                };
+                if sender.send(interrupt).is_err() {
+                    return;
                 }
-            });
-        }
-    }
-    #[cfg(not(unix))]
-    tokio::spawn(async move {
-        while tokio::signal::ctrl_c().await.is_ok() {
-            if sender.send(Interrupt::CtrlC).is_err() {
-                return;
             }
-        }
-    });
+        });
+    }
     receiver
 }
 
@@ -477,13 +466,7 @@ fn is_runnable(path: &Path) -> bool {
     if !metadata.is_file() {
         return false;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    true
+    metadata.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(test)]

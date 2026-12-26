@@ -74,7 +74,7 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         let from_heap = item.heap_id;
-        let source = authorize_heap(&txn, principal, from_heap).await?.heap;
+        let source = authorize_heap(&txn, principal, from_heap).await?;
         if to_heap == from_heap {
             if item.version != expected {
                 return Err(ServiceError::VersionConflict {
@@ -88,7 +88,7 @@ impl Services {
         // A heap that is missing and one in a team the caller isn't in get the same error, so IDs can't be probed.
         let target = match authorize_heap(&txn, principal, to_heap).await {
             Err(ServiceError::NotFound) => return Err(ServiceError::MoveTargetNotFound { heap_id: to_heap }),
-            other => other?.heap,
+            other => other?,
         };
 
         if item.version != expected {

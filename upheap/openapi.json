@@ -394,17 +394,6 @@
             }
           },
           {
-            "name": "limit",
-            "in": "query",
-            "description": "Page size, 1 to 200. Defaults to 50.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
             "name": "Time-Zone",
             "in": "header",
             "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
@@ -484,17 +473,6 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Page size, 1 to 200. Defaults to 50.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
             }
           },
           {
@@ -851,17 +829,6 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Page size, 1 to 200. Defaults to 50.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
             }
           },
           {
@@ -1265,7 +1232,7 @@
         "tags": [
           "me"
         ],
-        "summary": "What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is\nstuck, and the blocked items whose blocker was closed (as won't do, or as done before it could free them) or moved\nto another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the item's\nranking score in its own heap times your priority for that heap, highest first (blockers' inheritance included),\nthen by heap name, the item's position, a stuck or blocker row before the item's questions, and the question's\nnumber.\nQuestions on reminders to come have no score and come after the rest, by the reminder's date, soonest first. An\nitem whose open turn someone else holds waits for them, and has no rows here. At most 500 rows come back; `count`\nis the true total. At most 200 heaps are ranked, those with your highest heap priority; `heaps_left_out` says how\nmany more had something waiting. Read-only.",
+        "summary": "What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is\nstuck, and the blocked items whose blocker was closed (as won't do, or as done before it could free them) or moved\nto another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the\nitem's ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance\nincluded), then by heap name, the item's position, a stuck or blocker row before the item's questions, and the\nquestion's number. Questions on reminders to come have no score and come after the rest, by the reminder's date,\nsoonest first. At most 500 rows come back; `count` is the true total. At most 200 heaps are ranked, those with your\nhighest heap priority; `heaps_left_out` says how many more had something waiting. Read-only.",
         "operationId": "get_waiting",
         "parameters": [
           {
@@ -1559,17 +1526,6 @@
             }
           },
           {
-            "name": "limit",
-            "in": "query",
-            "description": "Page size, 1 to 200. Defaults to 50.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
             "name": "Time-Zone",
             "in": "header",
             "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
@@ -1685,7 +1641,7 @@
             }
           },
           "409": {
-            "description": "`handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, `heap_tree_too_deep`, `too_many_heaps`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`handle_taken` (`field` `slug`), `origin_not_a_note` or `origin_closed` (`origin_id`), `parent_archived`, `heap_tree_too_deep`, `too_many_heaps`, or from inside a run `run_over`",
             "content": {
               "application/json": {
                 "schema": {
@@ -2209,17 +2165,6 @@
             }
           },
           {
-            "name": "limit",
-            "in": "query",
-            "description": "Page size, 1 to 200. Defaults to 50.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
-            }
-          },
-          {
             "name": "Time-Zone",
             "in": "header",
             "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
@@ -2722,7 +2667,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, from inside a review `review_over` (not started, finished or past its 30 minutes), or `version_conflict` when the run's item moved meanwhile (try again), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`, `heap_full` (the heap is full), `origin_not_a_note` or `origin_closed` (`origin`), `turn_needs_note_or_task` (a `send` on a reminder), `heap_not_agents` (a `send` in a heap your agent doesn't take work from; `send.accept_heap` adds it), `steps_need_task` (`steps` on a note or reminder), `too_many_steps` (more than 100) or `version_conflict` when the `origin` note moved meanwhile (try again); from inside a run `run_over`, from inside a review `review_over` (not started, finished or past its 30 minutes), or `version_conflict` when the run's item moved meanwhile (try again)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2787,17 +2732,6 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Page size, 1 to 200. Defaults to 50.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
             }
           },
           {
@@ -3027,7 +2961,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a full heap), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`version_conflict`, `item_closed`, `reopen_window_expired`, `heap_archived`, `heap_full` (reopening into a full heap), `kind_change_not_allowed`, `stage_needs_task`, `became_needs_split` (`state` set to `became`: use `POST …/became`), or from inside a run `run_over`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3151,7 +3085,7 @@
             }
           },
           "409": {
-            "description": "`became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`became_needs_note` (a task or a reminder), `nothing_made` (no item was made from it), `item_closed` (done or won't do), `heap_archived`, or from inside a run `run_over`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3274,7 +3208,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived` or `too_many_comments`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived` or `too_many_comments`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3479,7 +3413,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `too_many_documents` (the item has 50), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`, `too_many_documents` (the item has 50)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3839,7 +3773,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3982,7 +3916,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4251,7 +4185,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `too_many_versions` (the document has 500), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`, `too_many_versions` (the document has 500)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4459,7 +4393,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), `too_many_item_images` or `item_images_too_large` (the item's stored images, whether a version names them or not, are at a server limit; re-uploading an image the item has still works), or `version_conflict` (the item moved while the upload waited)",
+            "description": "`heap_archived`, `too_many_item_images` or `item_images_too_large` (the item's stored images, whether a version names them or not, are at a server limit; re-uploading an image the item has still works), or `version_conflict` (the item moved while the upload waited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4690,7 +4624,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap is full), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team), or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`version_conflict`, `item_closed`, `heap_archived` (either heap), `heap_full` (the target heap is full), or `note_has_heaps` (moving a note that heaps were made from, archived ones included, to another team)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5095,7 +5029,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed` or `too_many_questions`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first), or `unshown_comments` (made in a run while the person's comment is unshown; the title shows it)",
+            "description": "`heap_archived`, `item_closed` or `too_many_questions`, or `unshown_comments` (made in a run while the person's comment is unshown; the title shows it)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5237,7 +5171,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`, `question_answered`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`version_conflict`, `question_answered`, `item_closed` or `heap_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5359,7 +5293,7 @@
             }
           },
           "409": {
-            "description": "`reopen_window_expired`, `heap_full` (the heap is full) or `version_conflict`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`reopen_window_expired`, `heap_full` (the heap is full) or `version_conflict`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5472,7 +5406,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived`, `item_closed`, `steps_need_task` or `too_many_steps`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5614,7 +5548,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`, `item_closed` or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`version_conflict`, `item_closed` or `heap_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5748,7 +5682,7 @@
             }
           },
           "409": {
-            "description": "`became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`became_needs_note` (a task or a reminder), `item_closed` (the note or the task is done, won't do, or the note already became), `steps_need_task` (the target is a note), `too_many_steps`, `heap_archived`, or from inside a run `run_over`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5783,7 +5717,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Sends an open item to an agent: opens a turn with a `reach` and an optional `line`, and answers with the whole\nitem. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks\na `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent\n`all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's\n`version` doesn't change. It takes a `changed_at` instead, the item's as the sender read it: the send is refused as\n`item_changed` when someone else changed the item since (a send without it goes on whatever changed). An item with\nan open question may be sent: the turn opens, and the item waits as before.\nA blocked item can't be sent until it is unblocked.",
+        "summary": "Sends an open item to an agent: opens a turn with a `reach` and an optional `line`, and answers with the whole\nitem. The turn goes to the item's `next_goal`, worked out from the item, unless the request picks\na `goal` from the item's `goal_choices`: a note as written may go straight to `defined`. A note as written sent\n`all_the_way` opens at `defined` whichever goal it names, in one run. It needs no `If-Match`, and the item's\n`version` doesn't change. An item with an open question may be sent: the turn opens, and the\nitem waits as before.\nA blocked item can't be sent until it is unblocked.",
         "operationId": "send_to_agent",
         "parameters": [
           {
@@ -5871,7 +5805,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it), `item_held` (an agent another person sent it to has the item; the title says whose; take it back first) or `item_changed` (someone else changed the item since `changed_at`; the title says what, and the `hint` is the item's `changed_at` now)",
+            "description": "`heap_archived`, `item_closed`, `turn_open` (an agent already has the item) or `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5997,7 +5931,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Asks for changes to the work an agent brought to a stable state short of done, and answers with the whole item.\nThe `line` says what is wrong and is required. The latest turn, which reached its goal, is marked redone; the item's\nstage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote\nstays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any\nmember who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes\nonly when the stage does. It takes a `changed_at` as the send does, and is refused as `item_changed` the same way.\nAn item with no reached turn to redo (one with an open turn, whose latest turn was taken back or was redone already,\nor a reminder) is `nothing_to_redo`.",
+        "summary": "Asks for changes to the work an agent brought to a stable state short of done, and answers with the whole item.\nThe `line` says what is wrong and is required. The latest turn, which reached its goal, is marked redone; the item's\nstage goes back to where that turn's first run found it (its kind is not changed back, and what the agent wrote\nstays); and a new turn opens to the same goal with the line. `turn_redone` and `turn_opened` are recorded. Any\nmember who may edit items may; an agent in a run may not. It needs no `If-Match`, and the item's `version` changes\nonly when the stage does.\nAn item with no reached turn to redo (one with an open turn, whose latest turn was taken back or was redone already,\nor a reminder) is `nothing_to_redo`.",
         "operationId": "redo_turn",
         "parameters": [
           {
@@ -6085,7 +6019,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it) or `item_changed` (someone else changed the item since `changed_at`; the `hint` is the item's `changed_at` now)",
+            "description": "`heap_archived`, `item_closed`, `nothing_to_redo`, `heap_not_agents` (your agent doesn't take work from the item's heap; repeat with `accept_heap` to add it)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6188,7 +6122,7 @@
             }
           },
           "409": {
-            "description": "`heap_archived` or `turn_not_stuck`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`heap_archived` or `turn_not_stuck`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7385,7 +7319,7 @@
         "tags": [
           "work"
         ],
-        "summary": "Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET\n/work/next` chooses, under the locks of every given heap. Before choosing, it writes every run on those heaps that\nnobody has heard from for 30 minutes as failed. The run belongs to the caller; another user who uses its ID gets\n`404`. `201` with the run, or `200` with `run` `null` when nothing waits for an agent. A claim is not audited: runs\nare their own record. A claim that names an `agent` makes it when it is new and sets when it last claimed, whether or\nnot a run starts, and the run is recorded as the agent's.",
+        "summary": "Claims the next item of the queue over some heaps (none means your agent's heaps) and starts a run on it, as `GET\n/work/next` chooses. Before choosing, it writes every run on those heaps that nobody has heard from for 30 minutes\nas failed. The run belongs to the caller; another user who uses its ID gets `404`. `201` with the run, or `200` with\n`run` `null` when nothing waits for an agent. A claim is not audited: runs are their own record. A claim that names\nan `agent` makes it when it is new and sets when it last claimed, whether or not a run starts, and the run is\nrecorded as the agent's.",
         "operationId": "claim_run",
         "requestBody": {
           "content": {
@@ -8239,7 +8173,7 @@
         "tags": [
           "work"
         ],
-        "summary": "Fires the watch of a turn: under the heap's lock, when the turn is open and has a watch, clears it and adds a\ncomment on the item as the caller, outside any run: `Back from watching <url>:`, a blank line, then `what`. No audit\nentry of its own: the comment's is recorded. The item is in the queue again at its ranked place.",
+        "summary": "Fires the watch of a turn: when the turn is open and has a watch, clears it and adds a comment on the item as the\ncaller, outside any run: `Back from watching <url>:`, a blank line, then `what`. No audit entry of its own: the\ncomment's is recorded. The item is in the queue again at its ranked place.",
         "operationId": "fire_watch",
         "parameters": [
           {
@@ -8297,7 +8231,7 @@
             }
           },
           "409": {
-            "description": "`watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`, or `item_held` (an agent another person sent it to has the item; the title says whose; take it back first)",
+            "description": "`watch_over`: the turn has ended or has no watch, and nothing was written; or `heap_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8742,7 +8676,7 @@
               "held": {
                 "type": "integer",
                 "format": "int32",
-                "description": "Open turns in this heap that the caller opened, with or without a run. A teammate's aren't counted.",
+                "description": "Open turns in this heap that the caller opened, with or without a run.",
                 "minimum": 0
               }
             }
@@ -9994,17 +9928,12 @@
         "type": "object",
         "description": "An image uploaded to an item.",
         "required": [
-          "address",
-          "content_type"
+          "address"
         ],
         "properties": {
           "address": {
             "type": "string",
             "description": "What a document's Markdown names it by: `image:` and the SHA-256 of its bytes, in 64 lowercase hex characters."
-          },
-          "content_type": {
-            "type": "string",
-            "description": "`image/png`, `image/jpeg`, `image/gif` or `image/webp`."
           }
         }
       },
@@ -10816,24 +10745,6 @@
           }
         }
       },
-      "HeldWithNote": {
-        "type": "object",
-        "description": "The open turn of the note an item was split from, which holds the item for the caller.",
-        "required": [
-          "holder",
-          "opened_label"
-        ],
-        "properties": {
-          "holder": {
-            "$ref": "#/components/schemas/UserRef",
-            "description": "The person whose agent has the note."
-          },
-          "opened_label": {
-            "type": "string",
-            "description": "How long ago the turn opened, as `turn.opened_label` says it."
-          }
-        }
-      },
       "Item": {
         "type": "object",
         "required": [
@@ -10865,8 +10776,6 @@
           "holder",
           "origin",
           "added_in_run",
-          "held_with_note",
-          "changed_at",
           "version",
           "allowed_actions"
         ],
@@ -10951,14 +10860,6 @@
                 "description": "How the blocker stopped holding the item, when it did: closed, or moved to another heap. The item stays blocked\nand waits for the caller (`waits_for_you`), who unblocks it, closes it or picks another blocker. `null`\notherwise."
               }
             ]
-          },
-          "changed_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The time of the newest entry of the item's history, its steps, comments, questions and documents included.\nUTC milliseconds. Send it back as `changed_at` when sending the item to an agent or asking for\nchanges, so the server refuses if someone else changed it since. `null` in the ranked list and other lists, and\non an item with no history."
           },
           "closed_at": {
             "type": [
@@ -11075,17 +10976,6 @@
           "heap_id": {
             "type": "string",
             "format": "uuid"
-          },
-          "held_with_note": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/HeldWithNote",
-                "description": "The note this item was split from holds it for the caller: its open turn is someone else's and the item has\nnone of its own, so only that person may change it, and taking it back is done on the note (`origin`). `null`\notherwise, and for the holder. `allowed_actions` already say what the caller may do."
-              }
-            ]
           },
           "holder": {
             "oneOf": [
@@ -11277,7 +11167,7 @@
           },
           "waits_for_you": {
             "type": "boolean",
-            "description": "Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone blocker,\nand its open turn, if any, is not held by someone else: it waits for the caller, and `GET /me/waiting` lists\nit. On every response, lists included; always `false` on a closed item and in an archived heap."
+            "description": "Whether the item is open, in an active heap, and has an open question, a stuck agent turn or a gone\nblocker: it waits for the caller, and `GET /me/waiting` lists\nit. On every response, lists included; always `false` on a closed item and in an archived heap."
           },
           "with_agent": {
             "type": "boolean",
@@ -12217,14 +12107,6 @@
             "type": "string",
             "description": "The day it was made, in the request's timezone: \"today\", \"yesterday\", \"3 Nov\", or \"3 Nov 2025\"."
           },
-          "expires_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "UTC milliseconds. `null` for a token that never expires."
-          },
           "expires_label": {
             "type": [
               "string",
@@ -12236,14 +12118,6 @@
             "type": "string",
             "format": "uuid",
             "description": "Names the token in `DELETE /me/personal-tokens/{id}`."
-          },
-          "last_used_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "UTC milliseconds, precise to a minute. `null` until it is first used."
           },
           "last_used_label": {
             "type": [
@@ -12391,7 +12265,7 @@
               "string",
               "null"
             ],
-            "description": "The key of the item the error is about, when it is one other than the item asked for: the item a run holds,\nfor `run_wrong_item`; the held item, for `item_held`."
+            "description": "The key of the item the error is about, when it is one other than the item asked for: the item a run holds,\nfor `run_wrong_item`."
           },
           "merge_reach": {
             "oneOf": [
@@ -13066,14 +12940,6 @@
             "type": "boolean",
             "description": "Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it changes asked in\nsuch a heap are `heap_not_agents`."
           },
-          "changed_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the\nitem (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and\nits `hint` is the item's `changed_at` now. Absent or `null`: no check."
-          },
           "line": {
             "type": "string",
             "description": "What is wrong: plain text, 1 to 2,000 characters, line breaks allowed. Required."
@@ -13492,14 +13358,6 @@
           "accept_heap": {
             "type": "boolean",
             "description": "Add the item's heap to your agent's heaps if it isn't one, in the same request. Without it a send in such a\nheap is `heap_not_agents`."
-          },
-          "changed_at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The item's `changed_at` as the client read it, UTC milliseconds. If someone other than the caller changed the\nitem (a comment, a step, an edit: any entry of its history) after that time, the request is `item_changed`, and\nits `hint` is the item's `changed_at` now. Absent or `null`: no check."
           },
           "goal": {
             "oneOf": [
@@ -14650,7 +14508,7 @@
           "waiting_count": {
             "type": "integer",
             "format": "int32",
-            "description": "How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,\nand not held by someone else. An item counts once.",
+            "description": "How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker.\nAn item counts once.",
             "minimum": 0
           }
         }
@@ -14680,7 +14538,7 @@
           "waiting_count": {
             "type": "integer",
             "format": "int32",
-            "description": "How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker,\nand not held by someone else. An item counts once.",
+            "description": "How many items in the given heaps wait for the person: with an open question, a stuck turn or a gone blocker.\nAn item counts once.",
             "minimum": 0
           }
         }
@@ -14694,8 +14552,7 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "heap_session",
-        "description": "Named `__Host-heap_session` when the server is reached over HTTPS."
+        "name": "heap_session"
       }
     }
   },

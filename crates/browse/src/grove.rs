@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Mutex, PoisonError};
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
 
@@ -78,13 +79,13 @@ impl Grove {
 
     /// The same, with `input` on its standard input.
     async fn run_with(&self, command: &str, args: Vec<OsString>, input: &[u8]) -> Result<Value, GroveError> {
-        let mut child = Command::new(&self.bin)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(GroveError::Spawn)?;
+        let mut child = start(
+            Command::new(&self.bin)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )?;
         if let Some(mut stdin) = child.stdin.take() {
             // `grove` may refuse without reading it, and says why. Dropped here, which ends the input.
             let _ = stdin.write_all(input).await;
@@ -116,17 +117,17 @@ impl Grove {
 
     /// `grove watch` on the graph, which says on its standard output that the graph changed, and ends when it is dropped.
     pub fn watch(&self, root: &Path) -> Result<Child, GroveError> {
-        Command::new(&self.bin)
-            .arg("--graph")
-            .arg(root)
-            .arg("watch")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            // It may name the graph's folder, which isn't for the log.
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(GroveError::Spawn)
+        start(
+            Command::new(&self.bin)
+                .arg("--graph")
+                .arg(root)
+                .arg("watch")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                // It may name the graph's folder, which isn't for the log.
+                .stderr(Stdio::null())
+                .kill_on_drop(true),
+        )
     }
 
     /// The graphs of the configuration, in its order.
@@ -182,6 +183,14 @@ impl Grove {
     }
 }
 
+/// Starts a program, one at a time. macOS can't make a pipe that other programs don't get in one step, so a `grove watch`
+/// started at the same moment could hold the end of another's output, which would then never end.
+fn start(command: &mut Command) -> Result<Child, GroveError> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    command.spawn().map_err(GroveError::Spawn)
+}
+
 /// A query for the records named `name`, compared by key, as a wikilink finds its record. Two are enough to tell that
 /// the name is ambiguous.
 pub fn named(name: &str) -> String {
@@ -207,6 +216,26 @@ fn quoted(text: &str) -> String {
 mod tests {
     use super::*;
     use googletest::prelude::*;
+    use std::time::Duration;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_grove_prints_ends_while_a_watch_starts() {
+        // `echo` prints its arguments, and `yes` goes on as a watch does.
+        let grove = |bin: &str| Grove::new(bin.into());
+        for _ in 0..300 {
+            let watch = tokio::spawn({
+                let yes = grove("/usr/bin/yes");
+                async move { yes.watch(Path::new("graph")) }
+            });
+            let read = tokio::spawn({
+                let echo = grove("/bin/echo");
+                async move { echo.run("echo", vec!["1".into()]).await }
+            });
+            let read = tokio::time::timeout(Duration::from_secs(10), read).await;
+            drop(watch.await.expect("it starts"));
+            assert_eq!(read.expect("it ends").expect("it runs").expect("a number"), 1);
+        }
+    }
 
     #[gtest]
     fn a_name_is_quoted_in_the_query() {

@@ -186,8 +186,8 @@ impl Services {
 
     /// The heap with what the caller may do with it. A heap that isn't the caller's gets [`ServiceError::NotFound`].
     pub async fn load_heap(&self, principal: Principal, heap_id: HeapId) -> Result<HeapView, ServiceError> {
-        let access = authorize_heap(&self.db, principal, heap_id).await?;
-        load_heap_view(&self.db, access.heap, principal.user_id, self.now()).await
+        let heap = authorize_heap(&self.db, principal, heap_id).await?;
+        load_heap_view(&self.db, heap, principal.user_id, self.now()).await
     }
 
     /// Changes the heap's name, slug, context, links, prepare setting or parent if it is still at version `expected`. An
@@ -212,7 +212,7 @@ impl Services {
         expected: Version,
     ) -> Result<HeapView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let current = authorize_heap_write(&txn, principal, heap_id).await?.heap;
+        let current = authorize_heap_write(&txn, principal, heap_id).await?;
         let team_heaps = if patch.parent.is_some() {
             authorize_team_write(&txn, principal, current.team_id).await?
         } else {
@@ -363,8 +363,7 @@ impl Services {
         expected: Version,
     ) -> Result<HeapView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap_write(&txn, principal, heap_id).await?;
-        let heap = access.heap;
+        let heap = authorize_heap_write(&txn, principal, heap_id).await?;
         if heap.version != expected {
             return Err(ServiceError::VersionConflict {
                 expected,
@@ -415,8 +414,8 @@ impl Services {
     /// priority should end up as, so repeating or racing it is safe, and the last write wins. Setting the stored value
     /// (or the default with no row) succeeds and writes nothing.
     ///
-    /// A change is recorded in the caller's personal team and not the heap's, since the value is private and a
-    /// team's log would show it to teammates.
+    /// A change is recorded in the caller's personal team and not the heap's, since it is the
+    /// person's setting.
     pub async fn set_heap_priority(
         &self,
         principal: Principal,
@@ -428,10 +427,10 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap(&txn, principal, heap_id).await?;
+        let heap = authorize_heap(&txn, principal, heap_id).await?;
         let before = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         if before == priority {
-            return load_heap_view(&txn, access.heap, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, heap, principal.user_id, self.now()).await;
         }
         let now = self.now();
         store::heap_priorities::upsert_heap_priority(&txn, principal.user_id, heap_id, priority, now).await?;
@@ -443,13 +442,13 @@ impl Services {
             *principal.user_id.as_uuid(),
             json!({
                 AuditField::HeapId.code(): heap_id.to_string(),
-                AuditField::Name.code(): access.heap.name.as_str(),
+                AuditField::Name.code(): heap.name.as_str(),
                 AuditField::Priority.code(): { "before": before.get(), "after": priority.get() },
             }),
             now,
         );
         store::audit::insert_audit_entry(&txn, &entry).await?;
-        let view = load_heap_view(&txn, access.heap, principal.user_id, now).await?;
+        let view = load_heap_view(&txn, heap, principal.user_id, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(%heap_id, user_id = %principal.user_id, priority = priority.get(), "heap priority set");
         Ok(view)
@@ -476,7 +475,7 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         let personal_team = self.load_personal_team(&self.db, &user).await?;
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let access = authorize_heap(&txn, principal, heap_id).await?;
+        let heap = authorize_heap(&txn, principal, heap_id).await?;
         let before = store::users::find_default_heap(&txn, principal.user_id).await?;
         let after = if set {
             Some(heap_id)
@@ -491,11 +490,11 @@ impl Services {
         store::users::set_default_heap(&txn, principal.user_id, after).await?;
         // The names, for account history. The replaced default may be a heap of a team the caller has left: its name
         // now isn't theirs to see, so it is left unnamed.
-        let name = access.heap.name.as_str();
+        let name = heap.name.as_str();
         let before_name = match before {
             Some(id) if id == heap_id => Some(name.to_owned()),
             Some(id) => match authorize_heap(&txn, principal, id).await {
-                Ok(replaced) => Some(replaced.heap.name.as_str().to_owned()),
+                Ok(replaced) => Some(replaced.name.as_str().to_owned()),
                 Err(ServiceError::NotFound) => None,
                 Err(error) => return Err(error),
             },
@@ -559,7 +558,7 @@ impl Services {
         with_descendants: bool,
     ) -> Result<HeapView, ServiceError> {
         let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let current = authorize_heap(&txn, principal, heap_id).await?.heap;
+        let current = authorize_heap(&txn, principal, heap_id).await?;
         let team_heaps = authorize_team_write(&txn, principal, current.team_id).await?;
         if current.is_archived() == archived {
             return load_heap_view(&txn, current, principal.user_id, self.now()).await;

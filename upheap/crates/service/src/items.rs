@@ -348,15 +348,13 @@ impl Services {
         requested_as_of: Option<Timestamp>,
         view: &ListView,
     ) -> Result<RankedList, ServiceError> {
-        let access = authorize_heap(&self.db, principal, heap_id).await?;
+        let heap = authorize_heap(&self.db, principal, heap_id).await?;
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
         if view.children == ChildrenMode::Direct {
-            return self
-                .list_ranked_with_children(principal, access.heap, as_of, now, view)
-                .await;
+            return self.list_ranked_with_children(principal, heap, as_of, now, view).await;
         }
-        self.rank_heap_list(access.heap, as_of, now, view).await
+        self.rank_heap_list(heap, as_of, now, view).await
     }
 
     /// The time a list ranks at: `requested_as_of` unless it's in the future or more than [`MAX_AS_OF_AGE`] old, then
@@ -617,11 +615,11 @@ impl Services {
         draft: WeightsDraft,
         limit: usize,
     ) -> Result<RankingPreview, ServiceError> {
-        let access = authorize_heap(&self.db, principal, heap_id).await?;
+        let heap = authorize_heap(&self.db, principal, heap_id).await?;
         let as_of = self.now();
         let items = load_ranked_items(&self.db, heap_id, as_of).await?;
         let heap_tags = store::tags::list_tags(&self.db, heap_id).await?;
-        let tag_order = ordered_tags(&access.heap.tag_order, &heap_tags);
+        let tag_order = ordered_tags(&heap.tag_order, &heap_tags);
         let drafted_tag_order = match &draft.tag_order {
             Some(order) => {
                 let distinct: BTreeSet<TagId> = order.iter().copied().collect();
@@ -633,10 +631,10 @@ impl Services {
             }
             None => tag_order.clone(),
         };
-        let drafted_policy = draft.heap.apply(&access.heap.policy);
+        let drafted_policy = draft.heap.apply(&heap.policy);
 
         let view = ListView::default();
-        let current = ranked_group(&view, &items, &access.heap.policy, &tag_order, as_of);
+        let current = ranked_group(&view, &items, &heap.policy, &tag_order, as_of);
         let drafted = ranked_group(&view, &items, &drafted_policy, &drafted_tag_order, as_of);
         let current_positions: HashMap<ItemId, usize> =
             current.iter().enumerate().map(|(i, id)| (*id, i + 1)).collect();
@@ -668,7 +666,7 @@ impl Services {
         heap_id: HeapId,
         after: Option<ClosedCursor>,
     ) -> Result<ClosedPage, ServiceError> {
-        let access = authorize_heap(&self.db, principal, heap_id).await?;
+        let heap = authorize_heap(&self.db, principal, heap_id).await?;
         let limit = self.page_size;
         // One extra row tells whether another page follows.
         let mut items = store::items::list_closed_items(&self.db, heap_id, after, limit + 1).await?;
@@ -684,12 +682,8 @@ impl Services {
             })
             .flatten();
 
-        let items = self.closed_item_views(principal, &access.heap, items).await?;
-        Ok(ClosedPage {
-            heap: access.heap,
-            items,
-            next,
-        })
+        let items = self.closed_item_views(principal, &heap, items).await?;
+        Ok(ClosedPage { heap, items, next })
     }
 
     /// Closed items of `heap`, as its Closed list shows them, in the order given.
@@ -806,9 +800,9 @@ impl Services {
         if send.is_some() && run.is_some() {
             return Err(run_forbidden(RunForbidden::AddSent));
         }
-        let access = authorize_heap_write(&txn, principal, heap_id).await?;
+        let heap = authorize_heap_write(&txn, principal, heap_id).await?;
         let origin_item = match fields.origin {
-            Some(origin) => Some(self.find_origin(&txn, &fields, &access.heap, origin).await?),
+            Some(origin) => Some(self.find_origin(&txn, &fields, &heap, origin).await?),
             None => None,
         };
         if let Some(run) = &run {
@@ -884,7 +878,7 @@ impl Services {
         self.ensure_heap_has_room(&txn, heap_id).await?;
         store::items::insert_item(&txn, &item).await?;
         let entry = self.item_audit_entry(
-            &access.heap,
+            &heap,
             recorded,
             AuditAction::ItemCreated,
             &item,
@@ -895,7 +889,7 @@ impl Services {
         for step in &steps {
             store::steps::insert_step(&txn, step).await?;
             let entry = self.item_audit_entry(
-                &access.heap,
+                &heap,
                 recorded,
                 AuditAction::StepAdded,
                 &item,
@@ -910,7 +904,7 @@ impl Services {
         // A reminder gets none: no turn opens on one. Nor does an item a run adds: it is already prepared.
         // Only where the adder's agent takes work from the heap; otherwise the item is added unsent, and the answer
         // says so.
-        let prepares = access.heap.agents_prepare && item.kind != Kind::Reminder && run.is_none();
+        let prepares = heap.agents_prepare && item.kind != Kind::Reminder && run.is_none();
         let takes_work = send.is_some() || !prepares || takes_work_from(&txn, principal.user_id, heap_id).await?;
         let not_sent = (prepares && !takes_work).then_some(NotSent::HeapNotAgents);
         let wanted =
@@ -928,7 +922,7 @@ impl Services {
             );
             store::turns::insert_turn(&txn, &turn).await?;
             let entry = self.item_audit_entry(
-                &access.heap,
+                &heap,
                 principal,
                 AuditAction::TurnOpened,
                 &item,
@@ -966,7 +960,7 @@ impl Services {
         // A new item has no reached turn to ask changes of.
         let allowance = item_allowance(
             &item,
-            &access.heap,
+            &heap,
             // The creator opened it, so it is theirs.
             turn.is_some().then_some(OpenTurn { stuck: false }),
             None,
@@ -1051,7 +1045,7 @@ impl Services {
         let item = store::items::find_item(&self.db, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap(&self.db, principal, item.heap_id).await?;
+        let heap = authorize_heap(&self.db, principal, item.heap_id).await?;
         let steps = store::steps::list_steps(&self.db, item.id).await?;
         let questions = store::questions::list_questions(&self.db, item.id).await?;
         let comments = store::comments::list_comments(&self.db, item.id).await?;
@@ -1059,7 +1053,7 @@ impl Services {
         let open_turn = store::turns::find_open_turn(&self.db, item.id).await?;
         build_item_view(
             &self.db,
-            &access.heap,
+            &heap,
             principal.user_id,
             item,
             ItemChildren {
@@ -1094,7 +1088,7 @@ impl Services {
         let current = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, current.heap_id)
+        let heap = authorize_heap_write(&txn, principal, current.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         if principal.run.is_some() {
@@ -1126,7 +1120,7 @@ impl Services {
         }
         let Some(edited) = edited else {
             let children = ItemChildren::read(&txn, current.id).await?;
-            let view = build_item_view(&txn, &access.heap, principal.user_id, current, children, now).await?;
+            let view = build_item_view(&txn, &heap, principal.user_id, current, children, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
@@ -1141,16 +1135,16 @@ impl Services {
             // nothing else to take back.
         } else if edited.state.kind() == StateKind::InProgress && current.state.kind() != StateKind::InProgress {
             turns_taken_back = self
-                .take_back_open_turn(&txn, &access.heap, principal, current.id, TakeBackWhy::Started, now)
+                .take_back_open_turn(&txn, &heap, principal, current.id, TakeBackWhy::Started, now)
                 .await?
                 .into();
         } else if edited.is_closed() && !current.is_closed() {
             (turns_taken_back, questions_withdrawn) = self
-                .end_work_for_close(&txn, &access.heap, principal, &current, TurnOnClose::TakeBack, now)
+                .end_work_for_close(&txn, &heap, principal, &current, TurnOnClose::TakeBack, now)
                 .await?;
         }
         let (saved, freed) = self
-            .save_edited_item(&txn, &access.heap, principal, &current, &edited, now)
+            .save_edited_item(&txn, &heap, principal, &current, &edited, now)
             .await?;
         // A person setting the stage to a turn's goal or past it is the agent's work done by hand: the turn ends as
         // reached, after the item's entry so the history reads in order. Starting or closing took the turn back above.
@@ -1161,7 +1155,7 @@ impl Services {
             if let Some(turn) = open {
                 self.end_met_turn(
                     &txn,
-                    &access.heap,
+                    &heap,
                     principal,
                     &turn,
                     &saved,
@@ -1173,7 +1167,7 @@ impl Services {
             }
         }
         let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &access.heap, principal.user_id, saved, children, now).await?;
+        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
 
         tracing::info!(heap_id = %view.item.heap_id, item_id = %view.item.id, user_id = %principal.user_id, version = view.item.version.get(), turns_taken_back, questions_withdrawn, freed, "item updated");

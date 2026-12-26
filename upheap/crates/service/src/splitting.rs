@@ -60,10 +60,9 @@ impl Services {
         let note = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, note.heap_id)
+        let heap = &authorize_heap_write(&txn, principal, note.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
-        let heap = &access.heap;
         // A run's became writes the tasks of the heaps made from the note.
         let candidates = if principal.run.is_some() {
             store::heaps::list_heaps_made_from(&txn, &[item_id]).await?
@@ -323,7 +322,7 @@ impl Services {
         let note = store::items::find_item(&txn, item_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let access = authorize_heap_write(&txn, principal, note.heap_id)
+        let heap = &authorize_heap_write(&txn, principal, note.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
         let now = self.now();
@@ -331,7 +330,6 @@ impl Services {
         if let Some(scope) = &scope {
             self.ensure_comments_shown(&txn, &scope.run).await?;
         }
-        let heap = &access.heap;
         let became = note
             .became(principal.user_id, now)?
             .ok_or(ItemError::Closed { item_id })?;

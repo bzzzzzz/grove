@@ -16,7 +16,6 @@ pub struct Ended {
 }
 
 /// Ends every process whose environment has `UPHEAP_RUN=<run_id>`, and returns them. Blocks for up to the grace.
-#[cfg(unix)]
 pub fn end_run(run_id: &str) -> Vec<Ended> {
     use sysinfo::{ProcessRefreshKind, UpdateKind};
 
@@ -40,7 +39,6 @@ pub fn end_run(run_id: &str) -> Vec<Ended> {
 }
 
 /// Ends every process whose working directory is `dir` or inside it, and returns them. Blocks for up to the grace.
-#[cfg(unix)]
 pub fn end_inside(dir: &Path) -> Vec<Ended> {
     use sysinfo::{ProcessRefreshKind, UpdateKind};
 
@@ -58,24 +56,12 @@ pub fn end_inside(dir: &Path) -> Vec<Ended> {
     ended
 }
 
-#[cfg(not(unix))]
-pub fn end_run(_run_id: &str) -> Vec<Ended> {
-    Vec::new()
-}
-
-#[cfg(not(unix))]
-pub fn end_inside(_dir: &Path) -> Vec<Ended> {
-    Vec::new()
-}
-
 /// How often the processes are looked for again while they end.
-#[cfg(unix)]
 const RESCAN_EVERY: std::time::Duration = std::time::Duration::from_millis(75);
 
 /// Sends `TERM` to every process of this user, other than this one, that `matches`; scans again until none is left or
 /// the grace is over, and sends `KILL` to what the last scan found. The scan is repeated rather than polling the pids,
 /// so a pid reused meanwhile doesn't match, and a process respawned during the grace is found.
-#[cfg(unix)]
 fn end(refresh: sysinfo::ProcessRefreshKind, matches: impl Fn(&sysinfo::Process) -> bool) -> Vec<Ended> {
     use rustix::process::{Pid, Signal, kill_process};
     use sysinfo::{ProcessesToUpdate, System};
