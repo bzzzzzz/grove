@@ -9,6 +9,7 @@ import { useHeap } from "../api/queries/heaps";
 import { useItem } from "../api/queries/items";
 import { useMe, useWaiting } from "../api/queries/me";
 import { BlockerGoneRow, blockerGoneWord, type GoneBlocker } from "../components/BlockerGoneRow";
+import { textLinkClass } from "../components/buttons";
 import { InlineError, PageError } from "../components/ErrorText";
 import { kindWord, QuestionRow } from "../components/ItemQuestions";
 import { proposalSummary } from "../components/proposalSummary";
@@ -249,7 +250,7 @@ function RowLine({ row, team }: { row: WaitingRow; team: string | undefined }) {
         data-row-link={row.item.key}
         // A finger gets a 44 px target: padding on an inline link grows what it catches without changing the line, so a
         // long title still wraps in place.
-        className="font-medium text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:py-4"
+        className={`font-medium ${textLinkClass} pointer-coarse:py-4`}
       >
         {row.item.title}
       </Link>

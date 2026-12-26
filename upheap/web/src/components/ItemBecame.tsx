@@ -1,11 +1,9 @@
 import { Link } from "@tanstack/react-router";
 
 import type { Item, StepState } from "../api/schema";
+import { textLinkClass } from "./buttons";
 import { useOverListLink } from "./overList";
 import { becameWords, STATE_LABELS } from "./labels";
-
-const linkClass =
-  "text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent";
 
 const STEP_STATE_LABELS: Record<StepState, string> = {
   open: "Open",
@@ -38,7 +36,7 @@ export function ItemBecame({ item }: { item: Item }) {
               to="/teams/$team/heaps/$heap/items/$item"
               params={{ team: child.heap.team_slug, heap: child.heap.slug, item: child.key }}
               {...overList({ team: child.heap.team_slug, heap: child.heap.slug }, child.key)}
-              className={linkClass}
+              className={textLinkClass}
             >
               {child.title}
             </Link>
@@ -53,7 +51,7 @@ export function ItemBecame({ item }: { item: Item }) {
                 to="/teams/$team/heaps/$heap/items/$item"
                 params={{ team: step.task.heap.team_slug, heap: step.task.heap.slug, item: step.task.key }}
                 {...overList({ team: step.task.heap.team_slug, heap: step.task.heap.slug }, step.task.key)}
-                className={linkClass}
+                className={textLinkClass}
               >
                 “{step.task.title}”
               </Link>
@@ -67,7 +65,7 @@ export function ItemBecame({ item }: { item: Item }) {
             <Link
               to="/teams/$team/heaps/$heap"
               params={{ team: heap.team_slug, heap: heap.slug }}
-              className={linkClass}
+              className={textLinkClass}
             >
               “{heap.name}”
             </Link>

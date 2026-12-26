@@ -238,14 +238,12 @@ export function Disclosure({
 export function HistoryDisclosure({
   scope,
   entityId,
-  label = "History",
   className = "mt-1",
   showEntity,
   section,
 }: {
   scope: AuditScope;
   entityId?: string;
-  label?: string;
   /** Each entry names the entity it is about, as in a team's history. */
   showEntity?: boolean;
   /** As `Disclosure`'s. */
@@ -254,7 +252,7 @@ export function HistoryDisclosure({
   className?: string;
 }) {
   return (
-    <Disclosure label={label} className={className} section={section}>
+    <Disclosure label="History" className={className} section={section}>
       <AuditHistory scope={scope} entityId={entityId} showEntity={showEntity} />
     </Disclosure>
   );

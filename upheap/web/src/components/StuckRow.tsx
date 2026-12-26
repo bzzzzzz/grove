@@ -6,13 +6,11 @@ import { ApiProblem, type HeapRef } from "../api/client";
 import type { WaitingStuck } from "../api/schema";
 import { useRetryTurn, useTakeBack } from "../api/queries/turns";
 import { TAKE_BACK_QUESTION } from "./agentConfirm";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, focusClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { InlineConfirm } from "./InlineConfirm";
 import { useConfirmation } from "./useConfirmation";
 import { Saving } from "./Saving";
-
-const focusClass = "outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent";
 
 const isNotStuck = (error: Error) => error instanceof ApiProblem && error.code === "turn_not_stuck";
 

@@ -92,8 +92,8 @@ export function rowOf(key: string) {
  * move it with the keyboard.
  *
  * Another page can show the row for its own list: `link` opens the item there instead of over its heap's list,
- * `heapLabel` says which heap it is in, as a link to that heap's list, and without `filters` the row shows no tag or
- * parameter chips.
+ * `heapLabel` says which heap it is in, as a link to that heap's list, and without `filters` the row shows no tag
+ * chips.
  */
 export function ItemRow({
   entry,
@@ -707,7 +707,7 @@ function SwipeActions({
 }
 
 /** A due time as the server labels it. Only an exact due time says "Due", and only it can be overdue. */
-export function DueChip({ due }: { due: NonNullable<Item["due"]> }) {
+function DueChip({ due }: { due: NonNullable<Item["due"]> }) {
   return (
     <span
       className={

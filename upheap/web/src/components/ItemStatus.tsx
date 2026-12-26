@@ -228,7 +228,6 @@ function RankChip({ entry }: { entry: RankedItem }) {
         {hasContributors && (
           <ul className="flex flex-col gap-2">
             {entry.contributors.map((contributor, index) => (
-              // A factor can come up more than once, such as two parameters.
               <li key={index} className="flex flex-col gap-1">
                 <span className="text-sm">
                   {contributor.label}

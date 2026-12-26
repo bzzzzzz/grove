@@ -1,7 +1,7 @@
 import { Centred } from "@grove/web-shared/states";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Ellipsis } from "lucide-react";
-import { useState, type FormEvent, type Ref } from "react";
+import { useState, type Ref } from "react";
 import { Button, Menu, MenuTrigger } from "react-aria-components";
 
 import { isNotFound } from "../api/client";
@@ -13,19 +13,17 @@ import { useArchiveHeap } from "../components/archiveHeap";
 import { AuditHistory } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { InlineError, PageError } from "../components/ErrorText";
-import { Field } from "../components/Field";
 import { PHONE, useMedia } from "../components/media";
 import { MenuEntry, MenuPopover } from "../components/Menu";
+import { NameAndLinkForm } from "../components/NameAndLinkForm";
 import { NameForm, type NameFormClasses } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";
-import { useNameAndLinkFields } from "../components/useNameAndLinkFields";
 import { ProblemText } from "../components/ProblemText";
 import { useReturnFocus } from "../components/useConfirmation";
 import { useTeamName } from "../components/teamName";
 import { NewTagForm, TagRow, tagCardClass, type TagSettings } from "./TagSettings";
 import { cardClass, moreButtonClass, sectionTitleClass } from "./teamStyles";
 import { TeamNotFound } from "../components/NotFound";
-import { Saving } from "../components/Saving";
 
 /** Name and link name forms in the design tokens, as on Account. */
 const nameFormClasses: NameFormClasses = {
@@ -199,66 +197,16 @@ function HeapsSection({ team, phone }: { team: Team; phone: boolean }) {
  */
 function NewHeapForm({ team, onClose }: { team: string; onClose: () => void }) {
   const create = useCreateHeap(team);
-  const { formRef, field, name, slug, otherError } = useNameAndLinkFields(create);
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    create.mutate({ name, ...(slug !== "" && { slug }) }, { onSuccess: onClose });
-  };
-
   return (
-    <form
-      ref={formRef}
-      aria-label="New heap"
-      onSubmit={submit}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          onClose();
-        }
-      }}
-      noValidate
-      className="flex flex-col gap-2.5 rounded-xl border border-line bg-surface p-3.5 focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent-soft"
-    >
-      <div className="flex flex-wrap gap-2.5">
-        <div className="min-w-0 flex-[1_1_200px]">
-          <Field label="New heap name" {...field("name")} autoFocus autoComplete="off" maxLength={100} />
-        </div>
-        <div className="min-w-0 flex-[1_1_160px]">
-          <Field
-            label="Link name"
-            {...field("slug")}
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            maxLength={39}
-          />
-        </div>
-      </div>
-      {otherError && <ProblemText error={otherError} className="text-overdue-ink" />}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span className="min-w-0 flex-1 text-xs break-words text-muted max-sm:basis-full max-sm:text-[13px]">
-          {slug !== "" && <NewHeapLink team={team} slug={slug} />}
-        </span>
-        <button
-          type="button"
-          onClick={onClose}
-          className={`${compactButtonClass.quiet} max-sm:ml-auto max-sm:min-h-11`}
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={create.isPending}
-          aria-busy={create.isPending || undefined}
-          className={`${compactButtonClass.primary} max-sm:min-h-11`}
-        >
-          <Saving pending={create.isPending} />
-          Add heap
-        </button>
-      </div>
-    </form>
+    <NameAndLinkForm
+      label="New heap"
+      nameLabel="New heap name"
+      submitLabel="Add heap"
+      create={create}
+      note={(slug) => <NewHeapLink team={team} slug={slug} />}
+      onDone={onClose}
+      onClose={onClose}
+    />
   );
 }
 

@@ -14,7 +14,7 @@ import {
   useRemoveAgentHeap,
 } from "../api/queries/agentHeaps";
 import { useMe, useResults } from "../api/queries/me";
-import { compactButtonClass } from "../components/buttons";
+import { compactButtonClass, textLinkClass } from "../components/buttons";
 import { PageError } from "../components/ErrorText";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { itemProblem } from "../components/itemProblems";
@@ -44,7 +44,7 @@ function ItemLink({
       state={(prev) => ({ ...prev, closesBack: true })}
       data-row-link={row.item.key}
       // A finger gets a 44 px target: padding on an inline link grows what it catches without changing the line.
-      className="font-medium text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:py-4"
+      className={`font-medium ${textLinkClass} pointer-coarse:py-4`}
     >
       {row.item.title}
     </Link>

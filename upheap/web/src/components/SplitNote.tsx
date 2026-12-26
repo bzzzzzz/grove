@@ -19,12 +19,11 @@ import { useCachedItem, useCreateItem } from "../api/queries/items";
 import { useBlockerCandidates } from "../api/queries/lists";
 import { useBecame, useNoteToStep } from "../api/queries/moves";
 import { useTeam } from "../api/queries/teams";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, fieldLabelClass } from "./buttons";
 import { choiceButtonClass, ChoiceButtons } from "./ChoiceButtons";
 import { InlineError } from "./ErrorText";
 import { itemProblem } from "./itemProblems";
 import { isClosed } from "./labels";
-import { labelClass } from "./ItemQuestions";
 import { PHONE, useMedia } from "./media";
 import { NeedPicker } from "./NeedPicker";
 import { problemMessage } from "./ProblemText";
@@ -360,7 +359,7 @@ function SplitNote({
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <label className="flex flex-col gap-1.5">
-          <span className={labelClass}>
+          <span className={fieldLabelClass}>
             Name{madeHeap && <span className="ml-2 font-normal text-muted">Heap made</span>}
           </span>
           <input
@@ -375,7 +374,7 @@ function SplitNote({
         <InlineError error={heapError} message={heapError && problemMessage(heapError)} />
       </div>
       <label className="flex flex-col gap-1.5">
-        <span className={labelClass}>Context</span>
+        <span className={fieldLabelClass}>Context</span>
         <textarea
           value={context}
           onChange={(e) => setContext(e.target.value)}
@@ -406,7 +405,7 @@ function SplitNote({
   ) : (
     <>
       <div className="flex flex-col gap-1.5">
-        <span id="split-into" className={labelClass}>
+        <span id="split-into" className={fieldLabelClass}>
           Into
         </span>
         <ToggleButtonGroup

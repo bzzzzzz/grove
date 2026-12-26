@@ -5,7 +5,7 @@ import { Button } from "react-aria-components";
 import { ApiProblem, type HeapRef } from "../api/client";
 import type { BlockerGone, WaitingBlocker } from "../api/schema";
 import { useUnblock } from "../api/queries/items";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, focusClass, textLinkClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { useOpensFullScreen } from "./ItemPane";
 import { useOverListLink } from "./overList";
@@ -13,8 +13,6 @@ import { Saving } from "./Saving";
 
 /** A gone blocker as a row shows it: no `item` when it moved to another team, which is never named. */
 export type GoneBlocker = Omit<WaitingBlocker, "item"> & { item: WaitingBlocker["item"] | null };
-
-const focusClass = "outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent";
 
 const isChangedMeanwhile = (error: Error) => error instanceof ApiProblem && error.code === "version_conflict";
 
@@ -90,7 +88,7 @@ export function BlockerGoneRow({
             params={{ ...blockerHeap, item: blocker.item.key }}
             {...overList(blockerHeap, blocker.item.key)}
             search={{}}
-            className="text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent"
+            className={textLinkClass}
           >
             {blocker.item.title}
           </Link>

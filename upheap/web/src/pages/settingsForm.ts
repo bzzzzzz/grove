@@ -1,4 +1,4 @@
-// The look the heap's settings tabs share (HeapSettingsPage, TagsPage, ParametersPage), in the design tokens.
+// The look the heap's settings tabs share (HeapSettingsPage, TagsPage), in the design tokens.
 import { compactButtonClass } from "../components/buttons";
 import type { NameFormClasses } from "../components/NameForm";
 

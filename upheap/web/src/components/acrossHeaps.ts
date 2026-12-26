@@ -4,7 +4,7 @@ import type { Me } from "../api/schema";
 import { teamName } from "./teamName";
 
 /** Which of the pages across heaps is on screen, and the team it is limited to, if any. */
-export interface AcrossHeaps {
+interface AcrossHeaps {
   view: "open" | "closed" | "activity";
   team: string | undefined;
 }

@@ -6,32 +6,32 @@ import type { TextPart } from "@grove/web-shared/RecordText";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
-export interface GraphEntry {
+interface GraphEntry {
   name: string;
   usable: boolean;
   problem?: string | null;
 }
 
-export interface RecordRef {
+interface RecordRef {
   path: string;
   id?: string;
   title: string;
 }
 
-export interface LinkFrom {
+interface LinkFrom {
   from: RecordRef;
   field: string;
   note?: string;
 }
 
-export interface Problem {
+interface Problem {
   level: "error" | "warning";
   code: string;
   message: string;
   field?: string;
 }
 
-export interface RecordView {
+interface RecordView {
   name: string;
   path: string;
   /** Changes with the record: a save names the one its text was read at. */
@@ -111,7 +111,7 @@ export interface Found {
   byMeaning: boolean;
 }
 
-export interface SearchAnswer {
+interface SearchAnswer {
   records: Found[];
   /** More were found than the server sends. */
   truncated: boolean;
@@ -127,7 +127,7 @@ export function searchQuery(graph: string, words: string) {
   });
 }
 
-export const graphsQuery = queryOptions({
+const graphsQuery = queryOptions({
   queryKey: ["graphs"],
   queryFn: () => getJson<GraphEntry[]>("/api/graphs"),
 });

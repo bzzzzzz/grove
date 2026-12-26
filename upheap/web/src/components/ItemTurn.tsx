@@ -7,7 +7,7 @@ import type { Goal, Item, Reach, Turn } from "../api/schema";
 import { useMe } from "../api/queries/me";
 import { useRedoTurn, useSendToAgent, useTakeBack } from "../api/queries/turns";
 import { TAKE_BACK_QUESTION } from "./agentConfirm";
-import { chipClass, compactButtonClass } from "./buttons";
+import { chipClass, compactButtonClass, fieldLabelClass, focusClass, textLinkClass } from "./buttons";
 import { ConfirmSheet } from "./ConfirmDialog";
 import { InlineError } from "./ErrorText";
 import { InlineConfirm } from "./InlineConfirm";
@@ -21,11 +21,9 @@ import { useToast } from "./UndoToast";
 import { useConfirmation } from "./useConfirmation";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 
-export const focusClass = "outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent";
 const pickClass = `group flex min-h-9 items-center gap-2 text-sm ${focusClass} pointer-coarse:min-h-11`;
 const pickBoxClass =
   "flex size-5 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-accent group-data-[selected]:border-ink group-data-[selected]:bg-ink";
-export const labelClass = "text-xs font-medium text-ink-soft";
 export const fieldClass =
   "field-sizing-content min-h-20 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-base outline-none focus:border-accent";
 
@@ -411,12 +409,7 @@ function TurnText({ item, turn }: { item: Item; turn: Turn }) {
       {item.agent_state === "watching" && turn.watch && (
         <p className="text-sm">
           Watching{" "}
-          <a
-            href={turn.watch.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent"
-          >
+          <a href={turn.watch.url} target="_blank" rel="noopener noreferrer" className={textLinkClass}>
             PR #{turn.watch.number}
           </a>{" "}
           since {turn.watch.since_label}. It comes back on a new comment, a failed check, a merge conflict, a merge or a
@@ -507,7 +500,7 @@ function SendForm({
         onChange={(next) => onDraftChange({ ...draft, line: next })}
         className="flex flex-col gap-1"
       >
-        <Label className={labelClass}>A line for the agent (optional)</Label>
+        <Label className={fieldLabelClass}>A line for the agent (optional)</Label>
         <TextArea rows={3} className={fieldClass} />
       </TextField>
       {acceptHeap !== undefined && (
@@ -644,7 +637,7 @@ function ChangesAskedForm({
     <form onSubmit={submit} className="flex flex-col gap-3">
       {stage && <p className="text-sm">An agent brought this to: {STAGE_LABELS[stage]}.</p>}
       <TextField value={line} onChange={onLineChange} isRequired className="flex flex-col gap-1">
-        <Label className={labelClass}>What's wrong</Label>
+        <Label className={fieldLabelClass}>What's wrong</Label>
         <TextArea rows={3} className={fieldClass} />
       </TextField>
       <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">

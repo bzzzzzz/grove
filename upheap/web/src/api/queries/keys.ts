@@ -16,7 +16,7 @@ type OperationParameter<O, K extends "path" | "query"> = O extends { parameters:
 type OperationBody<O> = O extends { requestBody: { content: { "application/json": infer B } } } ? B : never;
 
 /** What a key names of its path, as openapi-fetch's `params` does. Some path parameters are enough, to match several queries. */
-export type ApiKeyParams<P extends keyof paths> = {
+type ApiKeyParams<P extends keyof paths> = {
   path?: Partial<OperationParameter<ReadOperation<P>, "path">>;
   query?: OperationParameter<ReadOperation<P>, "query">;
   body?: Partial<OperationBody<ReadOperation<P>>>;

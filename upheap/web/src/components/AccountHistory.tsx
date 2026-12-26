@@ -1,38 +1,26 @@
 // The account's History card: the user's own heap priority, default heap and item opening changes. The server words
 // each line; this only lays them out (ux.md, History).
-import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
-
-import type { AccountEvent, AccountHistory as AccountHistoryPage } from "../api/schema";
+import type { AccountEvent } from "../api/schema";
 import { useAccountHistory } from "../api/queries/audit";
+import { AccountCard } from "./AccountCard";
 import { Disclosure, PagedHistory } from "./AuditHistory";
 
 /** The History card, with a collapsed disclosure that loads the account's history only once it is opened. */
 export function HistoryCard() {
   return (
-    <section aria-labelledby="history" className="rounded-[14px] border border-line bg-surface p-5">
-      <h2 id="history" className="text-base font-semibold">
-        History
-      </h2>
+    <AccountCard id="history" title="History">
       <Disclosure label="Changes to your account" className="mt-3">
-        <OwnAccountHistory />
+        <AccountHistory />
       </Disclosure>
-    </section>
+    </AccountCard>
   );
 }
 
-function OwnAccountHistory() {
-  return <AccountHistory history={useAccountHistory()} />;
-}
-
-/** The entries of an account's history, read by `history`, a page at a time. */
-export function AccountHistory({
-  history,
-}: {
-  history: UseInfiniteQueryResult<InfiniteData<AccountHistoryPage>, Error>;
-}) {
+/** The entries of the account's history, a page at a time. */
+function AccountHistory() {
   return (
     <PagedHistory
-      history={history}
+      history={useAccountHistory()}
       empty="No account changes yet."
       row={(event) => <AccountEventRow key={event.id} event={event} />}
     />

@@ -27,7 +27,7 @@ const NOT_SET = "";
 
 /**
  * The item's fields as labelled values (ux.md, The item §16): Need, Effort and Impact in three columns, then Due (a
- * reminder's Date), Tags and each parameter in a row, and on a phone who added it. Each value is a button that opens
+ * reminder's Date), Tags in a row, and on a phone who added it. Each value is a button that opens
  * its editor, when the item can be edited: a popover under the value on a wide screen and a tablet, a sheet on a phone,
  * but for Tags, which turns into the tag picker in place. A change saves at once. An unset effort, impact or due date
  * the server says holds the rank back is marked, as that is where to fix it. Without `edit` the values are only text.

@@ -54,7 +54,7 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient; router:
  * Outside the app's shell. With a session it goes to the app, so reloading it after signing in again does. It asks the
  * API past the query cache, whose handler of a `401` leads here.
  */
-export const signedOutRoute = createRoute({
+const signedOutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/signed-out",
   beforeLoad: async () => {

@@ -9,7 +9,7 @@ import { RequestIdLine } from "./RequestId";
  * A message about a change just made, with a way to take it back, and sometimes the likely next step as `action`.
  * `id` tells one toast from the next.
  */
-export type Toast = {
+type Toast = {
   id: number;
   message: string;
   undo?: () => void;

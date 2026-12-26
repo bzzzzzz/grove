@@ -9,7 +9,7 @@ import { chipClass, TagProblem, type TagSettings } from "./TagSettings";
 import { useMergeReachConfirm, type Send } from "./useMergeReachConfirm";
 
 /** What the write does: makes a team tag, or renames one into a name heap tags have. */
-export type MergeAct = { kind: "make"; name: string } | { kind: "rename"; from: string; to: string };
+type MergeAct = { kind: "make"; name: string } | { kind: "rename"; from: string; to: string };
 
 /** The end of the toast after a confirmed merge: how many items in how many heaps carry the team tag. */
 export const carriedBy = (reach: MergeReach) =>

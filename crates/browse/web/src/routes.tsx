@@ -32,7 +32,7 @@ function RecordRoute() {
   return <Shell graph={graph} path={_splat ?? ""} or={or} />;
 }
 
-export const recordRoute = createRoute({
+const recordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/g/$graph/$",
   // `or`: where a link in text names its record from the root, tried when the path finds nothing (links.ts, readPath).

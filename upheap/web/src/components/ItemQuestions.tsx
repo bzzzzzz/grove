@@ -9,7 +9,7 @@ import type { Item, Question, QuestionReplyRequest, WaitingStuck } from "../api/
 import { useAskQuestion, useReplyToQuestion } from "../api/queries/questions";
 import { AskQuestion } from "./AskQuestion";
 import { BlockerGoneRow, blockerGoneWord, type GoneBlocker } from "./BlockerGoneRow";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, fieldLabelClass, focusClass, textLinkClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { GOAL_LABELS, isClosed } from "./labels";
 import { LinkedText } from "./LinkedText";
@@ -21,11 +21,9 @@ import { useUserNameAtStart } from "./userName";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 
-export const focusClass = "outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent";
 const detailsButtonClass = `-ml-1 flex min-h-9 items-center gap-1 self-start rounded-lg px-1 text-sm text-ink-soft hover:text-ink ${focusClass} pointer-coarse:min-h-11`;
 export const fieldClass =
   "field-sizing-content min-h-14 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-base outline-none focus:border-accent";
-export const labelClass = "text-xs font-medium text-ink-soft";
 export const pickClass = `group flex min-h-9 items-center gap-2 text-base ${focusClass} pointer-coarse:min-h-11`;
 export const pickBoxClass =
   "flex size-5 shrink-0 items-center justify-center border border-line-strong bg-surface group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-accent group-data-[selected]:border-ink group-data-[selected]:bg-ink";
@@ -68,7 +66,7 @@ function ReviewLink({ question }: { question: Question }) {
         target="_blank"
         rel="noopener noreferrer"
         aria-label={`Open the work: ${review.link}`}
-        className={`text-sm break-all text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent self-start pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center`}
+        className={`text-sm break-all ${textLinkClass} self-start pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center`}
       >
         ↗ {review.link.replace(/^https?:\/\//, "")}
       </a>
@@ -93,7 +91,7 @@ function DocumentLink({ heapRef, itemKey, question }: { heapRef: HeapRef; itemKe
         to="/teams/$team/heaps/$heap/items/$item/$document"
         params={{ ...heapRef, item: itemKey, document: documentSegment(document.number) }}
         search={document.version ? { v: document.version } : {}}
-        className="font-mono text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+        className={`font-mono ${textLinkClass} pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center`}
       >
         {itemKey}.{documentSegment(document.number)}
       </Link>
@@ -294,7 +292,7 @@ export function useItemWaits(item: Item) {
   };
 }
 
-export type ItemWaits = ReturnType<typeof useItemWaits>;
+type ItemWaits = ReturnType<typeof useItemWaits>;
 
 /** The first control of the open question numbered `number` in `list`: a reply's first input or button. */
 function firstControl(list: HTMLElement | null, number: number) {
@@ -571,7 +569,7 @@ function ReplyControls({
 
   const commentField = (label: string) => (
     <TextField value={comment} onChange={setComment} aria-describedby={describedBy} className="flex flex-col gap-1">
-      <Label className={labelClass}>{label}</Label>
+      <Label className={fieldLabelClass}>{label}</Label>
       <TextArea rows={2} className={fieldClass} />
     </TextField>
   );
@@ -610,7 +608,7 @@ function ReplyControls({
           aria-describedby={describedBy}
           className="flex flex-col gap-1"
         >
-          <Label className={labelClass}>Answer</Label>
+          <Label className={fieldLabelClass}>Answer</Label>
           <TextArea rows={2} className={fieldClass} />
         </TextField>
         <Button

@@ -1,4 +1,4 @@
-// The flow both merge confirms share (ux.md, Tags and Parameters): the reach a write was refused with, the
+// The flow of a merge confirm (ux.md, Tags): the reach a write was refused with, the
 // reach it is refused with again if it changed meanwhile, what differs between the two, and the confirm and cancel
 // that follow. The dialogs keep only what they list.
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
@@ -12,9 +12,9 @@ export type Send<V> = {
 };
 
 /** One thing a reach lists: the same `id` in two reaches is the same thing. */
-export type ReachPart = { id: string; items: number; label: string };
+type ReachPart = { id: string; items: number; label: string };
 
-export type MergeReachConfirm<R> = {
+type MergeReachConfirm<R> = {
   reach: R;
   /** Whether the reach changed since the dialog opened. */
   changed: boolean;

@@ -1,3 +1,4 @@
+import { linkClass } from "@grove/web-shared/Markdown";
 import type { HistoryState } from "@tanstack/history";
 import { Link, type LinkProps, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { Check, ChevronDown, ChevronUp, Link as LinkIcon, Maximize2, Minimize2, X } from "lucide-react";
@@ -710,7 +711,7 @@ function ItemFrom({ item }: { item: Item }) {
         to="/teams/$team/heaps/$heap/items/$item"
         params={{ team: origin.heap.team_slug, heap: origin.heap.slug, item: origin.key }}
         {...overList({ team: origin.heap.team_slug, heap: origin.heap.slug }, origin.key)}
-        className="text-accent-ink underline"
+        className={linkClass}
       >
         “{origin.title}”, a {origin.kind}
       </Link>

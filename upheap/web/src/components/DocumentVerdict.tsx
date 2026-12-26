@@ -7,9 +7,9 @@ import type { DocumentComment, Item, Question } from "../api/schema";
 import { useItem } from "../api/queries/items";
 import { useReplyToQuestion } from "../api/queries/questions";
 import { useMe } from "../api/queries/me";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, fieldLabelClass, focusClass } from "./buttons";
 import { InlineError } from "./ErrorText";
-import { fieldClass, focusClass, isAnsweredMeanwhile, isClosedMeanwhile, labelClass } from "./ItemQuestions";
+import { fieldClass, isAnsweredMeanwhile, isClosedMeanwhile } from "./ItemQuestions";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 
@@ -150,7 +150,7 @@ export function DocumentVerdict({
   );
   const noteField = (
     <TextField value={note} onChange={setNote} className="flex flex-col gap-1">
-      <Label className={labelClass}>Note</Label>
+      <Label className={fieldLabelClass}>Note</Label>
       <TextArea rows={2} className={fieldClass} />
     </TextField>
   );

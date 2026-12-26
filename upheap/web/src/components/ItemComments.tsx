@@ -7,9 +7,8 @@ import type { Item } from "../api/schema";
 import { useAddComment } from "../api/queries/comments";
 import { useMe } from "../api/queries/me";
 import { AgentMark } from "./AuditHistory";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, editorBoxClass, focusClass } from "./buttons";
 import { InlineError } from "./ErrorText";
-import { focusClass } from "./ItemQuestions";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import type { MarkdownEditorHandle } from "@grove/web-shared/MarkdownEditor";
 import { useFocusAfterRender } from "./useFocusAfterRender";
@@ -111,7 +110,7 @@ export function ItemComments({ heapRef, item }: { heapRef: HeapRef; item: Item }
               // Without the offer the error is what keeps the form, so it stays until the pane closes.
               if (add.isError && item.allowed_actions.includes("comment")) add.reset();
             }}
-            className="min-h-14 w-full rounded-lg border border-line bg-surface focus-within:border-accent"
+            className={editorBoxClass}
           />
           <InlineError error={add.error} />
           <Button

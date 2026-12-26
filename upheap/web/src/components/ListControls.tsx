@@ -72,7 +72,7 @@ function useFilterSources(heapRef: HeapRef | undefined, teamSlug: string | undef
  * How many items the view lists (`listed`) and would list without its filters (`total`), when the list says: the one
  * across heaps doesn't.
  */
-export type ListCounts = { listed: number; total: number | undefined };
+type ListCounts = { listed: number; total: number | undefined };
 
 /**
  * The team choice of the list across heaps: `chosen` is the slug in the address, if any. The Filters panel offers the
@@ -471,7 +471,7 @@ function NarrowSection({
               onClick={() => onChange({ ...view, tag: toggled(view.tag, tag.id) })}
             >
               {tag.name}
-              {tag.kind === "team" && <TeamMark of="tag" />}
+              {tag.kind === "team" && <TeamMark />}
             </Toggle>
           ))}
         </PanelRow>

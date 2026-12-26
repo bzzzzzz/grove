@@ -52,7 +52,7 @@ export const MODE_LABELS: Record<StateMode, string> = { pinned: "Pinned", shown:
 
 /** The view settings besides the sort, which the Filters panel's Show section sets. */
 export type ViewSetting = ShownState | "blocked_layout" | "reminders" | "children";
-export const VIEW_SETTINGS: readonly ViewSetting[] = [...SHOWN_STATES, "blocked_layout", "reminders", "children"];
+const VIEW_SETTINGS: readonly ViewSetting[] = [...SHOWN_STATES, "blocked_layout", "reminders", "children"];
 
 export const REMINDERS_MODES: readonly RemindersMode[] = ["hidden", "shown"];
 export const REMINDERS_LABELS: Record<RemindersMode, string> = { hidden: "Hidden", shown: "Shown" };
@@ -77,7 +77,7 @@ export const viewChanges = (search: ListSearch): ViewSetting[] =>
   );
 
 /** The same view with every state and the blocked layout back at the defaults. */
-export const withoutViewChanges = (search: ListSearch): ListSearch => ({
+const withoutViewChanges = (search: ListSearch): ListSearch => ({
   ...search,
   open: undefined,
   in_progress: undefined,
@@ -200,8 +200,7 @@ export const itemAddress = (heap: HeapRef, key: string) => `${heap.team}/${heap.
 const ids = (raw: unknown) => joinList([...new Set(splitList(list(raw)))].sort());
 
 export const splitList = (raw: string | undefined): string[] => (raw ? raw.split(",").filter(Boolean) : []);
-export const joinList = (values: readonly string[]): string | undefined =>
-  values.length > 0 ? values.join(",") : undefined;
+const joinList = (values: readonly string[]): string | undefined => (values.length > 0 ? values.join(",") : undefined);
 
 /** Toggles `value` in a comma-separated list param. */
 export const toggled = (raw: string | undefined, value: string) => {
@@ -249,7 +248,7 @@ export const filterCount = (search: ListSearch) =>
   splitList(search.going_to).length;
 
 /** The same view with no filters on. */
-export const withoutFilters = (search: ListSearch): ListSearch => ({
+const withoutFilters = (search: ListSearch): ListSearch => ({
   ...search,
   tag: undefined,
   need: undefined,

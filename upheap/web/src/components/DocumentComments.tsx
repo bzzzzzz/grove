@@ -8,10 +8,9 @@ import type { DocumentBlock, DocumentComment, DocumentCommentAdded } from "../ap
 import { useAddDocumentComment, useAddDocumentReply } from "../api/queries/documents";
 import { useMe } from "../api/queries/me";
 import { AgentMark } from "./AuditHistory";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, editorBoxClass, focusClass } from "./buttons";
 import { commentCount, type PlacedThreads, type Thread } from "./documentThreads";
 import { InlineError } from "./ErrorText";
-import { focusClass } from "./ItemQuestions";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
@@ -142,7 +141,7 @@ function CommentForm({
         value={draft}
         onChange={setDraft}
         onSubmit={send}
-        className="min-h-14 w-full rounded-lg border border-line bg-surface focus-within:border-accent"
+        className={editorBoxClass}
       />
       <InlineError error={error} />
       <div className="flex justify-end gap-2">
