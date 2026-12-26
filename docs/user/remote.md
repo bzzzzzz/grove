@@ -124,8 +124,8 @@ at once, which is what to do when it is lost. `grove share list` says which devi
 - The classifier, its agent and every other extension run where the graph is. Turn them on and set them up there. So
   `grove ask`, `grove classify run` and `grove extensions enable` are refused for a graph elsewhere, and extensions on the
   laptop, such as the Telegram bot, can't use it.
-- You can't open the files in Finder or Obsidian: they aren't on the laptop. A notification about a filed file opens it in
-  the reader.
+- You can't open the files in Finder or Obsidian: they aren't on the laptop. A notification that leads to a file opens
+  it in the reader.
 - Without a connection nothing works on those graphs. Grove.app keeps a capture that couldn't be sent, and offers to try
   again.
 

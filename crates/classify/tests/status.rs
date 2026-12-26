@@ -20,13 +20,13 @@ fn an_unsure_capture_is_counted_with_the_agent_by_its_name() {
 
     expect_eq!(
         status(&setup),
-        json!({"attention": 1, "line": "1 to go over", "on": true, "agent": {"command": "agent.sh"}, "waiting": 0, "unsure": 1, "failed": 0, "filed": 0,
-               "last_run": null})
+        json!({"attention": 1, "line": "1 to go over", "on": true, "agent": {"command": "agent.sh"}, "waiting": 0, "asked": 0, "suggested": 0,
+               "unsure": 1, "failed": 0, "last_run": null})
     );
 }
 
 #[gtest]
-fn a_capture_is_waiting_before_a_run_and_filed_after_one() {
+fn a_capture_is_waiting_before_a_run_and_suggested_after_one() {
     let setup = Setup::answering(&answer());
     let before = status(&setup);
     setup.turn_on();
@@ -34,11 +34,11 @@ fn a_capture_is_waiting_before_a_run_and_filed_after_one() {
     let after = status(&setup);
 
     expect_eq!(
-        (&before["on"], &before["waiting"], &before["filed"]),
+        (&before["on"], &before["waiting"], &before["suggested"]),
         (&json!(false), &json!(2), &json!(0))
     );
     expect_eq!(
-        (&after["on"], &after["waiting"], &after["filed"]),
+        (&after["on"], &after["waiting"], &after["suggested"]),
         (&json!(true), &json!(0), &json!(1))
     );
 }

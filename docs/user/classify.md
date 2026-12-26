@@ -1,13 +1,14 @@
-# Going over what the classifier did
+# Going over what is suggested
 
-The classifier files what you drop in a graph's `Inbox`. You then go over it: accept a filing, correct it, or send it
-back. The page for that is `grove classify`'s own, on your Mac, in your browser or in a window of Grove.app.
+The classifier looks at what you drop in a graph's `Inbox` and suggests what to do with it: a place, a name, a type,
+fields, a description, and links to it from other records. Nothing moves until you say so. You accept a suggestion,
+change any part of it first, say what is wrong and get another, or reject it. The page for that is `grove classify`'s
+own, on your Mac, in your browser or in a window of Grove.app.
 
 ## Opening it
 
-Choose a graph with something to go over in Grove's menu, or click the notification of a capture the classifier wasn't
-sure of: the page opens at that record. "Classifier", further down in the menu, opens the list of graphs. From a
-terminal:
+Choose a graph with something to go over in Grove's menu, or click a notification: the page opens at that suggestion.
+"Classifier", further down in the menu, opens the list of graphs. From a terminal:
 
 ```sh
 grove classify open                    # the graphs, with how much there is to go over in each
@@ -30,34 +31,61 @@ Without the service, run `grove classify serve` in a terminal. The port is 4872;
 port = 4872
 ```
 
-The page has the graphs that list `classify` in their `extensions`, and whose `allow`, if they have one, names it too.
-Two graphs whose folders have the same name are told apart by the folder each is in: `Notes (Work)` and `Notes (Home)`.
+The page has the graphs that list `classify` in their `extensions`, and those with suggestions from another agent. A
+graph whose `allow` doesn't name `classify` isn't among them. Two graphs whose folders have the same name are told apart
+by the folder each is in: `Notes (Work)` and `Notes (Home)`.
+
+## Adding something
+
+Drop files anywhere on a graph's page, or choose them, write what they are or where they belong if you like, and press
+Add. They are copied to that graph's inbox, each with your comment, and a suggestion comes up once the classifier has
+looked at them. The box says who reads them: the program your graph's agent is, or the model on your own computer. With
+no file, what you write becomes a note of its own. A file can have up to 256 MB. A folder can't be added here: put it on
+Grove's bar.
 
 ## Going over a graph
 
-The list is at the side, or below in a narrow window. The open record shows its name, where it is or might go, the
-classifier's reason, its type and fields, and the file: a text as the reader shows it, a picture, or for a PDF and other
-kinds the small picture that macOS makes of it. When there is none, the name and size.
+The list is at the side, or below in a narrow window. The open suggestion shows the classifier's reason, a form, and the
+file: a text as the reader shows it, a picture, or for a PDF and other kinds the small picture that macOS makes of it.
+When there is none, the name and size.
+
+Everything in the form can be changed in place:
+
+- **Goes in** takes any folder. One that isn't there yet is shown as "Adds the folder", with a line for what it is for.
+- **Description** is the classifier's. What you wrote when you added the file stands below it.
+- **Type** and the fields are those the place has. "Add a field" has the ones not used yet, and × takes one out.
+- **Linked from** are other records that get a link to this one, with why.
+
+What you change is saved when you accept, or with "Save for later". Looking at another suggestion meanwhile loses
+nothing.
 
 | Key | Does |
 | --- | --- |
-| A | Accepts: what the classifier wrote is confirmed |
-| C | Corrects: the place, the type, the name and the fields, as text. ⌘Enter saves, Esc drops it |
-| B | Sends back: the file is in the inbox again, under its old name |
-| R | Tries again, for one that failed. It can take a minute; you can go on with others |
+| A | Accepts: the folders are made, the file moves, and all of the form is written, together |
+| T | Tells the agent what is wrong, in a line, and has it asked again. With nothing written, it only tries again |
+| R | Rejects: asks, and then deletes the file in the inbox and the suggestion. That can't be undone |
 | S or → | Skips |
 | J, K or ↓, ↑ | Go down and up the list, and do nothing else |
 
-There is a button for each, and a record offers only what can be done with it. After a step the next record comes. What
-you skipped or sent back stays in the list and doesn't come up again by itself.
+There is a button for each. After a step the next suggestion comes. What you skipped stays in the list and doesn't come
+up again by itself, and neither does one that is being asked about. The new answer takes the old one's place, with your
+comments below it. This needs the service, which runs the classifier.
 
-When a step is refused, the page says why. A record that changed since the page read it is read again, so you see what
-you accept. A correction that is refused keeps your text, so you can put a slip right and save again. If the
-record itself changed since you began, that text can't be saved: copy what you need, cancel, and correct it again.
+When the classifier found no place, or its answer couldn't be used, there is nothing to accept until you give a place.
 
-The list is read again when you come back to the window.
+When a step is refused, the page says why, and what you wrote stays. If the file or the suggestion changed since the
+page read it, it is read again, so you see what you accept.
 
 The same steps are in the terminal, with `grove classify review`.
+
+## Suggestions of others
+
+Any agent can suggest a change to a graph with `grove suggest`, such as a new document or a corrected text, and it waits
+on the same page. It shows each change with what is there now and what will be, a text as the lines that differ. You can
+edit a text, leave a change out, and accept or reject the rest. Rejecting one deletes only the suggestion, unless it is
+about something in the inbox.
+
+Suggestions are notes in the graph's `Inbox/Suggestions`. Searches and queries leave them out.
 
 ## Not in it
 

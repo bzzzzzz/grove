@@ -720,6 +720,7 @@ union Edit {
   add: { add: Ref; field: FieldPath; value: Value },
   remove: { remove: Ref; field: FieldPath; value: Value },
   content: { content: Ref; blob: Blob | null },
+  patch: { patch: Ref; field?: FieldPath; diff: string },
   move: { move: Ref; to: Ref; name?: Name },
   delete: { delete: Ref; subtree?: boolean },
   identify: { identify: Ref },
@@ -776,7 +777,10 @@ model Refusal {
    piece of one, such as one type in a node's declarations. `set` on an array replaces all its values; **`add` and
    `remove`** add or take away one, which is what two writers adding at once should use, since it never undoes the
    other's addition. `parent` takes `add` and `remove` for secondary parents; the home is changed by `move`.
-3. **`content`** replaces a record's blob, or clears it with `null`.
+3. **`content`** replaces a record's blob, or clears it with `null`. **`patch`** changes a part of a text, the blob's
+   or, with `field`, a text field's: `diff` is a unified diff without its file names. Each hunk is placed by its lines,
+   not its line numbers, so it still fits when something was added above; one whose lines aren't there, or are there
+   twice and the number doesn't say which, is refused.
 4. **`move`** gives a record a new home, a new name, or both. Every path link to it and to the records below it is
    rewritten, in stored links and in markdown text, and its old path is added to its aliases. A rename rewrites links
    by name too. Any other edit that changes what a link would find, such as a `create` of `clip.stl` beside `clip.3mf`
@@ -818,6 +822,81 @@ passes the `revisions` it read and retries on `conflict`. A caller that builds a
 edits and applies them at the end; the core library may offer that as a builder, with `dryRun` to see the answer at
 any step.
 
+**A suggestion** is a list of edits that waits for the person's yes. It is a record like any other, in
+`Inbox/Suggestions`, so it is there after a restart and on every copy of the graph, and an extension or an agent needs
+no way of its own to propose something.
+
+```tsp
+interface Suggestions {
+  suggest(draft: Draft): Suggestion | Refusal;
+  /** Those that wait, the oldest first, each with what it would change in the graph as it is now. */
+  suggestions(): Suggestion[];
+  accept(id: string, basis: string): Applied | Refusal;
+  reject(id: string, basis: string): Applied | Refusal;
+  /** Puts other edits in its place. What the person said about it stays. */
+  revise(id: string, basis: string, draft: Draft): Suggestion | Refusal;
+  /** Keeps what the person says, if anything, and has whoever made it look again: its state is then "asked". */
+  comment(id: string, text: string): Suggestion | Refusal;
+}
+
+model Draft {
+  /** The record it is about, such as the capture it files. */
+  about?: Ref;
+  title?: string;
+  why?: string;
+  /** Whether who made it is sure of it. */
+  sure?: boolean;
+  edits: Edit[];
+  /** "failed" is for one about a record that nothing could be suggested for, with why. */
+  state?: "open" | "asked" | "failed";
+}
+
+model Suggestion {
+  id: string;
+  path: string;
+  title: string;
+  state: "open" | "asked" | "failed";
+  /** The extension that made it, or the name an agent gave itself. */
+  by?: string;
+  made: offsetDateTime;
+  sure?: boolean;
+  why: string;
+  about?: { path: string; title?: string; inInbox: boolean; gone: boolean; changed: boolean };
+  edits: Edit[];
+  /** Per edit, what is there now and what will be. */
+  changes: Change[];
+  comments: { at: offsetDateTime; text: string }[];
+  /** Why it can't be accepted now. */
+  problem?: Refusal;
+  /** Changes with the suggestion and with every record it is about or would change. */
+  basis: string;
+}
+
+model Change {
+  /** The edit, by its place in the list. */
+  edit: int32;
+  kind: string;
+  path?: string;
+  title?: string;
+  field?: FieldPath;
+  before?: unknown;
+  after?: unknown;
+  /** What it overwrites isn't what it was when this was suggested. */
+  stale: boolean;
+  /** The folder it makes is there by now, so nothing is done. */
+  exists: boolean;
+}
+```
+
+1. **Edits that `apply` would refuse are refused by `suggest` and `revise` too.** Later the graph may change under a
+   suggestion: it stays, and `problem` says why it can't be accepted.
+2. **`accept` applies all its edits and takes it away,** in one `apply` as the person. **`reject` takes it away,** and
+   with it the record it is about when that is in the inbox. For good, so whoever offers it asks first.
+3. **`accept`, `reject` and `revise` take the `basis` they were read at,** and are a `conflict` once anything they would
+   change has changed.
+4. **A record in the inbox has at most one suggestion about it:** a second is `already_suggested`.
+5. **`query` and `search` leave suggestions out,** unless they are asked to look in `Inbox/Suggestions`.
+
 **Writing across graphs is never one transaction.** One `apply` writes one graph. A change that spans graphs, such
 as one to a mounted record and one to a record that links to it, is two `apply` calls, and between them the two
 graphs read as they are: a link to a record not yet made is reported as broken until it is.
@@ -837,6 +916,7 @@ representation's own; the model's writes are the ones above, and `content` repla
 | `unknown_field` | The field is neither built in nor declared where the record is, a `FieldPath` names nothing in a built-in part, or it names a trait the record doesn't fulfil where it is |
 | `unchangeable` | The edit changes the fields, content or declarations of an unchangeable record, or deletes it. Its parents, name and aliases may change, so it may be moved |
 | `has_children` | `delete` without `subtree` on a record that is the home of others |
+| `patch_failed` | A hunk of the `diff` doesn't fit the text that is there, or there is no text |
 | `mounted` | The edit is on a record in a mounted subtree: that is an `apply` on the other graph |
 | `writes_origin` | The edit sets or unsets `origin`, or `confirm` is in an `apply` that isn't `as` a person |
 

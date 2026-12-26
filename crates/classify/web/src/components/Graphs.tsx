@@ -1,4 +1,4 @@
-// The graphs the classifier is on for, each with what waits in it.
+// The graphs the classifier is on for, and those with suggestions, each with what waits in it.
 import { leaveIfSignedOut } from "@grove/web-shared/http";
 import { Centred, ErrorText } from "@grove/web-shared/states";
 import { useQuery } from "@tanstack/react-query";
@@ -51,7 +51,7 @@ export function Graphs() {
   }
   return (
     <main className="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-8">
-      <h1 className="text-xl font-semibold tracking-tight">Go over what was classified</h1>
+      <h1 className="text-xl font-semibold tracking-tight">Go over what was suggested</h1>
       <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
         {graphs.data.map((graph) => (
           <li key={graph.name}>

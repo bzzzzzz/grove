@@ -1350,6 +1350,7 @@ dependencies = [
  "grove-person",
  "grove-testing",
  "image",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tempfile",

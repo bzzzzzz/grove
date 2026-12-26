@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Setup, answer, files, grove, with};
+use common::{Setup, answer, files, grove};
 use googletest::prelude::*;
 use grove_testing::{Killed, free_port, keep_secrets_in, token_file};
 use serde_json::{Value, json};
@@ -14,9 +14,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-
-/// Where `answer()` files the capture, as `list` has it.
-const FILED: &str = "Crafts/Bag Handles/Handle v4.txt";
 
 /// A graph that is set up, with a page over it.
 struct Site {
@@ -70,10 +67,6 @@ impl Site {
 
     fn program(&self, name: &str, body: &str) {
         self.setup.program(name, body);
-    }
-
-    fn say(&self, body: &str) {
-        self.program("agent.sh", body);
     }
 
     fn grove(&self, args: &[&str]) -> Command {
@@ -216,10 +209,32 @@ impl Session<'_> {
             .collect()
     }
 
-    /// The path and revision of the first record, as a step takes them.
+    /// The first suggestion, as a step takes it.
     fn first(&self) -> Value {
         let item = &self.list()["items"][0];
-        json!({"path": item["path"], "revision": item["revision"]})
+        json!({"id": item["id"], "basis": item["basis"]})
+    }
+
+    /// Sends a file as the page does, with its name and note encoded.
+    fn send_file(&self, name: &str, note: &str, bytes: &[u8]) -> Got {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut response = agent
+            .post(format!("http://127.0.0.1:{}{GRAPH}/file", self.site.port))
+            .header("Cookie", &self.cookie)
+            .header("X-CSRF-Protection", "1")
+            .header("Grove-Name", name)
+            .header("Grove-Note", note)
+            .send(bytes)
+            .expect("an answer");
+        Got {
+            status: response.status().as_u16(),
+            headers: Vec::new(),
+            body: response.body_mut().read_to_vec().expect("a body"),
+        }
     }
 }
 
@@ -340,7 +355,7 @@ fn nothing_is_told_without_a_session_nor_to_another_site() {
 }
 
 #[gtest]
-fn only_the_graphs_that_list_the_classifier_and_allow_it_are_there() {
+fn the_graphs_that_list_the_classifier_or_have_suggestions_and_allow_it_are_there() {
     let site = answered(&answer());
     for graph in ["Papers", "Other"] {
         site.setup.write(&format!("{graph}/graph.toml"), "format = \"0.1\"\n");
@@ -353,6 +368,15 @@ fn only_the_graphs_that_list_the_classifier_and_allow_it_are_there() {
         root("Other"),
         root("Broken")
     ));
+    let suggest = |graph: &str| {
+        site.setup.write(&format!("{graph}/a.txt"), "a");
+        site.setup.write("s.json", r#"{"edits": [{"delete": {"path": "a"}}]}"#);
+        let mut command = site.grove(&["--graph", graph, "suggest"]);
+        let input = fs::File::open(site.setup.path("s.json")).expect("the file is there");
+        expect_true!(command.stdin(input).status().expect("grove runs").success());
+    };
+    // It isn't let in to the first.
+    suggest("Papers");
     let _server = site.serve();
     let session = site.sign_in();
 
@@ -369,6 +393,10 @@ fn only_the_graphs_that_list_the_classifier_and_allow_it_are_there() {
         expect_eq!((got.status, got.json()["code"].clone()), (404, json!("unknown_graph")));
         expect_that!(got.text(), contains_substring("grove classify review"));
     }
+    suggest("Other");
+    let other = session.get("/api/graphs/Other").json();
+    expect_eq!((&other["waiting"], &other["agent"]), (&json!(0), &Value::Null));
+    expect_eq!(other["items"][0]["changes"][0]["kind"], json!("delete"));
     // From one request to the next, with no new start.
     site.configure("");
     let left = session.get("/api/graphs").json();
@@ -376,130 +404,184 @@ fn only_the_graphs_that_list_the_classifier_and_allow_it_are_there() {
 }
 
 #[gtest]
-fn the_steps_do_what_the_commands_do() {
+fn a_filing_is_corrected_in_place_and_accepted() {
     let site = answered(&answer());
     let _server = site.serve();
     let session = site.sign_in();
 
     let list = session.list();
     let item = &list["items"][0];
-    expect_eq!(item["name"], json!("Handle v4"));
-    expect_eq!(item["place"], json!("Crafts/Bag Handles"));
-    expect_eq!(item["came_as"], json!("scan0042"));
-    expect_eq!(item["state"], json!("filed"));
+    expect_eq!(item["form"]["name"], json!("Handle v4"));
+    expect_eq!(item["about"]["path"], json!("Inbox/scan0042.txt"));
+    expect_eq!(list["agent"], json!("agent.sh"));
     // Where it is on disk is no matter of the page.
     expect_eq!(item.get("file"), None);
+    let choices = session.get(&format!("{GRAPH}/choices")).json();
+    expect_eq!(
+        choices["records"],
+        json!([
+            "Books",
+            "Books/Meyer.txt",
+            "Crafts",
+            "Crafts/Bag Handles",
+            "Crafts/Bag Handles/Handle v3.pdf"
+        ])
+    );
+    expect_eq!(choices["places"][1]["path"], json!("Books"));
 
-    let back = session.post("back", &session.first());
-    expect_eq!((back.status, back.json()), (200, json!({"path": "Inbox/scan0042"})));
-    expect_eq!(session.paths(), vec!["Inbox/scan0042.txt"]);
-
-    let step = session.first();
-    let draft = session.get(&format!("{GRAPH}/correct?path=Inbox/scan0042.txt")).json();
-    let draft = draft["text"].as_str().expect("a text");
-    let correct = |text: &str| {
-        let mut step = step.clone();
-        step["text"] = json!(text);
+    let first = session.first();
+    let correct = |changes: &[(&str, Value)]| {
+        let mut form = item["form"].clone();
+        for (key, value) in changes {
+            form[*key] = value.clone();
+        }
+        let mut step = first.clone();
+        step["form"] = form;
         session.post("correct", &step)
     };
-    let unread = correct("place = [");
-    expect_eq!((unread.status, unread.json()["code"].clone()), (409, json!("refused")));
-    let nowhere = correct(&draft.replace("Crafts/Bag Handles\"", "Nowhere\""));
-    expect_that!(nowhere.json()["message"].as_str(), some(contains_substring("Nowhere")));
-    let done = correct(&draft.replace("Crafts/Bag Handles\"", "Crafts\""));
-    expect_eq!((done.status, done.json()), (200, json!({"path": "Crafts/Handle v4"})));
+    for (changes, why) in [
+        (("fields", json!({"material": 5})), "takes a string"),
+        (("place", json!("Inbox/Old")), "no place"),
+        (("name", json!(" ")), "needs a name"),
+        (("links", json!([{"from": "Nowhere"}])), "Nowhere"),
+    ] {
+        let refused = correct(&[changes]);
+        expect_that!([409, 404], contains(eq(refused.status)));
+        expect_that!(refused.json()["message"].as_str(), some(contains_substring(why)));
+    }
+    let done = correct(&[
+        ("place", json!("Crafts/Straps/Long")),
+        ("folders", json!([{"path": "Crafts/Straps", "description": "For bags"}])),
+        ("links", json!([{"from": "Books/Meyer.txt", "note": "drawn there"}])),
+    ]);
+    expect_eq!(done.status, 200, "{}", done.text());
+    expect_eq!(
+        done.json()["form"]["folders"],
+        json!([{"path": "Crafts/Straps", "description": "For bags"}, {"path": "Crafts/Straps/Long", "description": null}])
+    );
+    // What was read before the correction is out of date.
+    expect_eq!(session.post("accept", &first).status, 409);
+    let step = json!({"id": done.json()["id"], "basis": done.json()["basis"]});
+    expect_eq!(session.post("accept", &step).status, 204);
     expect_eq!(session.paths(), Vec::<String>::new());
-    expect_eq!(site.setup.get("Crafts/Handle v4")["type"], json!("template"));
+    expect_eq!(
+        site.setup.get("Crafts/Straps/Long/Handle v4")["type"],
+        json!("template")
+    );
+    expect_eq!(
+        site.setup.get("Books/Meyer")["related"][0]["note"],
+        json!("drawn there")
+    );
 }
 
 #[gtest]
-fn accepting_confirms_a_filing_and_a_record_that_changed_since_is_refused() {
+fn one_change_of_several_is_edited_or_taken_out() {
+    let site = answered(&answer());
+    let suggested = json!({"title": "Meyer", "edits": [
+        {"patch": {"path": "Books/Meyer"}, "diff": "@@ -1 +1 @@\n-Meyer\n+Meyer, 1570\n"},
+        {"set": {"path": "Crafts/Bag Handles/Handle v3"}, "field": "description", "value": "Old"},
+    ]});
+    site.setup.write("suggested.json", &suggested.to_string());
+    let made = site
+        .grove(&["--graph", "graph", "suggest", "--by", "Claude"])
+        .stdin(fs::File::open(site.setup.path("suggested.json")).expect("the file is there"))
+        .status();
+    expect_true!(made.expect("grove runs").success());
+    let _server = site.serve();
+    let session = site.sign_in();
+    let item = session.list()["items"][1].clone();
+    expect_eq!((&item["form"], &item["ours"]), (&Value::Null, &json!(false)));
+    expect_eq!(item["changes"][0]["before"], json!("Meyer"));
+
+    let step = |item: &Value, edit: usize| json!({"id": item["id"], "basis": item["basis"], "edit": edit});
+    let mut other = step(&item, 0);
+    other["value"] = json!("Joachim Meyer");
+    let edited = session.post("change", &other).json();
+    expect_eq!(edited["changes"][0]["after"], json!("Joachim Meyer"));
+    let left = session.post("change", &step(&edited, 1)).json();
+    expect_eq!(left["changes"].as_array().map(Vec::len), Some(1));
+    expect_eq!(session.post("change", &step(&left, 0)).status, 409);
+    let settled = json!({"id": left["id"], "basis": left["basis"]});
+    expect_eq!(session.post("accept", &settled).status, 204);
+
+    expect_eq!(site.setup.read("graph/Books/Meyer.txt"), "Joachim Meyer");
+    expect_eq!(site.setup.get("Crafts/Bag Handles/Handle v3")["fields"], json!({}));
+}
+
+#[gtest]
+fn rejecting_deletes_the_capture_and_a_comment_has_it_asked_again() {
+    let site = answered(&answer());
+    let _server = site.serve();
+    let session = site.sign_in();
+
+    let id = session.first()["id"].clone();
+    expect_eq!(
+        session
+            .post("comment", &json!({"id": id, "text": "it is a strap"}))
+            .status,
+        204
+    );
+    let item = session.list()["items"][0].clone();
+    expect_eq!(item["state"], json!("asked"));
+    expect_eq!(item["comments"][0]["text"], json!("it is a strap"));
+    expect_eq!(item["choices"], json!(["correct", "comment", "reject"]));
+
+    expect_eq!(session.post("reject", &session.first()).status, 204);
+    expect_eq!(session.paths(), Vec::<String>::new());
+    expect_eq!(site.setup.path("graph/Inbox/scan0042.txt").exists(), false);
+}
+
+#[gtest]
+fn a_dropped_file_and_a_text_land_in_the_inbox() {
+    let site = answered(&answer());
+    let _server = site.serve();
+    let session = site.sign_in();
+
+    let sent = session.send_file(
+        "m%C3%BCtze%20%2350%25.txt",
+        "for%20the%20fencing%20mask%0Aor%20not",
+        b"a hat",
+    );
+    expect_eq!(sent.status, 204, "{}", sent.text());
+    for name in ["..", "a%2Fb.txt", "%2Fetc%2Fx", "", "a%2F..", "%FF"] {
+        expect_eq!(session.send_file(name, "", b"x").status, 400, "{name}");
+    }
+    expect_eq!(session.post("note", &json!({"text": "buy thread"})).status, 204);
+    expect_eq!(session.post("note", &json!({"text": " "})).status, 400);
+
+    expect_eq!(site.setup.read("graph/Inbox/mütze #50%.txt"), "a hat");
+    expect_eq!(
+        site.setup.get("Inbox/mütze #50%")["fields"]["description"],
+        json!("for the fencing mask\nor not")
+    );
+    expect_eq!(site.setup.read("graph/Inbox/buy thread.md"), "buy thread\n");
+    expect_eq!(session.list()["waiting"], json!(2));
+    for private in ["mütze", "mask", "thread"] {
+        expect_that!(site.log(), not(contains_substring(private)));
+    }
+}
+
+#[gtest]
+fn what_changed_since_it_was_shown_is_refused() {
     let site = answered(&answer());
     let _server = site.serve();
     let session = site.sign_in();
     let stale = session.first();
-    site.setup.apply(
-        &json!([{"set": {"path": "Crafts/Bag Handles/Handle v4"}, "field": "material", "value": "felt"}]),
-        &["--as", "person"],
-    );
+    site.setup.write("graph/Inbox/scan0042.txt", "another scan");
     let before = files(&site.setup.path("graph"));
 
-    let refused = session.post("accept", &stale);
-
-    expect_eq!(refused.status, 409);
-    expect_that!(
-        refused.json()["message"].as_str(),
-        some(contains_substring("has changed since"))
-    );
+    for step in ["accept", "reject"] {
+        let refused = session.post(step, &stale);
+        expect_eq!(refused.status, 409);
+        expect_that!(
+            refused.json()["message"].as_str(),
+            some(contains_substring("it was read"))
+        );
+    }
     expect_that!(files(&site.setup.path("graph")), eq(&before));
-    expect_eq!(session.post("accept", &session.first()).status, 200);
+    expect_eq!(session.list()["items"][0]["about"]["changed"], json!(true));
+    expect_eq!(session.post("accept", &session.first()).status, 204);
     expect_eq!(session.paths(), Vec::<String>::new());
-}
-
-/// Looks at the list until the agent isn't being asked any more.
-fn wait_for_end(session: &Session) -> Value {
-    let start = Instant::now();
-    loop {
-        let list = session.list();
-        let mut items = list["items"].as_array().expect("items").iter();
-        if !items.any(|item| item["asking"] == true) {
-            return list;
-        }
-        assert!(start.elapsed() < Duration::from_secs(30), "{list}");
-        sleep(Duration::from_millis(50));
-    }
-}
-
-#[gtest]
-fn asking_again_keeps_no_request_waiting_and_says_where_it_went() {
-    let site = answered(&with(&[("place", json!("Taxes"))]));
-    let _server = site.serve();
-    let session = site.sign_in();
-    let step = session.first();
-    site.say(&format!(
-        "echo x >> \"$SEEN/asked\"\nwhile [ ! -e \"$SEEN/go\" ]; do sleep 0.05; done\ncat <<'END'\n{}\nEND",
-        answer()
-    ));
-
-    // Asked twice, it is one question.
-    expect_eq!(session.post("retry", &step).status, 202);
-    expect_eq!(session.post("retry", &step).status, 202);
-    let meanwhile = session.list();
-    expect_eq!(meanwhile["items"][0]["asking"], json!(true));
-    site.setup.write("go", "");
-    let list = wait_for_end(&session);
-
-    expect_eq!(
-        list["moved"],
-        json!([{"from": "Inbox/scan0042.txt", "to": "Crafts/Bag Handles/Handle v4"}])
-    );
-    expect_eq!(session.paths(), vec![FILED]);
-    expect_eq!(fs::read_to_string(site.setup.path("asked")).unwrap_or_default(), "x\n");
-}
-
-#[gtest]
-fn why_the_agent_could_not_be_asked_again_is_told_and_not_logged() {
-    let site = answered(&with(&[("place", json!("Taxes"))]));
-    let _server = site.serve();
-    let session = site.sign_in();
-    site.say("echo 'the secret deed' >&2; exit 1");
-
-    let mut stale = session.first();
-    stale["revision"] = json!("old");
-    let refused = session.post("retry", &stale);
-    expect_eq!(session.post("retry", &session.first()).status, 202);
-    let list = wait_for_end(&session);
-
-    expect_eq!(refused.status, 409);
-    expect_that!(
-        list["items"][0]["refusal"].as_str(),
-        some(contains_substring("the secret deed"))
-    );
-    let log = site.log();
-    expect_that!(log, contains_substring("the agent failed"));
-    for private in ["deed", "scan0042", "Inbox", "Handle"] {
-        expect_that!(log, not(contains_substring(private)), "{private}");
-    }
 }
 
 #[gtest]
@@ -517,7 +599,7 @@ fn a_text_an_image_and_a_folder_are_shown_as_what_they_are() {
     let session = site.sign_in();
     let content = |path: &str| session.get(&format!("{GRAPH}/content?path={path}")).json();
 
-    let text = content("Crafts/Bag%20Handles/Handle%20v4.txt");
+    let text = content("Inbox/scan0042.txt");
     let note = content("Books/note.md");
     let image = session.get(&format!("{GRAPH}/image?path=Books/pic.png"));
     let by_root = session.get(&format!("{GRAPH}/image?path=Books/Books/pic.png&or=Books/pic.png"));
@@ -525,7 +607,7 @@ fn a_text_an_image_and_a_folder_are_shown_as_what_they_are() {
 
     expect_eq!(text["shown"], json!("text"));
     expect_eq!(text["text"], json!("Bag handle v4, 3 mm leather"));
-    expect_eq!((&text["name"], &text["size"]), (&json!("Handle v4.txt"), &json!(27)));
+    expect_eq!((&text["name"], &text["size"]), (&json!("scan0042.txt"), &json!(27)));
     expect_eq!(note["blocks"].as_array().map(Vec::len), Some(3));
     expect_eq!(content("Books/pic.png")["shown"], json!("image"));
     expect_eq!((image.status, image.header("content-type")), (200, "image/png"));
@@ -634,28 +716,6 @@ fn no_copy_of_a_file_stays_when_the_server_was_killed_or_is_stopped() {
 }
 
 #[gtest]
-fn it_ends_when_asked_though_the_agent_is_thinking() {
-    let site = answered(&with(&[("place", json!("Taxes"))]));
-    let mut server = site.serve();
-    let session = site.sign_in();
-    site.say("exec sleep 20");
-    expect_eq!(session.post("retry", &session.first()).status, 202);
-
-    let start = Instant::now();
-    let _ = Command::new("kill").arg(server.0.id().to_string()).status();
-    let status = server.0.wait().expect("it ends");
-
-    expect_eq!(status.success(), true);
-    expect_that!(start.elapsed(), lt(Duration::from_secs(10)));
-    // The agent's process has the server's socket too, for the moment between its start and the program it becomes.
-    let answers = || TcpStream::connect(("127.0.0.1", site.port)).is_ok();
-    while answers() && start.elapsed() < Duration::from_secs(10) {
-        sleep(Duration::from_millis(20));
-    }
-    expect_eq!(answers(), false);
-}
-
-#[gtest]
 fn of_two_graphs_with_one_folder_name_each_is_gone_over_by_its_own() {
     let site = Site::new(Setup::answering(&answer()));
     let other = site.setup.path("Work/graph");
@@ -683,7 +743,7 @@ fn of_two_graphs_with_one_folder_name_each_is_gone_over_by_its_own() {
     // Only the second has a filing to go over.
     expect_eq!(graphs[1]["name"], json!("graph (Work)"));
     let second = session.get("/api/graphs/graph%20(Work)").json();
-    expect_eq!(second["items"][0]["path"], json!(FILED));
+    expect_eq!(second["items"][0]["path"], json!("Inbox/scan0042.txt"));
     expect_eq!(session.get(&format!("/api/graphs/{first}")).json()["items"], json!([]));
     expect_eq!(session.get(GRAPH).status, 404);
 }

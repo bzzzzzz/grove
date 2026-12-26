@@ -13,8 +13,8 @@ fields and links. The command-line tool `grove` reads and writes graphs. The exa
 `Private`, with documents that mustn't leave it.
 
 Each graph has an `Inbox` folder. The **classifier**, a program named `grove classify`, looks at what is in it and asks
-a model, the graph's **agent**, what each thing is and where it belongs. When the agent is sure, the file moves to its
-place. When it isn't, it stays in the inbox with a suggestion. The person goes over both with `grove classify review` in
+a model, the graph's **agent**, what each thing is and where it belongs, and suggests that. The file stays in the inbox
+until the person has said yes. They go over the suggestions on the classifier's page, or with `grove classify review` in
 a terminal. A service in the background, `grove serve`, has this done whenever something lands in an inbox.
 
 Which agent a graph has is in the person's configuration, `~/.config/typed-graph/config.toml`. What is in `Life` may go
@@ -121,8 +121,8 @@ This design's own:
 3. Press ⇧⌥Space. The bar opens over the email, with the graph used last and an offer to add what was copied.
 4. Press ⌘V. The receipt is in the bar.
 5. Type "for the fencing mask" and press Enter. The bar closes, and the email has the keyboard again.
-6. Within a minute the receipt is in its place, with a name, a type and the note. A notification says where.
-7. Later, see "2" in the menu bar, and go over the two.
+6. Within a minute a place, a name and a type are suggested for the receipt. A notification says which.
+7. Click it, or later see "2" in the menu bar, and say yes to the two.
 
 ## Commitments
 
@@ -146,8 +146,8 @@ Privacy
 
 Attention
 
-9. The menu bar shows how many things wait for the person. Beyond it, one notification says where each capture was
-   filed, or that it wasn't, and one comes when a capture failed. Nothing else asks for attention.
+9. The menu bar shows how many things wait for the person. Beyond it, one notification says what is suggested for each
+   capture, or that nothing is, and one comes when a capture failed. Nothing else asks for attention.
 
 ## Actors
 
@@ -166,16 +166,21 @@ menu bar icon, which opens the bar with it. A screenshot is taken as macOS takes
 
 1. Press the keys, type, press Enter (commitments 1, 5).
 
+**Collect from other apps** (loop)
+
+1. With the bar open, switch to another app. The bar moves to the top right corner and stays above the windows.
+2. Copy something there and click the bar, or drag it in. It takes the keyboard again where it is (commitment 3).
+
 **Send it to another graph** (loop)
 
 1. Before Enter, press Tab. The bar shows the next graph and its destination (commitment 6).
 
-**Go over what was filed** (loop)
+**Go over what is suggested** (loop)
 
 1. The menu bar shows a number. Its menu says how many wait in each graph.
 2. Choosing one opens [the classifier's page](../../user/classify.md) for that graph, in a window as any extension's: the
-   list, and one record at a time with its picture or text, its type, its fields and the classifier's reason. A accepts,
-   C corrects, B sends back, R tries again, S or → skips. A refusal is shown on the record, which stays.
+   list, and one suggestion at a time with the capture's picture or text, and its place, name, type, fields and links in
+   a form. A accepts, T has the agent asked again, R rejects, S or → skips.
 
 **Interrupted** (recovery)
 
@@ -202,7 +207,7 @@ Not core: capturing the page open in a browser, tags, choosing the place in the 
 | A thought is captured | From the key press to Enter, without the typing | Two key presses | Loop: capture a thought |
 | A capture is in the inbox | From Enter, for a file of up to 100 MB, p95 | Under 3 s | Commitment 2 |
 | Captures lost | Sent, and neither in an inbox nor shown as failed | None | Commitment 2 |
-| The number is right | Time after something was filed, while a capture of Grove's was waiting | Under 1 minute | Loop: go over |
+| The number is right | Time after something was suggested, while a capture of Grove's was waiting | Under 1 minute | Loop: go over |
 
 A graph is read whole for each count. For two graphs of some hundreds of files that takes under a second.
 
@@ -235,19 +240,22 @@ A graph is read whole for each count. For two graphs of some hundreds of files t
    the text field.
 8. **Pasted pictures are named** by the kind and the time, such as `Picture 2026-12-20 14.32.png`. A file keeps its
    name.
-9. **The number counts** what the review would show: filed and not gone over, unsure, and failed. Captures that only
+9. **The number counts** what the review would show: suggested, unsure, and failed. Captures that only
    wait for the classifier aren't in it, and are named in the menu.
 10. **Sending with nothing in the bar** does nothing, and the bar stays.
-11. **Each capture asks to be told of,** with `grove capture --tell`, and one notification says where it was filed, or
-    that the classifier wasn't sure or failed. Grove shows it as it shows any extension's
+11. **Each capture asks to be told of,** with `grove capture --tell`, and one notification says what is suggested for
+    it, or that the classifier wasn't sure or failed. Grove shows it as it shows any extension's
     [notice](extensions-design.md#notices), also one that came while it wasn't running, if it is less than a day old.
-    Without the service, nothing is sorted, and no notice comes; nor when the classifier's notifications are turned off
-    in the settings. Clicking a notice that says filed shows the file selected in the Finder, or opens the
-    graph's folder when the file has moved on (the Finder rather than Obsidian, which suits only a graph that is a vault,
-    and not a PDF); one that says unsure or failed opens the classifier's page at that record, as a
-    click on any extension's notice opens its page where the notice leads.
+    Without the service, nothing is suggested, and no notice comes; nor when the classifier's notifications are turned
+    off in the settings. Clicking a notice opens the page of who sent it where the notice leads, for the classifier at
+    the suggestion for that capture. One that names a file shows it selected in the Finder, or opens the graph's folder
+    when it has moved on (the Finder rather than Obsidian, which suits only a graph that is a vault, and not a PDF).
 12. **Files dropped on the menu bar icon** open the bar with them, taken as a drop on the bar is, and the keyboard is
     for the note.
+
+13. **The bar stays while things are collected for it.** When another app gets the keyboard, it goes to the top right
+    corner of the screen, above the windows, and takes drops there. A click on it gives it the keyboard. It closes on
+    Escape, on its keys, or after a minute in the corner in which nothing was dropped on it, and keeps the draft.
 
 **Scenarios**
 
@@ -306,7 +314,8 @@ States: empty, with items, a draft from before, no graph chosen yet.
 Next likely action: typing, then Enter.
 ```
 
-The same keys that open it close it. A destination on the Mac and one off it look different at a glance.
+The same keys that open it close it. In the corner it looks the same (rule 13). A destination on the Mac and one off it
+look different at a glance.
 
 **The menu**
 
@@ -390,7 +399,7 @@ the person ──► bar, menu ──► core ──► grove capture ──► 
 2. **Which graphs,** new, from `grove`: each one's name, its folder, and whether it can be used, and why not. JSON.
    `grove serve status` says whether the service runs: `{"running": true}`.
 3. **How a graph stands,** new, from `grove classify`: the destination, as this Mac or the name of a program; how many
-   wait, are unsure, failed and are filed but not gone over; and why the last run ended, if it failed. JSON.
+   wait, are suggested, unsure and failed; and why the last run ended, if it failed. JSON.
 
 4. **What became of a capture,** and whatever else an extension has to say, from the files that `grove notify` leaves,
    as [extensions-design.md](extensions-design.md#notices) has them. Each is deleted when it is read.
@@ -465,7 +474,7 @@ Pieces 2 and 4 wait for 1; 3 to 5 wait for 2.
 The way back: quit the app and delete it. What it captured are ordinary files in the inboxes, and dropping files there
 goes on working. What wasn't sent is in its folder under `~/Library/Application Support`.
 
-**Stage 2: going over filings in the app. Built,** first as a window of the app's own, and now as
+**Stage 2: going over suggestions in the app. Built,** first as a window of the app's own, and now as
 [the classifier's page](extensions-design.md#the-review), which other extensions' pages made cheap: the app shows it and
 knows none of its steps. The terminal review stays as the way without a browser. Grove.app also carries `grove` and
 `grove-classify`, and the Settings button puts `grove` on the terminal's PATH.
@@ -474,11 +483,9 @@ knows none of its steps. The terminal review stays as the way without a browser.
 
 - An iPhone app with the same core, at a low priority. How a capture gets from the phone to the Mac is open.
 - A shortcut in the Finder and in the share menu of other apps.
-- A form for correcting a filing, with fields for place, type, name and the type's fields, in place of the text. It
-  needs each type's fields, and a choice among places.
 - Signing with a real certificate and notarizing, and an installer or a disk image: needed before giving the app to
   another Mac.
-- Turning the service on from the app. Undo after accept or send back. Updating the app by itself.
+- Turning the service on from the app. Undo after accept. Updating the app by itself.
 - The page open in the browser, with its address.
 - Moving the original to the Trash once it is captured.
 - Suggesting the graph from what is in the bar.

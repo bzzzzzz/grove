@@ -52,7 +52,10 @@ public struct GroveCommand: Tools {
             var waiting: Int
             var unsure: Int
             var failed: Int
-            var filed: Int
+            /// Not there from a classifier of before there were suggestions, as on another machine, which says `filed`.
+            var suggested: Int?
+            var asked: Int?
+            var filed: Int?
             var last_run: String?
         }
         let status = try JSONDecoder().decode(Status.self, from: status)
@@ -69,8 +72,8 @@ public struct GroveCommand: Tools {
                 .nothingSent
             }
         return Standing(
-            destination: destination, waiting: status.waiting, unsure: status.unsure, failed: status.failed,
-            filed: status.filed, lastRun: status.last_run)
+            destination: destination, waiting: status.waiting + (status.asked ?? 0), unsure: status.unsure, failed: status.failed,
+            suggested: status.suggested ?? status.filed ?? 0, lastRun: status.last_run)
     }
 
     /// The commands the app installs in `/usr/local/bin`: `grove`, and `upheap`, Upheap's command line, beside it.

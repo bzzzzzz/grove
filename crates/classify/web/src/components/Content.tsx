@@ -6,7 +6,7 @@ import { ErrorText } from "@grove/web-shared/states";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState, type ReactNode } from "react";
 
-import { contentQuery, frameUrl, imageUrl, thumbnailUrl, type Item, type Shown } from "../api";
+import { contentQuery, frameUrl, imageUrl, thumbnailUrl, type Shown } from "../api";
 
 /** A link in the text. One to another record shows as its words, as the review opens none but its own. */
 function TextLink({ href, children }: { href: string; children?: ReactNode }) {
@@ -64,8 +64,8 @@ function Picture({ url, name, size }: { url: string; name: string; size: number 
   );
 }
 
-export function Content({ graph, item }: { graph: string; item: Item }) {
-  const { data, error } = useQuery(contentQuery(graph, item));
+export function Content({ graph, path, revision }: { graph: string; path: string; revision: string }) {
+  const { data, error } = useQuery(contentQuery(graph, path, revision));
   if (error && !data) return <ErrorText error={error} />;
   if (!data) return <p className="text-sm text-muted">Reading…</p>;
   switch (data.shown) {
@@ -78,9 +78,9 @@ export function Content({ graph, item }: { graph: string; item: Item }) {
     case "text":
       return <Text graph={graph} content={data} />;
     case "image":
-      return <Picture url={imageUrl(graph, item.path)} name={data.name} size={data.size} />;
+      return <Picture url={imageUrl(graph, path)} name={data.name} size={data.size} />;
     case "thumbnail":
-      return <Picture url={thumbnailUrl(graph, item.path)} name={data.name} size={data.size} />;
+      return <Picture url={thumbnailUrl(graph, path)} name={data.name} size={data.size} />;
     case "file":
       return <NameAndSize name={data.name} size={data.size} />;
   }

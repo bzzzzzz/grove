@@ -1,17 +1,17 @@
 //! `grove classify serve`: the review's API and web app on 127.0.0.1.
 //!
-//! Every request reads the graph again, and every step goes through the functions of the commands `accept`, `back`,
-//! `retry` and `correct`. The graphs are those `grove` lets the classifier use and whose entry lists it.
+//! Every request reads the graph again, and every step is one of `grove suggestions` or `grove capture`. The graphs are
+//! those whose entry lists the classifier, and those it may use that have suggestions of others.
 //!
 //! The log holds the start, and failures by their kind only: never a record's name, its content, nor what the agent
 //! said.
 
-use super::asked::{Asked, End};
-use super::{content, thumbnail};
+use super::{content, thumbnail, upload};
+use crate::form::{Form, path_of};
 use crate::graph::{self, Refusal, Tg, Tree};
 use crate::question::INBOX;
-use crate::run::Outcome;
-use crate::{Failure, agent, review, run, status};
+use crate::run::{self, Reading};
+use crate::{Failure, agent, on, review, status};
 use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
@@ -57,7 +57,6 @@ struct Shared {
     /// Each for the page to land on.
     codes: Codes<AppPath>,
     sessions: Sessions,
-    asked: Asked,
     pictures: Arc<Semaphore>,
     /// Where the copies are that pictures are made of.
     copies: PathBuf,
@@ -94,7 +93,6 @@ pub fn serve() -> Result<(), Failure> {
             web_app: embedded_web_app!("web/dist", "crates/classify/web"),
             codes: Codes::default(),
             sessions: Sessions::new("classify", port, SESSION),
-            asked: Asked::default(),
             pictures: Arc::new(Semaphore::new(PICTURES)),
             copies: copies.clone(),
         });
@@ -128,10 +126,14 @@ fn router(shared: Arc<Shared>) -> Router {
         .route(SPEND_PATH, get(spend_code))
         .route("/api/graphs", get(graphs))
         .route("/api/graphs/{graph}", get(list))
+        .route("/api/graphs/{graph}/choices", get(choices))
         .route("/api/graphs/{graph}/accept", post(accept))
-        .route("/api/graphs/{graph}/back", post(back))
-        .route("/api/graphs/{graph}/retry", post(retry))
-        .route("/api/graphs/{graph}/correct", get(draft).post(correct))
+        .route("/api/graphs/{graph}/reject", post(reject))
+        .route("/api/graphs/{graph}/comment", post(comment))
+        .route("/api/graphs/{graph}/correct", post(correct))
+        .route("/api/graphs/{graph}/change", post(change))
+        .route("/api/graphs/{graph}/file", post(add_file))
+        .route("/api/graphs/{graph}/note", post(add_note))
         .route("/api/graphs/{graph}/content", get(describe_content))
         .route("/api/graphs/{graph}/image", get(image))
         .route("/api/graphs/{graph}/thumbnail", get(thumbnail))
@@ -265,7 +267,7 @@ async fn graphs(State(shared): App, limit: GraphLimit) -> Answer {
         Ok(thread::scope(|scope| {
             let told: Vec<_> = listed
                 .into_iter()
-                .filter(|graph| limit.admits(&graph.name))
+                .filter(|graph| limit.admits(&graph.name) && graph.is_gone_over())
                 .map(|graph| scope.spawn(|| tell_graph(&shared, graph)))
                 .collect();
             told.into_iter().filter_map(|told| told.join().ok()).collect::<Vec<_>>()
@@ -281,9 +283,8 @@ fn tell_graph(shared: &Shared, graph: graph::Listed) -> Value {
         return json!({"name": name, "problem": problem});
     }
     let grove = open(shared, graph.root);
-    match grove.tree() {
-        Ok(tree) => {
-            let mut told = status::count(&grove, &tree);
+    match grove.tree().and_then(|tree| status::count(&grove, tree)) {
+        Ok(mut told) => {
             told["name"] = json!(name);
             told
         }
@@ -295,11 +296,11 @@ fn tell_graph(shared: &Shared, graph: graph::Listed) -> Value {
 fn find_graph(shared: &Shared, limit: &GraphLimit, name: &str) -> Result<Tg, Refused> {
     let graph = graph::list_graphs(&shared.grove)?
         .into_iter()
-        .find(|graph| graph.name == name && limit.admits(name))
+        .find(|graph| graph.name == name && limit.admits(name) && graph.is_gone_over())
         .ok_or_else(|| {
             let message = format!(
-                "The classifier isn't on for a graph named {name}. If you run it there by hand, grove classify review \
-                 goes over it in Terminal."
+                "There is nothing to go over in a graph named {name}, and the classifier isn't on for it. If you run it \
+                 there by hand, grove classify review goes over it in Terminal."
             );
             Refused::new(StatusCode::NOT_FOUND, "unknown_graph", message)
         })?;
@@ -324,55 +325,22 @@ async fn on_graph<T: Send + 'static>(
     .await
 }
 
-/// How long a list waits for a record that is being moved. The move itself takes an instant.
-const MOVING: Duration = Duration::from_secs(2);
-
-/// What a list is made of.
-struct Listing {
-    tree: Tree,
-    items: Vec<Value>,
-    /// Where the captures went that were filed.
-    moved: Vec<Value>,
-}
-
-/// Reads the graph again while an answer is just being put in it. Read meanwhile, a file may be gone from under the
-/// reading, or a record from the list before it is known where to, and the page would stop looking.
-fn read_settled(shared: &Shared, grove: &Tg) -> Result<Listing, Failure> {
-    let until = Instant::now() + MOVING;
-    loop {
-        let asked = shared.asked.open(&grove.root);
-        let read = review::ready(grove).map(|tree| {
-            let mut items = review::items(grove, &tree);
-            let moved = shared.asked.tell(&grove.root, &mut items);
-            Listing { tree, items, moved }
-        });
-        // What was being asked about before the reading is still there, and still asked about after it.
-        let is_settled = asked.iter().all(|path| {
-            read.as_ref().is_ok_and(|listing| {
-                let mut items = listing.items.iter();
-                items.any(|item| item["path"] == path.as_str() && item["asking"] == true)
-            })
-        });
-        if is_settled || Instant::now() >= until {
-            return read;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// What there is to go over in the graph, as `grove classify list` has it, with what the agent is being asked again; how
-/// many captures wait for a run; and why the last run failed, if it did.
+/// What there is to go over in the graph, as `grove classify list` has it; how many captures wait for a run; who is asked
+/// about them; and why the last run failed, if it did.
 async fn list(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
-    let listed = on_graph(&shared, limit, graph, |shared, grove| {
-        let Listing { tree, mut items, moved } = read_settled(shared, &grove)?;
+    let listed = on_graph(&shared, limit, graph, |_, grove| {
+        let reading = Reading::of(&grove)?;
+        let mut items = review::items(&grove, &reading);
         for item in items.iter_mut().filter_map(Value::as_object_mut) {
             // The page asks for a record's file by the record.
             item.remove("file");
         }
+        let is_on = on::is_on(&reading.tree);
         Ok(json!({
             "items": items,
-            "moved": moved,
-            "waiting": run::waiting(&tree).len(),
+            "waiting": if is_on { reading.waiting().len() } else { 0 },
+            // One that can't be asked says so in the last run.
+            "agent": agent::read(&grove).ok().filter(|_| is_on).map(|agent| agent.name()),
             "last_run": run::read_end(&grove),
         }))
     })
@@ -380,37 +348,59 @@ async fn list(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<Str
     Ok(Json(listed).into_response())
 }
 
-/// A record as the list gave it.
+/// What the form offers: the places with what each declares, and the records a link may come from.
+async fn choices(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
+    let offered = on_graph(&shared, limit, graph, |_, grove| {
+        let tree = grove.tree()?;
+        let mut records = Vec::new();
+        list_records(&tree, &mut records);
+        Ok(json!({"places": crate::question::list_places(&tree), "records": records}))
+    })
+    .await?;
+    Ok(Json(offered).into_response())
+}
+
+fn list_records(tree: &Tree, records: &mut Vec<String>) {
+    if tree.record.path == INBOX {
+        return;
+    }
+    if !tree.record.path.is_empty() {
+        records.push(path_of(&tree.record));
+    }
+    tree.children.iter().for_each(|child| list_records(child, records));
+}
+
+/// A suggestion as the list gave it.
 #[derive(Deserialize)]
 struct Step {
-    path: String,
-    revision: String,
+    id: String,
+    basis: String,
 }
 
 #[derive(Deserialize)]
 struct Corrected {
-    path: String,
-    revision: String,
+    id: String,
+    basis: String,
+    form: Form,
+}
+
+/// What becomes of one of a suggestion's edits: another value, or without one it is taken out.
+#[derive(Deserialize)]
+struct Changed {
+    id: String,
+    basis: String,
+    edit: usize,
+    value: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct Commented {
+    id: String,
     text: String,
 }
 
-/// Where a record is after a step.
-fn landed(path: &str) -> Answer {
-    Ok(Json(json!({"path": path})).into_response())
-}
-
-/// Takes one step with a record, and says where the record is then.
-async fn land(
-    shared: &Arc<Shared>,
-    limit: GraphLimit,
-    graph: String,
-    step: Step,
-    take: fn(&Tg, &str, &str) -> Result<String, Failure>,
-) -> Answer {
-    let path = on_graph(shared, limit, graph, move |_, grove| {
-        Ok(take(&grove, &step.path, &step.revision)?)
-    });
-    landed(&path.await?)
+fn done() -> Answer {
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn accept(
@@ -419,75 +409,111 @@ async fn accept(
     UrlPath(graph): UrlPath<String>,
     Json(step): Json<Step>,
 ) -> Answer {
-    land(&shared, limit, graph, step, review::accept_one).await
+    on_graph(&shared, limit, graph, move |_, grove| {
+        Ok(grove.accept(&step.id, &step.basis)?)
+    })
+    .await?;
+    done()
 }
 
-async fn back(
+async fn reject(
     State(shared): App,
     limit: GraphLimit,
     UrlPath(graph): UrlPath<String>,
     Json(step): Json<Step>,
 ) -> Answer {
-    land(&shared, limit, graph, step, review::back_one).await
+    on_graph(&shared, limit, graph, move |_, grove| {
+        let reading = Reading::of(&grove)?;
+        let suggestion = review::find(&reading, &step.id, &step.basis)?;
+        Ok(grove.settle("reject", suggestion, &Value::Null)?)
+    })
+    .await?;
+    done()
 }
 
+/// Has the classifier look again. `grove serve` sees the change and runs it, and the list tells when it is done.
+async fn comment(
+    State(shared): App,
+    limit: GraphLimit,
+    UrlPath(graph): UrlPath<String>,
+    Json(said): Json<Commented>,
+) -> Answer {
+    on_graph(&shared, limit, graph, move |_, grove| {
+        Ok(grove.comment(&said.id, &said.text)?)
+    })
+    .await?;
+    done()
+}
+
+/// Puts the form in the suggestion's place, and answers with the suggestion then.
 async fn correct(
     State(shared): App,
     limit: GraphLimit,
     UrlPath(graph): UrlPath<String>,
-    Json(step): Json<Corrected>,
+    Json(corrected): Json<Corrected>,
 ) -> Answer {
-    let path = on_graph(&shared, limit, graph, move |_, grove| {
-        Ok(review::correct_one(&grove, &step.path, &step.revision, &step.text)?)
-    });
-    landed(&path.await?)
+    let Corrected { id, basis, form } = corrected;
+    let item = on_graph(&shared, limit, graph, move |_, grove| {
+        let mut reading = Reading::of(&grove)?;
+        let kept = review::correct(&grove, &reading, &id, &basis, form)?;
+        reading.suggestions.clear();
+        Ok(review::item(&grove, &reading, &kept))
+    })
+    .await?;
+    Ok(Json(item).into_response())
 }
 
-/// Has the agent asked again about a record that failed, and answers at once: the list tells when it is done.
-async fn retry(
+/// Changes one of the edits, or takes it out, and answers with the suggestion then.
+async fn change(
     State(shared): App,
     limit: GraphLimit,
     UrlPath(graph): UrlPath<String>,
-    Json(step): Json<Step>,
+    Json(changed): Json<Changed>,
 ) -> Answer {
-    let Step { path, revision } = step;
-    let (asked, read) = (path.clone(), revision.clone());
-    let (grove, agent, record) = on_graph(&shared, limit, graph, move |_, grove| {
-        let record = review::find_to_retry(&grove, &asked, &read)?;
-        let agent = agent::read(&grove)?;
-        Ok((grove, agent, record))
+    let item = on_graph(&shared, limit, graph, move |_, grove| {
+        let reading = Reading::of(&grove)?;
+        let suggestion = review::find(&reading, &changed.id, &changed.basis)?;
+        let kept = review::change(&grove, suggestion, changed.edit, changed.value)?;
+        Ok(review::item(&grove, &reading, &kept))
     })
     .await?;
-    // From here on nothing is waited for, so what begins is always ended.
-    if shared.asked.begin(&grove.root, &path, &revision) {
-        tokio::spawn(async move {
-            let root = grove.root.clone();
-            let is_capture = record.starts_with(&format!("{INBOX}/"));
-            let ended = tokio::task::spawn_blocking(move || run::file(&grove, &agent, &record)).await;
-            let end = match ended {
-                Ok(Ok((Outcome::Filed, to))) if is_capture => End {
-                    to: Some(to),
-                    why: None,
-                },
-                Ok(Ok((Outcome::Left, why))) => End {
-                    to: None,
-                    why: Some(why),
-                },
-                // It is on the record.
-                Ok(Ok(_)) => End::default(),
-                Ok(Err(failure)) => End {
-                    to: None,
-                    why: Some(Refused::from(failure).message),
-                },
-                Err(_) => End {
-                    to: None,
-                    why: Some("Something went wrong.".to_owned()),
-                },
-            };
-            shared.asked.end(&root, &path, end);
-        });
+    Ok(Json(item).into_response())
+}
+
+/// Puts the file that the body is in the inbox. Its name and the person's note come in headers.
+async fn add_file(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<String>, request: Request) -> Answer {
+    let (parts, body) = request.into_parts();
+    // Before the file is taken in, which may be long.
+    let grove = on_graph(&shared, limit, graph, |_, grove| Ok(grove)).await?;
+    let file = upload::receive(&parts.headers, body).await?;
+    beside(move || Ok(file.capture(&grove)?)).await?;
+    done()
+}
+
+#[derive(Deserialize)]
+struct Note {
+    text: String,
+}
+
+/// Puts a text in the inbox, as a note of its own.
+async fn add_note(
+    State(shared): App,
+    limit: GraphLimit,
+    UrlPath(graph): UrlPath<String>,
+    Json(note): Json<Note>,
+) -> Answer {
+    if note.text.trim().is_empty() {
+        return Err(Refused::new(
+            StatusCode::BAD_REQUEST,
+            "empty",
+            "There is nothing to add.",
+        ));
     }
-    Ok(StatusCode::ACCEPTED.into_response())
+    on_graph(&shared, limit, graph, move |_, grove| {
+        Ok(grove.capture(&["--text".as_ref(), note.text.as_ref()], None)?)
+    })
+    .await?;
+    done()
 }
 
 #[derive(Deserialize)]
@@ -497,15 +523,6 @@ struct Of {
     or: Option<String>,
     /// The number of an `html` block.
     block: Option<usize>,
-}
-
-/// The text to correct.
-async fn draft(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<String>, Query(of): Query<Of>) -> Answer {
-    let text = on_graph(&shared, limit, graph, move |_, grove| {
-        Ok(review::draft_one(&grove, &of.path)?)
-    })
-    .await?;
-    Ok(Json(json!({"text": text})).into_response())
 }
 
 async fn describe_content(

@@ -42,7 +42,8 @@ for them, if there is one, and only when the person says so. If a folder's descr
    fields are filled in, how long the text is, what language it is in.
 
 No folder fits: ask the person where it goes, with the place you would pick. When they aren't there to ask,
-`grove capture --text "<text>"` leaves it in the Inbox. Don't make a folder at the top, a type or a field without asking.
+suggest your place with `grove suggest --by claude`, which `grove guide` explains: it waits until they accept it.
+Don't make a folder at the top, a type or a field without asking.
 
 ## 3. Write it
 

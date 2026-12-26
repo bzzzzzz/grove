@@ -12,8 +12,9 @@ use grove_person::{command, home, secret};
 use jiff::tz::TimeZone;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
@@ -131,13 +132,25 @@ fn answer(
         }
     };
     let graph = bot.graph_name();
+    let save_text = |text: &str| match capture(grove, bot.graph(), &[OsStr::new("--text"), OsStr::new(text)]) {
+        Ok(path) => {
+            println!("captured a text");
+            follow_up(follow, bot, update, path);
+            reply(&format!("In {graph}'s inbox"))
+        }
+        Err(why) => {
+            // grove's reason may name the file, which is named by the text's first words.
+            println!("not saved: grove capture refused it");
+            reply(&format!("Not saved: {why}"))
+        }
+    };
     match decide(bot.owner, update) {
         Action::Ignore => {
             println!("ignored a message from someone else");
             Ok(())
         }
         Action::Start => reply(&format!(
-            "This bot saves what you send to {graph}. Send /review to go over what was filed."
+            "This bot saves what you send to {graph}. Send /review to go over what is suggested for it."
         )),
         Action::Review => {
             let chat = update.message.as_ref().expect("a review has a message").chat.id;
@@ -155,18 +168,20 @@ fn answer(
             println!("not saved: too big");
             reply(TOO_BIG)
         }
-        Action::Capture(text) => match capture(grove, bot.graph(), &[OsStr::new("--text"), OsStr::new(&text)]) {
-            Ok(path) => {
-                println!("captured a text");
-                follow_up(follow, bot, update, path);
-                reply(&format!("In {graph}'s inbox"))
+        Action::Reply { to, has_buttons, text } => {
+            let chat = update.message.as_ref().expect("a reply has a message").chat.id;
+            match review::comment(grove, follow, review, (chat, to), &text) {
+                Some(said) => review::after_step(reply(&said)),
+                None if has_buttons => {
+                    println!("a reply to an old message");
+                    reply(
+                        "Not taken: that message is from before the bot restarted. Send /review, and reply to what it shows",
+                    )
+                }
+                None => save_text(&text),
             }
-            Err(why) => {
-                // grove's reason may name the file, which is named by the text's first words.
-                println!("not saved: grove capture refused it");
-                reply(&format!("Not saved: {why}"))
-            }
-        },
+        }
+        Action::Capture(text) => save_text(&text),
         Action::Fetch(incoming) => {
             // The item's own caption, else the album's.
             let note = incoming
@@ -265,25 +280,44 @@ fn follow_up(follow: &Sender<Followed>, bot: &Bot, update: &Update, path: Option
 /// Puts what `args` say in the graph's inbox, and gives its place: what `path` of the record `grove` printed says.
 /// Why not, in one sentence, when `grove` refuses.
 fn capture(grove: &Path, root: &Path, args: &[&OsStr]) -> Result<Option<String>, String> {
-    let printed = run(grove, root, "capture", args)?;
+    let printed = run(grove, root, "capture", args, "")?;
     let record: serde_json::Value = serde_json::from_slice(&printed).unwrap_or_default();
     Ok(record["path"].as_str().map(str::to_owned))
 }
 
-/// What `grove` printed for a command in the graph, or why not in a sentence.
-pub fn run<T: AsRef<OsStr>>(grove: &Path, root: &Path, command: &str, args: &[T]) -> Result<Vec<u8>, String> {
-    let output = Command::new(grove)
+/// What `grove` printed for a command in the graph that is given `input`, or why not in a sentence.
+pub fn run<T: AsRef<OsStr>>(
+    grove: &Path,
+    root: &Path,
+    command: &str,
+    args: &[T],
+    input: &str,
+) -> Result<Vec<u8>, String> {
+    let unrun = |error: std::io::Error| format!("cannot run {}: {error}", grove.display());
+    let mut child = Command::new(grove)
         .arg("--graph")
         .arg(root)
         .arg(command)
         .args(args)
-        .output()
-        .map_err(|error| format!("cannot run {}: {error}", grove.display()))?;
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(unrun)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // One that ended before it read this says why itself.
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    let output = child.wait_with_output().map_err(unrun)?;
     if output.status.success() {
         return Ok(output.stdout);
     }
     let said = String::from_utf8_lossy(&output.stderr);
     let said = said.trim();
     let said = said.strip_prefix(&format!("grove {command}: ")).unwrap_or(said);
-    Err(said.strip_prefix("grove: ").unwrap_or(said).to_owned())
+    let said = said.strip_prefix("grove: ").unwrap_or(said);
+    // A refusal is printed as JSON.
+    let refusal: Option<serde_json::Value> = serde_json::from_str(said).ok();
+    let message = refusal.as_ref().and_then(|refusal| refusal["message"].as_str());
+    Err(message.unwrap_or(said).to_owned())
 }

@@ -94,10 +94,11 @@ folder it is in, through `grove` too, takes it along.
 
 ## The classifier
 
-The classifier files what you drop into a graph's `Inbox` folder: an agent says what each file is and where it
-belongs, and `grove` checks that the graph can take it. It is an extension of its own, so install both. Grove.app carries both.
-[Homebrew](../../README.md#try-it) installs the app and puts `grove` in the terminal. Settings › Install the grove command
-puts `grove` and Upheap's `upheap` there, in `/usr/local/bin`. Without the app, from a checkout:
+The classifier suggests where what you drop into a graph's `Inbox` folder belongs: an agent says what each file is and
+where it goes, and `grove` checks that the graph can take it. Nothing moves until you say yes. It is an extension of its
+own, so install both. Grove.app carries both. [Homebrew](../../README.md#try-it) installs the app and puts `grove` in
+the terminal. Settings › Install the grove command puts `grove` and Upheap's `upheap` there, in `/usr/local/bin`.
+Without the app, from a checkout:
 
 ```
 cargo install --path crates/grove
@@ -107,30 +108,26 @@ cargo install --path crates/classify
 For a short name, `ln -s grove ~/.cargo/bin/tg`.
 
 ```
-grove classify on              # once for each graph: adds the Inbox folder and the fields it writes, tries the agent
-grove classify run             # files what waits in the inbox
-grove classify run Inbox/scan  # one file, also one that failed or wasn't sure before
+grove classify on              # once for each graph: adds the Inbox folder, tries the agent
+grove classify run             # suggests a place for what waits in the inbox
+grove classify run Inbox/scan  # one file, also one that failed before
 grove classify run Projects    # describes what is filed already: a type and fields for all in there that has no type
-grove classify review          # goes over what was filed and what wasn't: accept, correct or send back
+grove classify review          # goes over what is suggested: accept, correct, ask again or reject
 grove classify open            # the same in the browser, for all your graphs, while the service runs
 grove classify list            # what is to go over, as JSON, in the order the review goes
-grove classify accept <path> --revision <rev>   # for an app, as the review's keys: confirms a record
-grove classify back <path> --revision <rev>     # puts a filed record back in the inbox
-grove classify retry <path>                     # asks the agent again about one that failed
-grove classify correct <path> --draft           # prints the text to correct; with --revision <rev>, reads it on stdin
 grove classify ask <ref>       # prints the answer about one file and writes nothing
-grove classify status          # where the captures go, and how many wait, are unsure, failed or filed
+grove classify status          # where the captures go, and how many wait, are suggested, unsure or failed
 ```
 
-A file the agent is sure of moves to its place, with a type, a name and fields, and is marked as written by an agent.
-One it isn't sure of stays in the inbox with its best answer, and one whose answer can't be used stays with the reason,
-both under `classify` in the file's metadata. A name already taken gets a number.
+A suggestion is a place, with the folders to make for it, a name, a type, fields, a description, and links to the file
+from other records. It says when the agent isn't sure, and one whose answer couldn't be used says why. A name already
+taken gets a number. The file stays in the inbox, and the suggestion is a note in `Inbox/Suggestions`.
 
 The page, its keys and its security are in [classify.md](classify.md).
 
-In the review, accepting marks what the agent wrote as confirmed by you. Correcting opens the place, the type, the name
-and the fields in your editor (`$VISUAL`, `$EDITOR`, or `vi`). Sending back puts the file in the inbox under its old
-name, without what the agent wrote on it.
+In the review, accepting makes all of it so. Correcting opens it in your editor (`$VISUAL`, `$EDITOR`, or `vi`) before
+you accept. You can say what is wrong and have the agent asked again. Rejecting deletes the file and the suggestion for
+good, once you have said yes to that.
 
 What is filed already can be described where it is: `grove classify run` with a folder, or `/` for the whole graph.
 Names and places stay, and the review shows these too. There, going back leaves the file where it is, as it was before.
@@ -246,10 +243,10 @@ ask.ollama = "qwen3.5:9b"
 `models = "local"` has `grove` refuse any command for this graph, before it copies a file, also one you name by mistake.
 It holds for every extension that asks through `grove`, and any other word there is an error.
 
-The graph then never gets the agent under `[ask]`, also when Ollama isn't running: files wait until it is. A model
-that Ollama runs on its own servers is refused. The model reads text, Word documents, pictures and the first three pages
-of a PDF, and judges other files by their name. It makes more mistakes than a large hosted one, so look over what it
-files. `qwen3.5:9b` needs about 11 GB of memory while it works.
+The graph then never gets the agent under `[ask]`, also when Ollama isn't running: files wait until it is. A model that
+Ollama runs on its own servers is refused. The model reads text, Word documents, pictures and the first three pages of a
+PDF, and judges other files by their name. It makes more mistakes than a large hosted one, so look closer at what it
+suggests. `qwen3.5:9b` needs about 11 GB of memory while it works.
 
 Where Ollama listens on another port of this computer than 11434, set `GROVE_OLLAMA_PORT` to it.
 
@@ -258,18 +255,21 @@ asked, or under Privacy & Security in System Settings.
 
 ## Grove
 
-Grove, in `app/`, is a Mac menu bar app that hands a typed thought to a graph's inbox with `grove capture`. Install
-it with `brew install --cask bzzzzzz/tap/grove`, or build it as [Building Grove](../dev/building.md) says. Then open it. ⇧⌥Space opens the bar over any
-app: Enter sends, Tab changes the graph, Esc closes and keeps what was typed. It posts a notification when a capture is filed or left unsure, and
-macOS asks once whether to allow it. It also takes files, folders and pictures, dropped on the bar or pasted with ⌘V, with the
-text as their note, or dropped on the menu bar icon, which opens the bar with them. Clicking a notification shows the filed file in the Finder
-(its graph's folder when it has moved), or for one left unsure or failed opens the classifier's page at that record. The menu bar icon shows how many things wait for you; its menu says how many wait in each graph and
-opens [the classifier's page](classify.md) for going over what was filed there, and names each capture that failed, which you can try again, put back in the
-bar or throw away. Below the graphs the menu has the extensions that are on and have a page, such as the reader and the classifier: choosing one
-opens it in a window of its own, or in one for all of them once you turn on [`grove home`](home.md), where links to other sites open in your browser and files are saved to Downloads. Settings in the
-menu changes the keys, has it start at sign-in, and turns the extensions and their notifications on and off, or starts the setup of one
-in Terminal; when `grove`, the configuration or the
-service is missing, a window says what and the command that puts it right.
+Grove, in `app/`, is a Mac menu bar app that hands a typed thought to a graph's inbox with `grove capture`. Install it
+with `brew install --cask bzzzzzz/tap/grove`, or build it as [Building Grove](../dev/building.md) says. Then open it.
+⇧⌥Space opens the bar over any app: Enter sends, Tab changes the graph, Esc closes and keeps what was typed. When you
+switch to another app, to copy something there, the bar waits in the top right corner; click it to go on. It closes by
+itself after a minute there, and keeps what is in it. It posts a notification when a place is suggested for a capture,
+and macOS asks once whether to allow it. It also takes files, folders and pictures, dropped on the bar or pasted with
+⌘V, with the text as their note, or dropped on the menu bar icon, which opens the bar with them. Clicking a notification
+opens the classifier's page at the suggestion. The menu bar icon shows how many things wait for you; its menu says how
+many wait in each graph and opens [the classifier's page](classify.md) for going over what is suggested there, and names
+each capture that failed, which you can try again, put back in the bar or throw away. Below the graphs the menu has the
+extensions that are on and have a page, such as the reader and the classifier: choosing one opens it in a window of its
+own, or in one for all of them once you turn on [`grove home`](home.md), where links to other sites open in your browser
+and files are saved to Downloads. Settings in the menu changes the keys, has it start at sign-in, and turns the
+extensions and their notifications on and off, or starts the setup of one in Terminal; when `grove`, the configuration
+or the service is missing, a window says what and the command that puts it right.
 
 Extensions have notifications too, which open their page or a file; turn them off for each in Settings. The service posts one
 when an extension it keeps running has failed three times in a row. To have one for a capture you make in a terminal, add
@@ -289,13 +289,14 @@ moving from a Grove.app you built to Homebrew's, delete yours, so there is only 
 A Telegram bot takes what you send it into a graph's inbox, so a thought from a walk is where the classifier finds it.
 It answers you only. It takes texts, and links, which are texts, and photos, files and videos of up to 20 MB. The
 caption you send with one is its note, and an album shares its caption. Voice messages and other kinds are answered with
-"Not saved". Once the classifier has sorted a capture, the bot answers it again, replying to your message: where it
-was filed, or that it wasn't sure or failed, and why. It asks for up to 30 minutes after the capture, and forgets what
-it was asking about when it restarts.
+"Not saved". Once something is suggested for a capture, the bot answers it again, replying to your message: where it
+would go and why, or why nothing was found. It asks for up to 30 minutes after the capture, and forgets what it was
+asking about when it restarts.
 
-The notice carries buttons for the steps of the review: Accept, Send back and Try again, as the record offers them.
-`/review` goes over everything still to go over, one record at a time, with the same buttons and Skip. A button from
-before the bot restarted says so and asks you to send `/review`. Correcting is done on the Mac.
+The notice has buttons: Accept, Try again and Reject, which asks before it deletes. Reply to the notice to say what
+should be different, and a new suggestion comes. `/review` goes over all that waits, one at a time, with the same
+buttons and Skip. A button from before the bot restarted says so and asks you to send `/review`. The form to correct
+each part is on the classifier's page.
 
 1. Make a bot: write to @BotFather in Telegram, send `/newbot` and keep the token it gives.
 2. Name the graph the bot saves to as a `[[graphs]]` in `~/.config/typed-graph/config.toml`, as for the service above.

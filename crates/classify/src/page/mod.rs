@@ -1,10 +1,10 @@
 //! The review as a web page: `grove classify serve` keeps it, and `url` and `open` lead to it. All of them run outside
 //! any graph.
 
-mod asked;
 mod content;
 mod serve;
 mod thumbnail;
+mod upload;
 
 pub use serve::serve;
 

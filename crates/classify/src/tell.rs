@@ -1,11 +1,12 @@
 //! Telling the person what became of a capture they asked about with `grove capture --tell`.
 //!
-//! `grove` leaves a note of each in `.typed-graph/tell`: a file with the path of the capture. Who files or marks the
-//! capture takes the note away and sends the notice, with the folder locked from before the change until after. So of
+//! `grove` leaves a note of each in `.typed-graph/tell`: a file with the path of the capture. Who makes a suggestion about
+//! the capture takes the note away and sends the notice, with the folder locked from before the change until after. So of
 //! two runs at once only the one that made the change tells, and neither drops a note the other is about to tell of.
 
+use crate::form::path_of;
 use crate::graph::{Record, Tg, list_graphs};
-use crate::run::{Outcome, waiting};
+use crate::run::{Outcome, Reading};
 use grove_local::graph_limit::record_path;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -55,7 +56,7 @@ impl Notes {
         (!all.is_empty()).then_some(Notes { _lock: lock, all })
     }
 
-    /// Those about the capture. To be asked while it is in the inbox: once it is filed, its old path says nothing.
+    /// Those about the capture.
     pub fn about(&self, grove: &Tg, capture: &Record) -> Vec<&Path> {
         let found = grove.find_file(capture);
         let notes = self.all.iter();
@@ -75,13 +76,14 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
     matches!((number(a), number(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Takes the notes away and sends one notice, if there were any. `record` is the capture as it is now.
-pub fn tell(grove: &Tg, notes: &[&Path], outcome: Outcome, came_as: &str, record: &Record, why: &str) {
+/// Takes the notes away and sends one notice, if there were any. `text` is where the capture would go, or why that isn't
+/// known.
+pub fn tell(grove: &Tg, notes: &[&Path], outcome: Outcome, capture: &Record, text: &str) {
     if matches!(outcome, Outcome::Left) || !notes.iter().any(|note| fs::remove_file(note).is_ok()) {
         return;
     }
-    // The outcome is on the record too, so a notice that can't be sent is only missed.
-    let _ = grove.notify(&notice(grove, outcome, came_as, record, why));
+    // The suggestion is there too, so a notice that can't be sent is only missed.
+    let _ = grove.notify(&notice(grove, outcome, capture, text));
 }
 
 /// What `grove graphs` calls the graph, which is how the review's page finds it; its folder's name when it isn't there.
@@ -101,39 +103,36 @@ fn name_of(grove: &Tg) -> String {
     )
 }
 
-fn notice(grove: &Tg, outcome: Outcome, came_as: &str, record: &Record, why: &str) -> Value {
+fn notice(grove: &Tg, outcome: Outcome, capture: &Record, text: &str) -> Value {
     let graph = name_of(grove);
-    let review = || json!(record_path(&graph, record.path.split('/')));
-    match outcome {
-        Outcome::Filed | Outcome::Left => json!({
-            "title": format!("Filed in {graph}"),
-            "body": record.path,
-            "reveal": grove.find_file(record),
-        }),
-        Outcome::Unsure => json!({
-            "title": format!("{graph} isn't sure where it goes"),
-            "body": format!("{came_as}: click to go over it"),
-            "open": review(),
-        }),
-        Outcome::Failed => json!({
-            "title": format!("{graph} couldn't file it"),
-            "body": format!("{came_as}: {}", why.lines().next().unwrap_or_default()),
-            "open": review(),
-        }),
-    }
+    let name = &capture.name;
+    let (title, body) = match outcome {
+        Outcome::Suggested | Outcome::Left => (format!("Suggested for {graph}"), format!("{name}: {text}")),
+        Outcome::Unsure => (
+            format!("{graph} isn't sure where it goes"),
+            format!("{name}: click to go over it"),
+        ),
+        Outcome::Failed => (
+            format!("{graph} couldn't find a place for it"),
+            format!("{name}: {}", text.lines().next().unwrap_or_default()),
+        ),
+    };
+    let review = record_path(&graph, path_of(capture).split('/'));
+    json!({"title": title, "body": body, "open": review})
 }
 
-/// Drops the notes whose capture doesn't wait any more, as it was deleted, moved out by hand, or dealt with by a run that
+/// Drops the notes whose capture doesn't wait any more, as it was deleted, moved out by hand, or taken by a run that
 /// ended before it told; and those the person has forgotten about.
 pub fn drop_settled(grove: &Tg) {
     let Some(notes) = Notes::read(grove) else {
         return;
     };
     // After the notes were read: each was left after its capture was there.
-    let Ok(tree) = grove.tree() else {
+    let Ok(reading) = Reading::new(grove) else {
         return;
     };
-    let waiting: Vec<_> = waiting(&tree)
+    let waiting: Vec<_> = reading
+        .waiting()
         .into_iter()
         .flat_map(|capture| notes.about(grove, &capture.record))
         .collect();

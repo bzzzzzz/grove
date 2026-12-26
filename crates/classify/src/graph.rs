@@ -1,10 +1,13 @@
 //! The graph, through the commands of `grove`.
 
+use crate::form::path_of;
 use crate::question::INBOX;
+use crate::run::SUGGESTIONS;
 use crate::{Failure, io_error};
 use serde::de::{DeserializeOwned, IgnoredAny};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
+use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
@@ -28,12 +31,18 @@ pub struct Listed {
     extensions: Vec<String>,
 }
 
-/// The graphs that list the classifier and that it may use, which `grove` knows by the chain it was started with.
+impl Listed {
+    /// Whether the page goes over it: the classifier is on for it, or somebody has suggested something there.
+    pub fn is_gone_over(&self) -> bool {
+        let is_on = self.extensions.iter().any(|name| name == "classify");
+        is_on || self.root.join(SUGGESTIONS).is_dir()
+    }
+}
+
+/// The graphs that the classifier may use, which `grove` knows by the chain it was started with.
 pub fn list_graphs(bin: &Path) -> Result<Vec<Listed>, Failure> {
     let output = Command::new(bin).arg("graphs").output().map_err(io_error(bin))?;
-    let mut listed: Vec<Listed> = serde_json::from_slice(&printed(output)?).map_err(Failure::TgAnswer)?;
-    listed.retain(|graph| graph.extensions.iter().any(|name| name == "classify"));
-    Ok(listed)
+    serde_json::from_slice(&printed(output)?).map_err(Failure::TgAnswer)
 }
 
 /// What a command of `grove` printed, or how it failed.
@@ -74,8 +83,6 @@ pub struct Record {
     pub content: Option<Content>,
     /// The records in it, as `grove` refers to them.
     pub children: Vec<IgnoredAny>,
-    #[serde(default)]
-    pub origin: Origin,
     pub resolved: Resolved,
     /// The types and fields that hold from this record down, as `grove` prints them.
     pub declares: Option<Value>,
@@ -114,14 +121,6 @@ pub struct Content {
     pub extension: String,
     #[serde(rename = "mediaType")]
     pub media_type: String,
-    pub hash: String,
-}
-
-#[derive(Default, Deserialize)]
-pub struct Origin {
-    /// The parts an agent wrote and no person has confirmed.
-    #[serde(default)]
-    pub unconfirmed: Vec<String>,
 }
 
 impl Record {
@@ -133,15 +132,6 @@ impl Record {
     /// The path of the place it is in. The root's is `/`.
     pub fn home(&self) -> &str {
         self.path.rsplit_once('/').map_or("/", |(home, _)| home)
-    }
-
-    /// Whether a person wrote the part: the type, or a field.
-    pub fn is_by_person(&self, part: &str) -> bool {
-        let is_set = match part {
-            "type" => self.r#type.is_some(),
-            field => self.fields.contains_key(field),
-        };
-        is_set && !self.origin.unconfirmed.iter().any(|unconfirmed| unconfirmed == part)
     }
 }
 
@@ -170,6 +160,14 @@ impl Tree {
             return Some(self);
         }
         self.children.iter().find_map(|child| child.find(path))
+    }
+
+    /// The record at the path with the extension of a file, which tells apart two of one name.
+    pub fn find_record(&self, path: &str) -> Option<&Record> {
+        if path_of(&self.record) == path {
+            return Some(&self.record);
+        }
+        self.children.iter().find_map(|child| child.find_record(path))
     }
 }
 
@@ -208,6 +206,67 @@ struct Reported {
     problem: Problem,
 }
 
+/// Who the classifier's suggestions are by.
+pub const BY: &str = "classify";
+
+/// A suggestion, as `grove suggestions` prints it.
+#[derive(Clone, Deserialize)]
+pub struct Suggestion {
+    pub id: String,
+    pub path: String,
+    pub title: String,
+    /// `open`, `asked` or `failed`.
+    pub state: String,
+    pub by: Option<String>,
+    pub sure: Option<bool>,
+    #[serde(default)]
+    pub why: String,
+    pub about: Option<About>,
+    pub edits: Vec<Value>,
+    /// What each edit would change now, for the page.
+    pub changes: Vec<Value>,
+    #[serde(default)]
+    pub comments: Vec<Comment>,
+    /// Why it can't be accepted as it is.
+    pub problem: Option<Value>,
+    pub basis: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct About {
+    pub path: String,
+    pub title: Option<String>,
+    pub in_inbox: bool,
+    pub gone: bool,
+    pub changed: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Comment {
+    pub at: String,
+    pub text: String,
+}
+
+impl Suggestion {
+    /// Whether the classifier made it, and so answers for it.
+    pub fn is_ours(&self) -> bool {
+        self.by.as_deref() == Some(BY)
+    }
+
+    /// Whether it is about the record at this path, with the extension of a file.
+    pub fn is_about(&self, path: &str) -> bool {
+        self.about.as_ref().is_some_and(|about| about.path == path)
+    }
+
+    /// Why it can't be accepted, as a sentence.
+    pub fn problem(&self) -> Option<Refusal> {
+        self.problem
+            .as_ref()
+            .and_then(|problem| Refusal::read(&problem.to_string()))
+    }
+}
+
 /// What an `apply` would change.
 #[derive(Deserialize)]
 struct Applied {
@@ -236,19 +295,57 @@ impl Tg {
             .unwrap_or_else(|| folder.join(&record.name))
     }
 
-    /// Applies the edits and returns the record the first one names, as it reads now, or `None` when they change nothing.
-    pub fn apply(&self, edits: &[Value], options: &[&str]) -> Result<Option<Record>, Failure> {
+    /// Applies the edits and returns the records they change, as they read then.
+    pub fn apply(&self, edits: &[Value], options: &[&str]) -> Result<Vec<Record>, Failure> {
         let args = [&["apply"], options].concat();
         let applied: Applied = self.call(&args, &json!(edits))?;
-        // The records are in the order the edits name them.
-        Ok(applied.changed.into_iter().next())
+        Ok(applied.changed)
+    }
+
+    /// All suggestions that wait in the graph, the oldest first.
+    pub fn suggestions(&self) -> Result<Vec<Suggestion>, Failure> {
+        self.call(&["suggestions"], &Value::Null)
+    }
+
+    /// Keeps a new suggestion.
+    pub fn suggest(&self, draft: &Value) -> Result<Suggestion, Failure> {
+        self.call(&["suggest", "--by", BY], draft)
+    }
+
+    /// Does one step with a suggestion as it was read: `revise`, with the draft, or `reject`.
+    pub fn settle(&self, step: &str, suggestion: &Suggestion, draft: &Value) -> Result<Suggestion, Failure> {
+        let basis = format!("--basis={}", suggestion.basis);
+        self.call(&["suggestions", step, &basis, "--", &suggestion.id], draft)
+    }
+
+    pub fn accept(&self, id: &str, basis: &str) -> Result<(), Failure> {
+        let basis = format!("--basis={basis}");
+        let _: IgnoredAny = self.call(&["suggestions", "accept", &basis, "--", id], &Value::Null)?;
+        Ok(())
+    }
+
+    /// Adds what the person says about it, if anything, and has who made it look again.
+    pub fn comment(&self, id: &str, said: &str) -> Result<Suggestion, Failure> {
+        let printed = self.print_for(&["suggestions", "comment", "--", id], said)?;
+        serde_json::from_slice(&printed).map_err(Failure::TgAnswer)
+    }
+
+    /// Puts a copy of a file, or a text, in the inbox.
+    pub fn capture(&self, what: &[&OsStr], note: Option<&str>) -> Result<Record, Failure> {
+        let mut command = self.command(&["capture"], "")?;
+        command.args(what);
+        if let Some(note) = note {
+            command.arg("--note").arg(note);
+        }
+        let printed = printed(command.output().map_err(io_error(&self.bin))?)?;
+        serde_json::from_slice(&printed).map_err(Failure::TgAnswer)
     }
 
     /// Runs `grove ask`, and returns the agent's answer as it gave it, or how it failed. What the agent prints on its
     /// error output shows as it comes, unless this is quiet.
     pub fn ask(&self, question: &Value) -> Result<Result<Vec<u8>, Unanswered>, Failure> {
         let mut child = self
-            .command(&["ask"], question)?
+            .command(&["ask"], &question.to_string())?
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -294,11 +391,15 @@ impl Tg {
 
     /// What the command printed.
     fn output(&self, args: &[&str], input: &Value) -> Result<Vec<u8>, Failure> {
+        self.print_for(args, &input.to_string())
+    }
+
+    fn print_for(&self, args: &[&str], input: &str) -> Result<Vec<u8>, Failure> {
         printed(self.command(args, input)?.output().map_err(io_error(&self.bin))?)
     }
 
     /// A command of `grove` on the graph, with the input in a file: `grove` may end before it has read all of it.
-    fn command(&self, args: &[&str], input: &Value) -> Result<Command, Failure> {
+    fn command(&self, args: &[&str], input: &str) -> Result<Command, Failure> {
         let temp = std::env::temp_dir();
         let mut stdin = tempfile::tempfile().map_err(io_error(&temp))?;
         write!(stdin, "{input}")

@@ -256,7 +256,7 @@ fn the_owners_text_is_in_the_inbox_and_answered_and_a_strangers_is_not() {
             (json!("In Life's inbox"), json!(1)),
             (json!("Not saved: this kind of message isn't taken"), json!(3)),
             (
-                json!("This bot saves what you send to Life. Send /review to go over what was filed."),
+                json!("This bot saves what you send to Life. Send /review to go over what is suggested for it."),
                 json!(5)
             ),
         ]
@@ -407,7 +407,7 @@ fn album_items_with_their_own_captions_keep_them_and_a_bare_one_takes_the_albums
 }
 
 #[gtest]
-fn a_capture_filed_by_the_classifier_gets_a_notice_that_answers_its_message() {
+fn a_capture_the_person_files_meanwhile_gets_a_notice_that_answers_its_message() {
     let (home, graph) = home_with_graph();
     let telegram = Telegram::new(json!([capture_update()]));
     let bot = serve(home.path(), &telegram);
@@ -426,30 +426,41 @@ fn a_capture_filed_by_the_classifier_gets_a_notice_that_answers_its_message() {
     expect_that!(said, not(contains_substring("waxed")));
 }
 
-/// A stand-in for `grove` that answers `classify list` with `list`, `classify accept` and `back` with `step`, a shell
-/// command, and keeps the arguments of each classify call in `calls`. Anything else is the real `grove`.
+/// A stand-in for `grove` that answers `classify list` with `list`, and a step of `suggestions` with `step`, a shell
+/// command. It keeps the arguments and the input of each step in `steps`. Anything else is the real `grove`.
 fn fake_grove(dir: &Path, list: &Value, step: &str) -> (PathBuf, PathBuf) {
-    let calls = dir.join("classify-calls");
-    fs::write(dir.join("list.json"), list.to_string()).expect("a list");
+    let steps = dir.join("steps");
+    write_file(&steps, "");
+    write_list(dir, list);
     let script = dir.join("grove");
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\ncase \"$3\" in\nclassify)\n  echo \"$*\" >> '{calls}'\n  case \"$4\" in\n    list) cat '{list}' ;;\n    accept|back) {step} ;;\n  esac ;;\n*) exec '{real}' \"$@\" ;;\nesac\n",
-            calls = calls.display(),
+            "#!/bin/sh\ncase \"$3\" in\nclassify) cat '{list}' ;;\nsuggestions)\n  shift 3\n  \
+             echo \"$* < $(cat)\" >> '{steps}'\n  {step} ;;\n*) exec '{real}' \"$@\" ;;\nesac\n",
+            steps = steps.display(),
             list = dir.join("list.json").display(),
             real = grove().display(),
         ),
     )
     .expect("a script");
     make_executable(&script);
-    (script, calls)
+    (script, steps)
 }
 
-fn item(path: &str, choices: &Value) -> Value {
+/// Has the stand-in list these suggestions from now on, whole at any moment.
+fn write_list(dir: &Path, list: &Value) {
+    write_file(&dir.join("list.new"), &list.to_string());
+    fs::rename(dir.join("list.new"), dir.join("list.json")).expect("the list");
+}
+
+/// The suggestion to file `Inbox/<id>.md` in Crafts.
+fn item(id: &str, state: &str, choices: &Value) -> Value {
     json!({
-        "path": path, "state": "unsure", "description": false, "heading": format!("Inbox/a  ->  {path}"),
-        "fields": {}, "why": "Two places fit.", "choices": choices, "revision": "r1", "file": "a",
+        "id": id, "basis": "b1", "path": format!("Inbox/{id}.md"), "state": state, "sure": true, "title": id,
+        "heading": format!("Inbox/{id}.md  ->  Crafts/{id}.md"), "why": "It fits.", "choices": choices,
+        "form": {"place": "Crafts", "name": id, "type": null, "fields": {}, "folders": [], "links": []},
+        "about": {"path": format!("Inbox/{id}.md"), "inInbox": true, "gone": false, "changed": false},
     })
 }
 
@@ -496,90 +507,154 @@ fn capture_update() -> Value {
     message(1, OWNER, "private", json!({"text": "buy waxed thread"}))
 }
 
-const FILED: &str = "Crafts/buy waxed thread";
-const ACCEPTED: &str = "echo '{\"path\": \"Crafts/buy waxed thread\"}'";
-const REFUSED: &str = "echo \"Crafts/buy waxed thread can't be accepted: nothing is said about it\" >&2; exit 3";
+const THREAD: &str = "buy waxed thread";
 
-/// A bot that was sent a capture, which is then filed with these `choices`; after its notice comes `press`, and `grove`
-/// answers the step with `step`. Returns the bot's Telegram, the bot, and the file with the steps `grove` was asked for.
-fn press_on_a_filing(
-    home: &Path,
-    graph: &Path,
-    choices: &Value,
-    step: &str,
-    press: Value,
-) -> (Telegram, Child, PathBuf) {
-    let list = json!([item(&format!("{FILED}.md"), choices)]);
-    let (script, calls) = fake_grove(home, &list, step);
-    let telegram = Telegram::with_presses(json!([capture_update()]), json!([press]));
+/// What a message about the suggestion for the thread says.
+const SHOWN: &str = "Life: Inbox/buy waxed thread.md  ->  Crafts/buy waxed thread.md\nIt fits.\n\nReply to say what \
+                     should be different";
+
+fn all_choices() -> Value {
+    json!(["accept", "correct", "comment", "reject"])
+}
+
+/// A bot that is sent a capture, for which something is suggested; after its notice come `later`, and `grove` answers
+/// a step with `step`. Returns the bot's Telegram, the bot, and the file with the steps `grove` was asked for.
+fn on_a_suggestion(home: &Path, step: &str, later: Value) -> (Telegram, Child, PathBuf) {
+    let list = json!([item(THREAD, "open", &all_choices())]);
+    let (script, steps) = fake_grove(home, &list, step);
+    let telegram = Telegram::with_presses(json!([capture_update()]), later);
     let bot = serve_with(home, &telegram, &script);
-    capture_and_file(graph, &telegram);
-    (telegram, bot, calls)
+    (telegram, bot, steps)
 }
 
 #[gtest]
-fn a_filed_notice_has_buttons_and_accept_runs_the_step_and_edits_the_notice() {
-    let (home, graph) = home_with_graph();
-    let choices = json!(["accept", "correct", "back"]);
-    let press = press(200, OWNER, "1");
-    let (telegram, bot, calls) = press_on_a_filing(home.path(), &graph, &choices, ACCEPTED, press);
+fn a_suggestion_is_shown_with_buttons_and_accepting_it_edits_the_message() {
+    let (home, _) = home_with_graph();
+    let (telegram, bot, steps) = on_a_suggestion(home.path(), "true", json!([press(200, OWNER, "1")]));
     wait_until("the edit", || !telegram.calls("editMessageText").is_empty());
     let said = stop(bot);
 
-    let notices = telegram.calls("sendMessage");
-    expect_eq!(notices[1]["text"], json!("Filed in Life: Crafts/buy waxed thread"));
+    let notice = &telegram.calls("sendMessage")[1];
+    expect_eq!(notice["text"], json!(SHOWN));
+    expect_eq!(notice["reply_parameters"]["message_id"], json!(1));
     expect_eq!(
-        notices[1]["reply_markup"],
+        notice["reply_markup"],
         json!({"inline_keyboard": [[
             {"text": "Accept", "callback_data": "1"},
-            {"text": "Send back", "callback_data": "2"},
+            {"text": "Try again", "callback_data": "2"},
+            {"text": "Reject", "callback_data": "3"},
         ]]})
     );
     expect_eq!(
-        fs::read_to_string(calls).expect("calls").lines().last(),
-        Some(&*format!(
-            "--graph {} classify accept {FILED}.md --revision r1",
-            graph.display()
-        ))
+        fs::read_to_string(steps).expect("steps"),
+        "accept --basis=b1 -- buy waxed thread < \n"
     );
     let edits = telegram.calls("editMessageText");
     expect_eq!(edits.len(), 1);
     expect_eq!(edits[0]["message_id"], json!(1001));
-    expect_eq!(
-        edits[0]["text"],
-        json!("Filed in Life: Crafts/buy waxed thread\n\nAccepted")
-    );
+    expect_eq!(edits[0]["text"], json!(format!("{SHOWN}\n\nAccepted")));
     expect_that!(edits[0].get("reply_markup"), none());
     expect_eq!(telegram.calls("answerCallbackQuery").len(), 1);
-    expect_that!(said, contains_substring("accepted a filing"));
+    expect_that!(said, contains_substring("told what is suggested for a capture"));
+    expect_that!(said, contains_substring("accepted a suggestion"));
     expect_that!(said, not(contains_substring("waxed")));
 }
 
 #[gtest]
-fn a_refused_step_says_so_and_sends_the_record_as_it_is_now_with_its_buttons() {
-    let (home, graph) = home_with_graph();
-    let choices = json!(["accept", "back"]);
-    let press = press(200, OWNER, "1");
-    let (telegram, bot, _) = press_on_a_filing(home.path(), &graph, &choices, REFUSED, press);
-    wait_until("the record again", || sent(&telegram).len() == 3);
+fn rejecting_asks_first_and_can_be_taken_back() {
+    let (home, _) = home_with_graph();
+    // Reject, Keep, which brings the buttons back with new numbers, Reject again, and Delete.
+    let presses = json!([
+        press(200, OWNER, "3"),
+        press(201, OWNER, "5"),
+        press(202, OWNER, "8"),
+        press(203, OWNER, "9")
+    ]);
+    let (telegram, bot, steps) = on_a_suggestion(home.path(), "true", presses);
+    wait_until("the last edit", || telegram.calls("editMessageText").len() == 4);
     let said = stop(bot);
 
     let edits = telegram.calls("editMessageText");
+    let question = format!("{SHOWN}\n\nDelete Inbox/buy waxed thread.md and its suggestion? This can't be undone.");
+    expect_eq!(edits[0]["text"], json!(question));
     expect_eq!(
-        edits[0]["text"],
-        json!(
-            "Filed in Life: Crafts/buy waxed thread\n\nNot done: Crafts/buy waxed thread can't be accepted: nothing is said about it"
-        )
+        edits[0]["reply_markup"]["inline_keyboard"][0],
+        json!([{"text": "Delete", "callback_data": "4"}, {"text": "Keep", "callback_data": "5"}])
     );
+    expect_eq!(edits[1]["text"], json!(SHOWN));
+    expect_eq!(
+        edits[1]["reply_markup"]["inline_keyboard"][0][2],
+        json!({"text": "Reject", "callback_data": "8"})
+    );
+    expect_eq!(edits[3]["text"], json!(format!("{SHOWN}\n\nDeleted")));
+    // Once, and only for Delete.
+    expect_eq!(
+        fs::read_to_string(steps).expect("steps"),
+        "reject --basis=b1 -- buy waxed thread < \n"
+    );
+    expect_that!(said, contains_substring("rejected a suggestion"));
+}
+
+#[gtest]
+fn a_reply_is_a_comment_and_the_new_answer_is_shown_once_it_is_there() {
+    let (home, graph) = home_with_graph();
+    let reply = json!({"text": "it is for sewing", "reply_to_message": {"message_id": 1001, "reply_markup": {}}});
+    let other = json!({"text": "to an old one", "reply_to_message": {"message_id": 44, "reply_markup": {}}});
+    let note = json!({"text": "thread two", "reply_to_message": {"message_id": 1}});
+    let later = json!([
+        message(100, OWNER, "private", reply),
+        message(101, OWNER, "private", other),
+        message(102, OWNER, "private", note)
+    ]);
+    let list = home.path().join("list.json");
+    let asked = home.path().join("asked.json");
+    write_file(&asked, &json!([item(THREAD, "asked", &all_choices())]).to_string());
+    let step = format!("cp '{}' '{}'", asked.display(), list.display());
+    let (telegram, bot, steps) = on_a_suggestion(home.path(), &step, later);
+    wait_until("the answers", || sent(&telegram).len() == 5);
+
+    // Nothing is said until there is an answer.
+    let mut better = item(THREAD, "open", &all_choices());
+    better["heading"] = json!("Inbox/buy waxed thread.md  ->  Sewing/buy waxed thread.md");
+    write_list(home.path(), &json!([better]));
+    wait_until("the new answer", || sent(&telegram).len() == 6);
+    let said = stop(bot);
+
+    let sent = sent(&telegram);
+    expect_eq!(sent[2], (json!("Asking again"), json!(100)));
+    expect_that!(
+        sent[3].0.as_str(),
+        some(starts_with("Not taken: that message is from before"))
+    );
+    // A reply to anything else is a capture like any other.
+    expect_eq!(sent[4], (json!("In Life's inbox"), json!(102)));
+    expect_that!(inbox(&graph).len(), eq(2));
+    expect_that!(sent[5].0.as_str(), some(contains_substring("Sewing/")));
+    expect_eq!(sent[5].1, json!(1));
+    expect_eq!(
+        fs::read_to_string(steps).expect("steps"),
+        "comment -- buy waxed thread < it is for sewing\n"
+    );
+    expect_that!(said, contains_substring("commented on a suggestion"));
+    expect_that!(said, not(contains_substring("sewing")));
+}
+
+#[gtest]
+fn a_refused_step_says_so_and_sends_the_suggestion_as_it_is_now_with_its_buttons() {
+    let (home, _) = home_with_graph();
+    let refused = "echo '{\"code\": \"changed\", \"message\": \"it has changed\"}' >&2; exit 3";
+    let (telegram, bot, _) = on_a_suggestion(home.path(), refused, json!([press(200, OWNER, "1")]));
+    wait_until("the suggestion again", || sent(&telegram).len() == 3);
+    let said = stop(bot);
+
+    let edits = telegram.calls("editMessageText");
+    expect_eq!(edits[0]["text"], json!(format!("{SHOWN}\n\nNot done: it has changed")));
     let again = &telegram.calls("sendMessage")[2];
-    expect_eq!(
-        again["text"],
-        json!("Life: Inbox/a  ->  Crafts/buy waxed thread.md\nTwo places fit.")
-    );
+    expect_eq!(again["text"], json!(SHOWN));
     expect_eq!(again["reply_parameters"]["message_id"], json!(1001));
     expect_eq!(
         again["reply_markup"]["inline_keyboard"][0][0],
-        json!({"text": "Accept", "callback_data": "3"})
+        json!({"text": "Accept", "callback_data": "4"})
     );
     expect_that!(said, contains_substring("a step was refused"));
 }
@@ -604,32 +679,31 @@ fn a_press_with_an_id_the_bot_doesnt_know_gets_the_old_button_alert() {
 
 #[gtest]
 fn a_button_of_an_earlier_run_with_the_id_of_a_new_one_is_old_and_runs_no_step() {
-    let (home, graph) = home_with_graph();
-    let choices = json!(["accept", "back"]);
+    let (home, _) = home_with_graph();
     // Id 1 is the new notice's Accept, on message 1001. This press is on another message, as an old notice's is.
     let press = press_on(5000, 200, OWNER, "1");
-    let (telegram, bot, calls) = press_on_a_filing(home.path(), &graph, &choices, ACCEPTED, press);
+    let (telegram, bot, steps) = on_a_suggestion(home.path(), "true", json!([press]));
     wait_until("the alert", || !telegram.calls("answerCallbackQuery").is_empty());
     stop(bot);
 
     expect_that!(telegram.calls("answerCallbackQuery")[0]["show_alert"], eq(&json!(true)));
     expect_eq!(telegram.calls("editMessageText"), Vec::<Value>::new());
-    let steps = fs::read_to_string(calls).expect("calls");
-    expect_that!(steps, not(contains_substring("classify accept")));
+    expect_eq!(fs::read_to_string(steps).expect("steps"), "");
 }
 
 #[gtest]
-fn review_shows_one_record_at_a_time_with_skip_until_nothing_is_left() {
+fn review_shows_one_suggestion_at_a_time_with_skip_until_nothing_is_left() {
     let (home, _) = home_with_graph();
     let list = json!([
-        item("Crafts/a", &json!(["accept", "correct", "back"])),
-        item("Crafts/b", &json!(["retry", "correct"])),
+        item("being asked", "asked", &all_choices()),
+        item("a", "open", &json!(["accept", "correct", "reject"])),
+        item("b", "failed", &json!(["correct", "comment", "reject"])),
     ]);
-    let (script, _) = fake_grove(home.path(), &list, ACCEPTED);
-    // The first record's buttons are 1, 2 and Skip 3; the second's 4, then Skip 5.
+    let (script, _) = fake_grove(home.path(), &list, "true");
+    // The first one's buttons are 1, 2 and Skip 3; the second's 4, 5 and Skip 6.
     let telegram = Telegram::with_presses(
         json!([message(1, OWNER, "private", json!({"text": "/review"}))]),
-        json!([press_on(1000, 200, OWNER, "3"), press_on(1001, 201, OWNER, "5")]),
+        json!([press_on(1000, 200, OWNER, "3"), press_on(1001, 201, OWNER, "6")]),
     );
     let bot = serve_with(home.path(), &telegram, &script);
 
@@ -638,21 +712,19 @@ fn review_shows_one_record_at_a_time_with_skip_until_nothing_is_left() {
 
     let shown = telegram.calls("sendMessage");
     let row = |n: usize| shown[n]["reply_markup"]["inline_keyboard"][0].clone();
-    expect_eq!(shown[0]["text"], json!("Life: Inbox/a  ->  Crafts/a\nTwo places fit."));
+    expect_eq!(shown[0]["text"], json!("Life: Inbox/a.md  ->  Crafts/a.md\nIt fits."));
     expect_that!(shown[0].get("reply_parameters"), none());
     expect_eq!(
         row(0),
         json!([
             {"text": "Accept", "callback_data": "1"},
-            {"text": "Send back", "callback_data": "2"},
+            {"text": "Reject", "callback_data": "2"},
             {"text": "Skip", "callback_data": "3"},
         ])
     );
-    expect_eq!(shown[1]["text"], json!("Life: Inbox/a  ->  Crafts/b\nTwo places fit."));
-    expect_eq!(
-        row(1),
-        json!([{"text": "Try again", "callback_data": "4"}, {"text": "Skip", "callback_data": "5"}])
-    );
+    expect_that!(shown[1]["text"].as_str(), some(contains_substring("Inbox/b.md")));
+    expect_eq!(row(1)[0], json!({"text": "Try again", "callback_data": "4"}));
+    expect_eq!(row(1)[2], json!({"text": "Skip", "callback_data": "6"}));
     expect_eq!(shown[2]["text"], json!("Nothing to go over"));
     let edits = telegram.calls("editMessageText");
     expect_eq!(edits.len(), 2);

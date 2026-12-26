@@ -69,20 +69,20 @@ public struct Standing: Sendable, Equatable {
     public var waiting: Int
     public var unsure: Int
     public var failed: Int
-    public var filed: Int
+    public var suggested: Int
     public var lastRun: String?
     /// What its page has to go over.
-    public var toGoOver: Int { filed + unsure + failed }
+    public var toGoOver: Int { suggested + unsure + failed }
 
     public init(
-        destination: Destination, waiting: Int = 0, unsure: Int = 0, failed: Int = 0, filed: Int = 0,
+        destination: Destination, waiting: Int = 0, unsure: Int = 0, failed: Int = 0, suggested: Int = 0,
         lastRun: String? = nil
     ) {
         self.destination = destination
         self.waiting = waiting
         self.unsure = unsure
         self.failed = failed
-        self.filed = filed
+        self.suggested = suggested
         self.lastRun = lastRun
     }
 }

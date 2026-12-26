@@ -9,7 +9,9 @@
 mod agent;
 mod correction;
 mod filing;
+mod form;
 mod graph;
+mod old;
 mod on;
 mod page;
 mod question;
@@ -20,9 +22,10 @@ mod tell;
 
 use agent::Agent;
 use clap::{Parser, Subcommand};
-use graph::{Refusal, Tg};
+use graph::Tg;
+use run::Reading;
 use serde_json::{Value, json};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// What `--describe` prints: what `grove` and its apps know of this extension.
@@ -30,7 +33,7 @@ fn describe() -> Value {
     json!({
         "api": 1,
         "title": "Classifier",
-        "about": "Files what is in a graph's inbox with the help of an agent",
+        "about": "Suggests where what is in a graph's inbox goes, with the help of an agent",
         "scope": "graph",
         "serves": true,
         "page": true,
@@ -39,7 +42,7 @@ fn describe() -> Value {
     })
 }
 
-/// Files what is in a graph's inbox with the help of an agent. Run it as `grove classify`.
+/// Suggests where what is in a graph's inbox goes, with the help of an agent. Run it as `grove classify`.
 #[derive(Debug, Parser)]
 #[command(name = "grove-classify", bin_name = "grove classify", version)]
 struct Cli {
@@ -55,59 +58,25 @@ enum Command {
         #[arg(value_name = "REF")]
         reference: String,
     },
-    /// File what waits in the inbox: each capture goes to its place when the agent is sure, and stays with why when not.
-    /// Or describe what is in its place already: give each record a type and fields, and leave its name and place alone.
+    /// Have the agent look at what waits in the inbox, and suggest for each capture where it goes, what it is and which
+    /// records should link to it. Nothing moves until the person accepts it. Asks again about what they have commented on.
+    /// Or suggest a type and fields for what is in its place already.
     Run {
-        /// One capture to take, such as `Inbox/scan0042`, also one that failed or wasn't sure before; or a folder to
-        /// describe, with all below it that has no type. Default: all that wait in the inbox.
+        /// One capture to take, such as `Inbox/scan0042`, also one there is a suggestion about; or a folder to describe,
+        /// with all below it that has no type. Default: all that wait in the inbox.
         #[arg(value_name = "REF")]
         reference: Option<String>,
     },
-    /// File what waits in the inbox as `run` does, and print only how many were taken. `grove serve` runs it at each
+    /// Take what waits in the inbox as `run` does, and print only how many were taken. `grove serve` runs it at each
     /// change, and keeps what it prints in its log: no names, and nothing the agent said.
     Changed,
-    /// Go over what was filed or described, and what wasn't: accept it, correct it or send it back.
+    /// Go over the suggestions, whoever made them: accept each, correct it, say what is wrong and have it asked again, or
+    /// reject it.
     Review,
-    /// Print what there is to go over, as JSON, in the order the review goes.
+    /// Print what there is to go over, as JSON, in the order the review goes. `grove suggestions` settles one by its `id`
+    /// and `basis`.
     List,
-    /// Do what `a` does in the review: confirm a record as it is, after filing it by its answer when it isn't filed.
-    /// Prints its path, as JSON.
-    Accept {
-        /// The record, by its path, as `list` gave it.
-        path: String,
-        /// The revision `list` gave; the record is refused if it has changed since.
-        #[arg(long)]
-        revision: String,
-    },
-    /// Do what `b` does in the review: put a filed record back in the inbox, with its answer kept. Prints its path,
-    /// as JSON.
-    Back {
-        /// The record, by its path, as `list` gave it.
-        path: String,
-        /// The revision `list` gave; the record is refused if it has changed since.
-        #[arg(long)]
-        revision: String,
-    },
-    /// Do what `r` does in the review: ask the agent again about a record that failed. Prints what `run` prints.
-    Retry {
-        /// The record, by its path, as `list` gave it.
-        path: String,
-    },
-    /// Do what `c` does in the review, with the text in place of the editor: `--draft` prints the text the editor
-    /// would get, and `--revision` reads it as corrected on its input and settles the record by it. Prints its path,
-    /// as JSON.
-    Correct {
-        /// The record, by its path, as `list` gave it.
-        path: String,
-        /// Print the correction text, and nothing else.
-        #[arg(long, conflicts_with = "revision")]
-        draft: bool,
-        /// Read the corrected text on the input. The revision `list` gave; the record is refused if it has changed
-        /// since.
-        #[arg(long, required_unless_present = "draft")]
-        revision: Option<String>,
-    },
-    /// Print where this graph's captures go and how many wait, are unsure, failed, and are filed but not gone over, as
+    /// Print where this graph's captures go and how many wait, and how many suggestions there are, as
     /// JSON. Asks nothing.
     Status,
     /// Serve the review as a page on 127.0.0.1, at the port `[classify]` names (4872 by default), for every graph that lists
@@ -224,11 +193,6 @@ pub fn run() -> u8 {
         return 0;
     }
     let command = Cli::parse().command;
-    // Their refusals are one sentence, also when `grove` gave them as JSON.
-    let is_step = matches!(
-        command,
-        Command::Accept { .. } | Command::Back { .. } | Command::Retry { .. } | Command::Correct { .. }
-    );
     // What the service runs goes to its log.
     let is_logged = matches!(command, Command::Changed);
     match execute(command) {
@@ -236,9 +200,6 @@ pub fn run() -> u8 {
         Err(failure) => {
             let line = match &failure {
                 _ if is_logged => format!("grove classify: {}. grove classify status says more", failure.kind()),
-                Failure::Tg { code: 3 | 4, message } if is_step => {
-                    Refusal::read(message).map_or_else(|| message.clone(), Refusal::reason)
-                }
                 Failure::Tg { message, .. } => message.clone(),
                 _ => format!("grove classify: {failure}"),
             };
@@ -274,24 +235,6 @@ fn execute(command: Command) -> Result<(), Failure> {
         ),
         Command::Review => review::review(&grove),
         Command::List => review::list(&grove),
-        Command::Accept { path, revision } => print_path(&review::accept_one(&grove, &path, &revision)?),
-        Command::Back { path, revision } => print_path(&review::back_one(&grove, &path, &revision)?),
-        Command::Retry { path } => review::retry_one(&grove, &path),
-        Command::Correct {
-            path, revision: None, ..
-        } => {
-            // The text ends its own last line.
-            write!(io::stdout(), "{}", review::draft_one(&grove, &path)?).map_err(Failure::Output)
-        }
-        Command::Correct {
-            path,
-            revision: Some(revision),
-            ..
-        } => {
-            let mut text = String::new();
-            io::stdin().read_to_string(&mut text).map_err(Failure::Input)?;
-            print_path(&review::correct_one(&grove, &path, &revision, &text)?)
-        }
         Command::Status => status::status(&grove),
         Command::On => on::turn_on(&grove, &agent::read(&grove)?),
         Command::Serve | Command::Open(_) | Command::Url(_) => unreachable!("they were run above"),
@@ -303,17 +246,16 @@ fn ask(grove: &Tg, agent: &Agent, reference: &str) -> Result<(), Failure> {
     if capture.path.is_empty() {
         return Err(Failure::Root);
     }
-    let tree = grove.tree()?;
-    let places = question::list_places(&tree);
-    let mut answer = filing::ask(grove, agent, &capture, &places)?;
-    let judged = filing::judge(grove, &capture, &places, &mut answer);
-    print(&format!("{:#}", json!({"capture": capture.path, "answer": answer})))?;
-    judged
-}
-
-/// Where a record is after a step of the review, as JSON.
-fn print_path(path: &str) -> Result<(), Failure> {
-    print(&format!("{:#}", json!({ "path": path })))
+    let reading = Reading::of(grove)?;
+    let places = question::list_places(&reading.tree);
+    let answer = filing::ask(grove, agent, &capture, &places, &reading.suggestions, None)?;
+    let judged = filing::judge(grove, &capture, &reading.tree, &answer);
+    let form = judged.as_ref().ok();
+    print(&format!(
+        "{:#}",
+        json!({"capture": capture.path, "answer": answer, "form": form})
+    ))?;
+    judged.map(|_| ())
 }
 
 fn print(line: &str) -> Result<(), Failure> {

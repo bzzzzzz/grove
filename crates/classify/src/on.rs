@@ -1,16 +1,18 @@
 //! Setting a graph up for the classifier.
 
 use crate::agent::{Agent, SAMPLE, Subject};
-use crate::graph::Tg;
-use crate::question::{self, INBOX};
+use crate::graph::{Tg, Tree};
+use crate::question::{self, INBOX, Told};
 use crate::{Failure, print};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
-/// The group on a capture that says what became of it. A capture without it is waiting.
+/// The group where the classifier wrote on a record what became of it, before it made suggestions.
 pub const FIELD: &str = "classify";
 
-/// Checks that the agent answers, then adds what the graph lacks: the fields, and the inbox.
+const DESCRIPTION: &str = "description";
+
+/// Checks that the agent answers, then adds what the graph lacks: descriptions, and the inbox.
 pub fn turn_on(grove: &Tg, agent: &Agent) -> Result<(), Failure> {
     let tree = grove.tree()?;
     try_agent(grove, agent)?;
@@ -22,25 +24,13 @@ pub fn turn_on(grove: &Tg, agent: &Agent) -> Result<(), Failure> {
         json!({"set": {"path": ""}, "field": path, "value": declaration})
     };
     let mut edits = Vec::new();
-    if lacks(FIELD) {
+    if lacks(DESCRIPTION) {
         edits.push(declare(
-            FIELD,
-            json!({"kind": "group", "description": "What the classifier made of it, until it is reviewed", "fields": {
-                "state": {"kind": "choice", "choices": ["filed", "unsure", "failed"]},
-                "why": {"kind": "text"},
-                "answer": {"kind": "text", "description": "What the agent answered, as JSON"},
-                "came_as": {"kind": "text", "description": "The name it had in the inbox"},
-                "hash": {"kind": "text", "description": "Of the content this was said about"},
-            }}),
-        ));
-    }
-    if lacks("description") {
-        edits.push(declare(
-            "description",
+            DESCRIPTION,
             json!({"kind": "text", "description": "What it is, or what belongs in it"}),
         ));
     }
-    if !tree.children.iter().any(|child| child.record.path == INBOX) {
+    if !has_inbox(&tree) {
         edits.push(json!({"create": {"under": {"path": ""}, "name": INBOX}}));
     }
     grove.apply(&edits, &[])?;
@@ -56,10 +46,26 @@ pub fn turn_on(grove: &Tg, agent: &Agent) -> Result<(), Failure> {
 /// Asks about a made-up file, to see that the agent answers at all.
 pub fn try_agent(grove: &Tg, agent: &Agent) -> Result<(), Failure> {
     let sample = Subject::Sample("A note to try the classifier with.\n");
-    question::ask(grove, agent, sample, Path::new(SAMPLE), &Map::new(), &[], None).map(|_| ())
+    let nothing = Told {
+        known: Map::new(),
+        places: &[],
+        home: None,
+        folders: Vec::new(),
+        before: None,
+    };
+    question::ask(grove, agent, sample, Path::new(SAMPLE), &nothing).map(|_| ())
+}
+
+/// Whether the graph has what [`turn_on`] adds.
+pub fn is_on(tree: &Tree) -> bool {
+    is_declared(tree.record.declares.as_ref(), DESCRIPTION) && has_inbox(tree)
+}
+
+fn has_inbox(tree: &Tree) -> bool {
+    tree.children.iter().any(|child| child.record.path == INBOX)
 }
 
 /// Whether the root's declarations hold the field.
-pub fn is_declared(declares: Option<&Value>, field: &str) -> bool {
+fn is_declared(declares: Option<&Value>, field: &str) -> bool {
     declares.is_some_and(|declares| declares["fields"].get(field).is_some())
 }

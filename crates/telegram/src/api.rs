@@ -70,6 +70,14 @@ pub struct CallbackQuery {
     pub data: Option<String>,
 }
 
+/// The message another one answers.
+#[derive(Debug, Deserialize)]
+pub struct Replied {
+    pub message_id: i64,
+    /// The buttons it has, when it is one of the bot's that waits for a press.
+    pub reply_markup: Option<IgnoredAny>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Message {
     pub message_id: i64,
@@ -79,6 +87,7 @@ pub struct Message {
     #[serde(default)]
     pub date: i64,
     pub text: Option<String>,
+    pub reply_to_message: Option<Replied>,
     /// The words sent with a photo, a file or a video.
     pub caption: Option<String>,
     /// The same for each message of an album.
@@ -133,6 +142,18 @@ pub struct Api {
     token: String,
 }
 
+/// A row of buttons, each a label and what it sends back.
+fn add_buttons(body: &mut Value, buttons: &[(String, String)]) {
+    if buttons.is_empty() {
+        return;
+    }
+    let row: Vec<Value> = buttons
+        .iter()
+        .map(|(label, data)| json!({"text": label, "callback_data": data}))
+        .collect();
+    body["reply_markup"] = json!({"inline_keyboard": [row]});
+}
+
 impl Api {
     pub fn new(base: &str, token: String) -> Api {
         let config = ureq::Agent::config_builder()
@@ -178,20 +199,21 @@ impl Api {
             // The owner may have deleted the message since; the answer is sent all the same.
             body["reply_parameters"] = json!({"message_id": message, "allow_sending_without_reply": true});
         }
-        if !buttons.is_empty() {
-            let row: Vec<Value> = buttons
-                .iter()
-                .map(|(label, data)| json!({"text": label, "callback_data": data}))
-                .collect();
-            body["reply_markup"] = json!({"inline_keyboard": [row]});
-        }
+        add_buttons(&mut body, buttons);
         let sent: Message = self.call("sendMessage", &body)?;
         Ok(sent.message_id)
     }
 
-    /// Changes the text of one of the bot's messages. Without `reply_markup` its buttons go.
-    pub fn edit_message_text(&self, chat: i64, message: i64, text: &str) -> Result<(), ApiError> {
-        let body = json!({"chat_id": chat, "message_id": message, "text": text});
+    /// Changes the text of one of the bot's messages, and its buttons to these. With none, those it had go.
+    pub fn edit_message_text(
+        &self,
+        chat: i64,
+        message: i64,
+        text: &str,
+        buttons: &[(String, String)],
+    ) -> Result<(), ApiError> {
+        let mut body = json!({"chat_id": chat, "message_id": message, "text": text});
+        add_buttons(&mut body, buttons);
         self.call::<Value>("editMessageText", &body).map(|_| ())
     }
 

@@ -1,55 +1,85 @@
-// Going over one graph, a record at a time: the list at the side, the record large, and the steps by buttons and keys.
+// Going over one graph, a suggestion at a time: the list at the side, the suggestion large, and the steps by buttons and
+// keys. A form is edited in place, and what the person changed is saved when they accept it.
 import { Button } from "@grove/web-shared/Button";
 import { leaveIfSignedOut, messageOf } from "@grove/web-shared/http";
 import { useWindowKeys } from "@grove/web-shared/keys";
 import { Centred, ErrorText } from "@grove/web-shared/states";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Navigate, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
-import { correct, listQuery, readDraft, take, type Choice, type Item, type List } from "../api";
-import { Correction } from "./Correction";
+import {
+  change,
+  choicesQuery,
+  comment,
+  correct,
+  listQuery,
+  settle,
+  type Choice,
+  type Form,
+  type Item,
+  type List,
+} from "../api";
 import { Details } from "./Details";
+import { DropBox } from "./DropBox";
+import { isEmpty } from "./FieldInput";
+import { FIELD } from "./look";
 import { LastRun, Waiting } from "./Standing";
 
-/** Whether the listed path is the one asked for, which a notice gives without the file's extension. */
+/** Whether the listed path is the one asked for, which may come without the file's extension. */
 function matches(listed: string, asked: string): boolean {
   return listed === asked || (listed.startsWith(`${asked}.`) && !listed.slice(asked.length + 1).includes("/"));
 }
 
-/** Whether the person went past it: skipped it, or sent it back. */
-const isPassed = (item: Item, passed: ReadonlySet<string>) => [...passed].some((path) => matches(item.path, path));
+/** Where a suggestion is on the page: what it is about, as a notice has it, or itself when two are about one record. */
+function addressOf(item: Item, items: Item[]): string {
+  const isAlone = items.filter((one) => one.path === item.path).length < 2;
+  return isAlone ? item.path : `Inbox/Suggestions/${item.id}`;
+}
 
-const STATES = { filed: "Filed", unsure: "Not sure", failed: "Failed" };
+const isAt = (item: Item, at: string) => matches(item.path, at) || `Inbox/Suggestions/${item.id}` === at;
 
-/** Why a correction can't be saved any more, whatever its text. */
-const OUTDATED =
-  "The record has changed since this text was made, so it can't be saved. Copy what you need, cancel, and correct it again.";
+/** What a suggestion comes to, for the list at the side. */
+function summary(item: Item): string {
+  if (item.state === "asked") return "Being asked again…";
+  if (item.state === "failed") return "No answer";
+  if (!item.form) return `${item.changes.length} ${item.changes.length === 1 ? "change" : "changes"}`;
+  const { place } = item.form;
+  if (place === null) return "No place fits";
+  return `${item.sure === false ? "Not sure · " : ""}${place}`;
+}
 
-/** The steps a record can offer, with their keys, in the order of the buttons. */
-const STEPS: { choice: Choice; label: string; key: string }[] = [
-  { choice: "accept", label: "Accept", key: "a" },
-  { choice: "correct", label: "Correct", key: "c" },
-  { choice: "back", label: "Send back", key: "b" },
-  { choice: "retry", label: "Try again", key: "r" },
-];
+/** The form as it is sent: without what was left empty. */
+function tidy(form: Form): Form {
+  return {
+    ...form,
+    fields: Object.fromEntries(Object.entries(form.fields).filter(([, value]) => !isEmpty(value))),
+    links: form.links.filter((link) => link.from.trim() !== ""),
+  };
+}
+
+/** What the person has changed in a form, on the suggestion as it was then: only that one is ever written over. */
+interface Draft {
+  basis: string;
+  form: Form;
+}
+
+/** What a step asks for before it is done. */
+type Asking = { id: string; what: "comment" | "reject" };
 
 function Side({ graph, items, current }: { graph: string; items: Item[]; current?: Item }) {
   return (
     <ul className="flex flex-col gap-0.5">
       {items.map((item) => (
-        <li key={item.path}>
+        <li key={item.id}>
           <Link
             to="/g/$graph/$"
-            params={{ graph, _splat: item.path }}
-            aria-current={item.path === current?.path ? "true" : undefined}
+            params={{ graph, _splat: addressOf(item, items) }}
+            aria-current={item.id === current?.id ? "true" : undefined}
             className="flex min-h-9 flex-col justify-center rounded-lg px-2 py-1 text-sm hover:bg-line/60 aria-[current]:bg-accent/20 pointer-coarse:min-h-11"
           >
-            <span className="truncate font-medium">{item.name}</span>
-            <span className="truncate text-xs text-muted">
-              {item.asking ? "Being asked again…" : STATES[item.state]}
-              {item.place ? ` · ${item.place}` : ""}
-            </span>
+            <span className="truncate font-medium">{item.title}</span>
+            <span className="truncate text-xs text-muted">{summary(item)}</span>
           </Link>
         </li>
       ))}
@@ -57,147 +87,244 @@ function Side({ graph, items, current }: { graph: string; items: Item[]; current
   );
 }
 
+/** What the person says to the agent. */
+function Comment({ busy, onSend, onCancel }: { busy: boolean; onSend: (text: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy) onSend(text);
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || busy) return;
+        if (event.key === "Escape") onCancel();
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          onSend(text);
+        }
+      }}
+    >
+      <textarea
+        aria-label="Comment for the agent"
+        autoFocus
+        rows={2}
+        value={text}
+        disabled={busy}
+        placeholder="What it should know. Leave it empty to only try again"
+        onChange={(event) => setText(event.target.value)}
+        className={`${FIELD} field-sizing-content resize-none`}
+      />
+      <div className="flex gap-2">
+        <Button type="submit" main keys="⌘↩" disabled={busy}>
+          Ask again
+        </Button>
+        <Button keys="Esc" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Rejection({
+  item,
+  busy,
+  onReject,
+  onKeep,
+}: {
+  item: Item;
+  busy: boolean;
+  onReject: () => void;
+  onKeep: () => void;
+}) {
+  const capture = item.about?.inInbox && !item.about.gone ? item.about.path : null;
+  const question = capture
+    ? `Delete ${capture} and its suggestion? This can't be undone.`
+    : "Delete this suggestion? What it is about stays as it is.";
+  return (
+    <div
+      role="alertdialog"
+      aria-label="Reject"
+      aria-describedby="rejection"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !busy) onKeep();
+      }}
+      className="flex flex-col gap-3 rounded-lg bg-overdue-soft p-3"
+    >
+      <p id="rejection" className="text-sm break-words text-overdue-ink">
+        {question}
+      </p>
+      <div className="flex gap-2">
+        <Button disabled={busy} onClick={onReject} className="text-overdue-ink!">
+          Delete
+        </Button>
+        <Button autoFocus keys="Esc" disabled={busy} onClick={onKeep}>
+          Keep
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function Review({ graph, at }: { graph: string; at: string }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const { data, error } = useQuery(listQuery(graph));
-  /** The paths of the records gone past, which stay in the list and don't come up again. */
+  /** The suggestions gone past, which stay in the list and don't come up again. */
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
   /** Something was settled here, so an empty list is the end and not how it began. */
   const [settled, setSettled] = useState(false);
   const [busy, setBusy] = useState(false);
-  /** Why the last step was refused, and of which record. */
-  const [refusal, setRefusal] = useState<{ path: string; why: string } | null>(null);
-  /** The record being corrected, as it was listed when its text was read: only that revision is ever written over. */
-  const [correction, setCorrection] = useState<{ item: Item; draft: string } | null>(null);
+  /** Why the last step was refused, and of which suggestion. */
+  const [refusal, setRefusal] = useState<{ id: string; why: string } | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  /** By suggestion, so that looking at another one loses nothing. */
+  const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
 
   const items = data?.items ?? [];
-  const listed =
-    at === "" ? items.find((item) => !isPassed(item, passed)) : items.find((item) => matches(item.path, at));
-  const current = correction?.item ?? listed;
+  const isPassed = (item: Item, all = passed) => all.has(item.id) || item.state === "asked";
+  // One that is being asked about again, or was skipped, comes up only when it is picked.
+  const current = at === "" ? items.find((item) => !isPassed(item)) : items.find((item) => isAt(item, at));
+  const draft = current && drafts[current.id];
+  const isOutdated = draft !== undefined && draft.basis !== current?.basis;
+  const isWriting = Object.keys(drafts).length > 0 || asking !== null;
 
   useEffect(() => {
     document.title = `Go over ${graph}`;
   }, [graph]);
-  const isCorrecting = correction !== null;
   useEffect(() => {
-    // The text would be lost.
-    if (!isCorrecting) leaveIfSignedOut(error);
-  }, [error, isCorrecting]);
+    // What was written would be lost.
+    if (!isWriting) leaveIfSignedOut(error);
+  }, [error, isWriting]);
 
-  const go = (path: string, replace = false) => {
-    void navigate({ to: "/g/$graph/$", params: { graph, _splat: path }, replace });
+  const go = (item: Item | undefined) => {
+    setRefusal(null);
+    setAsking(null);
+    const _splat = item ? addressOf(item, items) : "";
+    void navigate({ to: "/g/$graph/$", params: { graph, _splat } });
   };
 
   const move = (by: 1 | -1) => {
-    const next = items[items.findIndex((item) => item.path === current?.path) + by];
-    if (!next || !current) return;
-    setRefusal(null);
-    go(next.path);
+    const next = items[items.findIndex((item) => item.id === current?.id) + by];
+    if (next && current) go(next);
   };
 
-  /** To the next record that isn't passed, from the top again after the last; to the end when there is none. */
-  const goOn = (from: Item, leftOut: ReadonlySet<string>) => {
-    const index = items.findIndex((item) => item.path === from.path);
+  /** To the next one that isn't passed, from the top again after the last; to the end when there is none. */
+  const goOn = (from: Item, all = passed) => {
+    const index = items.findIndex((item) => item.id === from.id);
     const rest = [...items.slice(index + 1), ...items.slice(0, Math.max(index, 0))];
-    go(rest.find((item) => !isPassed(item, leftOut))?.path ?? "");
+    go(rest.find((item) => !isPassed(item, all)));
   };
 
-  const skip = (item: Item) => {
-    const all = new Set(passed).add(item.path);
+  const pass = (item: Item) => {
+    const all = new Set(passed).add(item.id);
     setPassed(all);
-    setRefusal(null);
     goOn(item, all);
   };
 
-  /**
-   * Does something about the record, one at a time, and reads the list again if that changed anything or was refused.
-   * After a refusal the record stays.
-   */
-  const run = async (item: Item, changes: boolean, work: () => Promise<void>) => {
-    if (busy) return;
+  const dropDraft = ({ id }: Item) =>
+    setDrafts((held) => Object.fromEntries(Object.entries(held).filter(([one]) => one !== id)));
+
+  /** Changes what is listed before the server's next answer does. */
+  const relist = async (changed: (items: Item[]) => Item[]) => {
+    const { queryKey } = listQuery(graph);
+    await client.cancelQueries({ queryKey });
+    client.setQueryData<List>(queryKey, (list) => list && { ...list, items: changed(list.items) });
+  };
+
+  /** Does one step at a time and reads the list again; whether it was done. After a refusal the suggestion stays. */
+  const run = async (item: Item, work: () => Promise<void>): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     setRefusal(null);
-    let isStale = changes;
+    let isDone = true;
     try {
       await work();
     } catch (error) {
-      isStale = true;
-      if (!isCorrecting) leaveIfSignedOut(error);
-      setRefusal({ path: item.path, why: messageOf(error) });
-      if (!isCorrecting) go(item.path, true);
+      isDone = false;
+      if (!isWriting) leaveIfSignedOut(error);
+      setRefusal({ id: item.id, why: messageOf(error) });
     }
-    if (isStale) await client.invalidateQueries({ queryKey: listQuery(graph).queryKey });
+    await client.invalidateQueries({ queryKey: listQuery(graph).queryKey });
     setBusy(false);
+    return isDone;
   };
 
-  /** Takes the settled record out of the list before the server's next answer does, and goes on. */
-  const settle = async (item: Item, leftOut = passed) => {
-    const { queryKey } = listQuery(graph);
-    await client.cancelQueries({ queryKey });
-    client.setQueryData<List>(
-      queryKey,
-      (list) => list && { ...list, items: list.items.filter((one) => one.path !== item.path) },
-    );
-    setSettled(true);
-    goOn(item, leftOut);
+  /** The suggestion with what the person changed in it. */
+  const save = async (item: Item): Promise<Item> => {
+    const written = drafts[item.id];
+    if (!written) return item;
+    const saved = await correct(graph, { id: item.id, basis: written.basis }, tidy(written.form));
+    await relist((all) => all.map((one) => (one.id === item.id ? saved : one)));
+    dropDraft(item);
+    return saved;
   };
 
-  const step = (item: Item, choice: Choice) =>
-    run(item, choice !== "correct", async () => {
-      if (choice === "correct") {
-        setCorrection({ item, draft: await readDraft(graph, item) });
-        return;
-      }
-      const { path } = await take(graph, choice, item);
-      if (choice === "retry") {
-        // It is asked about for a while, and stays until there is an answer.
-        go(item.path, true);
-      } else if (choice === "back") {
-        const all = new Set(passed).add(path);
-        setPassed(all);
-        await settle(item, all);
-      } else await settle(item);
+  const finish = (item: Item, step: "accept" | "reject") =>
+    run(item, async () => {
+      await settle(graph, step, step === "accept" ? await save(item) : item);
+      dropDraft(item);
+      await relist((all) => all.filter((one) => one.id !== item.id));
+      // It may have made a folder, and is a record itself to link from.
+      if (step === "accept") void client.invalidateQueries({ queryKey: choicesQuery(graph).queryKey });
+      setSettled(true);
+      goOn(item);
     });
 
-  const save = async (item: Item, draft: string, text: string) => {
-    if (text === draft) {
-      setCorrection(null);
-      setRefusal({ path: item.path, why: "Nothing was changed." });
-      return;
-    }
-    await run(item, true, async () => {
-      await correct(graph, item, text);
-      setCorrection(null);
-      await settle(item);
+  const askAgain = (item: Item, text: string) =>
+    run(item, async () => {
+      await comment(graph, item, text);
+      // The agent answers anew, so what was changed here is no longer about anything.
+      dropDraft(item);
+      await relist((all) => all.map((one) => (one.id === item.id ? { ...one, state: "asked" } : one)));
+      goOn(item);
     });
-  };
 
+  const isAsked = current?.state === "asked";
+  // A failed one can be accepted once the person has said where it goes.
+  const canAccept =
+    current !== undefined && !isOutdated && (draft ? draft.form.place !== null : current.choices.includes("accept"));
+
+  const steps: { key: string; label: string; isOffered: boolean; choice: Choice; take: (item: Item) => void }[] = [
+    { key: "a", label: "Accept", choice: "accept", isOffered: canAccept, take: (item) => void finish(item, "accept") },
+    {
+      key: "t",
+      label: "Tell it and ask again",
+      choice: "comment",
+      isOffered: current?.choices.includes("comment") ?? false,
+      take: ({ id }) => setAsking({ id, what: "comment" }),
+    },
+    {
+      key: "r",
+      label: "Reject",
+      choice: "reject",
+      isOffered: current !== undefined,
+      take: ({ id }) => setAsking({ id, what: "reject" }),
+    },
+  ];
+
+  const asked = asking && asking.id === current?.id ? asking.what : null;
   useWindowKeys((event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || busy || correction || !current) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || busy || asked || !current) return;
     if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select")) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-    const wanted = STEPS.find((one) => one.key === key);
+    const wanted = steps.find((step) => step.key === key);
     if (key === "j" || key === "ArrowDown") move(1);
     else if (key === "k" || key === "ArrowUp") move(-1);
     // A key held down goes through the list, and settles nothing.
     else if (event.repeat) return;
-    else if (key === "s" || key === "ArrowRight") skip(current);
-    else if (wanted && !current.asking && current.choices.includes(wanted.choice)) void step(current, wanted.choice);
+    else if (key === "s" || key === "ArrowRight") pass(current);
+    else if (wanted?.isOffered) wanted.take(current);
     else return;
     event.preventDefault();
   });
 
   if (!data) return error ? <ErrorText error={error} /> : <Centred>Reading…</Centred>;
-  const moved = current ? undefined : data.moved.find((one) => matches(one.from, at))?.to;
-  if (at !== "" && moved !== undefined && moved !== at) {
-    return <Navigate to="/g/$graph/$" params={{ graph, _splat: moved }} replace />;
-  }
 
-  const refused = refusal?.path === (current?.path ?? at) ? refusal.why : null;
-  const wasMade = (item: Item) => item.path === correction?.item.path && item.revision === correction.item.revision;
-  const outdated = correction && !busy && !items.some(wasMade) ? OUTDATED : null;
-  const said = outdated ?? refused ?? current?.refusal ?? (error ? error.message : null);
+  const refused = current && refusal?.id === current.id ? refusal.why : null;
+  const said = refused ?? (error ? messageOf(error) : null);
   const alert = said && (
     <p role="alert" className="rounded-lg bg-overdue-soft px-3 py-2 text-sm whitespace-pre-wrap text-overdue-ink">
       {said}
@@ -206,17 +333,63 @@ export function Review({ graph, at }: { graph: string; at: string }) {
   let shown;
   if (current) {
     shown = (
-      <Details graph={graph} item={current} hidesAnswer={isCorrecting}>
+      <Details
+        graph={graph}
+        item={current}
+        form={draft?.form ?? current.form}
+        disabled={busy}
+        onForm={(form) =>
+          setDrafts((held) => ({
+            ...held,
+            [current.id]: { basis: held[current.id]?.basis ?? current.basis, form },
+          }))
+        }
+        onChange={(edit, value) =>
+          run(current, async () => {
+            const changed = await change(graph, current, edit, value);
+            await relist((all) => all.map((one) => (one.id === changed.id ? changed : one)));
+          })
+        }
+      >
+        {!draft && current.problem && !isAsked && (
+          <p className="rounded-lg bg-overdue-soft px-3 py-2 text-sm text-overdue-ink">
+            It can't be accepted as it is: {current.problem}
+          </p>
+        )}
+        {isOutdated && (
+          <p className="rounded-lg bg-overdue-soft px-3 py-2 text-sm text-overdue-ink">
+            The suggestion, or what it is about, has changed since you started to edit it. Copy what you need, and undo
+            your changes to see it as it is now.
+          </p>
+        )}
         {alert}
-        {correction && (
-          <Correction
-            draft={correction.draft}
+        {draft && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <Button
+              small
+              disabled={busy || isOutdated}
+              onClick={() => void run(current, async () => void (await save(current)))}
+            >
+              Save for later
+            </Button>
+            <Button small disabled={busy} onClick={() => dropDraft(current)}>
+              Undo my changes
+            </Button>
+          </div>
+        )}
+        {asked === "comment" && (
+          <Comment
             busy={busy}
-            onSave={(text) => void save(correction.item, correction.draft, text)}
-            onCancel={() => {
-              setCorrection(null);
-              setRefusal(null);
-            }}
+            onSend={(text) => void askAgain(current, text).then((isDone) => isDone && setAsking(null))}
+            onCancel={() => setAsking(null)}
+          />
+        )}
+        {asked === "reject" && (
+          <Rejection
+            item={current}
+            busy={busy}
+            onReject={() => void finish(current, "reject").then(() => setAsking(null))}
+            onKeep={() => setAsking(null)}
           />
         )}
       </Details>
@@ -227,8 +400,7 @@ export function Review({ graph, at }: { graph: string; at: string }) {
   } else if (at !== "") {
     shown = (
       <div className="flex flex-col items-center gap-4 py-16 text-center">
-        {alert}
-        <p className="text-muted">{at} is no longer there to go over.</p>
+        <p className="text-muted">There is nothing to go over about {at} any more.</p>
         {items.length > 0 && (
           <Link to="/g/$graph/$" params={{ graph, _splat: "" }} className="text-accent-ink underline">
             Go over the rest ({items.length})
@@ -244,12 +416,12 @@ export function Review({ graph, at }: { graph: string; at: string }) {
       </Centred>
     );
   }
+  const offered = steps.filter((step) => step.isOffered);
   return (
     <div className="flex min-h-dvh flex-col sm:flex-row">
       <aside
         aria-label="To go over"
-        inert={isCorrecting}
-        className="order-2 flex shrink-0 flex-col gap-4 border-t border-line bg-sunken px-3 py-4 inert:opacity-50 sm:sticky sm:top-0 sm:order-1 sm:h-dvh sm:w-64 sm:overflow-y-auto sm:border-t-0 sm:border-r lg:w-72"
+        className="order-2 flex shrink-0 flex-col gap-4 border-t border-line bg-sunken px-3 py-4 sm:sticky sm:top-0 sm:order-1 sm:h-dvh sm:w-64 sm:overflow-y-auto sm:border-t-0 sm:border-r lg:w-72"
       >
         <div className="flex items-baseline justify-between gap-2 px-2">
           <h1 className="truncate font-semibold">{graph}</h1>
@@ -264,30 +436,31 @@ export function Review({ graph, at }: { graph: string; at: string }) {
         </div>
       </aside>
       <main className="order-1 flex min-w-0 flex-1 flex-col gap-4 px-4 py-5 sm:order-2 sm:px-6">
+        <DropBox graph={graph} agent={data.agent} />
         {shown}
-        {current && !correction && (
+        {current && !asked && (
           <div
             role="group"
             aria-label="Steps"
-            className="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-2 border-t border-line bg-canvas/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6"
+            className="sticky bottom-0 -mx-4 mt-auto flex flex-wrap items-center gap-2 border-t border-line bg-canvas/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6"
           >
-            {STEPS.filter(({ choice }) => current.choices.includes(choice)).map(({ choice, label, key }, index) => (
+            {offered.map(({ choice, label, key, take }) => (
               <Button
                 key={choice}
                 keys={key.toUpperCase()}
-                main={index === 0}
-                disabled={busy || current.asking}
-                onClick={() => void step(current, choice)}
+                main={choice === "accept"}
+                disabled={busy}
+                onClick={() => take(current)}
               >
                 {label}
               </Button>
             ))}
-            <Button keys="S" disabled={busy} onClick={() => skip(current)}>
+            <Button keys="S" disabled={busy} onClick={() => pass(current)}>
               Skip
             </Button>
-            {current.asking && (
+            {isAsked && (
               <span role="status" className="text-sm text-muted">
-                The agent is being asked again…
+                It is being asked again…
               </span>
             )}
           </div>

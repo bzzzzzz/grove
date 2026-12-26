@@ -155,6 +155,31 @@ pub fn with(changes: &[(&str, Value)]) -> Value {
     answer
 }
 
+/// The suggestions there are, as `grove suggestions` prints them.
+pub fn suggestions(setup: &Setup) -> Vec<Value> {
+    let output = Command::new(grove())
+        .arg("--graph")
+        .arg(setup.path("graph"))
+        .arg("suggestions")
+        .output()
+        .expect("grove runs");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).expect("JSON")
+}
+
+/// Says something about a suggestion, as the person does. `""` only has it tried again.
+pub fn comment(setup: &Setup, id: &str, said: &str) {
+    setup.write("said", said);
+    let output = Command::new(grove())
+        .arg("--graph")
+        .arg(setup.path("graph"))
+        .args(["suggestions", "comment", id])
+        .stdin(fs::File::open(setup.path("said")).expect("the file is there"))
+        .output()
+        .expect("grove runs");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
 /// Every file below a folder with its content.
 pub fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();

@@ -1,11 +1,10 @@
-//! Correcting an answer in the person's editor, as one TOML text.
+//! Correcting a suggestion in the person's editor, as one TOML text. The page has a form for the same.
 
-use crate::graph::Record;
-use crate::on::FIELD;
-use crate::question::{Answer, Place};
-use crate::{Failure, filing, io_error};
+use crate::form::{Folder, Form, Link};
+use crate::question::Place;
+use crate::{Failure, io_error};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::fs;
 use std::process::Command;
 
@@ -17,36 +16,60 @@ struct Correction {
     r#type: String,
     name: String,
     fields: toml::Table,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<NamedFolder>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: Vec<NamedLink>,
 }
 
-/// The text to correct: the record as it is, or as answered when it isn't filed yet.
-pub fn write(record: &Record, answer: Option<&Answer>, places: &[Place]) -> Result<String, Failure> {
-    let mut fields = record.fields.clone();
-    fields.remove(FIELD);
-    if let Some(answer) = answer {
-        for (field, value) in &answer.fields {
-            fields.entry(field.as_str()).or_insert_with(|| value.clone());
-        }
-    }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedFolder {
+    path: String,
+    #[serde(default)]
+    description: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedLink {
+    from: String,
+    #[serde(default)]
+    note: String,
+}
+
+/// The text to correct.
+pub fn write(form: &Form, places: &[Place]) -> Result<String, Failure> {
     let correction = Correction {
-        place: match answer {
-            Some(answer) => answer.place.clone().unwrap_or_default(),
-            None => record.home().to_owned(),
-        },
-        r#type: record
-            .r#type
-            .clone()
-            .or_else(|| answer.and_then(|answer| answer.r#type.clone()))
-            .unwrap_or_default(),
-        name: answer
-            .and_then(|answer| answer.name.clone())
-            .unwrap_or_else(|| record.name.clone()),
-        fields: toml::Table::try_from(&fields).map_err(|error| Failure::Unusable(error.to_string()))?,
+        place: form.place.clone().unwrap_or_default(),
+        r#type: form.r#type.clone().unwrap_or_default(),
+        name: form.name.clone(),
+        fields: toml::Table::try_from(&form.fields).map_err(|error| Failure::Unusable(error.to_string()))?,
+        folders: form
+            .folders
+            .iter()
+            .map(|folder| NamedFolder {
+                path: folder.path.clone(),
+                description: folder.description.clone().unwrap_or_default(),
+            })
+            .collect(),
+        links: form
+            .links
+            .iter()
+            .map(|link| NamedLink {
+                from: link.from.clone(),
+                note: link.note.clone().unwrap_or_default(),
+            })
+            .collect(),
     };
     let body = toml::to_string_pretty(&correction).map_err(|error| Failure::Unusable(error.to_string()))?;
     let places: String = places.iter().map(|place| format!("#   {}\n", place.path)).collect();
     Ok(format!(
-        "# Correct what is wrong, save and close. Closed as it is, nothing is written.\n\n{body}\n# Places:\n{places}"
+        "# Correct what is wrong, save and close. Closed as it is, nothing is written. A place that isn't there is made.\n\
+         # A link to it from another record is:\n\
+         #   [[links]]\n\
+         #   from = \"Crafts/Tote\"\n\
+         #   note = \"its handle\"\n\n{body}\n# Places:\n{places}"
     ))
 }
 
@@ -70,71 +93,38 @@ pub fn edit(text: &str) -> Result<String, Failure> {
     fs::read_to_string(&file).map_err(io_error(&file))
 }
 
-/// Reads a corrected text: where the record goes and under which name, and the edits for the rest, given the path it
-/// will have. Only what differs from the record is written. A type or a value the graph can't take is for `grove` to
-/// refuse.
-pub fn read(text: &str) -> Result<Corrected, Failure> {
+/// Reads a corrected text. A type or a value the graph can't take is for `grove` to refuse.
+pub fn read(text: &str) -> Result<Form, Failure> {
     let correction: Correction = toml::from_str(text).map_err(|error| Failure::Unusable(error.to_string()))?;
-    if correction.place.is_empty() {
-        return Err(Failure::Unusable("it says no place".to_owned()));
-    }
-    let given = |text: String| (!text.is_empty()).then_some(text);
-    Ok(Corrected {
-        place: correction.place,
-        name: given(correction.name),
+    let given = |text: String| (!text.trim().is_empty()).then_some(text);
+    let place = given(correction.place).ok_or_else(|| Failure::Unusable("it says no place".to_owned()))?;
+    let name = given(correction.name).ok_or_else(|| Failure::Unusable("it says no name".to_owned()))?;
+    Ok(Form {
+        place: Some(place),
+        name,
         r#type: given(correction.r#type),
         fields: correction
             .fields
             .into_iter()
             .map(|(field, value)| (field, to_json(value)))
             .collect(),
+        folders: correction
+            .folders
+            .into_iter()
+            .map(|folder| Folder {
+                path: folder.path,
+                description: given(folder.description),
+            })
+            .collect(),
+        links: correction
+            .links
+            .into_iter()
+            .map(|link| Link {
+                from: link.from,
+                note: given(link.note),
+            })
+            .collect(),
     })
-}
-
-/// What the person says a record is.
-pub struct Corrected {
-    pub place: String,
-    pub name: Option<String>,
-    r#type: Option<String>,
-    fields: Map<String, Value>,
-}
-
-impl Corrected {
-    /// Only the move, as an answer.
-    pub fn filing(&self) -> Answer {
-        Answer {
-            place: Some(self.place.clone()),
-            r#type: None,
-            name: self.name.clone(),
-            fields: Map::new(),
-            why: String::new(),
-            sure: true,
-        }
-    }
-
-    /// The edits that make the record so, the move first.
-    pub fn edits(&self, record: &Record, filing: &Answer) -> Vec<Value> {
-        let target = json!({"path": filing::filed_path(record, &self.place, filing)});
-        let set = |field: &str, value: Value| json!({"set": target, "field": field, "value": value});
-        let unset = |field: &str| json!({"unset": target, "field": field});
-        let mut edits = filing::edits(record, filing);
-        match &self.r#type {
-            Some(r#type) if record.r#type.as_ref() != Some(r#type) => edits.push(set("type", json!(r#type))),
-            None if record.r#type.is_some() => edits.push(unset("type")),
-            _ => {}
-        }
-        let changed = self
-            .fields
-            .iter()
-            .filter(|(field, value)| record.fields.get(*field) != Some(value));
-        edits.extend(changed.map(|(field, value)| set(field, value.clone())));
-        let taken_out = record
-            .fields
-            .keys()
-            .filter(|field| *field != FIELD && !self.fields.contains_key(*field));
-        edits.extend(taken_out.map(|field| unset(field)));
-        edits
-    }
 }
 
 /// A TOML value as `grove` takes it: a date is its text.

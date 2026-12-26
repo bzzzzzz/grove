@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Output, Setup, answer, expect_template, files, with};
+use common::{Output, Setup, answer, expect_template, files, suggestions, with};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -37,9 +37,12 @@ fn seen(setup: &Setup, name: &str) -> String {
 }
 
 #[gtest]
-fn each_record_without_a_type_is_described_where_it_is() {
-    // A place and a name in the answer change nothing.
-    let setup = on(&answer());
+fn each_record_without_a_type_gets_a_suggestion_where_it_is() {
+    // A place, a name, a folder and a link in the answer change nothing.
+    let setup = on(&with(&[
+        ("folders", json!([{"name": "New", "description": null}])),
+        ("links", json!([{"from": "Books/Meyer", "why": "x"}])),
+    ]));
     setup.write("graph/Crafts/Bag Handles/Old/Handle v1.pdf", "v1");
     setup.write("graph/Crafts/Bag Handles/Handle v2.pdf", "v2");
     setup.write("graph/Crafts/Bag Handles/Handle v2.pdf.toml", "type = \"drawing\"\n");
@@ -48,46 +51,40 @@ fn each_record_without_a_type_is_described_where_it_is() {
     let again = run(&setup, "Crafts/Bag Handles");
 
     expect_that!(
-        output.out.lines().collect::<Vec<_>>(),
-        unordered_elements_are![
-            eq(&"described  Crafts/Bag Handles: template"),
-            eq(&"described  Crafts/Bag Handles/Handle v3: template"),
-            eq(&"described  Crafts/Bag Handles/Old: template"),
-            eq(&"described  Crafts/Bag Handles/Old/Handle v1: template"),
-            eq(&"4 described, 0 not sure, 0 failed, 0 left. See them with: grove classify review"),
-        ]
+        output.out,
+        contains_substring("4 suggested, 0 not sure, 0 failed, 0 left waiting\n")
+    );
+    expect_that!(
+        output.out,
+        contains_substring(format!("suggested  {HANDLE}.pdf -> {HANDLE}.pdf\n"))
     );
     expect_that!(again.out, starts_with("Nothing to describe"));
-    let record = setup.get(HANDLE);
-    expect_eq!(record["fields"]["material"], json!("3 mm leather"));
-    expect_eq!(record["fields"]["classify"]["state"], json!("filed"));
-    expect_eq!(record["fields"]["classify"].get("came_as"), None);
-    expect_eq!(record.get("aliases"), None);
-    expect_that!(
-        record["origin"]["unconfirmed"].as_array().cloned().unwrap_or_default(),
-        not(contains(eq(&json!("parent"))))
-    );
-    let graph = setup.path("graph");
+    expect_eq!(setup.get(HANDLE).get("type"), None);
+    expect_eq!(suggestions(&setup).len(), 4);
+    let of_handle = suggestions(&setup).into_iter().find(|one| one["title"] == "Handle v3");
+    let target = json!({"path": format!("{HANDLE}.pdf")});
     expect_eq!(
-        fs::read_to_string(graph.join(format!("{HANDLE}.pdf"))).ok().as_deref(),
-        Some("v3")
+        of_handle.unwrap_or_default()["edits"],
+        json!([
+            {"set": target, "field": "type", "value": "template"},
+            {"set": target, "field": "material", "value": "3 mm leather"},
+            {"confirm": target},
+        ])
     );
-    expect_eq!(setup.get("Crafts/Bag Handles/Handle v2")["type"], json!("drawing"));
-    expect_eq!(setup.get("Crafts").get("type"), None);
 }
 
 #[gtest]
-fn the_whole_graph_is_described_without_its_inbox() {
+fn the_whole_graph_is_described_without_its_inbox_and_nothing_is_made_of_no_answer() {
     let setup = on(&described_as(&[("type", Value::Null), ("fields", json!({}))]));
 
     let output = run(&setup, "/");
 
     expect_that!(
         output.out,
-        ends_with("0 described, 5 not sure, 0 failed, 0 left. See them with: grove classify review\n")
+        contains_substring("0 suggested, 0 not sure, 0 failed, 5 left waiting\n")
     );
     expect_that!(output.out, not(contains_substring("Inbox")));
-    expect_eq!(setup.get("Books/Meyer")["fields"]["classify"]["state"], json!("unsure"));
+    expect_eq!(suggestions(&setup), Vec::<Value>::new());
 }
 
 #[gtest]
@@ -114,129 +111,80 @@ fn the_agent_is_given_the_record_and_the_folders_above_it() {
         places,
         vec![&json!("/"), &json!("Crafts"), &json!("Crafts/Bag Handles")]
     );
+    expect_that!(question, not(contains_substring("- links:")));
 }
 
 #[gtest]
-fn an_answer_that_does_not_fit_fails_and_is_asked_again_by_name() {
+fn an_answer_that_does_not_fit_is_said_and_leaves_nothing() {
     // `template` is declared below `Crafts` only.
     let setup = on(&described_as(&[]));
 
     let output = run(&setup, "Books/Meyer");
-    let folder = run(&setup, "Books");
-    let named = run(&setup, "Books/Meyer");
 
-    expect_that!(output.out, starts_with("failed  Books/Meyer: "));
-    expect_that!(folder.out, not(contains_substring("Books/Meyer")));
-    expect_that!(named.out, starts_with("failed  Books/Meyer: "));
+    expect_that!(output.out, starts_with("failed  Books/Meyer.txt: "));
+    expect_eq!(suggestions(&setup), Vec::<Value>::new());
 }
 
 #[gtest]
-fn accepting_confirms_a_description_where_it_is() {
-    let setup = on(&described_as(&[]));
+fn accepting_writes_it_and_moves_nothing() {
+    let setup = on(&described_as(&[("sure", json!(false))]));
     run(&setup, HANDLE);
 
     let output = setup.review("a\n");
 
-    expect_that!(output.out, contains_substring(format!("1 of 1   {HANDLE}\n")));
-    expect_that!(output.out, contains_substring("[b]ack as it was"));
+    expect_that!(
+        output.out,
+        contains_substring(format!("1 of 1   {HANDLE}.pdf   (not sure)\n"))
+    );
     let record = setup.get(HANDLE);
+    expect_eq!(record["path"], json!(HANDLE));
+    expect_eq!(record.get("aliases"), None);
     expect_template(&record);
     expect_eq!(record["origin"].get("unconfirmed"), None);
 }
 
 #[gtest]
-fn accepting_an_unsure_description_writes_it_and_moves_nothing() {
-    let setup = on(&described_as(&[("sure", json!(false))]));
+fn rejecting_deletes_only_the_suggestion() {
+    let setup = on(&answer());
     run(&setup, HANDLE);
-    let unsure = setup.get(HANDLE);
+    let count = files(&setup.path("graph")).len();
 
-    let output = setup.review("a\n");
-
-    expect_eq!(unsure.get("type"), None);
-    expect_that!(output.out, contains_substring(format!("{HANDLE}  ->  not sure\n")));
-    let record = setup.get(HANDLE);
-    expect_eq!(record["path"], json!(HANDLE));
-    expect_eq!(record.get("aliases"), None);
-    expect_template(&record);
-}
-
-#[gtest]
-fn back_leaves_it_as_it_was_with_what_the_person_wrote() {
-    let setup = on(&described_as(&[("fields", json!({"material": "leather", "count": 2}))]));
-    let graph = setup.path("graph");
-    let untouched = files(&graph);
-    run(&setup, HANDLE);
-    setup.review("b\n");
-    let back = files(&graph);
-
-    run(&setup, HANDLE);
-    let metadata = graph.join(format!("{HANDLE}.pdf.toml"));
-    let text = fs::read_to_string(&metadata).expect("the metadata is there");
-    fs::write(&metadata, text.replace("\"leather\"", "\"felt\"")).expect("it is written");
-    setup.review("b\n");
-
-    let record = setup.get(HANDLE);
-    expect_eq!(record["path"], json!(HANDLE));
-    expect_eq!(record.get("type"), None);
-    expect_that!(record["fields"]["material"].to_string(), contains_substring("felt"));
-    expect_eq!(record["fields"].get("count"), None);
-    expect_eq!(record["fields"].get("classify"), None);
-    expect_that!(back, eq(&untouched));
-}
-
-#[gtest]
-fn a_failed_description_can_be_corrected_where_it_is() {
-    let setup = on(&described_as(&[("type", json!("nothing"))]));
-    run(&setup, HANDLE);
-    setup.write(
-        "edit.sh",
-        "cp \"$1\" \"$SEEN/opened\"; sed -i.bak 's/^type = .*/type = \"template\"/' \"$1\"\n",
-    );
-
-    setup.review("c\n");
+    let output = setup.review("r\ny\n");
 
     expect_that!(
-        seen(&setup, "opened"),
-        contains_substring("place = \"Crafts/Bag Handles\"\n")
+        output.out,
+        contains_substring("Delete the suggestion? What it is about stays as it is.")
     );
-    expect_that!(seen(&setup, "opened"), contains_substring("name = \"Handle v3\"\n"));
-    expect_eq!(setup.get(HANDLE)["type"], json!("template"));
+    expect_eq!(files(&setup.path("graph")).len(), count - 1);
+    expect_eq!(seen(&setup, &format!("graph/{HANDLE}.pdf")), "v3");
 }
 
 #[gtest]
-fn a_capture_the_person_moved_out_themselves_is_described_where_they_put_it() {
-    let setup = on(&with(&[("sure", json!(false))]));
-    setup.classify(&["run"]);
-    let inbox = setup.path("graph/Inbox");
-    let crafts = setup.path("graph/Crafts");
-    for file in ["scan0042.txt", "scan0042.txt.toml"] {
-        fs::rename(inbox.join(file), crafts.join(file)).expect("it moves");
-    }
-
-    setup.review("a\n");
-
-    let record = setup.get("Crafts/scan0042");
-    expect_eq!(record["path"], json!("Crafts/scan0042"));
-    expect_eq!(record["type"], json!("template"));
-}
-
-#[gtest]
-fn what_another_agent_wrote_holds_and_stays_unconfirmed_when_put_back() {
-    let setup = on(&described_as(&[(
-        "fields",
-        json!({"material": "leather", "description": "mine"}),
-    )]));
-    let edits = json!([{"set": {"path": HANDLE}, "field": "description", "value": "theirs"}]);
-    setup.apply(&edits, &["--as", "agent"]);
-    let graph = setup.path("graph");
-    let before = files(&graph);
+fn what_is_on_a_record_holds_but_for_its_description() {
+    let setup = on(&described_as(&[
+        ("fields", json!({"material": "leather"})),
+        ("description", json!("A handle")),
+    ]));
+    setup.apply(
+        &json!([
+            {"set": {"path": HANDLE}, "field": "type", "value": "template"},
+            {"set": {"path": HANDLE}, "field": "material", "value": "felt"},
+            {"set": {"path": HANDLE}, "field": "description", "value": "theirs"},
+            {"unset": {"path": HANDLE}, "field": "type"},
+        ]),
+        &["--as", "person"],
+    );
 
     run(&setup, HANDLE);
-    let described = setup.get(HANDLE);
-    setup.review("b\n");
+    let changes = suggestions(&setup).remove(0)["changes"].clone();
+    setup.review("a\n");
 
-    expect_eq!(described["fields"]["description"], json!("theirs"));
-    expect_eq!(described["fields"]["material"], json!("leather"));
-    expect_eq!(setup.get(HANDLE)["origin"]["unconfirmed"], json!(["description"]));
-    expect_that!(files(&graph), eq(&before));
+    let described = changes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|one| one["field"] == "description");
+    expect_eq!(described.map(|one| &one["before"]), Some(&json!("theirs")));
+    let record = setup.get(HANDLE);
+    expect_eq!(record["fields"], json!({"material": "felt", "description": "A handle"}));
 }

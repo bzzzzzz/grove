@@ -1,10 +1,10 @@
 //! Where a graph's captures go, and how many are waiting for the person or for a run.
 
 use crate::agent::{self, Agent};
-use crate::graph::{Tg, Tree};
-use crate::on::{FIELD, is_declared};
-use crate::review::{FILED, add_answered};
-use crate::{Failure, print, run};
+use crate::graph::{Suggestion, Tg, Tree};
+use crate::on::is_on;
+use crate::run::{self, Reading};
+use crate::{Failure, print};
 use serde_json::{Value, json};
 
 /// Prints what there is to say, as JSON. It asks no agent and writes nothing.
@@ -16,40 +16,41 @@ fn read(grove: &Tg) -> Result<Value, Failure> {
     let tree = grove.tree()?;
     let agent = match agent::read(grove) {
         Ok(Agent::Ollama(model)) => json!({"ollama": model}),
-        Ok(Agent::Command(command)) => {
-            // Only the program's name: its arguments may hold anything.
-            let program = command.first().map(String::as_str).unwrap_or_default();
-            let name = std::path::Path::new(program).file_name().unwrap_or_default();
-            json!({"command": name.to_string_lossy()})
-        }
+        Ok(agent) => json!({"command": agent.name()}),
         Err(Failure::NoAgent(_)) => Value::Null,
         Err(other) => return Err(other),
     };
-    let mut status = count(grove, &tree);
+    let mut status = count(grove, tree)?;
     status["agent"] = agent;
     Ok(status)
 }
 
 /// What there is to say of the graph but its agent.
-pub fn count(grove: &Tg, tree: &Tree) -> Value {
-    let mut answered = Vec::new();
-    add_answered(tree, "/", &mut answered);
-    let count = |state: &str| answered.iter().filter(|(_, said)| said == state).count();
-    let (unsure, failed, filed) = (count("unsure"), count("failed"), count(FILED));
+pub fn count(grove: &Tg, tree: Tree) -> Result<Value, Failure> {
+    let on = is_on(&tree);
+    let reading = Reading {
+        tree,
+        suggestions: grove.suggestions()?,
+    };
+    let count = |is: fn(&Suggestion) -> bool| reading.suggestions.iter().filter(|one| is(one)).count();
+    let failed = count(|one| one.state == "failed");
+    let unsure = count(|one| one.state == "open" && one.sure == Some(false));
+    let suggested = count(|one| one.state == "open" && one.sure != Some(false));
     // What waits for the person, not for a run.
-    let attention = unsure + failed + filed;
+    let attention = suggested + unsure + failed;
     let line = match attention {
         0 => "Nothing to go over".to_owned(),
         _ => format!("{attention} to go over"),
     };
-    json!({
+    Ok(json!({
         "attention": attention,
         "line": line,
-        "on": is_declared(tree.record.declares.as_ref(), FIELD),
-        "waiting": run::waiting(tree).len(),
+        "on": on,
+        "waiting": reading.waiting().len(),
+        "asked": count(|one| one.state == "asked"),
+        "suggested": suggested,
         "unsure": unsure,
         "failed": failed,
-        "filed": filed,
         "last_run": run::read_end(grove),
-    })
+    }))
 }

@@ -26,6 +26,20 @@ impl fmt::Display for Agent {
     }
 }
 
+impl Agent {
+    /// Who it is, for the page: only the program's name, as its arguments may hold anything.
+    pub fn name(&self) -> String {
+        match self {
+            Agent::Command(command) => {
+                let program = command.first().map(String::as_str).unwrap_or_default();
+                let name = std::path::Path::new(program).file_name().unwrap_or_default();
+                name.to_string_lossy().into_owned()
+            }
+            Agent::Ollama(model) => format!("{model}, on this computer"),
+        }
+    }
+}
+
 /// What the agent is asked about, and gets.
 #[derive(Clone, Copy)]
 pub enum Subject<'a> {

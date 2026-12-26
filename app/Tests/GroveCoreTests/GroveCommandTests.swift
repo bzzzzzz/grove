@@ -82,7 +82,7 @@ func fakeGrove(exit code: Int = 0, stdout: String = "", stderr: String = "") thr
     }
 
     @Test func destinationShapes() async throws {
-        let counts = #""waiting":0,"unsure":0,"failed":0,"filed":0,"last_run":null"#
+        let counts = #""waiting":0,"unsure":0,"failed":0,"suggested":0,"last_run":null"#
         let shapes: [(String, Destination)] = [
             (#"{"on":true,"agent":{"ollama":"m"},\#(counts)}"#, .onThisMac),
             (#"{"on":true,"agent":{"command":"claude"},\#(counts)}"#, .goesTo("claude")),
@@ -98,13 +98,16 @@ func fakeGrove(exit code: Int = 0, stdout: String = "", stderr: String = "") thr
 
     @Test func standingReadsTheCounts() async throws {
         let run =
-            #"{"on":true,"agent":{"ollama":"m"},"waiting":2,"unsure":1,"failed":3,"filed":4,"last_run":"ended well\nat noon","extra":1}"#
+            #"{"on":true,"agent":{"ollama":"m"},"waiting":2,"asked":5,"unsure":1,"failed":3,"suggested":4,"last_run":"ended well\nat noon","extra":1}"#
         let (grove, _) = try fakeGrove(stdout: run)
         #expect(
             try await GroveCommand(path: grove).standing(root: "/g/Life")
                 == Standing(
-                    destination: .onThisMac, waiting: 2, unsure: 1, failed: 3, filed: 4, lastRun: "ended well\nat noon"))
-        let never = #"{"on":true,"agent":null,"waiting":0,"unsure":0,"failed":0,"filed":0,"last_run":null}"#
+                    destination: .onThisMac, waiting: 7, unsure: 1, failed: 3, suggested: 4, lastRun: "ended well\nat noon"))
+        let older = #"{"on":true,"agent":null,"waiting":2,"unsure":0,"failed":0,"filed":4,"last_run":null}"#
+        let (remote, _) = try fakeGrove(stdout: older)
+        #expect(try await GroveCommand(path: remote).standing(root: "/g/Life").toGoOver == 4)
+        let never = #"{"on":true,"agent":null,"waiting":0,"unsure":0,"failed":0,"suggested":0,"last_run":null}"#
         let (quiet, _) = try fakeGrove(stdout: never)
         #expect(try await GroveCommand(path: quiet).standing(root: "/g/Life").lastRun == nil)
     }

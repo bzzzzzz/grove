@@ -111,6 +111,58 @@ fn the_model_is_given_the_text_and_held_to_the_places_types_and_fields() {
 }
 
 #[gtest]
+fn the_first_question_is_only_where_it_goes_and_the_second_the_rest() {
+    let rest = json!({"description": "A handle, 3 mm", "links": [{"from": "Books/Meyer", "why": "drawn there"}]});
+    let (setup, ollama) = (
+        Setup::new(""),
+        Ollama::saying(&[&answer().to_string(), &rest.to_string()]),
+    );
+    setup.write("graph/.tree.toml", "[fields]\ndescription = { kind = \"text\" }\n");
+
+    let output = ollama.ask(&setup, "Inbox/scan0042");
+
+    expect_eq!(output.err, "");
+    let printed: Value = serde_json::from_str(&output.out).expect("JSON");
+    expect_eq!(printed["form"]["fields"]["description"], json!("A handle, 3 mm"));
+    expect_eq!(
+        printed["form"]["links"],
+        json!([{"from": "Books/Meyer.txt", "note": "drawn there"}])
+    );
+    expect_eq!(printed["answer"]["sure"], json!(true));
+    let questions = ollama.questions();
+    let content = |number: usize| questions[number]["messages"][0]["content"].as_str().unwrap_or_default();
+    expect_that!(content(0), not(contains_substring("links:")));
+    expect_that!(content(0), not(contains_substring("folders:")));
+    expect_that!(content(1), contains_substring("\"goes_to\":{"));
+    // A place is there, so no folder is asked for.
+    expect_eq!(questions[1]["format"]["properties"].get("folder"), None);
+}
+
+#[gtest]
+fn a_folder_is_asked_for_when_no_place_fits() {
+    let nowhere =
+        json!({"why": "None fits.", "place": null, "type": null, "name": "Kiln log", "fields": {}, "sure": false});
+    let rest = json!({"description": null, "links": [],
+        "folder": {"in": "Crafts", "name": "Pottery", "description": "What I fire"}});
+    let (setup, ollama) = (
+        Setup::new(""),
+        Ollama::saying(&[&nowhere.to_string(), &rest.to_string()]),
+    );
+    setup.write("graph/.tree.toml", "[fields]\ndescription = { kind = \"text\" }\n");
+
+    let output = ollama.ask(&setup, "Inbox/scan0042");
+
+    expect_eq!(output.err, "");
+    let printed: Value = serde_json::from_str(&output.out).expect("JSON");
+    expect_eq!(printed["form"]["place"], json!("Crafts/Pottery"));
+    expect_eq!(
+        printed["form"]["folders"],
+        json!([{"path": "Crafts/Pottery", "description": "What I fire"}])
+    );
+    expect_eq!(printed["answer"]["sure"], json!(false));
+}
+
+#[gtest]
 fn documents_and_pictures_are_read() {
     let (setup, ollama) = (Setup::new(""), Ollama::saying(&[&answer().to_string()]));
     for file in ["five-pages.pdf", "steps.docx", "turned.jpg"] {
@@ -124,7 +176,9 @@ fn documents_and_pictures_are_read() {
         ollama.ask(&setup, &format!("Inbox/{name}"));
     }
 
-    let questions = ollama.questions();
+    // Each is asked about twice: where it goes, and then the rest.
+    let questions: Vec<Value> = ollama.questions().into_iter().step_by(2).collect();
+    expect_eq!(questions.len(), 5);
     let decode = |picture: &Value| {
         let png = STANDARD.decode(picture.as_str().unwrap_or_default()).expect("Base64");
         image::load_from_memory(&png).expect("a picture").to_rgb8()
@@ -155,7 +209,8 @@ fn an_answer_that_breaks_off_is_asked_for_once_more() {
         .iter()
         .map(|question| question["options"]["temperature"].clone())
         .collect();
-    expect_eq!(temperatures, vec![json!(0.0), json!(0.7)]);
+    // The last is the second question.
+    expect_eq!(temperatures, vec![json!(0.0), json!(0.7), json!(0.0)]);
 
     let twice = Ollama::saying(&[broken]);
     expect_eq!(twice.ask(&setup, "Inbox/scan0042").code, Some(3));
@@ -198,7 +253,8 @@ fn ollama_is_told_to_ask_no_server() {
         ollama.ask_model(&setup, model);
         let calls = ollama.asked.lock().expect("a lock");
         let models: Vec<_> = calls.iter().map(|(_, body)| body["model"].clone()).collect();
-        expect_eq!(models, vec![json!(asked); 2]);
+        expect_eq!(models.len(), 4);
+        expect_true!(models.iter().all(|model| *model == json!(asked)));
     }
 }
 

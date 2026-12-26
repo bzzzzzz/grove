@@ -262,16 +262,16 @@ extension's title and nothing it printed. The next comes only after a run that l
 `.typed-graph/tell/`: a file with `{"path": "Inbox/scan0042.pdf"}`, written under the lock that filing the capture
 takes too. Where the graph's entry lists no extension, it leaves none, as nothing would be told.
 
-The classifier, when it files or marks such a capture, takes the note away and sends the notice, with the notes' folder
-locked from before the change until after: of two runs at once, the one that made the change tells, once. After a run over the inbox it
-drops the notes whose capture doesn't wait any more, and those older than three days. Any `grove capture` drops the old
-ones too, so none stays where the classifier was turned off. The notices:
+The classifier, when it suggests something for such a capture, takes the note away and sends the notice, with the notes'
+folder locked from before the change until after: of two runs at once, the one that made the change tells, once. After a
+run over the inbox it drops the notes whose capture doesn't wait any more, and those older than three days. Any `grove
+capture` drops the old ones too, so none stays where the classifier was turned off. The notices:
 
 | | Title | Body | A click |
 | --- | --- | --- | --- |
-| Filed | Filed in Life | Its place | Shows the file |
-| Unsure | Life isn't sure where it goes | Its name in the inbox | Opens `/g/<graph>/<record>`, in the review |
-| Failed | Life couldn't file it | Its name in the inbox, and why | The same |
+| Suggested | Suggested for Life | Its name in the inbox, and the place | Opens `/g/<graph>/<record>`, in the review |
+| Unsure | Life isn't sure where it goes | Its name in the inbox | The same |
+| Failed | Life couldn't find a place for it | Its name in the inbox, and why | The same |
 
 Grove.app captures with `--tell`, so a run
 over a whole folder stays silent.
@@ -361,14 +361,17 @@ The review is a page of the classifier: `grove classify serve`, on port 4872 or 
 link `url` prints. [The guide](../../user/classify.md) says what it does. `/` lists the graphs, `/g/<graph>` goes over
 one, and `/g/<graph>/<record>` opens it at a record, with or without the file's extension.
 
-- **Its graphs** are those `grove graphs` gives it that list `classify` in their `extensions`: a graph that is only
-  allowed isn't shown, nor one that only a person runs it on by hand. They are read at each request, so a change to the
-  configuration holds at once.
-- **Its steps** are those of `list`, `accept`, `back`, `retry` and `correct`, by the same functions, each at the revision
-  the page was shown.
-- **Trying again** can take minutes, longer than a web view waits. So the request only starts it, and the list says of
-  a record that it is being asked about, why nothing came of it, or where it went. The page reads the list every two
-  seconds meanwhile. This is kept in memory: what came of it is on the record too.
+- **Its graphs** are those `grove graphs` gives it that list `classify` in their `extensions`, and those that only allow
+  it and have suggestions, which another agent made. They are read at each request, so a change to the configuration
+  holds at once.
+- **Its steps** are those of `grove suggestions`, each at the `basis` the page was shown, and two that change a
+  suggestion first: `correct` puts the form in its place, and `change` gives one edit another value or takes it out.
+  What is changed in the form is saved when it is accepted.
+- **A comment** only marks the suggestion as asked, and a dropped file or a note is only captured: the service then runs
+  the classifier, as for any change to the graph. While something waits or is asked, the page reads the list every
+  three seconds. So without the service, nothing comes.
+- **A dropped file** is sent as the body of a request, up to 256 MB, with its name and the comment in headers. It is
+  written to a folder of its own and captured from there. A name that isn't only a name is refused.
 - **What a browser can't draw** gets the thumbnail that macOS's `qlmanage` makes, of a copy that is deleted after, in
   `~/.local/state/typed-graph/classify-pictures/`, which the server empties when it starts and stops: a file is up to 256 MB, two are made at once, and each has ten seconds. A picture is sent as it is up to
   64 MB, a text is shown up to 1 MB. Anything else shows its name and size.

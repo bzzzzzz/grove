@@ -1,10 +1,10 @@
 # The Telegram bot
 
-This designs a Telegram bot that takes a file, a picture or a thought from the owner's phone and puts it in the inbox
-of one of their typed graphs, as Grove does on the Mac. The bot then says where the classifier filed it, and lets the
-owner go over a filing it wasn't sure about without leaving the chat. Nobody else gets an answer from it. It is stage 3
-of [the local service and the classifier](service-design.md), a quick stand-in for an iPhone app, and follows the
-pattern [Grove](app-design.md) set.
+This designs a Telegram bot that takes a file, a picture or a thought from the owner's phone and puts it in the inbox of
+one of their typed graphs, as Grove does on the Mac. The bot then shows what the classifier suggests for it, and lets
+the owner say yes, no or what should be different without leaving the chat. Nobody else gets an answer from it. It is
+stage 3 of [the local service and the classifier](service-design.md), a quick stand-in for an iPhone app, and follows
+the pattern [Grove](app-design.md) set.
 
 ## Background
 
@@ -13,11 +13,11 @@ fields and links. The command-line tool `grove` reads and writes graphs. The exa
 `Private`, with documents that mustn't leave it.
 
 Each graph has an `Inbox` folder. The **classifier**, `grove classify`, looks at what is in it and asks a model, the
-graph's **agent**, what each thing is and where it belongs. When the agent is sure, the thing moves to its place; when
-it isn't, it stays in the inbox with a suggestion. Either way it waits for the owner to **go over** it: accept it,
-send it back to the inbox, try again, or correct it. Each of those steps is a command (`grove classify list`,
-`accept`, `back`, `retry`, `correct`), and the classifier's page takes the same ones. A step is refused, with one sentence saying
-why, when the record changed since it was listed.
+graph's **agent**, what each thing is and where it belongs, and makes a **suggestion** of it: a place, a name, a type.
+The thing stays in the inbox until the owner has **gone over** the suggestion: accepted it, corrected it, commented on
+it and had the agent asked again, or rejected it, which deletes the thing too. `grove classify list` says what there is
+to go over, and the steps are commands of `grove suggestions`. One is refused, with one sentence saying why, when the
+suggestion or what it would change has changed since it was read.
 
 `grove capture` puts one file or a text in a graph's inbox, with an optional **note** in the owner's words on what it
 is. The note becomes the record's `description`, which the classifier goes by. A service, `grove serve`, runs from
@@ -27,9 +27,9 @@ configuration also says each graph's agent: what is in `Life` may go to Claude; 
 Mac, and nothing in it is sent elsewhere.
 
 Grove, the Mac app, carries `grove` and `grove-classify` inside it and links the command into `/usr/local/bin`. It asks
-the classifier to tell of each capture, and a notification says where the thing went. The bot can't use that, as those
-notices go to the Mac. It asks `grove get` about the capture's place in the inbox every 10 s, for up to 30 minutes, since
-the classifier keeps that place as an alias of the record after it moves.
+the classifier to tell of each capture, and a notification says what is suggested. The bot can't use that, as those
+notices go to the Mac. It asks every 10 s, for up to 30 minutes, whether there is a suggestion about the capture, and
+otherwise `grove get` about its place in the inbox, which the record keeps as an alias when the owner moves it.
 
 A Telegram bot is an account that a program drives through Telegram's HTTP API with a token from @BotFather, Telegram's
 own bot for making bots. Anyone who finds a bot can write to it. The program can ask Telegram for new messages, so the
@@ -50,15 +50,15 @@ phone into `Life` now, with what exists: Telegram on the phone, and the Mac at h
 In scope:
 
 - Texts, links, photos, files and videos sent to the bot, with the caption as the note.
-- A reply once the classifier has filed it, or wasn't sure, or failed.
-- Going over a filing in the chat: the steps the record offers, except correcting.
+- A reply once something is suggested for it, or the classifier failed.
+- Going over a suggestion in the chat: accept, comment, try again, reject.
 - Setting it up with one command, and the service keeping it running.
 
 Out of scope for now:
 
 - Choosing among several graphs in the chat (stage 2). Only `Life` may take what is sent today, so stage 1 has one.
 - Voice messages (later): they need a transcription first.
-- Correcting a filing in the chat (later): today it is a TOML text in an editor.
+- Correcting a suggestion in the chat, field by field: a comment does it in words, and the page has the form.
 
 Out of scope for the project:
 
@@ -91,15 +91,15 @@ the chat rather than at the Mac. Both baselines are taken in stage 1.
 ## How it's built
 
 A new extension in Rust, `grove-telegram`, beside `grove-classify` in this repository, carried inside Grove.app like it.
-It writes to a graph only through `grove capture` and the review's commands, and reaches Telegram over HTTP.
+It writes to a graph only through `grove capture` and `grove suggestions`, and reaches Telegram over HTTP.
 
 Two departures from the service's design:
 
 - **The service keeps one extension running.** Until now, an extension is run for a graph when it changes, and ends.
   The bot instead runs for as long as the service does, as `grove telegram serve`, and is started again when it ends.
   It belongs to no one graph: the configuration names the bot's graphs in a table of its own.
-- **It answers back.** The service's design has the bot only capture. Here it also says where a thing went and offers
-  the review's steps, as Grove does on the Mac, because the owner wants to go over a filing from the phone.
+- **It answers back.** The service's design has the bot only capture. Here it also shows what is suggested and offers
+  the review's steps, as Grove does on the Mac, because the owner wants to go over a suggestion from the phone.
 
 It depends on:
 
@@ -108,8 +108,7 @@ It depends on:
   Checked in the first piece. The token is written and read through `/usr/bin/security`, not a Keychain library: the
   item's access list then names Apple's tool, whose signature doesn't change, so a rebuild of the bot doesn't make it
   ask.
-- **The review's commands** as they are: `list` with the choices and the revision, and the steps refusing a stale
-  revision.
+- **`grove classify list`** with the choices and the `basis`, and the steps of `grove suggestions` refusing a stale one.
 
 ## Concepts
 
@@ -117,14 +116,15 @@ From the designs it builds on:
 
 - **Graph, inbox, classifier, agent, note, going over:** as in Background.
 - **Capture:** one thing, or a text alone, put in a graph's inbox.
-- **Followed capture:** one whose place in the inbox is asked about until it is sorted.
+- **Followed capture:** one that is asked about until something is suggested for it.
 
 This design's own:
 
 - **Owner:** the one Telegram account the bot answers, claimed at setup.
 - **Bot's graphs:** the graphs the configuration lets the bot save to, in order. The first is where things go.
-- **Notice:** the bot's reply once a capture is sorted: where it went, or why it didn't, with the record's buttons.
-- **Buttons:** the review's steps the record offers, under a notice.
+- **Notice:** the bot's reply once there is a suggestion: where the capture would go, or why nothing was found, with the
+  buttons.
+- **Buttons:** the review's steps the suggestion offers, under a notice.
 
 ## Golden path
 
@@ -132,8 +132,10 @@ This design's own:
    phone. It answers that it now saves to `Life`.
 2. In a shop, photograph a receipt and send it to the bot with the caption "for the fencing mask".
 3. The bot answers "In Life's inbox" within seconds.
-4. Within a minute it answers again: "Filed in Life: Crafts/Fencing/Mask receipt", with Accept and Send back.
-5. Press Accept. The notice says it was accepted.
+4. Within a minute it answers again: the receipt would go to `Crafts/Fencing`, as "Mask receipt", with Accept, Try again
+   and Reject.
+5. Press Accept. The receipt is in its place, and the notice says it was accepted. Or reply "it is for the jacket", and
+   get another suggestion.
 
 ## Commitments
 
@@ -151,14 +153,14 @@ Capturing
 Answering
 
 5. **Only the owner gets an answer, and only what the owner sends is saved.**
-6. Each capture gets one notice once it is sorted: where it was filed, that the classifier wasn't sure, or that it
-   failed and why. A capture not sorted within 30 minutes gets none.
+6. Each capture gets one notice once something is suggested for it, or the classifier failed, with why. After a comment
+   or a new try comes another. When nothing is suggested within 30 minutes, none comes.
 
 Going over
 
-7. **A button does what the same step does at the Mac, to the record as the notice showed it.** If the record changed
-   since, nothing is done and the notice says why.
-8. `/review` goes over what is to go over in the bot's graphs, one record at a time, whoever captured it.
+7. **A button does what the same step does at the Mac, to the suggestion as the notice showed it.** If anything of it
+   changed since, nothing is done and the notice says why. Rejecting asks first, as it deletes the capture.
+8. `/review` goes over what is to go over in the bot's graph, one suggestion at a time, whoever captured it.
 
 Setup
 
@@ -179,18 +181,19 @@ Setup
 **Capture from the phone** (loop): steps 2 and 3 of the golden path. A text, a link, a file or a video is sent the same
 way, with or without a caption (commitments 1, 3, 4).
 
-**Hear where it went** (loop): step 4. A notice that the classifier wasn't sure shows its suggestion: the heading, the
-type, the place and the reason, under the photo it answers (commitment 6).
+**Hear what is suggested** (loop): step 4. The notice has the place, the name, the type, the description and the reason,
+under the photo it answers, and says when the classifier isn't sure (commitment 6).
 
 **Go over it in the chat** (loop)
 
-1. Press a button under a notice: Accept, Send back, or Try again for one that failed. A notice that wasn't filed, and
-   has buttons, ends with "Or correct it on the Mac" (commitment 7).
-2. The notice changes to what was done, or says why it wasn't.
+1. Press a button under a notice: Accept, Try again or Reject. Reject turns the notice into the question whether to
+   delete it, with Delete and Keep (commitment 7).
+2. Or reply to the notice with what should be different. The agent is asked again with that.
+3. The notice changes to what was done, or says why it wasn't.
 
 **Go over the rest** (loop)
 
-1. Send `/review`. The bot shows the first record to go over, with its buttons and Skip (commitment 8).
+1. Send `/review`. The bot shows the first suggestion, with its buttons and Skip (commitment 8).
 2. Each press shows the next, until "Nothing to go over".
 
 **Not saved** (recovery)
@@ -202,14 +205,15 @@ type, the place and the reason, under the photo it answers (commitment 6).
 **Old buttons** (recovery)
 
 1. The owner presses a button under a notice from before the bot restarted.
-2. The bot answers that the button is old and to send `/review`, which shows the record again.
+2. The bot answers that the button is old and to send `/review`, which shows the suggestion again. A reply to such a
+   notice is answered the same, and isn't captured.
 
 **Set it up** (setup): step 1 of the golden path. The configuration gets a `[telegram]` table naming the graphs; setup
 writes it with `Life` when it has none.
 
 **Turn it off** (setup): `grove extensions disable telegram`, or revoke the token in @BotFather. What was captured stays.
 
-Not core: choosing the graph per message, correcting in the chat, voice, and asking the bot about the graphs.
+Not core: choosing the graph per message, correcting field by field, voice, and asking the bot about the graphs.
 
 ## Expectations
 
@@ -217,15 +221,16 @@ Not core: choosing the graph per message, correcting in the chat, voice, and ask
 | --- | --- | --- | --- |
 | The answer "In the inbox" | From sending, the Mac awake, a file of up to 20 MB, p95 | Under 10 s | Loop: capture |
 | Messages lost | From the owner, while the Mac was on, with no answer | None | Commitment 1 |
-| The notice comes | After the classifier sorted the capture, p95 | Under 30 s | Loop: hear where it went |
+| The notice comes | After there is a suggestion, p95 | Under 30 s | Loop: hear what is suggested |
 | A button is done | From the press to the notice changing, p95 | Under 5 s | Loop: go over it |
 | Strangers answered | Messages from others that got a reply or were saved | None | Commitment 5 |
 
 ## Behaviours
 
-**A capture through the bot** has the states: received, in the inbox (followed), sorted (filed, unsure or failed),
-gone over, or not saved. Received moves to in the inbox or to not saved; in the inbox moves to sorted, or is forgotten
-after 30 minutes or a restart; sorted moves to gone over by a button or `/review`, at the Mac, or not at all.
+**A capture through the bot** has the states: received, in the inbox (followed), suggested, gone over, or not saved.
+Received moves to in the inbox or to not saved; in the inbox moves to suggested, or is forgotten after 30 minutes or a
+restart; suggested moves to gone over by a button or `/review`, at the Mac, or not at all, and back to in the inbox when
+the agent is asked again.
 
 Rules:
 
@@ -240,13 +245,14 @@ Rules:
 5. The note is the message's caption. An item of an album without a caption of its own takes the album's: the caption
    of the item that carries one. The bot waits two seconds once for the rest of an album that came in part, and an item
    arriving later goes without the album's caption.
-6. A capture is followed until it is sorted, and the notice answers the message the capture came from, so the photo
-   is right above it.
-7. The buttons are the steps the record offers, from `grove classify list`, without correcting. A press runs the step
-   at the revision the notice showed. A refusal is shown on the notice, and the record as it is now is shown under it.
-8. The bot remembers what its buttons stand for until it restarts. A button from before answers as in Old buttons.
-9. Nothing the bot is told by Telegram is written anywhere but the inbox through `grove capture`, and its own folder for
-   a file being fetched.
+6. A capture is followed until something is suggested for it, and the notice answers the message the capture came from,
+   so the photo is right above it.
+7. The buttons are the choices `grove classify list` gives, without correcting. A press runs the step at the `basis` the
+   notice showed. A refusal is shown on the notice, and the suggestion as it is now is shown under it.
+8. The bot remembers what its messages show until it restarts. A button from before answers as in Old buttons. A text
+   that replies to a message that shows a suggestion is a comment on it; a reply to anything else is a capture.
+9. Nothing the bot is told by Telegram is written anywhere but the inbox through `grove capture`, a suggestion's
+   comments, and its own folder for a file being fetched.
 
 Defaults taken now, to look at after use:
 
@@ -255,16 +261,16 @@ Defaults taken now, to look at after use:
 
 Scenarios:
 
-1. A photo with "for the fencing mask": captured with the note, "In Life's inbox", then "Filed in Life: …" with Accept
-   and Send back (rules 4, 5, 6, 7).
+1. A photo with "for the fencing mask": captured with the note, "In Life's inbox", then what is suggested, with
+   its buttons (rules 4, 5, 6, 7).
 2. An album of three photos, the caption on the second: all three are captured with that note, each gets its own
    notice (rule 5).
 3. A link alone: captured as a text, and `Life`'s agent may read the page (rule 4).
 4. A 30 MB video: "Not saved: a bot can fetch files of up to 20 MB. Send it from the Mac" (commitment 1).
 5. A stranger sends a photo: nothing is saved, nothing is answered (rule 1).
-6. The owner accepts a filing at the Mac, then presses Accept on the phone: the step is refused as changed since, and
-   the notice says so and shows the record as it is now (rule 7).
-7. The Mac restarts between the notice and the press: the button says it is old, and `/review` shows the record
+6. The owner accepts a suggestion at the Mac, then presses Accept on the phone: the step is refused, and the notice says
+   that there is nothing to go over for it now (rule 7).
+7. The Mac restarts between the notice and the press: the button says it is old, and `/review` shows the suggestion
    (rule 8).
 8. The bot stops while fetching a photo: it is fetched and captured again at the next start (rule 3).
 9. A voice message: "Not saved: voice messages aren't taken yet" (commitment 1).
@@ -274,7 +280,7 @@ Choices:
 - **One graph, no question:** asking per message costs a tap each time, for a choice that today has one answer. Several
   graphs come with stage 2.
 - **Marked as read after the answer, not before:** a message is then never lost to a crash, at the cost of a rare
-  duplicate, which going over sends back.
+  duplicate, which going over rejects.
 - **Notices in memory:** a restart loses only notices, and `/review` covers the rest.
 
 ## Interface
@@ -283,7 +289,7 @@ Choices:
 | --- | --- | --- | --- |
 | Sending to the bot | Capture | Daily | Core: the way in |
 | "In the inbox" or "Not saved" | Capture, Not saved | Daily | Core: commitment 1 |
-| Notice with buttons | Hear where it went, Go over it | Daily | Enabler: without it the phone never hears back |
+| Notice with buttons | Hear what is suggested, Go over it | Daily | Enabler: without it the phone never hears back |
 | `/review` | Go over the rest, Old buttons | Weekly | Enabler: the recovery for old buttons |
 | `/start` | Set it up | Once | Core: claims the owner |
 | `grove telegram setup` | Set it up | Once | Core: the token |
@@ -297,18 +303,21 @@ States: "Not saved: <why>".
 
 CHAT · notice                                        daily · enabler
   ↳ (the photo)
-  Filed in Life: Crafts/Fencing/Mask receipt
-  Receipt · "for the fencing mask"
-  [Accept] [Send back]
-States: "Life isn't sure where it goes" with the heading, the type, the place and the reason, [Accept] [Send back];
-"Life couldn't file it: <why>" with [Try again]; after a press, the line "Accepted" or
-"Not done: <the refusal>" and the record as it is now. "Or correct it on the Mac" ends the two that weren't filed.
+  Life: Inbox/Photo 2026-12-20 14.22.jpg  ->  Crafts/Fencing/Mask receipt.jpg
+  Receipt
+  "for the fencing mask"
+  A shop's receipt for a mask, and the note says fencing.
+
+  Reply to say what should be different
+  [Accept] [Try again] [Reject]
+States: "Not sure" under the first line; "…  ->  failed" with why, and no [Accept]; after Reject, "Delete … and its
+suggestion? This can't be undone." with [Delete] [Keep]; after a press, the line "Accepted", "Deleted" or
+"Trying again", or "Not done: <the refusal>" and the suggestion as it is now.
 Next likely action: Accept.
 
 CHAT · /review                                       weekly · enabler
-  Life: <the heading>
-  <the type, the description and the reason, as a notice has them>
-  [Accept] [Send back] [Skip]
+  <as a notice, answering nothing>
+  [Accept] [Try again] [Reject] [Skip]
 States: "Nothing to go over".
 ```
 
@@ -325,16 +334,16 @@ Errors at setup are one sentence: a token Telegram doesn't know, no `/start` wit
 ## Parts
 
 ```
-phone ──Telegram──▶ grove-telegram ──grove capture / classify steps──▶ graph's inbox
+phone ──Telegram──▶ grove-telegram ──grove capture / suggestions────▶ graph's inbox
                        ▲    │                                              │
-       grove serve ────┘    └──grove get (follow)◀── classifier files ─────┘
+       grove serve ────┘    └──grove get (follow)◀── classifier suggests ──┘
 ```
 
 | Part | Job |
 | --- | --- |
 | `grove-telegram` | Asks Telegram for messages, captures the owner's, follows them, sends notices and takes presses |
 | `grove serve` | Starts the bot while it is on, and again when it ends |
-| `grove`, `grove-classify` | As before: capture, the review's steps, what became of a capture |
+| `grove`, `grove-classify` | Capture, what is suggested, and the steps with a suggestion |
 | The Keychain | Holds the token, kept and read with `grove secret` |
 
 Who owns each fact:
@@ -344,7 +353,7 @@ Who owns each fact:
 | The token | Setup, into the Keychain | The bot, at start |
 | The owner's account and the bot's graphs | Setup, into `config.toml` | The bot, at start |
 | What a button stands for, what is followed | The bot, in memory | The bot |
-| The record and its revision | The classifier and its steps | The bot, through `list` and `get` |
+| The suggestions | The classifier, and `grove suggestions` | The bot, through `grove classify list` |
 
 Contracts:
 
@@ -353,8 +362,7 @@ Contracts:
   [any extension that runs outside graphs](extensions-design.md#which-extensions-there-are) is.
 - **The configuration:** `[telegram]` with `owner` (the account's number) and `graphs` (roots, as the graphs' `root`).
   Readers ignore keys they don't know, so the table can grow.
-- **The bot and `grove`:** the JSON of `capture`, `get` and `classify list`, and the steps' exit codes, as Grove uses
-  them. Nothing new.
+- **The bot and `grove`:** the JSON of `capture`, `get` and `classify list`, and the exit codes of `suggestions`.
 - **The bot and Telegram:** the Bot API over HTTPS, asking for messages with a long poll.
 
 Where state lives: what the bot follows and what its buttons stand for live in its memory; a restart loses them, which
@@ -390,7 +398,8 @@ Unproven mechanisms:
    signing in, a text sent from the phone lands with no terminal open.
 3. **Photos, files and videos,** captions and albums, and the refusals. Done when scenarios 1 to 5 and 9 hold
    (commitments 3, 4).
-4. **Notices:** following captures and answering once sorted. Done when scenario 1's notice comes (commitment 6).
+4. **Notices:** following captures and answering once something is suggested. Done when scenario 1's notice comes
+   (commitment 6).
 5. **Going over in the chat:** buttons, `/review` and old buttons. Done when scenarios 6 and 7 hold (commitments 7, 8).
 6. **Two weeks of use:** the expectations and both measures taken, and the defaults taken now read against what
    happened.
@@ -414,12 +423,12 @@ Pieces 2 to 6 wait for 1; 4 waits for 3; 5 for 4.
 | Messages lost: none | 1, 3 |
 
 The way back: turn the bot off, and the service stops it; revoke the token in
-@BotFather and nothing can reach it. What it captured is in the inbox like any capture, and what it accepted can be
-sent back at the Mac.
+@BotFather and nothing can reach it. What it captured is in the inbox like any capture, and what it accepted is
+in the graph like anything else.
 
 **Stage 2:** several graphs, with a button per graph under each message and the last used first.
 
-**Later:** voice messages, transcribed on the Mac; correcting in the chat; a reply that adds to the note of a capture.
+**Later:** voice messages, transcribed on the Mac.
 
 ## Parked
 

@@ -19,11 +19,13 @@ fn an_answer_that_fits_is_printed_and_nothing_is_written() {
 
     expect_eq!(output.err, "");
     expect_eq!(output.code, Some(0));
-    let mut expected = answer();
-    expected["fields"] = json!({"material": "3 mm leather"});
+    let printed: Value = serde_json::from_str(&output.out).unwrap_or_default();
+    expect_eq!(printed["capture"], json!("Inbox/scan0042"));
+    expect_eq!(printed["answer"]["fields"], json!({"material": "3 mm leather"}));
     expect_eq!(
-        serde_json::from_str::<Value>(&output.out).ok(),
-        Some(json!({"capture": "Inbox/scan0042", "answer": expected}))
+        printed["form"],
+        json!({"place": "Crafts/Bag Handles", "folders": [], "name": "Handle v4", "type": "template",
+               "fields": {"material": "3 mm leather"}, "links": []})
     );
     expect_that!(files(&setup.path("graph")), eq(&before));
 }

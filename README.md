@@ -9,8 +9,8 @@ an agent adding something knows where it goes and what it must say.
 
 On top of that come programs that do work with a graph:
 
-- **A classifier** files what you drop in an inbox: it asks a model what a thing is and where it belongs, and you go over
-  what it did. The model can be one on your own computer.
+- **A classifier** sorts what you drop in an inbox: it asks a model what a thing is and where it belongs, and suggests
+  that. You say yes, correct it, or say what is wrong. The model can be one on your own computer.
 - **Grove.app,** a Mac menu bar app, takes a thought, a file or a picture from anywhere with one key press.
 - **A reader** shows every graph in the browser.
 - **Upheap,** a ranked todo list, hands tasks to coding agents and brings back their questions and reviews.

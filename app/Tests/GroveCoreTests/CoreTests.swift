@@ -623,10 +623,10 @@ func folder() -> URL {
     @Test func attentionCountsWhatThereIsToGoOverAndFailedCaptures() async throws {
         let tools = FakeTools()
         tools.graphs = [life, papers, broken]
-        let busy = Standing(destination: .onThisMac, waiting: 5, unsure: 1, failed: 2, filed: 3)
+        let busy = Standing(destination: .onThisMac, waiting: 5, unsure: 1, failed: 2, suggested: 3)
         tools.setStanding("/g/Life", busy)
-        tools.setStanding("/g/Papers", Standing(destination: .nothingSent, filed: 1))
-        tools.setStanding("/g/Broken", Standing(destination: .nothingSent, filed: 9))
+        tools.setStanding("/g/Papers", Standing(destination: .nothingSent, suggested: 1))
+        tools.setStanding("/g/Broken", Standing(destination: .nothingSent, suggested: 9))
         let core = make(tools, folder())
         await core.refresh()
         #expect(core.standing(of: "/g/Papers") == nil)
@@ -643,8 +643,8 @@ func folder() -> URL {
     @Test func aFailingStatusIsCantTellAndNotCounted() async throws {
         let tools = FakeTools()
         tools.graphs = [life, papers]
-        tools.setStanding("/g/Life", Standing(destination: .onThisMac, filed: 2))
-        tools.setStanding("/g/Papers", Standing(destination: .onThisMac, filed: 1))
+        tools.setStanding("/g/Life", Standing(destination: .onThisMac, suggested: 2))
+        tools.setStanding("/g/Papers", Standing(destination: .onThisMac, suggested: 1))
         let core = make(tools, folder())
         await core.refresh()
         await core.refreshCounts()

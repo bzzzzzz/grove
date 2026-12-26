@@ -17,6 +17,13 @@ pub enum Action {
     Review,
     /// A text to put in the inbox.
     Capture(String),
+    /// A text that answers another message: a comment when that shows a suggestion, and else one for the inbox.
+    Reply {
+        to: i64,
+        /// Whether that message still has buttons, so it is one of the bot's.
+        has_buttons: bool,
+        text: String,
+    },
     /// A photo, a file or a video to fetch and put in the inbox.
     Fetch(Incoming),
     /// A file over what a bot can fetch.
@@ -62,6 +69,12 @@ pub fn decide(owner: i64, update: &Update) -> Action {
             Action::Start
         } else if is_command(text, "/review") {
             Action::Review
+        } else if let Some(replied) = &message.reply_to_message {
+            Action::Reply {
+                to: replied.message_id,
+                has_buttons: replied.reply_markup.is_some(),
+                text: text.clone(),
+            }
         } else {
             Action::Capture(text.clone())
         };

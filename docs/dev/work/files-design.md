@@ -386,6 +386,29 @@ metadata file or `.tree.toml`), even if the same `apply` deletes the original.
 **Unchangeable records,** when the folder is a git repository, are checked against their first commit: one whose
 fields, content or declarations changed since is reported. Without git, they are not checked.
 
+## Suggestions
+
+A [suggestion](model-spec.md#writing) is a Markdown note in `Inbox/Suggestions`, named by its title, with why it is
+suggested as its text. The rest is a group of fields named `suggestion` in its metadata, which the folder's
+`.tree.toml` declares when the first one is made:
+
+```toml
+# At the top of Inbox/Suggestions/Mask receipt.md
+title = "Mask receipt"
+
+[suggestion]
+state = "open"
+by = "classify"
+made = "2026-12-20T14:22:05Z"
+sure = true
+about = "Inbox/scan0042.pdf"
+edits = '[{"move":{"path":"Inbox/scan0042.pdf"},"to":{"path":"Crafts/Fencing"},"name":"Mask receipt"}]'
+```
+
+The edits are JSON in a text, as `grove apply` takes them. Digests of what they are about (`of`) and overwrite (`was`)
+are kept beside them, to tell what has changed since. Deleting the file by hand is allowed, and takes back the
+suggestion alone. Like a capture, a suggestion isn't committed by the settings' `commit`; what accepting it changes is.
+
 ## Writing files
 
 Tools write a new file in one form, so that two tools making the same change write the same bytes:

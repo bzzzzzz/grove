@@ -1166,10 +1166,18 @@ fn blob_info(blob: &BlobInput, current: Option<&BlobInfo>) -> Result<(BlobInfo, 
         size: blob.bytes.len() as u64,
         hash: digest(&blob.bytes),
     };
-    let text = (blob.media_type == MARKDOWN)
+    let text = blob
+        .media_type
+        .starts_with("text/")
         .then(|| String::from_utf8(blob.bytes.clone()).ok())
         .flatten();
-    if text.as_deref().and_then(split_front_matter).is_some() {
+    let is_markdown = blob.media_type == MARKDOWN;
+    if text
+        .as_deref()
+        .filter(|_| is_markdown)
+        .and_then(split_front_matter)
+        .is_some()
+    {
         return Err(ApplyRefusal::invalid_value(
             "the content starts with a metadata block; set its fields instead".to_owned(),
         ));

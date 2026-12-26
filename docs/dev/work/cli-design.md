@@ -79,6 +79,14 @@ name and all or nothing. The note it is given becomes the record's `description`
 capture isn't committed by the settings' `commit`, but with the `apply` that files it. `--tell` asks for a
 [notice](extensions-design.md#notices) of what becomes of it.
 
+`grove suggest` reads a `Draft` of the specification as JSON on stdin, keeps it as a suggestion and prints that. `--file
+PATH` suggests a document: a copy of the file is put in the inbox with the suggestion, which is about it. An extension's
+suggestions carry its name; an agent gives its own with `--by`. `grove suggestions` prints those that wait, and `get
+ID`, `accept ID`, `reject ID`, `revise ID` and `comment ID` do one thing with one. All but `get` and `comment` take
+`--basis`, as the suggestion was printed with it. `revise` reads a draft on stdin, and `comment` a text, which may be
+empty. `accept` takes `--author` as `apply` does. None asks before it acts: `reject` deletes the capture too, so the
+page or program that offers it asks.
+
 `grove guide` is for an agent that meets `grove` for the first time: all of `--help` in one read, taken from the same
 definitions, then what it can't say, such as how a record is named, the edits and the query language. Its text is in
 `crates/grove/src/guide/`; it says how to use what is built, and changes with it. It reads no graph and no configuration,

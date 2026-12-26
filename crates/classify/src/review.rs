@@ -1,54 +1,43 @@
-//! The person going over what the classifier did: what it filed first, then what stayed in the inbox.
+//! The person going over the suggestions: what each would do, and what they make of it.
 
-use crate::graph::{Record, Refusal, Tg, Tree};
-use crate::on::{FIELD, is_declared};
-use crate::question::{self, Answer, INBOX};
-use crate::{Failure, agent, correction, filing, print, run};
-use serde_json::{Map, Value, json};
+use crate::form::{Form, path_of};
+use crate::graph::{Record, Refusal, Suggestion, Tg};
+use crate::question::{self, INBOX};
+use crate::run::{self, Reading};
+use crate::{Failure, agent, correction, filing, on, print};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
 use std::io::{self, Write};
 
-/// What is said on a record, under `classify`.
-struct Said {
-    state: String,
-    why: String,
-    answer: Option<Answer>,
-    came_as: Option<String>,
-    /// It was in its place already, and only its type and fields are the agent's. So is a capture that the person moved
-    /// out of the inbox themselves.
-    is_description: bool,
-}
-
-/// The state of a record that was filed.
-pub const FILED: &str = "filed";
-
-/// What the person makes of one record.
+/// What the person makes of a suggestion.
 #[derive(Clone, Copy, PartialEq)]
 enum Choice {
     Accept,
     Correct,
-    Back,
-    Retry,
+    Comment,
+    Reject,
     Skip,
     Quit,
 }
 
-/// Shows each record something is said about and does what the person chooses.
+/// Shows each suggestion and does what the person chooses.
 pub fn review(grove: &Tg) -> Result<(), Failure> {
-    let tree = ready(grove)?;
-    let paths: Vec<String> = answered(&tree).into_iter().map(|(path, _)| path).collect();
-    if paths.is_empty() {
-        print("Nothing to review.")?;
+    let ids: Vec<String> = Reading::of(grove)?.suggestions.into_iter().map(|one| one.id).collect();
+    if ids.is_empty() {
+        print("Nothing to go over.")?;
     }
-    let count = paths.len();
-    for (number, path) in (1..).zip(&paths) {
-        if !review_one(grove, path, &format!("{number} of {count}"))? {
+    let count = ids.len();
+    for (number, id) in (1..).zip(&ids) {
+        if !review_one(grove, id, &format!("{number} of {count}"))? {
             break;
         }
     }
-    let waiting = run::waiting(&grove.tree()?).len();
-    if waiting > 0 {
+    let reading = Reading::of(grove)?;
+    let waiting = reading.waiting().len();
+    if waiting > 0 && on::is_on(&reading.tree) {
         print(&format!(
-            "{waiting} in the inbox not looked at yet. To file them: grove classify run"
+            "{waiting} in the inbox not looked at yet. To have places suggested for them: grove classify run"
         ))?;
         if let Some(why) = run::read_end(grove) {
             print(&format!("The last run ended early: {why}"))?;
@@ -57,203 +46,284 @@ pub fn review(grove: &Tg) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The graph, if it is set up for this.
-pub fn ready(grove: &Tg) -> Result<Tree, Failure> {
-    let tree = grove.tree()?;
-    if !is_declared(tree.record.declares.as_ref(), FIELD) {
-        return Err(Failure::NotOn);
-    }
-    Ok(tree)
-}
-
-/// The records to go over, each by the path the review finds it by, in the order the review goes: what was filed first,
-/// then the graph's.
-fn answered(tree: &Tree) -> Vec<(String, &Record)> {
-    let mut found = Vec::new();
-    collect_answered(tree, "/", &mut found);
-    // Stable, so what was filed comes first and the order is the graph's otherwise.
-    found.sort_by_key(|(_, record)| state_of(record) != FILED);
-    found
-}
-
-fn state_of(record: &Record) -> &str {
-    let said = record.fields.get(FIELD);
-    said.and_then(|said| said["state"].as_str()).unwrap_or_default()
-}
-
-fn collect_answered<'a>(tree: &'a Tree, home: &str, found: &mut Vec<(String, &'a Record)>) {
-    let record = &tree.record;
-    if state_of(record) == FILED || run::is_answered(record) {
-        found.push((filing::path_in(home, &record.name, record), record));
-    }
-    for child in &tree.children {
-        collect_answered(child, &record.path, found);
-    }
-}
-
-/// The records something is said about, each with its state, by a path that finds it also when a file of its name comes
-/// to be beside it.
-pub fn add_answered(tree: &Tree, home: &str, paths: &mut Vec<(String, String)>) {
-    let mut found = Vec::new();
-    collect_answered(tree, home, &mut found);
-    paths.extend(
-        found
-            .into_iter()
-            .map(|(path, record)| (path, state_of(record).to_owned())),
-    );
-}
-
-/// Prints what there is to go over as JSON, in the order the review goes.
+/// Prints the suggestions as JSON, in the order the review goes.
 pub fn list(grove: &Tg) -> Result<(), Failure> {
-    print(&format!("{:#}", Value::Array(items(grove, &ready(grove)?))))
+    let reading = Reading::of(grove)?;
+    print(&format!("{:#}", Value::Array(items(grove, &reading))))
 }
 
-/// What there is to go over, in the order the review goes.
-pub fn items(grove: &Tg, tree: &Tree) -> Vec<Value> {
-    let mut items = Vec::new();
-    for (path, record) in answered(tree) {
-        let Some(said) = read_said(record) else {
-            continue;
-        };
-        let (r#type, shown) = shown(record, &said);
-        let (name, place) = whereabouts(record, &said);
-        let mut fields = Map::new();
-        for (field, value) in shown {
-            fields.entry(field.as_str()).or_insert_with(|| value.clone());
-        }
-        let mut item = json!({
-            "path": path,
-            "state": said.state,
-            "description": said.is_description,
-            "heading": heading(record, &said),
-            "name": name,
-            "place": place,
-            "fields": fields,
-            "why": said.why,
-            "choices": choices(&said).into_iter().map(Choice::name).collect::<Vec<_>>(),
-            "revision": record.revision,
-            "file": grove.find_file(record),
+/// The suggestions, in the order the review goes.
+pub fn items(grove: &Tg, reading: &Reading) -> Vec<Value> {
+    let items = reading.suggestions.iter();
+    items.map(|suggestion| item(grove, reading, suggestion)).collect()
+}
+
+/// A suggestion with what the person can see and do of it. Its `form` is null when its edits are more or other than a form
+/// says; then its `changes` show them one by one.
+pub fn item(grove: &Tg, reading: &Reading, suggestion: &Suggestion) -> Value {
+    let shown = Shown::new(reading, suggestion);
+    let about = suggestion.about.as_ref();
+    let mut item = json!({
+        "id": suggestion.id,
+        "basis": suggestion.basis,
+        // Where a notice leads, and what the page shows.
+        "path": about.map_or(&suggestion.path, |about| &about.path),
+        "state": suggestion.state,
+        "ours": suggestion.is_ours(),
+        "by": suggestion.by,
+        "sure": suggestion.sure,
+        "title": suggestion.title,
+        "heading": shown.heading(),
+        "why": suggestion.why,
+        "about": about,
+        "form": shown.form,
+        "changes": suggestion.changes,
+        "comments": suggestion.comments,
+        "problem": shown.problem(),
+        "choices": shown.choices().into_iter().map(Choice::name).collect::<Vec<_>>(),
+    });
+    if let Some(record) = shown.record {
+        item["revision"] = json!(record.revision);
+        item["file"] = json!(grove.find_file(record));
+        // What the person wrote when they captured it, which the suggestion may say in other words.
+        item["note"] = json!(record.fields.get("description").filter(|_| record.is_in_inbox()));
+    }
+    item
+}
+
+/// Puts the form in the suggestion's place, as the person corrected it, and returns the suggestion then.
+pub fn correct(grove: &Tg, reading: &Reading, id: &str, basis: &str, mut form: Form) -> Result<Suggestion, Failure> {
+    let suggestion = find(reading, id, basis)?;
+    let shown = Shown::new(reading, suggestion);
+    let Some(record) = shown.record else {
+        return Err(Failure::Refused("what it is about is no longer there".to_owned()));
+    };
+    if let Some(place) = &form.place {
+        let place = place.trim().trim_matches('/');
+        form.place = (!place.is_empty() || form.place.as_deref() == Some("/")).then(|| match place {
+            "" => "/".to_owned(),
+            place => place.to_owned(),
         });
-        if let Some(r#type) = r#type {
-            item["type"] = json!(r#type);
-        }
-        if let Some(came_as) = &said.came_as {
-            item["came_as"] = json!(came_as);
-        }
-        items.push(item);
     }
-    items
+    if form.name.trim().is_empty() {
+        return Err(Failure::Refused("it needs a name".to_owned()));
+    }
+    if form
+        .place
+        .as_deref()
+        .is_some_and(|place| place == INBOX || place.starts_with("Inbox/"))
+    {
+        return Err(Failure::Refused("the inbox is no place to file it in".to_owned()));
+    }
+    form.find_new_folders(&reading.tree);
+    if form.place.is_some() {
+        filing::find_free_name(grove, record, &mut form)?;
+    }
+    let draft = json!({
+        "edits": form.edits(record), "title": form.name, "state": "open",
+        // The person has said where it goes.
+        "sure": form.place.is_some(),
+    });
+    grove.settle("revise", suggestion, &draft)
 }
 
-/// The record's name and place: those it has, or of one in the inbox those the answer gives it. No place when none fits, or
-/// there is no answer.
-fn whereabouts<'a>(record: &'a Record, said: &'a Said) -> (&'a str, Option<&'a str>) {
-    if said.is_description || said.state == FILED {
-        return (&record.name, Some(record.home()));
+/// Gives one of the edits another value, or without one takes the edit out, and returns the suggestion then.
+pub fn change(grove: &Tg, suggestion: &Suggestion, edit: usize, value: Option<Value>) -> Result<Suggestion, Failure> {
+    let mut edits = suggestion.edits.clone();
+    let Some(before) = suggestion.edits.get(edit) else {
+        return Err(Failure::Refused("there is no such change in it".to_owned()));
+    };
+    match value {
+        None if edits.len() == 1 => {
+            return Err(Failure::Refused(
+                "it is the only change: reject the suggestion".to_owned(),
+            ));
+        }
+        None => {
+            edits.remove(edit);
+        }
+        Some(value) => edits[edit] = with_value(grove, before, value)?,
     }
-    let answer = said.answer.as_ref();
-    let name = answer.and_then(|answer| answer.name.as_deref());
-    (
-        name.unwrap_or(&record.name),
-        answer.and_then(|answer| answer.place.as_deref()),
+    grove.settle(
+        "revise",
+        suggestion,
+        &json!({"edits": edits, "state": "open", "sure": true}),
     )
 }
 
-/// A record to do one thing with, read now. `what` is for the refusal: "accepted", "sent back", "tried again",
-/// "corrected".
-fn read_to(grove: &Tg, path: &str, what: &str, choice: Choice) -> Result<(Record, Said, Tree), Failure> {
-    let tree = ready(grove)?;
-    let record = grove.get(path)?;
-    let refuse = |why: &str| Failure::Refused(format!("{path} can't be {what}: {why}"));
-    let said = read_said(&record).ok_or_else(|| refuse("nothing is said about it"))?;
-    if choices(&said).contains(&choice) {
-        return Ok((record, said, tree));
-    }
-    Err(refuse(match (choice, said.state.as_str()) {
-        (Choice::Retry, _) => "it didn't fail",
-        (Choice::Accept, "failed") => "it failed",
-        (Choice::Accept, _) => "no place fits it",
-        _ => "it isn't filed",
-    }))
-}
-
-/// Does what `a` does in the review, to the record at `revision`. The path it has then.
-pub fn accept_one(grove: &Tg, path: &str, revision: &str) -> Result<String, Failure> {
-    let (record, said, tree) = read_to(grove, path, "accepted", Choice::Accept)?;
-    accept(grove, &tree, &record, revision, said)
-}
-
-/// Does what `b` does in the review, to the record at `revision`. The path it has then.
-pub fn back_one(grove: &Tg, path: &str, revision: &str) -> Result<String, Failure> {
-    let (record, said, _) = read_to(grove, path, "sent back", Choice::Back)?;
-    send_back(grove, &record, revision, said, &mut |_| Ok(()))
-}
-
-/// Does what `r` does in the review, and prints what `run` prints of one record.
-pub fn retry_one(grove: &Tg, path: &str) -> Result<(), Failure> {
-    let (record, _, _) = read_to(grove, path, "tried again", Choice::Retry)?;
-    run::take(grove, &agent::read(grove)?, &record.path).map(|_| ())
-}
-
-/// The record's path to ask the agent again about, if it failed and is at `revision` still.
-pub fn find_to_retry(grove: &Tg, path: &str, revision: &str) -> Result<String, Failure> {
-    let (record, _, _) = read_to(grove, path, "tried again", Choice::Retry)?;
-    if record.revision != revision {
-        return Err(Failure::Refused(format!("{path} has changed since it was read")));
-    }
-    Ok(record.path)
-}
-
-/// The text that the editor would get in the review for the record.
-pub fn draft_one(grove: &Tg, path: &str) -> Result<String, Failure> {
-    let (record, said, tree) = read_to(grove, path, "corrected", Choice::Correct)?;
-    draft_text(&tree, &record, &said)
-}
-
-/// Settles the record as the corrected text says, to the record at `revision`. The path it has then. Text that is the
-/// draft changes nothing.
-pub fn correct_one(grove: &Tg, path: &str, revision: &str, text: &str) -> Result<String, Failure> {
-    let (record, said, tree) = read_to(grove, path, "corrected", Choice::Correct)?;
-    if text == draft_text(&tree, &record, &said)? {
-        return Ok(path.to_owned());
-    }
-    correct_by(grove, &record, revision, text)
-}
-
-/// Goes over one record until the person has settled or skipped it. Whether to go on to the next.
-fn review_one(grove: &Tg, path: &str, number: &str) -> Result<bool, Failure> {
-    // A correction that was refused, to go on from, with the revision of the record it was made of.
-    let mut draft: Option<(String, String)> = None;
-    loop {
-        let record = match grove.get(path) {
-            Ok(record) => record,
-            Err(failure) => {
-                print(&format!("{number}   {path}: {}", explain(failure)?))?;
-                return give_back(draft.take()).map(|()| true);
-            }
-        };
-        // A draft of a record that has changed since would put back what was changed.
-        if draft.as_ref().is_some_and(|(revision, _)| *revision != record.revision) {
-            give_back(draft.take())?;
+/// The edit with another value. A diff becomes the whole text, as the person has changed what it came to.
+fn with_value(grove: &Tg, edit: &Value, value: Value) -> Result<Value, Failure> {
+    let mut edit = edit.clone();
+    let blob = |media: &Value, extension: &Value| {
+        let bytes = STANDARD.encode(value.as_str().unwrap_or_default());
+        json!({"mediaType": media, "extension": extension, "bytes": bytes})
+    };
+    if edit["create"]["content"].is_object() {
+        let content = &edit["create"]["content"];
+        edit["create"]["content"] = blob(&content["mediaType"], &content["extension"]);
+    } else if edit["blob"].is_object() {
+        edit["blob"] = blob(&edit["blob"]["mediaType"], &edit["blob"]["extension"]);
+    } else if !edit["patch"].is_null() {
+        let target = edit["patch"].clone();
+        if let Some(field) = edit["field"].as_str() {
+            return Ok(json!({"set": target, "field": field, "value": value}));
         }
+        let path = target["path"].as_str().unwrap_or_default();
+        let content = grove.get(path)?.content;
+        let content = content.ok_or_else(|| Failure::Refused("there is no text to change".to_owned()))?;
+        return Ok(json!({"content": target, "blob": blob(&json!(content.media_type), &json!(content.extension))}));
+    } else if !edit["set"].is_null() || !edit["add"].is_null() {
+        edit["value"] = value;
+    } else {
+        return Err(Failure::Refused("this change has no value to edit".to_owned()));
+    }
+    Ok(edit)
+}
+
+/// The suggestion, refused when it isn't as it was read.
+pub fn find<'a>(reading: &'a Reading, id: &str, basis: &str) -> Result<&'a Suggestion, Failure> {
+    let found = reading.suggestions.iter().find(|one| one.id == id);
+    let found = found.ok_or_else(|| Failure::Refused(format!("the suggestion {id} is no longer there")))?;
+    if found.basis != basis {
+        return Err(Failure::Refused(format!(
+            "the suggestion {id}, or what it would change, has changed since it was read"
+        )));
+    }
+    Ok(found)
+}
+
+/// A suggestion as a form, where it is one.
+struct Shown<'a> {
+    suggestion: &'a Suggestion,
+    /// What it is about.
+    record: Option<&'a Record>,
+    form: Option<Form>,
+}
+
+impl<'a> Shown<'a> {
+    fn new(reading: &'a Reading, suggestion: &'a Suggestion) -> Shown<'a> {
+        let about = suggestion.about.as_ref().filter(|about| !about.gone);
+        let record = about.and_then(|about| reading.tree.find_record(&about.path));
+        let form = record.and_then(|record| Form::read(record, &suggestion.edits));
+        Shown {
+            suggestion,
+            record,
+            form,
+        }
+    }
+
+    /// Why it can't be accepted, when it suggests something.
+    fn problem(&self) -> Option<String> {
+        let problem = self.suggestion.problem().filter(|_| !self.suggestion.edits.is_empty());
+        problem.map(Refusal::reason)
+    }
+
+    /// What it does, as one line: what it is about and where that goes.
+    fn heading(&self) -> String {
+        let Suggestion {
+            title, edits, state, ..
+        } = self.suggestion;
+        let (Some(record), Some(form)) = (self.record, &self.form) else {
+            let count = edits.len();
+            return format!("{title}: {count} {}", if count == 1 { "change" } else { "changes" });
+        };
+        let from = path_of(record);
+        match form.path(record) {
+            Some(to) if to != from => {
+                let new = if form.folders.is_empty() { "" } else { " (new folder)" };
+                format!("{from}  ->  {to}{new}")
+            }
+            Some(_) => from,
+            None if state == "failed" => format!("{from}  ->  failed"),
+            None => format!("{from}  ->  no place fits"),
+        }
+    }
+
+    /// What can be done with it, in the order it is offered. Skipping and quitting are the review's own.
+    fn choices(&self) -> Vec<Choice> {
+        let has_place = self.form.as_ref().is_none_or(|form| form.place.is_some());
+        let can_accept = has_place && self.suggestion.problem.is_none() && self.suggestion.state != "asked";
+        let offered = [
+            (Choice::Accept, can_accept),
+            (Choice::Correct, self.form.is_some()),
+            // Nobody is there to answer for another agent.
+            (Choice::Comment, self.suggestion.is_ours()),
+            (Choice::Reject, true),
+        ];
+        offered
+            .into_iter()
+            .filter(|(_, is_offered)| *is_offered)
+            .map(|(choice, _)| choice)
+            .collect()
+    }
+
+    /// Prints it. What an agent wrote is printed escaped.
+    fn print(&self, number: &str) -> Result<(), Failure> {
+        let suggestion = self.suggestion;
+        let say = |line: String| print(&format!("         {line}"));
+        let sure = match (suggestion.state.as_str(), suggestion.sure) {
+            ("asked", _) => "   (being asked again)",
+            ("open", Some(false)) => "   (not sure)",
+            _ => "",
+        };
+        print(&format!("\n{number}   {}{sure}", self.heading()))?;
+        if let Some(form) = &self.form {
+            let r#type = form
+                .r#type
+                .as_ref()
+                .map_or("no type".to_owned(), |r#type| format!("{type:?}"));
+            let fields = form.fields.iter().map(|(field, value)| format!("   {field}: {value}"));
+            say(format!("{type}{}", fields.collect::<String>()))?;
+            for link in &form.links {
+                say(format!(
+                    "linked from {:?}: {:?}",
+                    link.from,
+                    link.note.as_deref().unwrap_or_default()
+                ))?;
+            }
+        } else {
+            for change in &suggestion.changes {
+                let text = |key: &str| change[key].as_str().unwrap_or_default();
+                let field = change["field"]
+                    .as_str()
+                    .map_or(String::new(), |field| format!(" {field}"));
+                let after = change.get("after").map_or(String::new(), |after| format!(": {after}"));
+                say(format!("{} {:?}{field}{after}", text("kind"), text("path")))?;
+            }
+        }
+        say(format!("why: {:?}", suggestion.why))?;
+        for comment in &suggestion.comments {
+            say(format!("you said: {:?}", comment.text))?;
+        }
+        if let Some(problem) = self.problem() {
+            say(format!("it can't be done now: {problem}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// Goes over one suggestion until the person has settled or skipped it. Whether to go on to the next.
+fn review_one(grove: &Tg, id: &str, number: &str) -> Result<bool, Failure> {
+    // A correction that was refused, to go on from.
+    let mut draft: Option<String> = None;
+    loop {
+        let reading = Reading::of(grove)?;
         // Settled since the list was made.
-        let Some(said) = read_said(&record) else {
+        let Some(suggestion) = reading.suggestions.iter().find(|one| one.id == id) else {
             return Ok(true);
         };
-        show(&record, &said, number)?;
-        let Some(choice) = choose(&said)? else {
+        let shown = Shown::new(&reading, suggestion);
+        shown.print(number)?;
+        let Some(choice) = choose(&shown.choices())? else {
             continue;
         };
         let done = match choice {
             Choice::Quit => return Ok(false),
             Choice::Skip => return Ok(true),
-            Choice::Accept => accept(grove, &grove.tree()?, &record, &record.revision, said).and_then(print_settled),
-            Choice::Correct => correct(grove, &record, &said, &mut draft),
-            Choice::Back => {
-                let mut note = |line: &str| print(&format!("         {line}"));
-                send_back(grove, &record, &record.revision, said, &mut note).and_then(print_settled)
-            }
-            Choice::Retry => run::take(grove, &agent::read(grove)?, &record.path).map(|_| true),
+            Choice::Accept => grove.accept(id, &suggestion.basis).map(|()| true),
+            Choice::Correct => edit(grove, &reading, &shown, &mut draft).map(|()| false),
+            Choice::Comment => ask_again(grove, suggestion).map(|()| false),
+            Choice::Reject => reject(grove, suggestion),
         };
         match done {
             Ok(true) => return Ok(true),
@@ -263,19 +333,61 @@ fn review_one(grove: &Tg, path: &str, number: &str) -> Result<bool, Failure> {
     }
 }
 
-/// Prints a correction that can't be gone on with, so that what the person typed isn't lost.
-fn give_back(draft: Option<(String, String)>) -> Result<(), Failure> {
-    draft.map_or(Ok(()), |(_, text)| {
-        print(&format!("This is what you had written:\n\n{text}"))
-    })
+/// Has the person correct it in their editor.
+fn edit(grove: &Tg, reading: &Reading, shown: &Shown, draft: &mut Option<String>) -> Result<(), Failure> {
+    let form = shown.form.clone().unwrap_or_default();
+    let fresh = correction::write(&form, &question::list_places(&reading.tree))?;
+    let text = correction::edit(draft.as_ref().unwrap_or(&fresh))?;
+    if text == fresh {
+        *draft = None;
+        return print("         Nothing was changed.");
+    }
+    *draft = Some(text.clone());
+    let suggestion = shown.suggestion;
+    correct(
+        grove,
+        reading,
+        &suggestion.id,
+        &suggestion.basis,
+        correction::read(&text)?,
+    )?;
+    *draft = None;
+    Ok(())
 }
 
-/// Why something couldn't be done, when it is about this record and the person can choose again. Any other failure ends
-/// the review.
+/// Asks the agent again with what the person says, and waits for the answer.
+fn ask_again(grove: &Tg, suggestion: &Suggestion) -> Result<(), Failure> {
+    let said = ask("         What should it know? (Enter to only try again) ")?.unwrap_or_default();
+    let agent = agent::read(grove)?;
+    let asked = grove.comment(&suggestion.id, &said)?;
+    if let Some(about) = asked.about {
+        run::take(grove, &agent, &about.path)?;
+    }
+    Ok(())
+}
+
+/// Deletes it, once the person has said so again. Whether they have.
+fn reject(grove: &Tg, suggestion: &Suggestion) -> Result<bool, Failure> {
+    let capture = suggestion.about.as_ref().filter(|about| about.in_inbox);
+    let question = match capture {
+        Some(about) => format!("Delete {} and its suggestion? This can't be undone.", about.path),
+        None => "Delete the suggestion? What it is about stays as it is.".to_owned(),
+    };
+    let said = ask(&format!("         {question} [y/N] "))?;
+    if !said.is_some_and(|said| said.trim().eq_ignore_ascii_case("y")) {
+        return Ok(false);
+    }
+    grove.settle("reject", suggestion, &Value::Null)?;
+    print("         Deleted.")?;
+    Ok(true)
+}
+
+/// Why something couldn't be done, when it is about this suggestion and the person can choose again. Any other failure
+/// ends the review.
 fn explain(failure: Failure) -> Result<String, Failure> {
     match failure {
         Failure::Tg { code: 3 | 4, message } => Ok(Refusal::read(&message).map_or(message, Refusal::reason)),
-        Failure::Unusable(why) => Ok(why),
+        Failure::Unusable(why) | Failure::Refused(why) => Ok(why),
         Failure::Editor(_)
         | Failure::AgentStart(_)
         | Failure::AgentFailed(_)
@@ -285,287 +397,56 @@ fn explain(failure: Failure) -> Result<String, Failure> {
     }
 }
 
-fn read_said(record: &Record) -> Option<Said> {
-    let said = record.fields.get(FIELD)?;
-    let text = |key: &str| said[key].as_str().map(str::to_owned);
-    let why = text("why").unwrap_or_default();
-    let came_as = text("came_as");
-    let is_description = came_as.is_none() && !record.is_in_inbox();
-    let answer = text("answer").and_then(|answer| {
-        let mut answer: Map<String, Value> = serde_json::from_str(&answer).ok()?;
-        answer.insert("why".to_owned(), json!(why));
-        answer.insert("sure".to_owned(), json!(false));
-        if is_description {
-            answer.insert("place".to_owned(), json!(record.home()));
-            answer.remove("name");
-        }
-        serde_json::from_value(Value::Object(answer)).ok()
-    });
-    Some(Said {
-        state: text("state")?,
-        why,
-        answer,
-        came_as,
-        is_description,
-    })
-}
-
-/// What is said of the record, as one line: where it came from and where it went or would go.
-fn heading(record: &Record, said: &Said) -> String {
-    let is_filed = said.state == "filed";
-    match (&said.answer, &said.came_as) {
-        _ if said.is_description => match said.state.as_str() {
-            "filed" => record.path.clone(),
-            "failed" => format!("{}  ->  failed", record.path),
-            _ => format!("{}  ->  not sure", record.path),
-        },
-        _ if is_filed => {
-            let came_as = said.came_as.as_ref().unwrap_or(&record.name);
-            format!("{INBOX}/{came_as}  ->  {}", record.path)
-        }
-        (Some(answer), _) => match &answer.place {
-            Some(place) => {
-                let name = answer.name.as_ref().unwrap_or(&record.name);
-                format!("{}  ->  perhaps {place:?} as {name:?}", record.path)
-            }
-            None => format!("{}  ->  no place fits", record.path),
-        },
-        (None, _) => format!("{}  ->  failed", record.path),
-    }
-}
-
-/// The type and the fields to show: the record's, and the answer's when the record isn't filed.
-fn shown<'a>(record: &'a Record, said: &'a Said) -> (Option<&'a String>, Vec<(&'a String, &'a Value)>) {
-    let answer = said.answer.as_ref().filter(|_| said.state != "filed");
-    let r#type = record
-        .r#type
-        .as_ref()
-        .or(answer.and_then(|answer| answer.r#type.as_ref()));
-    let fields = record.fields.iter().filter(|(field, _)| *field != FIELD);
-    let fields = fields.chain(answer.into_iter().flat_map(|answer| &answer.fields));
-    (r#type, fields.collect())
-}
-
-/// Prints the record as it is, or as answered when it isn't filed. The agent's words are printed escaped.
-fn show(record: &Record, said: &Said, number: &str) -> Result<(), Failure> {
-    let indent = "         ";
-    print(&format!("\n{number}   {}", heading(record, said)))?;
-    let (r#type, fields) = shown(record, said);
-    let r#type = r#type.map_or("no type".to_owned(), |r#type| format!("{type:?}"));
-    let fields: String = fields
-        .iter()
-        .map(|(field, value)| format!("   {field}: {value}"))
-        .collect();
-    print(&format!("{indent}{type}{fields}"))?;
-    print(&format!("{indent}why: {:?}", said.why))
-}
-
-/// What can be done with the record, in the order they are offered. Skipping and quitting are the review's own.
-fn choices(said: &Said) -> Vec<Choice> {
-    let has_place = said.answer.as_ref().is_some_and(|answer| answer.place.is_some());
-    match said.state.as_str() {
-        "failed" if said.is_description => vec![Choice::Retry, Choice::Correct, Choice::Back],
-        _ if said.is_description => vec![Choice::Accept, Choice::Correct, Choice::Back],
-        "filed" => vec![Choice::Accept, Choice::Correct, Choice::Back],
-        "failed" => vec![Choice::Retry, Choice::Correct],
-        _ if has_place => vec![Choice::Accept, Choice::Correct],
-        _ => vec![Choice::Correct],
-    }
-}
-
 impl Choice {
-    /// How the command line names it.
+    /// How `list` names it.
     fn name(self) -> &'static str {
         match self {
             Choice::Accept => "accept",
             Choice::Correct => "correct",
-            Choice::Back => "back",
-            Choice::Retry => "retry",
+            Choice::Comment => "comment",
+            Choice::Reject => "reject",
             Choice::Skip => "skip",
             Choice::Quit => "quit",
         }
     }
 
-    fn letter(self) -> char {
+    fn label(self) -> &'static str {
         match self {
-            Choice::Accept => 'a',
-            Choice::Correct => 'c',
-            Choice::Back => 'b',
-            Choice::Retry => 'r',
-            Choice::Skip => 's',
-            Choice::Quit => 'q',
+            Choice::Accept => "[a]ccept",
+            Choice::Correct => "[c]orrect",
+            Choice::Comment => "[t]ell it and ask again",
+            Choice::Reject => "[r]eject",
+            Choice::Skip => "[s]kip",
+            Choice::Quit => "[q]uit",
         }
+    }
+
+    fn letter(self) -> char {
+        // The one in brackets.
+        self.label().chars().nth(1).unwrap_or_default()
     }
 }
 
 /// Asks what to do. `None` for what isn't one of the choices.
-fn choose(said: &Said) -> Result<Option<Choice>, Failure> {
-    let offered = choices(said);
-    let label = |choice: &Choice| match choice {
-        Choice::Accept => "[a]ccept",
-        Choice::Correct => "[c]orrect",
-        Choice::Retry => "[r]etry",
-        Choice::Back if said.is_description => "[b]ack as it was",
-        _ => "[b]ack to inbox",
-    };
-    let first: Vec<&str> = offered.iter().map(label).collect();
-    write!(io::stdout(), "         {}  [s]kip  [q]uit: ", first.join("  "))
-        .and_then(|()| io::stdout().flush())
-        .map_err(Failure::Output)?;
-    let mut line = String::new();
-    let read = io::stdin().read_line(&mut line).map_err(Failure::Input)?;
-    if read == 0 {
-        print("")?;
+fn choose(offered: &[Choice]) -> Result<Option<Choice>, Failure> {
+    let all: Vec<Choice> = offered.iter().copied().chain([Choice::Skip, Choice::Quit]).collect();
+    let labels: Vec<&str> = all.iter().map(|choice| choice.label()).collect();
+    let Some(line) = ask(&format!("         {}: ", labels.join("  ")))? else {
         return Ok(Some(Choice::Quit));
-    }
+    };
     let letter = line.trim().chars().next().unwrap_or_default().to_ascii_lowercase();
-    let all = [Choice::Skip, Choice::Quit].into_iter().chain(offered);
     Ok(all.into_iter().find(|choice| choice.letter() == letter))
 }
 
-/// Confirms the record as it is, after filing it by its answer when it isn't filed. The path it has then.
-fn accept(grove: &Tg, tree: &Tree, record: &Record, revision: &str, said: Said) -> Result<String, Failure> {
-    let (Some(mut answer), true) = (said.answer, said.state != "filed") else {
-        return settle(grove, record, revision, Vec::new(), &record.path);
-    };
-    let places = question::list_places(tree);
-    filing::judge(grove, record, &places, &mut answer)?;
-    let place = answer.place.as_deref().unwrap_or_default();
-    let path = filing::filed_path(record, place, &answer);
-    settle(grove, record, revision, filing::edits(record, &answer), &path)
-}
-
-/// The text to correct: the record as it is, or as answered when it isn't filed yet.
-fn draft_text(tree: &Tree, record: &Record, said: &Said) -> Result<String, Failure> {
-    let answer = said.answer.as_ref().filter(|_| said.state != "filed");
-    let places = question::list_places(tree);
-    match answer {
-        None if said.state == "failed" && !said.is_description => {
-            correction::write(record, Some(&no_answer()), &places)
-        }
-        answer => correction::write(record, answer, &places),
+/// Asks for a line. `None` when there is no more input.
+fn ask(question: &str) -> Result<Option<String>, Failure> {
+    write!(io::stdout(), "{question}")
+        .and_then(|()| io::stdout().flush())
+        .map_err(Failure::Output)?;
+    let mut line = String::new();
+    if io::stdin().read_line(&mut line).map_err(Failure::Input)? == 0 {
+        print("")?;
+        return Ok(None);
     }
-}
-
-/// Writes what the person makes of it in their editor. `false` when they changed nothing.
-fn correct(grove: &Tg, record: &Record, said: &Said, draft: &mut Option<(String, String)>) -> Result<bool, Failure> {
-    let fresh = draft_text(&grove.tree()?, record, said)?;
-    let text = correction::edit(draft.as_ref().map_or(&fresh, |(_, text)| text))?;
-    if text == fresh {
-        *draft = None;
-        print("         Nothing was changed.")?;
-        return Ok(false);
-    }
-    *draft = Some((record.revision.clone(), text.clone()));
-    correct_by(grove, record, &record.revision, &text).and_then(print_settled)
-}
-
-/// Settles the record as the corrected text says. The path it has then.
-fn correct_by(grove: &Tg, record: &Record, revision: &str, text: &str) -> Result<String, Failure> {
-    let corrected = correction::read(text)?;
-    let mut filing = corrected.filing();
-    filing::find_free_name(grove, record, &mut filing)?;
-    let path = filing::filed_path(record, &corrected.place, &filing);
-    settle(grove, record, revision, corrected.edits(record, &filing), &path)
-}
-
-fn no_answer() -> Answer {
-    Answer {
-        place: None,
-        r#type: None,
-        name: None,
-        fields: Map::new(),
-        why: String::new(),
-        sure: false,
-    }
-}
-
-/// Makes the edits as the person's, and the record an ordinary one, with nothing said on it and nothing unconfirmed.
-fn settle(grove: &Tg, record: &Record, revision: &str, mut edits: Vec<Value>, path: &str) -> Result<String, Failure> {
-    let target = json!({"path": path});
-    edits.push(json!({"unset": target, "field": FIELD}));
-    edits.push(json!({"confirm": target}));
-    apply(grove, record, revision, &edits)
-}
-
-/// Puts a filed record back in the inbox under the name it came with, without what the agent wrote, and keeps the
-/// answer on it. One that was only described stays where it is, with nothing said on it. A value the person changed
-/// since stays, and is theirs: `note` is told of each. The path it has then.
-fn send_back(
-    grove: &Tg,
-    record: &Record,
-    revision: &str,
-    said: Said,
-    note: &mut dyn FnMut(&str) -> Result<(), Failure>,
-) -> Result<String, Failure> {
-    let answer = said.answer.unwrap_or_else(no_answer);
-    let mut filing = Answer {
-        place: Some(if said.is_description { record.home() } else { INBOX }.to_owned()),
-        name: said.came_as,
-        ..no_answer()
-    };
-    filing::find_free_name(grove, record, &mut filing)?;
-    let path = filing::filed_path(record, filing.place.as_deref().unwrap_or_default(), &filing);
-    let target = json!({"path": path});
-    let mut edits = filing::edits(record, &filing);
-    // What the person changed is theirs from now on.
-    if !record.is_by_person("type") && answer.r#type.is_some() && record.r#type.is_some() {
-        edits.push(if record.r#type == answer.r#type {
-            json!({"unset": target, "field": "type"})
-        } else {
-            json!({"confirm": target, "field": "type"})
-        });
-    }
-    for (field, value) in &answer.fields {
-        match record.fields.get(field) {
-            _ if record.is_by_person(field) => {}
-            Some(now) if is_same(now, value) => edits.push(json!({"unset": target, "field": field})),
-            Some(now) => {
-                note(&format!("{field} stays, as it was changed since: {now}"))?;
-                edits.push(json!({"confirm": target, "field": field}));
-            }
-            None => {}
-        }
-    }
-    edits.push(if said.is_description {
-        json!({"unset": target, "field": FIELD})
-    } else {
-        run::mark(record, &path, "unsure", &said.why, Some(&answer))
-    });
-    apply(grove, record, revision, &edits)
-}
-
-/// Whether a stored value is the one the agent gave. `grove` sorts the values of a set when it writes them, and may
-/// write a number another way.
-fn is_same(stored: &Value, given: &Value) -> bool {
-    match (stored, given) {
-        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
-        (Value::Array(a), Value::Array(b)) => {
-            let mut rest: Vec<&Value> = b.iter().collect();
-            a.len() == b.len()
-                && a.iter().all(|value| {
-                    let found = rest.iter().position(|other| is_same(value, other));
-                    found.map(|at| rest.swap_remove(at)).is_some()
-                })
-        }
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, value)| b.get(key).is_some_and(|other| is_same(value, other)))
-        }
-        _ => stored == given,
-    }
-}
-
-/// Applies the edits to the record as it was read, refused if it is not at `revision` now. The path it has then.
-fn apply(grove: &Tg, record: &Record, revision: &str, edits: &[Value]) -> Result<String, Failure> {
-    let revision = format!("--revision={}={revision}", record.path);
-    let settled = grove.apply(edits, &["--as", "person", &revision])?;
-    Ok(settled.map_or(record.path.clone(), |record| record.path))
-}
-
-/// Prints where a record went, for the person at the terminal. Then the record is settled.
-fn print_settled(path: String) -> Result<bool, Failure> {
-    print(&format!("         {path}"))?;
-    Ok(true)
+    Ok(Some(line))
 }

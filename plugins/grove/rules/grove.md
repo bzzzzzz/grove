@@ -29,6 +29,10 @@ that is right.
 You may add or correct such a fact without asking; say in your reply what you wrote and where. Ask first before making a
 new folder at the top, a type or a field, and before moving or deleting anything. Follow `grove:add` when you write.
 
+**Suggest a change** instead of asking when the person needn't decide now, or isn't there to ask: `grove suggest` keeps
+your edits until they have looked at them, and nothing changes before they accept. Accepting and rejecting suggestions
+is theirs: do either only when they ask you to.
+
 - `grove guide` prints every command, the edits and the query language. Read it before your first command beyond a search.
 - A graph with `"models": "local"` is for models on this computer only. You aren't one: don't read it, by `grove` or by
   its files, unless the person asks you to in this conversation.

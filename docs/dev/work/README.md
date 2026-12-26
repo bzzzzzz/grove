@@ -15,18 +15,21 @@
   built slices are making a graph of a folder (`init`), reading it (`get`, `tree`, `describe`, `check`), writing it
   (`apply`), finding records (`query`, and `search` by words, in documents and by meaning) and running an extension.
 - **The local service and the classifier** ([service-design.md](service-design.md)): a program that watches the local
-  graphs and starts extensions, the first of which files what is dropped into an inbox. Then quick capture, a Telegram
-  bot, Upheap on a graph, and access for agents over the network. A draft; the classifier files what is in the inbox
-  (`grove classify on` and `run`), and the person goes over it with `grove classify review`, or on its page
-  ([the guide](../../user/classify.md)). It describes what is filed already too. `grove serve` has it run by itself.
-  Next: Grove, the quick capture.
-- **Grove** ([app-design.md](app-design.md)): a Mac app that hands a file, a picture or a thought to a graph's
-  inbox from a bar opened by a key press. A draft; built: `grove graphs` and `grove classify status`, and the app with
-  typed thoughts, files and pictures (also dropped on the menu bar icon), the menu with the number of what waits,
-  the failed captures, notifications that open the filed file or the page of what to go over, settings, what is missing and starting at sign-in; the app carries its own `grove` and `grove-classify`;
-  `grove serve status`.
-- **The Telegram bot** ([telegram-design.md](telegram-design.md)): captures from the phone into a graph through a
-  bot that answers only the owner, says where each thing was filed, and lets it be gone over in the chat. A draft; built: setup, texts, photos, files and videos, run by the service, notices, going over in the chat.
+  graphs and starts extensions, the first of which suggests where what is dropped into an inbox belongs. Then quick
+  capture, a Telegram bot, Upheap on a graph, and access for agents over the network. A draft; the classifier suggests
+  where each thing in the inbox goes (`grove classify on` and `run`), and nothing moves before the person has accepted
+  it with `grove classify review`, or on its page ([the guide](../../user/classify.md)). Any agent can suggest changes
+  the same way, with `grove suggest`. It describes what is filed already too. `grove serve` has it run by itself. Next:
+  Grove, the quick capture.
+- **Grove** ([app-design.md](app-design.md)): a Mac app that hands a file, a picture or a thought to a graph's inbox
+  from a bar opened by a key press. A draft; built: `grove graphs` and `grove classify status`, and the app with typed
+  thoughts, files and pictures (also dropped on the menu bar icon), the menu with the number of what waits, the failed
+  captures, notifications that open the page of what to go over, a bar that waits in the corner while things are
+  collected for it, settings, what is missing and starting at sign-in; the app carries its own `grove` and
+  `grove-classify`; `grove serve status`.
+- **The Telegram bot** ([telegram-design.md](telegram-design.md)): captures from the phone into a graph through a bot
+  that answers only the owner, shows what is suggested for each thing, and lets it be gone over in the chat. A draft;
+  built: setup, texts, photos, files and videos, run by the service, notices, going over in the chat.
 - **Upheap on a graph** ([upheap-design.md](upheap-design.md)): Upheap's command line, agent loop and web app, moved
   into this repository and cut to one person, with the tasks as records in a graph. Stage 1 built: Upheap's code in `upheap/`;
   its database mirrored to a graph and rebuilt from it, checked after each of the command line's tests; the server on

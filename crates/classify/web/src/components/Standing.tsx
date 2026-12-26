@@ -2,7 +2,7 @@
 
 export function Waiting({ count }: { count: number }) {
   if (count === 0) return null;
-  return <span className="text-sm text-muted">{count} in the inbox, not classified yet</span>;
+  return <span className="text-sm text-muted">{count} in the inbox, not looked at yet</span>;
 }
 
 /** Why the last run failed, which may hold many lines of what the agent said. */

@@ -51,7 +51,7 @@ fn notes(setup: &Setup) -> usize {
 }
 
 #[gtest]
-fn a_filed_capture_is_told_with_its_file_and_only_when_asked() {
+fn a_suggestion_is_told_once_and_only_when_asked() {
     let told = on(&answer());
     let silent = on(&answer());
 
@@ -61,14 +61,13 @@ fn a_filed_capture_is_told_with_its_file_and_only_when_asked() {
     capture(&silent, "scan.txt", &[]);
     run(&silent);
 
-    let root = told.path("graph");
     expect_eq!(
         notices(&told),
         [json!({
             "extension": "classify",
-            "title": "Filed in graph",
-            "body": "Crafts/Bag Handles/Handle v4",
-            "reveal": root.join("Crafts/Bag Handles/Handle v4.txt"),
+            "title": "Suggested for graph",
+            "body": "scan: Crafts/Bag Handles/Handle v4.txt",
+            "open": "/g/graph/Inbox/scan.txt",
         })]
     );
     expect_eq!((notes(&told), notes(&silent)), (0, 0));
@@ -76,7 +75,7 @@ fn a_filed_capture_is_told_with_its_file_and_only_when_asked() {
 }
 
 #[gtest]
-fn one_that_stays_leads_to_its_place_in_the_review() {
+fn one_without_a_sure_place_says_so() {
     let unsure = on(&with(&[("sure", json!(false))]));
     let failed = on(&with(&[("place", json!("Taxes"))]));
 
@@ -85,7 +84,7 @@ fn one_that_stays_leads_to_its_place_in_the_review() {
         run(setup);
     }
 
-    let open = "/g/graph/Inbox/%C3%A0%2050%25%20%231";
+    let open = "/g/graph/Inbox/%C3%A0%2050%25%20%231.txt";
     expect_eq!(
         notices(&unsure),
         [json!({
@@ -99,7 +98,7 @@ fn one_that_stays_leads_to_its_place_in_the_review() {
         notices(&failed),
         [json!({
             "extension": "classify",
-            "title": "graph couldn't file it",
+            "title": "graph couldn't find a place for it",
             "body": "à 50% #1: \"Taxes\" is not one of the places",
             "open": open,
         })]
@@ -180,5 +179,5 @@ fn a_graph_with_the_folder_name_of_another_is_told_of_by_the_name_the_review_has
     expect_eq!(told[0]["title"], json!(format!("{name} isn't sure where it goes")));
     let open = told[0]["open"].as_str().expect("an address").to_owned();
     let folder = name.trim_start_matches("graph (").trim_end_matches(')');
-    expect_eq!(open, format!("/g/graph%20%28{folder}%29/Inbox/scan"));
+    expect_eq!(open, format!("/g/graph%20%28{folder}%29/Inbox/scan.txt"));
 }
