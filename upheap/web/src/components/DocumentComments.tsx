@@ -10,10 +10,9 @@ import { useMe } from "../api/queries/me";
 import { AgentMark } from "./AuditHistory";
 import { compactButtonClass } from "./buttons";
 import { commentCount, type PlacedThreads, type Thread } from "./documentThreads";
-import { itemProblem } from "./itemProblems";
+import { InlineError } from "./ErrorText";
 import { focusClass } from "./ItemQuestions";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
-import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 import { useFocusAfterRender } from "./useFocusAfterRender";
@@ -145,14 +144,7 @@ function CommentForm({
         onSubmit={send}
         className="min-h-14 w-full rounded-lg border border-line bg-surface focus-within:border-accent"
       />
-      {error && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {itemProblem(error)}
-          </p>
-          <RequestId error={error} />
-        </>
-      )}
+      <InlineError error={error} />
       <div className="flex justify-end gap-2">
         <Button
           onPress={() => {
@@ -325,14 +317,7 @@ export function CommentsPanel({
   return (
     <div className="flex flex-col gap-3">
       <h2 className={sectionHeadingClass}>{total > 0 ? `Comments ${total}` : "Comments"}</h2>
-      {failed && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {failed.message}
-          </p>
-          <RequestId error={failed} />
-        </>
-      )}
+      {failed && <InlineError error={failed} message={failed.message} />}
       {placed && (
         <>
           {ui.canComment && (

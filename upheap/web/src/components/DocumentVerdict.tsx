@@ -8,9 +8,8 @@ import { useItem } from "../api/queries/items";
 import { useReplyToQuestion } from "../api/queries/questions";
 import { useMe } from "../api/queries/me";
 import { compactButtonClass } from "./buttons";
-import { itemProblem } from "./itemProblems";
+import { InlineError } from "./ErrorText";
 import { fieldClass, focusClass, isAnsweredMeanwhile, isClosedMeanwhile, labelClass } from "./ItemQuestions";
-import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 
@@ -78,12 +77,7 @@ export function DocumentVerdict({
         </p>
       )}
       {reply.error && !isAnsweredMeanwhile(reply.error) && !isClosedMeanwhile(reply.error) && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {itemProblem(reply.error)}
-          </p>
-          <RequestId error={reply.error} />
-        </>
+        <InlineError error={reply.error} />
       )}
     </>
   );

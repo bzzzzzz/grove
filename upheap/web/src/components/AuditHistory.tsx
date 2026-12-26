@@ -8,9 +8,9 @@ import { useState, type ReactNode } from "react";
 import type { AuditChange, AuditEntry } from "../api/schema";
 import { useAuditLog, type AuditScope } from "../api/queries/audit";
 import { useMe } from "../api/queries/me";
+import { InlineError } from "./ErrorText";
 import { useOverListLink } from "./overList";
 import { TextDiff } from "./TextDiff";
-import { RequestId } from "./RequestId";
 import { sectionHeadingClass } from "./sectionHeading";
 
 /**
@@ -52,14 +52,7 @@ export function PagedHistory<Entry>({
     return <p className="py-4 text-sm text-muted">Loading history…</p>;
   }
   if (history.isError) {
-    return (
-      <>
-        <p role="alert" className="py-4 text-sm text-overdue-ink">
-          {history.error.message}
-        </p>
-        <RequestId error={history.error} />
-      </>
-    );
+    return <InlineError error={history.error} message={history.error.message} className="py-4" />;
   }
 
   const entries = history.data.pages.flatMap((page) => page.entries);

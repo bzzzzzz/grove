@@ -21,6 +21,7 @@ import { useBecame, useNoteToStep } from "../api/queries/moves";
 import { useTeam } from "../api/queries/teams";
 import { compactButtonClass } from "./buttons";
 import { choiceButtonClass, ChoiceButtons } from "./ChoiceButtons";
+import { InlineError } from "./ErrorText";
 import { itemProblem } from "./itemProblems";
 import { isClosed } from "./labels";
 import { labelClass } from "./ItemQuestions";
@@ -348,12 +349,7 @@ function SplitNote({
           </ListBoxItem>
         )}
       </ListBox>
-      {stepError && (
-        <p role="alert" className="text-sm text-overdue-ink">
-          {itemProblem(stepError)}
-        </p>
-      )}
-      <RequestId error={stepError} />
+      <InlineError error={stepError} />
       <p className="text-xs text-muted">
         The note's title and context become the step's, at the end of the task's steps.
       </p>
@@ -376,12 +372,7 @@ function SplitNote({
             className={inputClass}
           />
         </label>
-        {heapError && (
-          <p role="alert" className="text-sm text-overdue-ink">
-            {problemMessage(heapError)}
-          </p>
-        )}
-        <RequestId error={heapError} />
+        <InlineError error={heapError} message={heapError && problemMessage(heapError)} />
       </div>
       <label className="flex flex-col gap-1.5">
         <span className={labelClass}>Context</span>
@@ -617,12 +608,7 @@ function RowFields({
           />
         )}
       </div>
-      {row.error && (
-        <p role="alert" className="text-sm text-overdue-ink">
-          {itemProblem(row.error)}
-        </p>
-      )}
-      <RequestId error={row.error} />
+      <InlineError error={row.error} />
     </div>
   );
 }

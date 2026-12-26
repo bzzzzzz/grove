@@ -1,16 +1,12 @@
 // The confirm before a team tag merges heap tags (ux.md, Tags): a dialog on a wide screen, a sheet on a phone.
 import type { ReactNode } from "react";
-import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 
 import { ApiProblem } from "../api/client";
 import type { MergeReach } from "../api/schema";
-import { compactButtonClass } from "../components/buttons";
-import { PHONE, useMedia } from "../components/media";
-import { Sheet } from "../components/Sheet";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { listOf, plural } from "../components/words";
 import { chipClass, TagProblem, type TagSettings } from "./TagSettings";
 import { useMergeReachConfirm, type Send } from "./useMergeReachConfirm";
-import { Saving } from "../components/Saving";
 
 /** What the write does: makes a team tag, or renames one into a name heap tags have. */
 export type MergeAct = { kind: "make"; name: string } | { kind: "rename"; from: string; to: string };
@@ -140,99 +136,14 @@ export function MergeConfirm<V>({
   );
 
   return (
-    <MergeDialog
+    <ConfirmDialog
       title={title}
       body={body}
       bodyId={bodyId}
-      actLabel={actLabel}
+      confirmLabel={actLabel}
       pending={pending}
       onConfirm={flow.confirm}
       onCancel={flow.cancel}
     />
-  );
-}
-
-/**
- * The shell of a merge's confirm: a dialog on a wide screen, a sheet on a phone, with the body, Cancel and the button
- * that goes ahead. `bodyId` is the id of the body's element, which the dialog is described by.
- */
-export function MergeDialog({
-  title,
-  body,
-  bodyId,
-  actLabel,
-  pending,
-  onConfirm,
-  onCancel,
-}: {
-  title: string;
-  body: ReactNode;
-  bodyId: string;
-  actLabel: string;
-  pending: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  const phone = useMedia(PHONE);
-  if (phone) {
-    return (
-      <Sheet title={title} role="alertdialog" describedBy={bodyId} isOpen onClose={onCancel}>
-        <div className="flex flex-col gap-3 pb-1">
-          {body}
-          <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              autoFocus
-              disabled={pending}
-              aria-busy={pending || undefined}
-              onClick={onConfirm}
-              className="flex min-h-13 items-center justify-center gap-2 rounded-xl bg-accent text-[15px] font-semibold text-stone-950 disabled:not-aria-busy:opacity-40"
-            >
-              <Saving pending={pending} />
-              {actLabel}
-            </button>
-            <button
-              type="button"
-              disabled={pending}
-              onClick={onCancel}
-              className="min-h-13 rounded-xl border border-line text-[15px] text-ink disabled:opacity-40"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </Sheet>
-    );
-  }
-  return (
-    <ModalOverlay
-      isOpen
-      onOpenChange={(open) => !open && onCancel()}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-[14vh]"
-    >
-      <Modal className="w-full max-w-[480px] rounded-2xl bg-surface p-[22px] text-ink shadow-xl outline-none">
-        <Dialog role="alertdialog" aria-describedby={bodyId} className="flex flex-col gap-3.5 outline-none">
-          <Heading slot="title" className="text-base font-semibold">
-            {title}
-          </Heading>
-          {body}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button type="button" autoFocus disabled={pending} onClick={onCancel} className={compactButtonClass.quiet}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={pending}
-              aria-busy={pending || undefined}
-              onClick={onConfirm}
-              className={compactButtonClass.primary}
-            >
-              <Saving pending={pending} />
-              {actLabel}
-            </button>
-          </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
   );
 }

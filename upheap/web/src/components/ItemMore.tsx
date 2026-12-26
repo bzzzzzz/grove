@@ -3,13 +3,9 @@ import { Ellipsis } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   Button,
-  Dialog,
-  Heading,
   Menu,
   MenuSection,
   MenuTrigger,
-  Modal,
-  ModalOverlay,
   ToggleButtonGroup,
   type Key,
   type Selection,
@@ -24,7 +20,7 @@ import { useMoveItem } from "../api/queries/moves";
 import { BlockerSelect } from "./BlockerSelect";
 import { BlockReasonEditor } from "./BlockReasonEditor";
 import { blockerCandidatesFor } from "./blockerCandidates";
-import { compactButtonClass } from "./buttons";
+import { ConfirmModal } from "./ConfirmDialog";
 import { changeLabel, isClosed, NEXT_STATES, STAGE_LABELS } from "./labels";
 import { MenuChoice, MenuEntry, MenuHeading, MenuPopover } from "./Menu";
 import { MoveToHeap } from "./MoveToHeap";
@@ -549,31 +545,14 @@ function MakeTaskDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const bodyId = useId();
   return (
-    <ModalOverlay
+    <ConfirmModal
+      title={`Make “${item.title}” a task?`}
+      body={`A task can't go back to a ${item.kind === "reminder" ? "reminder" : "note"}.`}
+      confirmLabel="Make it a task"
       isOpen={isOpen}
-      onOpenChange={(open) => !open && onCancel()}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-[18vh]"
-    >
-      <Modal className="w-full max-w-[440px] rounded-2xl bg-surface p-[22px] text-ink shadow-xl outline-none">
-        <Dialog role="alertdialog" aria-describedby={bodyId} className="flex flex-col gap-3.5 outline-none">
-          <Heading slot="title" className="text-base font-semibold break-words">
-            Make “{item.title}” a task?
-          </Heading>
-          <p id={bodyId} className="text-sm text-ink-soft">
-            A task can't go back to a {item.kind === "reminder" ? "reminder" : "note"}.
-          </p>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button type="button" autoFocus onClick={onCancel} className={compactButtonClass.quiet}>
-              Cancel
-            </button>
-            <button type="button" onClick={onConfirm} className={compactButtonClass.primary}>
-              Make it a task
-            </button>
-          </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
   );
 }

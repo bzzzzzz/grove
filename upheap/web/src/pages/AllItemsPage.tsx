@@ -1,3 +1,4 @@
+import { Centred } from "@grove/web-shared/states";
 import { type NavigateOptions } from "@tanstack/react-router";
 import { AnimatePresence } from "motion/react";
 import { useMemo, useState } from "react";
@@ -7,10 +8,11 @@ import type { AcrossHeapsItem, AcrossHeapsList, RankedList } from "../api/schema
 import { useAcrossHeapsList, useMe } from "../api/queries/me";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
+import { PageError } from "../components/ErrorText";
 import { type HeapLabel, ItemRow, useRefocusStartedRow } from "../components/ItemRow";
-import { useListKeys } from "../components/listKeys";
 import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { FilterChips, ListControls, type Panel, type TeamScope } from "../components/ListControls";
+import { useListKeys } from "../components/listKeys";
 import { useListSearch } from "../components/listSearch";
 import {
   filterCount,
@@ -26,7 +28,6 @@ import { teamName, titleTeam } from "../components/teamName";
 import { useCloseItem } from "../components/useCloseItem";
 import { keptHeap } from "./AppLayout";
 import { HiddenNote, Section, useChangeState } from "./HeapPage";
-import { RequestId } from "../components/RequestId";
 
 /** The list the open item closes to: this page, without the item. */
 /** Without the item, and without full screen (ux.md, The item §23), which would carry on to the next item opened. */
@@ -163,14 +164,13 @@ export function AllItemsPage({
           </div>
 
           {list.isPending ? (
-            <p className="py-16 text-center text-muted">Loading…</p>
+            <Centred>Loading…</Centred>
           ) : !data || !sections ? (
-            <>
-              <p role="alert" className="py-16 text-center text-red-700 dark:text-red-400">
-                {unknownTeam ? "You're not in this team." : list.error?.message}
-              </p>
-              <RequestId error={list.error} className="justify-center" />
-            </>
+            <PageError
+              error={list.error}
+              message={unknownTeam ? "You're not in this team." : list.error?.message}
+              className="py-16 text-red-700 dark:text-red-400"
+            />
           ) : (
             <>
               <ListControls

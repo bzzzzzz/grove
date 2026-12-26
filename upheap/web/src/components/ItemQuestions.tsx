@@ -10,7 +10,7 @@ import { useAskQuestion, useReplyToQuestion } from "../api/queries/questions";
 import { AskQuestion } from "./AskQuestion";
 import { BlockerGoneRow, blockerGoneWord, type GoneBlocker } from "./BlockerGoneRow";
 import { compactButtonClass } from "./buttons";
-import { itemProblem } from "./itemProblems";
+import { InlineError } from "./ErrorText";
 import { GOAL_LABELS, isClosed } from "./labels";
 import { LinkedText } from "./LinkedText";
 import { proposalSummary } from "./proposalSummary";
@@ -18,7 +18,6 @@ import { StuckRow } from "./StuckRow";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 import { useUserNameAtStart } from "./userName";
-import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 
@@ -543,12 +542,7 @@ export function QuestionRow({
         />
       )}
       {reply.error && !isAnsweredMeanwhile(reply.error) && !isClosedMeanwhile(reply.error) && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {itemProblem(reply.error)}
-          </p>
-          <RequestId error={reply.error} />
-        </>
+        <InlineError error={reply.error} />
       )}
     </li>
   );
@@ -813,14 +807,7 @@ function AnsweredRow({
           >
             Cancel
           </Button>
-          {reply.error && (
-            <>
-              <p role="alert" className="text-sm text-overdue-ink">
-                {itemProblem(reply.error)}
-              </p>
-              <RequestId error={reply.error} />
-            </>
-          )}
+          <InlineError error={reply.error} />
         </div>
       )}
     </li>

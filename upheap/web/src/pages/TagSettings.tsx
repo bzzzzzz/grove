@@ -10,11 +10,11 @@ import { type AuditScope } from "../api/queries/audit";
 import { useCreateTagIn, useUpdateTagIn, type TagScope } from "../api/queries/tags";
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
+import { InlineError } from "../components/ErrorText";
 import { MenuEntry, MenuPopover } from "../components/Menu";
 import { tagChipColor, tagColors, tagDotColor } from "../components/tagColor";
 import { useToast } from "../components/UndoToast";
 import { useReturnFocus } from "../components/useConfirmation";
-import { RequestId } from "../components/RequestId";
 import { problemMessage } from "../components/ProblemText";
 import { carriedBy, madeTeamTag, MergeConfirm } from "./MergeConfirm";
 import { cardClass, cardTitleClass, inputClass } from "./settingsForm";
@@ -412,12 +412,5 @@ function tagProblemMessage(error: Error, typed: string, settings: TagSettings): 
 /** Why a write was refused, under the field. A merge that needs confirming is the confirm's to show. */
 export function TagProblem({ error, typed, settings }: { error: Error | null; typed: string; settings: TagSettings }) {
   if (!error || mergeReachOf(error)) return null;
-  return (
-    <>
-      <p role="alert" className="basis-full text-sm text-overdue-ink">
-        {tagProblemMessage(error, typed, settings)}
-      </p>
-      <RequestId error={error} />
-    </>
-  );
+  return <InlineError error={error} message={tagProblemMessage(error, typed, settings)} className="basis-full" />;
 }

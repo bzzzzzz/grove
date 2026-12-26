@@ -1,12 +1,9 @@
-import { useId, useState, type ReactNode } from "react";
-import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { useState, type ReactNode } from "react";
 
 import type { Item, ItemState } from "../api/schema";
-import { compactButtonClass } from "./buttons";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { isClosed } from "./labels";
 import { rowOf, type ChangeState } from "./ItemRow";
-import { PHONE, useMedia } from "./media";
-import { Sheet } from "./Sheet";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 
 /** What Take back asks before it takes an item back from an agent, on the item and on a stuck row. */
@@ -64,77 +61,4 @@ export function useConfirmAgentStateChange(change: ChangeState): { onChangeState
     />
   );
   return { onChangeState, confirm };
-}
-
-/**
- * Asks a question before an action and carries on when confirmed: a centred dialog on a wide screen, a sheet on a
- * phone. The list's state changes of an item an agent has, and the bulk actions of select mode, ask through it.
- */
-export function ConfirmDialog({
-  title,
-  body,
-  confirmLabel,
-  onConfirm,
-  onCancel,
-}: {
-  title: string;
-  body: string;
-  confirmLabel: string;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  const phone = useMedia(PHONE);
-  const bodyId = useId();
-  if (phone) {
-    return (
-      <Sheet title={title} role="alertdialog" describedBy={bodyId} isOpen onClose={onCancel}>
-        <div className="flex flex-col gap-2 pb-1">
-          <p id={bodyId} className="px-1 py-1 text-[15px] break-words text-ink">
-            {body}
-          </p>
-          <button
-            type="button"
-            autoFocus
-            onClick={onConfirm}
-            className="min-h-13 rounded-xl bg-accent text-[15px] font-semibold text-stone-950"
-          >
-            {confirmLabel}
-          </button>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="min-h-13 rounded-xl border border-line text-[15px] text-ink"
-          >
-            Cancel
-          </button>
-        </div>
-      </Sheet>
-    );
-  }
-  return (
-    <ModalOverlay
-      isOpen
-      onOpenChange={(open) => !open && onCancel()}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-[18vh]"
-    >
-      <Modal className="w-full max-w-[440px] rounded-2xl bg-surface p-[22px] text-ink shadow-xl outline-none">
-        <Dialog role="alertdialog" aria-describedby={bodyId} className="flex flex-col gap-3.5 outline-none">
-          <Heading slot="title" className="text-base font-semibold">
-            {title}
-          </Heading>
-          <p id={bodyId} className="text-sm break-words text-ink-soft">
-            {body}
-          </p>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button type="button" autoFocus onClick={onCancel} className={compactButtonClass.quiet}>
-              Cancel
-            </button>
-            <button type="button" onClick={onConfirm} className={compactButtonClass.primary}>
-              {confirmLabel}
-            </button>
-          </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
-  );
 }

@@ -54,17 +54,6 @@
   /* An agent has the item: the list row's robot mark. Blue, so it reads apart from in progress (the accent). */
   --agent: #2563eb;
   --agent-soft: #dbeafe;
-  /* Initials avatars (WideTeam): a soft fill and its ink, five hues picked by the user. */
-  --avatar-1: #fde68a;
-  --avatar-1-ink: #78350f;
-  --avatar-2: #ccfbf1;
-  --avatar-2-ink: #115e59;
-  --avatar-3: #e0e7ff;
-  --avatar-3-ink: #3730a3;
-  --avatar-4: #fce7f3;
-  --avatar-4-ink: #9d174d;
-  --avatar-5: #e0f2fe;
-  --avatar-5-ink: #075985;
   /* Tag colours (ux.md, Principles): the border, the text and the text under the pointer, per colour. The border is
    * the same in both modes. Amber and red are left out, so the accent and overdue keep their
    * meaning. */
@@ -115,16 +104,6 @@
     --removed-ink: #fca5a5;
     --agent: #60a5fa;
     --agent-soft: #172554;
-    --avatar-1: #78350f;
-    --avatar-1-ink: #fde68a;
-    --avatar-2: #134e4a;
-    --avatar-2-ink: #99f6e4;
-    --avatar-3: #312e81;
-    --avatar-3-ink: #c7d2fe;
-    --avatar-4: #831843;
-    --avatar-4-ink: #fbcfe8;
-    --avatar-5: #0c4a6e;
-    --avatar-5-ink: #bae6fd;
     --tag-blue-ink: #93c5fd;
     --tag-blue-ink-hover: #bfdbfe;
     --tag-sky-ink: #7dd3fc;
@@ -166,16 +145,6 @@
   --color-removed-ink: var(--removed-ink);
   --color-agent: var(--agent);
   --color-agent-soft: var(--agent-soft);
-  --color-avatar-1: var(--avatar-1);
-  --color-avatar-1-ink: var(--avatar-1-ink);
-  --color-avatar-2: var(--avatar-2);
-  --color-avatar-2-ink: var(--avatar-2-ink);
-  --color-avatar-3: var(--avatar-3);
-  --color-avatar-3-ink: var(--avatar-3-ink);
-  --color-avatar-4: var(--avatar-4);
-  --color-avatar-4-ink: var(--avatar-4-ink);
-  --color-avatar-5: var(--avatar-5);
-  --color-avatar-5-ink: var(--avatar-5-ink);
   --color-tag-blue: var(--tag-blue);
   --color-tag-blue-ink: var(--tag-blue-ink);
   --color-tag-blue-ink-hover: var(--tag-blue-ink-hover);

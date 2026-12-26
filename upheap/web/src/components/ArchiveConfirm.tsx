@@ -2,7 +2,7 @@ import { useId } from "react";
 
 import type { HeapSummary } from "../api/schema";
 import { useMe } from "../api/queries/me";
-import { MergeDialog } from "../pages/MergeConfirm";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { treeOrder } from "./heapTree";
 import { ProblemText } from "./ProblemText";
 
@@ -52,11 +52,11 @@ export function ArchiveConfirm({
   );
 
   return (
-    <MergeDialog
+    <ConfirmDialog
       title={`Archive “${name}” and the heaps under it?`}
       body={body}
       bodyId={bodyId}
-      actLabel={`Archive ${descendants.length + 1} heaps`}
+      confirmLabel={`Archive ${descendants.length + 1} heaps`}
       pending={pending}
       onConfirm={onConfirm}
       onCancel={onCancel}

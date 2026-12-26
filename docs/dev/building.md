@@ -42,7 +42,9 @@ A dependency, a version or a feature is in the file that its own tools read, and
   ([cargo.bzl](../../tools/bazel/cargo.bzl)) makes the library, the programs, the tests, Clippy and rustfmt of what is in
   its folder.
 - **JavaScript:** each `package.json`, and `pnpm-lock.yaml`. Add a package with `pnpm add` in the app's folder. A web app's
-  targets come from `web_app` ([web.bzl](../../tools/bazel/web.bzl)).
+  targets come from `web_app` ([web.bzl](../../tools/bazel/web.bzl)), and what its configuration and its browser tests
+  share with the others' is in `web/shared/`. A version that several apps name is in the `catalog` of
+  `pnpm-workspace.yaml`.
 - **Bazel's own:** [MODULE.bazel](../../MODULE.bazel). After a change there, or to a lock file, commit `MODULE.bazel.lock`
   too, as CI doesn't write it.
 

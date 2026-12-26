@@ -1,3 +1,4 @@
+import { Centred } from "@grove/web-shared/states";
 import { linkClass, Markdown } from "@grove/web-shared/Markdown";
 import { Link, Outlet } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
@@ -12,6 +13,7 @@ import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
+import { PageError } from "../components/ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { heapsUnder, treeOrder } from "../components/heapTree";
 import { NameForm } from "../components/NameForm";
@@ -19,7 +21,6 @@ import { NewHeapLink } from "../components/NewHeapLink";
 import { PopoverSheet } from "../components/PopoverSheet";
 import { ProblemText, problemMessage } from "../components/ProblemText";
 import { cardClass, cardTitleClass, inputClass, nameFormClasses } from "./settingsForm";
-import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
 import { SheetChoice } from "../components/Sheet";
 import { Switch } from "../components/Switch";
@@ -82,16 +83,9 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
   // A failed refetch keeps the data, so what is on screen (and any draft in it) stays; the error shows only without it.
   if (!heap.data) {
     if (heap.isError) {
-      return (
-        <>
-          <p role="alert" className="py-16 text-center text-overdue-ink">
-            {heap.error.message}
-          </p>
-          <RequestId error={heap.error} className="justify-center" />
-        </>
-      );
+      return <PageError error={heap.error} />;
     }
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
 
   const data = heap.data;
@@ -500,16 +494,9 @@ export function HeapContextSettings({ heap: heapRef }: { heap: HeapRef }) {
   // A failed refetch keeps the data; the error shows only without it.
   if (!heap.data) {
     if (heap.isError) {
-      return (
-        <>
-          <p role="alert" className="py-16 text-center text-overdue-ink">
-            {heap.error.message}
-          </p>
-          <RequestId error={heap.error} className="justify-center" />
-        </>
-      );
+      return <PageError error={heap.error} />;
     }
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
   const data = heap.data;
   return (

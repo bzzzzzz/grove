@@ -1,3 +1,4 @@
+import { Centred } from "@grove/web-shared/states";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Ellipsis } from "lucide-react";
 import { useState, type FormEvent, type Ref } from "react";
@@ -11,6 +12,7 @@ import { useTeam, useUpdateTeam } from "../api/queries/teams";
 import { useArchiveHeap } from "../components/archiveHeap";
 import { AuditHistory } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
+import { InlineError, PageError } from "../components/ErrorText";
 import { Field } from "../components/Field";
 import { PHONE, useMedia } from "../components/media";
 import { MenuEntry, MenuPopover } from "../components/Menu";
@@ -23,7 +25,6 @@ import { useTeamName } from "../components/teamName";
 import { NewTagForm, TagRow, tagCardClass, type TagSettings } from "./TagSettings";
 import { cardClass, moreButtonClass, sectionTitleClass } from "./teamStyles";
 import { TeamNotFound } from "../components/NotFound";
-import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
 
 /** Name and link name forms in the design tokens, as on Account. */
@@ -43,18 +44,11 @@ export function TeamPage({ team: slug }: { team: string }) {
   const phone = useMedia(PHONE);
 
   if (team.isPending) {
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
   if (team.isError) {
     if (isNotFound(team.error)) return <TeamNotFound />;
-    return (
-      <>
-        <p role="alert" className="py-16 text-center text-overdue-ink">
-          {team.error.message}
-        </p>
-        <RequestId error={team.error} className="justify-center" />
-      </>
-    );
+    return <PageError error={team.error} />;
   }
 
   const data = team.data;
@@ -280,12 +274,7 @@ function TagsSection({ team }: { team: Team }) {
   let body;
   if (!tags.data) {
     body = tags.isError ? (
-      <>
-        <p role="alert" className="text-sm text-overdue-ink">
-          {tags.error.message}
-        </p>
-        <RequestId error={tags.error} />
-      </>
+      <InlineError error={tags.error} message={tags.error.message} />
     ) : (
       <p className="text-sm text-muted">Loading tags…</p>
     );

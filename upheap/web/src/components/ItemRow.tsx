@@ -1,13 +1,13 @@
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Bot, Check, Eye, GripVertical } from "lucide-react";
 import { animate, motion, useIsPresent, useMotionValue, type PanInfo } from "motion/react";
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Button, Menu, MenuTrigger } from "react-aria-components";
 
 import type { HeapRef } from "../api/client";
 import { useSavingFields } from "../api/queries/items";
-import type { Item, ItemState, RankedItem, RankedList, Turn, UserRef } from "../api/schema";
-import { useHeldBy, useSendWithUndo } from "./ItemTurn";
+import type { Item, ItemState, RankedItem, RankedList, Turn } from "../api/schema";
+import { useSendWithUndo } from "./ItemTurn";
 import { Kbd } from "./Kbd";
 import { KindIcon, StageIcon, TargetIcon } from "./kindIcons";
 import { GOAL_LABELS, STAGE_LABELS, STATE_LABELS } from "./labels";
@@ -18,7 +18,6 @@ import { formatDate } from "./reminders";
 import { Saving } from "./Saving";
 import { TagChips } from "./TagChips";
 import { useFocusAfterRender } from "./useFocusAfterRender";
-import { avatarClass, initials } from "./userName";
 
 /**
  * Changes an item's state from the list, and says so with an undo toast. `onError` runs if it fails, for a row to
@@ -208,9 +207,12 @@ export function ItemRow({
         : item.turn?.watch
           ? `watching pull request ${item.turn.watch.number}`
           : item.agent_state;
-  const heldBy = useHeldBy(item);
-  // Who holds an item with no turn of its own through the note it was split from.
-  const heldWithNote = item.held_with_note?.holder ?? null;
+  // An agent has it, and isn't stuck or waiting for the person, which are said apart.
+  const agentWorks =
+    item.agent_state === "running" ||
+    item.agent_state === "queued" ||
+    item.agent_state === "blocked" ||
+    item.agent_state === "watching";
   const readAloud = (
     <span className="sr-only">
       {item.kind === "task" && ", task"}
@@ -219,20 +221,8 @@ export function ItemRow({
       {item.stage && item.stage !== "as_written" && `, ${STAGE_LABELS[item.stage].toLowerCase()}`}
       {item.step_progress && `, ${item.step_progress.ticked} of ${item.step_progress.total} steps ticked`}
       {item.waits_for_you && ", waits for you"}
-      {item.turn && heldBy ? (
-        `, with ${heldBy.display_name}'s agent, ${heldDoing(item, heldBy, "pull request ")}, going to ${GOAL_LABELS[item.turn.going_to]}`
-      ) : (
-        <>
-          {item.turn &&
-            (item.agent_state === "running" ||
-              item.agent_state === "queued" ||
-              item.agent_state === "blocked" ||
-              item.agent_state === "watching") &&
-            `, with an agent, ${agentDoing}, going to ${GOAL_LABELS[item.turn.going_to]}`}
-          {item.agent_state === "stuck" && ", agent stuck"}
-        </>
-      )}
-      {heldWithNote && `, held with its note by ${heldWithNote.display_name}'s agent`}
+      {item.turn && agentWorks && `, with an agent, ${agentDoing}, going to ${GOAL_LABELS[item.turn.going_to]}`}
+      {item.agent_state === "stuck" && ", agent stuck"}
     </span>
   );
   const coverClass =
@@ -306,14 +296,8 @@ export function ItemRow({
           </span>
           <span className="relative size-6 shrink-0 max-sm:hidden">
             {!selection &&
-              (item.turn || heldWithNote ? (
-                <RobotMark
-                  item={item}
-                  turn={item.turn}
-                  heldBy={heldBy ?? heldWithNote}
-                  link={link}
-                  itemOpen={itemOpen}
-                />
+              (item.turn ? (
+                <RobotMark item={item} turn={item.turn} link={link} itemOpen={itemOpen} />
               ) : (
                 canSend && <RobotButton item={item} sending={sending} onPress={onSend} />
               ))}
@@ -326,13 +310,7 @@ export function ItemRow({
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent sm:hidden" />
             )}
             {/* The same slot says an agent has the item, with a mark: the two never show together. */}
-            {item.turn
-              ? (heldBy ||
-                  item.agent_state === "running" ||
-                  item.agent_state === "queued" ||
-                  item.agent_state === "blocked" ||
-                  item.agent_state === "watching") && <PhoneMark item={item} turn={item.turn} heldBy={heldBy} />
-              : heldWithNote && <PhoneMark item={item} turn={null} heldBy={heldWithNote} />}
+            {item.turn && agentWorks && <PhoneMark item={item} turn={item.turn} />}
             {/* The link covers the whole row, under the buttons and tags. */}
             {selection ? (
               <button
@@ -755,8 +733,25 @@ const BUTTON =
 const DONE_QUIET = "text-muted group-hover/row:text-done group-focus-within/row:text-done pointer-coarse:text-done";
 const ROBOT_QUIET = "text-muted group-hover/row:text-ink group-focus-within/row:text-ink pointer-coarse:text-ink";
 
-/** The way to start an open item: a circle with a play mark. */
-function StartButton({ item, busy, onPress }: { item: Item; busy: boolean; onPress: () => void }) {
+/**
+ * The first slot's button: the way from the item's state to the next, a mark in a circle. Pressed, it shows the ring
+ * until the change is saved.
+ */
+function StateButton({
+  busy,
+  label,
+  title,
+  className,
+  onPress,
+  children,
+}: {
+  busy: boolean;
+  label: string;
+  title: string;
+  className: string;
+  onPress: () => void;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
@@ -764,22 +759,27 @@ function StartButton({ item, busy, onPress }: { item: Item; busy: boolean; onPre
       onClick={busy ? undefined : onPress}
       aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
-      aria-label={`Start ${item.title}`}
-      title="Start"
-      className={`${BUTTON} text-ink hover:text-accent`}
+      aria-label={label}
+      title={title}
+      className={`${BUTTON} ${className}`}
     >
       <Saving pending={busy} />
       <svg viewBox="0 0 24 24" aria-hidden="true" className={busy ? "hidden" : "size-[22px]"}>
-        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
-        <path
-          d="M10 8.5v7l5.5-3.5z"
-          fill="currentColor"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
+        {children}
       </svg>
     </button>
+  );
+}
+
+type StateButtonProps = { item: Item; busy: boolean; onPress: () => void };
+
+/** The way to start an open item: a circle with a play mark. */
+function StartButton({ item, ...button }: StateButtonProps) {
+  return (
+    <StateButton {...button} label={`Start ${item.title}`} title="Start" className="text-ink hover:text-accent">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
+      <path d="M10 8.5v7l5.5-3.5z" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    </StateButton>
   );
 }
 
@@ -788,64 +788,45 @@ function StartButton({ item, busy, onPress }: { item: Item; busy: boolean; onPre
  * uses, the row's one sign that it waits on something. Its tooltip carries the reason in words, when there is one. It
  * is drawn open while the row is hovered or focused, and always with a finger.
  */
-function UnblockButton({ item, busy, onPress }: { item: Item; busy: boolean; onPress: () => void }) {
+function UnblockButton({ item, ...button }: StateButtonProps) {
   const opens = "hidden group-hover/row:inline group-focus-within/row:inline pointer-coarse:inline";
   const closes = "group-hover/row:hidden group-focus-within/row:hidden pointer-coarse:hidden";
   return (
-    <button
-      type="button"
-      // Not `disabled`, so a row's button keeps the focus it has while its change saves.
-      onClick={busy ? undefined : onPress}
-      aria-disabled={busy || undefined}
-      aria-busy={busy || undefined}
-      aria-label={`Unblock ${item.title}`}
+    <StateButton
+      {...button}
+      label={`Unblock ${item.title}`}
       title={item.blocked_reason ? `Unblock. Blocked: ${item.blocked_reason}` : "Unblock"}
-      className={`${BUTTON} text-overdue-ink`}
+      className="text-overdue-ink"
     >
-      <Saving pending={busy} />
-      <svg viewBox="0 0 24 24" aria-hidden="true" className={busy ? "hidden" : "size-[22px]"}>
-        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
-        <rect x="8.5" y="11.5" width="7" height="5" rx="1" fill="currentColor" />
-        <path
-          d="M10 11.5V10a2 2 0 0 1 4 0v1.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          className={closes}
-        />
-        <path
-          d="M10 11.5V10a2 2 0 0 1 3.7-1"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          className={opens}
-        />
-      </svg>
-    </button>
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
+      <rect x="8.5" y="11.5" width="7" height="5" rx="1" fill="currentColor" />
+      <path
+        d="M10 11.5V10a2 2 0 0 1 4 0v1.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        className={closes}
+      />
+      <path
+        d="M10 11.5V10a2 2 0 0 1 3.7-1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        className={opens}
+      />
+    </StateButton>
   );
 }
 
 /** The way to put an in-progress item back to open: an accent circle, lightly filled, with two pause bars. */
-function PauseButton({ item, busy, onPress }: { item: Item; busy: boolean; onPress: () => void }) {
+function PauseButton({ item, ...button }: StateButtonProps) {
   return (
-    <button
-      type="button"
-      // Not `disabled`, so a row's button keeps the focus it has while its change saves.
-      onClick={busy ? undefined : onPress}
-      aria-disabled={busy || undefined}
-      aria-busy={busy || undefined}
-      aria-label={`Pause ${item.title}`}
-      title="Back to open"
-      className={`${BUTTON} text-accent`}
-    >
-      <Saving pending={busy} />
-      <svg viewBox="0 0 24 24" aria-hidden="true" className={busy ? "hidden" : "size-[22px]"}>
-        <circle cx="12" cy="12" r="9" fill="currentColor" fillOpacity="0.15" stroke="currentColor" strokeWidth="2" />
-        <path d="M10 9v6M14 9v6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    </button>
+    <StateButton {...button} label={`Pause ${item.title}`} title="Back to open" className="text-accent">
+      <circle cx="12" cy="12" r="9" fill="currentColor" fillOpacity="0.15" stroke="currentColor" strokeWidth="2" />
+      <path d="M10 9v6M14 9v6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </StateButton>
   );
 }
 
@@ -892,68 +873,20 @@ function RobotButton({ item, sending, onPress }: { item: Item; sending: boolean;
   );
 }
 
-/** What the turn of an item held by someone else is doing, for its mark's tooltip and the row's spoken name. */
-function heldDoing(item: Item, heldBy: UserRef, pr: "PR #" | "pull request "): string {
-  switch (item.agent_state) {
-    case "running":
-      return "in a run";
-    case "queued":
-      return "queued";
-    case "blocked":
-      return "waits until unblocked";
-    case "waits":
-      return `waits for ${heldBy.display_name}`;
-    case "watching":
-      return item.turn?.watch ? `watching ${pr}${item.turn.watch.number}` : "watching";
-    case "stuck":
-      return "stuck";
-    case "none":
-      return "";
-  }
-}
-
-/** The holder's initials in a pill in their avatar colour, for the mark of an item someone else's agent holds. */
-function Initials({ user, className }: { user: UserRef; className: string }) {
-  return (
-    <span className={`${avatarClass(user.id)} flex items-center justify-center rounded-full font-bold ${className}`}>
-      {initials(user.display_name)}
-    </span>
-  );
-}
-
 /**
  * Says an agent has the item: a blue robot on a blue tint, so it reads as on in either theme, apart from the quiet robot
  * that sends and from the accent that marks in progress. A run that is live turns the tile solid. An accent dot says the
  * agent waits for the person, and a badge in the corner says where the turn goes, or an eye that it watches a pull
- * request. When someone else's agent holds the item, the badge is their initials in their avatar colour, and the top
- * right says what the turn does: a grey dot while it waits, a red one while it is stuck, an eye while it watches (ux.md,
- * The list §14). An item held with its note has no turn: the mark is the same without the dot, the eye or the
- * state, and its tooltip says the note holds it. The tooltip is for the mouse; the
- * row's own link says the same in words. The tile is a second link to the item, above the row's link so the tooltip
+ * request (ux.md, The list §14). The tooltip is for the mouse; the row's own link says the same in words. The tile is a second link to the item, above the row's link so the tooltip
  * shows, and a click on it opens the item as a click on the row does. Only the row's link takes the focus.
  */
-function RobotMark({
-  item,
-  turn,
-  heldBy,
-  link,
-  itemOpen,
-}: {
-  item: Item;
-  turn: Turn | null;
-  heldBy: UserRef | null;
-  link: LinkProps;
-  itemOpen: boolean;
-}) {
+function RobotMark({ item, turn, link, itemOpen }: { item: Item; turn: Turn; link: LinkProps; itemOpen: boolean }) {
   const running = item.agent_state === "running";
-  const target = turn && GOAL_LABELS[turn.going_to];
-  const title = !turn
-    ? `Held with its note by ${heldBy?.display_name}'s agent`
-    : heldBy
-      ? `With ${heldBy.display_name}'s agent, ${heldDoing(item, heldBy, "PR #")} · going to: ${target}`
-      : item.agent_state === "stuck"
-        ? `Agent stuck: ${turn.failed_runs} runs failed`
-        : `${running ? "Running now" : item.agent_state === "queued" ? "Queued" : item.agent_state === "blocked" ? "Waits until unblocked" : turn.watch && item.agent_state === "watching" ? `Watching PR #${turn.watch.number}` : "Waits for you"} · going to: ${target}`;
+  const target = GOAL_LABELS[turn.going_to];
+  const title =
+    item.agent_state === "stuck"
+      ? `Agent stuck: ${turn.failed_runs} runs failed`
+      : `${running ? "Running now" : item.agent_state === "queued" ? "Queued" : item.agent_state === "blocked" ? "Waits until unblocked" : turn.watch && item.agent_state === "watching" ? `Watching PR #${turn.watch.number}` : "Waits for you"} · going to: ${target}`;
   return (
     <Link
       {...link}
@@ -971,45 +904,23 @@ function RobotMark({
       }`}
     >
       <Bot className={running ? "size-5" : "size-5 fill-agent/20"} />
-      {heldBy ? (
-        <>
-          {item.agent_state === "waits" && <span className="absolute top-0 right-0 size-2 rounded-full bg-muted" />}
-          {item.agent_state === "stuck" && (
-            <span className="absolute top-0 right-0 size-2 rounded-full bg-overdue-ink" />
-          )}
-          {item.agent_state === "watching" && (
-            <span className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-canvas">
-              <Eye className="size-[11px] text-agent" />
-            </span>
-          )}
-          <Initials
-            user={heldBy}
-            className="absolute -right-1.5 -bottom-1.5 h-3.5 min-w-3.5 border-2 border-canvas px-0.5 text-[9px] leading-none"
-          />
-        </>
-      ) : (
-        <>
-          {item.waits_for_you && <span className="absolute top-0 right-0 size-2 rounded-full bg-accent" />}
-          <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-canvas">
-            {item.agent_state === "watching" ? (
-              <Eye className="size-[11px] text-agent" />
-            ) : (
-              turn && <TargetIcon goal={turn.going_to} className="size-[11px] text-agent" />
-            )}
-          </span>
-        </>
-      )}
+      {item.waits_for_you && <span className="absolute top-0 right-0 size-2 rounded-full bg-accent" />}
+      <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-canvas">
+        {item.agent_state === "watching" ? (
+          <Eye className="size-[11px] text-agent" />
+        ) : (
+          <TargetIcon goal={turn.going_to} className="size-[11px] text-agent" />
+        )}
+      </span>
     </Link>
   );
 }
 
 /**
  * The phone's mark for an item with an agent, in the dot's slot before the title: a small robot, on a solid tile while
- * a run is live, then where the turn goes, or an eye while it watches a pull request. For an item someone else's agent
- * holds it shows in every agent state, and the holder's initials stand in place of where the turn goes (ux.md, The
- * list §14). An item held with its note has no turn: the mark is the robot and the holder's initials.
+ * a run is live, then where the turn goes, or an eye while it watches a pull request (ux.md, The list §14).
  */
-function PhoneMark({ item, turn, heldBy }: { item: Item; turn: Turn | null; heldBy: UserRef | null }) {
+function PhoneMark({ item, turn }: { item: Item; turn: Turn }) {
   return (
     <span aria-hidden="true" className="flex shrink-0 items-center gap-1 sm:hidden">
       {item.agent_state === "running" ? (
@@ -1019,12 +930,10 @@ function PhoneMark({ item, turn, heldBy }: { item: Item; turn: Turn | null; held
       ) : (
         <Bot className="size-3.5 text-agent" />
       )}
-      {heldBy ? (
-        <Initials user={heldBy} className="h-4 min-w-4 px-1 text-[9px] leading-none" />
-      ) : item.agent_state === "watching" ? (
+      {item.agent_state === "watching" ? (
         <Eye className="size-[13px] text-agent" />
       ) : (
-        turn && <TargetIcon goal={turn.going_to} className="size-[13px] text-agent" />
+        <TargetIcon goal={turn.going_to} className="size-[13px] text-agent" />
       )}
     </span>
   );

@@ -1,3 +1,5 @@
+import { MAC } from "@grove/web-shared/keys";
+import { Centred } from "@grove/web-shared/states";
 import { Link, type LinkProps, type NavigateOptions } from "@tanstack/react-router";
 import { ChevronRight, Layers } from "lucide-react";
 import { AnimatePresence } from "motion/react";
@@ -15,7 +17,6 @@ import { AddItem } from "../components/AddItem";
 import { compactButtonClass } from "../components/buttons";
 import { HeapContextLink } from "../components/HeapContextLink";
 import { ComingRow, ItemRow, useRefocusStartedRow, type ChangeState, type RowFilters } from "../components/ItemRow";
-import { useListKeys } from "../components/listKeys";
 import { STATE_LABELS } from "../components/labels";
 import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { useListSearch } from "../components/listSearch";
@@ -42,8 +43,8 @@ import {
   viewChanges,
   type ListSearch,
 } from "../components/listView";
-import { MAC } from "@grove/web-shared/keys";
 import { Kbd } from "../components/Kbd";
+import { useListKeys } from "../components/listKeys";
 import { HeapNotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
 
@@ -297,7 +298,7 @@ function ListPage({
   const self = teamHeaps?.find((heap) => heap.slug === heapRef.heap);
   const hasChildren = self !== undefined && directChildren(teamHeaps, self.id).length > 0;
   if (list.isPending) {
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
 
   const controls = (

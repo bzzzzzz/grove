@@ -6,10 +6,9 @@ import { ApiProblem, type HeapRef } from "../api/client";
 import type { BlockerGone, WaitingBlocker } from "../api/schema";
 import { useUnblock } from "../api/queries/items";
 import { compactButtonClass } from "./buttons";
-import { itemProblem } from "./itemProblems";
+import { InlineError } from "./ErrorText";
 import { useOpensFullScreen } from "./ItemPane";
 import { useOverListLink } from "./overList";
-import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
 
 /** A gone blocker as a row shows it: no `item` when it moved to another team, which is never named. */
@@ -131,14 +130,7 @@ export function BlockerGoneRow({
           )}
         </div>
       )}
-      {error && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {itemProblem(error)}
-          </p>
-          <RequestId error={error} />
-        </>
-      )}
+      <InlineError error={error} />
     </li>
   );
 }

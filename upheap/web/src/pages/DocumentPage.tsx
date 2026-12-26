@@ -1,3 +1,4 @@
+import { Centred } from "@grove/web-shared/states";
 import { Link } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 
@@ -13,9 +14,9 @@ import { WIDE, useMedia } from "../components/media";
 import { Block } from "../components/DocumentBlock";
 import { DocumentDiff } from "../components/DocumentDiff";
 import { documentImages } from "../components/documentImages";
+import { PageError } from "../components/ErrorText";
 import { FramePublisher, htmlBlockAddress, htmlBlockPage, publisherName } from "../components/htmlBlocks";
 import { NotFound } from "../components/NotFound";
-import { RequestId } from "../components/RequestId";
 import { Switch } from "../components/Switch";
 
 /**
@@ -43,7 +44,7 @@ export function DocumentPage({
 }) {
   const read = useDocumentVersion(heap, item, number, version);
 
-  if (read.isPending) return <p className="py-16 text-center text-muted">Loading…</p>;
+  if (read.isPending) return <Centred>Loading…</Centred>;
   // A failed refetch keeps the text on screen; only a first read that failed shows the error.
   if (read.data === undefined) {
     if (isNotFound(read.error)) {
@@ -51,14 +52,7 @@ export function DocumentPage({
         <NotFound heading="This document isn't here" line="It doesn't exist, or you can't see the heap it is in." />
       );
     }
-    return (
-      <>
-        <p role="alert" className="py-16 text-center text-overdue-ink">
-          {read.error.message}
-        </p>
-        <RequestId error={read.error} className="justify-center" />
-      </>
-    );
+    return <PageError error={read.error} />;
   }
 
   return <LoadedDocument heap={heap} item={item} number={number} shown={read.data} from={from} onSearch={onSearch} />;
@@ -235,12 +229,7 @@ function LoadedDocument({
               ) : diff.isPending ? (
                 <p className="py-8 text-center text-muted">Loading…</p>
               ) : (
-                <>
-                  <p role="alert" className="py-8 text-center text-overdue-ink">
-                    {diff.error?.message}
-                  </p>
-                  {diff.error && <RequestId error={diff.error} className="justify-center" />}
-                </>
+                <PageError error={diff.error} className="py-8 text-overdue-ink" />
               )}
             </>
           )}

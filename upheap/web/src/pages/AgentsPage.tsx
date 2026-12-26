@@ -1,3 +1,4 @@
+import { Centred } from "@grove/web-shared/states";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
@@ -14,6 +15,7 @@ import {
 } from "../api/queries/agentHeaps";
 import { useMe, useResults } from "../api/queries/me";
 import { compactButtonClass } from "../components/buttons";
+import { PageError } from "../components/ErrorText";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { itemProblem } from "../components/itemProblems";
 import { MenuEntry, MenuHeading, MenuPopover } from "../components/Menu";
@@ -107,14 +109,9 @@ export function AgentsPage() {
         </div>
       )}
       {pending ? (
-        <p className="py-16 text-center text-muted">Loading…</p>
+        <Centred>Loading…</Centred>
       ) : failed ? (
-        <>
-          <p role="alert" className="py-16 text-center text-overdue-ink">
-            {results.error?.message}
-          </p>
-          <RequestId error={results.error} className="justify-center" />
-        </>
+        <PageError error={results.error} />
       ) : rows.length === 0 ? (
         <div className="py-16 text-center">
           <p>No agent has finished anything yet.</p>

@@ -19,11 +19,10 @@ import type { HeapRef } from "../api/client";
 import type { Item, Step, StepPatch } from "../api/schema";
 import { useAddStep, useUpdateStep } from "../api/queries/steps";
 import { compactButtonClass } from "./buttons";
-import { itemProblem } from "./itemProblems";
+import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { MenuEntry, MenuPopover } from "./Menu";
 import { useOverListLink } from "./overList";
-import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 import { useDragToReorder, type GripProps } from "./useDragToReorder";
@@ -155,14 +154,7 @@ export function ItemSteps({ heapRef, item }: { heapRef: HeapRef; item: Item }) {
           }
         />
       )}
-      {failed?.error && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {itemProblem(failed.error)}
-          </p>
-          <RequestId error={failed.error} />
-        </>
-      )}
+      <InlineError error={failed?.error} />
     </section>
   );
 }

@@ -8,12 +8,11 @@ import { useAddComment } from "../api/queries/comments";
 import { useMe } from "../api/queries/me";
 import { AgentMark } from "./AuditHistory";
 import { compactButtonClass } from "./buttons";
-import { itemProblem } from "./itemProblems";
+import { InlineError } from "./ErrorText";
 import { focusClass } from "./ItemQuestions";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import type { MarkdownEditorHandle } from "@grove/web-shared/MarkdownEditor";
 import { useFocusAfterRender } from "./useFocusAfterRender";
-import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 
@@ -114,14 +113,7 @@ export function ItemComments({ heapRef, item }: { heapRef: HeapRef; item: Item }
             }}
             className="min-h-14 w-full rounded-lg border border-line bg-surface focus-within:border-accent"
           />
-          {add.isError && (
-            <>
-              <p role="alert" className="text-sm text-overdue-ink">
-                {itemProblem(add.error)}
-              </p>
-              <RequestId error={add.error} />
-            </>
-          )}
+          <InlineError error={add.error} />
           <Button
             type="submit"
             isPending={add.isPending}
