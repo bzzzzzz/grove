@@ -1,12 +1,12 @@
 //! `grove notify`: the file a notice is, and what isn't one.
 
 use googletest::prelude::*;
+use grove_testing::run_with;
 use serde_json::{Value, json};
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
@@ -33,17 +33,11 @@ impl Home {
         command
             .arg("notify")
             .env("HOME", self.0.path())
-            .env_remove("GROVE_EXTENSION")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env_remove("GROVE_EXTENSION");
         if let Some(chain) = chain {
             command.env("GROVE_EXTENSION", chain);
         }
-        let mut child = command.spawn().expect("grove runs");
-        // It may refuse without reading it.
-        let _ = child.stdin.take().expect("piped").write_all(input.as_bytes());
-        let output = child.wait_with_output().expect("grove ends");
+        let output = run_with(&mut command, input);
         let said = [output.stdout, output.stderr].concat();
         (output.status.code(), String::from_utf8_lossy(&said).into_owned())
     }

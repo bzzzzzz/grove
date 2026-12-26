@@ -2,8 +2,9 @@
 
 mod common;
 
-use common::{Setup, free_port, grove};
+use common::{Setup, grove};
 use googletest::prelude::*;
+use grove_testing::free_port;
 use std::fs;
 use std::path::Path;
 use std::process::Command;

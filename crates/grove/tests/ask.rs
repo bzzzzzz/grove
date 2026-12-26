@@ -1,16 +1,13 @@
 //! `grove ask`: which agent a graph has, which models may read it, and what the agent gets.
 
-mod common;
-
-use common::make_executable;
 use googletest::prelude::*;
+use grove_testing::{Answer, answer, make_executable, read_request, run_with};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use tempfile::TempDir;
@@ -18,24 +15,8 @@ use tempfile::TempDir;
 /// A home with the graphs Life and Papers, and an agent that keeps what it was given in `seen`.
 struct Home(TempDir);
 
-struct Answer {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
-
-impl Answer {
-    /// The exit code, and the code and the message of the refusal.
-    fn refusal(&self) -> (Option<i32>, String, String) {
-        let refusal: Value = serde_json::from_str(&self.err).unwrap_or_default();
-        let text = |key: &str| refusal[key].as_str().unwrap_or_default().to_owned();
-        (self.code, text("code"), text("message"))
-    }
-
-    fn is_refused(&self, exit: i32, code: &str) -> bool {
-        let (found_exit, found, _) = self.refusal();
-        self.out.is_empty() && found_exit == Some(exit) && found == code
-    }
+fn is_refused(answer: &Answer, exit: i32, code: &str) -> bool {
+    answer.out.is_empty() && answer.refusal() == (Some(exit), code.to_owned())
 }
 
 impl Home {
@@ -89,11 +70,11 @@ impl Home {
     }
 
     fn ask(&self, graph: &str, input: &Value) -> Answer {
-        run(&mut self.command(graph, &[]), &input.to_string())
+        run_with(&mut self.command(graph, &[]), &input.to_string()).into()
     }
 
     fn who(&self, graph: &str) -> Answer {
-        run(&mut self.command(graph, &["--who"]), "")
+        run_with(&mut self.command(graph, &["--who"]), "").into()
     }
 
     /// Who is asked with this configuration, or the code of the refusal.
@@ -105,23 +86,6 @@ impl Home {
             Some(who) => who.to_owned(),
             None => answer.refusal().1,
         }
-    }
-}
-
-fn run(command: &mut Command, input: &str) -> Answer {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("grove runs");
-    // It may refuse without reading it.
-    let _ = child.stdin.take().expect("piped").write_all(input.as_bytes());
-    let output = child.wait_with_output().expect("grove ends");
-    Answer {
-        code: output.status.code(),
-        out: String::from_utf8_lossy(&output.stdout).into_owned(),
-        err: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
 }
 
@@ -137,28 +101,9 @@ fn ollama(reply: &Value) -> (u16, Arc<Mutex<Vec<String>>>) {
     let (log, reply) = (Arc::clone(&calls), reply.to_string());
     thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream = stream.expect("a request");
-            let mut reader = BufReader::new(&stream);
-            let (mut call, mut length) = (String::new(), 0);
-            reader.read_line(&mut call).expect("a request line");
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).expect("a header");
-                if header.trim().is_empty() {
-                    break;
-                }
-                if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().expect("a length");
-                }
-            }
-            reader.read_exact(&mut vec![0; length]).expect("a body");
-            log.lock().expect("a lock").push(call);
-            let length = reply.len();
-            write!(
-                stream,
-                "HTTP/1.1 200 X\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{reply}"
-            )
-            .expect("a reply");
+            let stream = stream.expect("a request");
+            log.lock().expect("a lock").push(read_request(&stream).line);
+            answer(&stream, 200, &reply);
         }
     });
     (port, calls)
@@ -207,11 +152,11 @@ fn what_cannot_be_asked_is_refused_without_repeating_the_question() {
 
     for input in [json!("secret"), json!({"question": ["secret"]}), both, neither] {
         let answer = home.ask("Papers", &input);
-        expect_true!(answer.is_refused(2, "invalid_question"), "{input}: {}", answer.err);
+        expect_true!(is_refused(&answer, 2, "invalid_question"), "{input}: {}", answer.err);
         expect_that!(answer.err, not(contains_substring("secret")));
     }
-    expect_true!(home.ask("Papers", &about("")).is_refused(3, "unsupported"));
-    expect_true!(home.ask("Papers", &about("Inbox/none")).is_refused(4, "not_found"));
+    expect_true!(is_refused(&home.ask("Papers", &about("")), 3, "unsupported"));
+    expect_true!(is_refused(&home.ask("Papers", &about("Inbox/none")), 4, "not_found"));
     expect_eq!(home.path("seen").exists(), false);
 }
 
@@ -223,9 +168,9 @@ fn an_agent_that_fails_is_told_from_one_that_does_not_start() {
     home.configure("[ask]\nagent = [\"/no/such\"]\n");
     let missing = home.ask("Papers", &about("Inbox/scan"));
 
-    expect_true!(failed.is_refused(5, "agent_failed"));
-    expect_that!(failed.refusal().2, ends_with("\nNot logged in"));
-    expect_true!(missing.is_refused(5, "agent_not_started"));
+    expect_true!(is_refused(&failed, 5, "agent_failed"));
+    expect_that!(failed.refused("message"), ends_with("\nNot logged in"));
+    expect_true!(is_refused(&missing, 5, "agent_not_started"));
 }
 
 #[gtest]
@@ -302,15 +247,15 @@ fn a_graph_for_local_models_refuses_any_command_before_it_reads_anything() {
     for graph in ["Papers", "linked", "Papers/sub", ""] {
         // No such record: that would be the refusal if the graph was read first.
         let answer = home.ask(graph, &about("Inbox/none"));
-        expect_true!(answer.is_refused(6, "not_local"), "{graph}: {}", answer.err);
-        expect_that!(answer.refusal().2, contains_substring("ask.ollama = "));
-        expect_true!(home.who(graph).is_refused(6, "not_local"));
+        expect_true!(is_refused(&answer, 6, "not_local"), "{graph}: {}", answer.err);
+        expect_that!(answer.refused("message"), contains_substring("ask.ollama = "));
+        expect_true!(is_refused(&home.who(graph), 6, "not_local"));
     }
     expect_eq!(home.path("seen").exists(), false);
     expect_eq!(home.ask("Life", &about("Inbox/scan")).code, Some(0));
 
     home.configure(&format!("{papers}classify.agent = AGENT\n"));
-    expect_true!(home.who("Papers").is_refused(6, "not_local"));
+    expect_true!(is_refused(&home.who("Papers"), 6, "not_local"));
 }
 
 #[gtest]
@@ -345,10 +290,8 @@ fn a_graph_for_local_models_is_read_by_one_that_runs_here_only() {
     let papers = |model: &str| format!("[[graphs]]\nroot = \"~/Papers\"\nmodels = \"local\"\nask.ollama = {model:?}\n");
     let ask = |port: u16, reference: &str| {
         let mut command = home.command("Papers", &[]);
-        run(
-            command.env("GROVE_OLLAMA_PORT", port.to_string()),
-            &about(reference).to_string(),
-        )
+        command.env("GROVE_OLLAMA_PORT", port.to_string());
+        Answer::from(run_with(&mut command, &about(reference).to_string()))
     };
     let (here, calls) = ollama(&json!({"message": {"content": "{}"}}));
     let (hosted, hosted_calls) = ollama(&json!({"remote_host": "https://ollama.com:443"}));
@@ -361,7 +304,7 @@ fn a_graph_for_local_models_is_read_by_one_that_runs_here_only() {
 
     expect_eq!((answer.code, answer.out.as_str()), (Some(0), "{}"), "{}", answer.err);
     for refused in [on_a_server, by_name] {
-        expect_true!(refused.is_refused(5, "ollama_failed"), "{}", refused.err);
+        expect_true!(is_refused(&refused, 5, "ollama_failed"), "{}", refused.err);
         expect_that!(refused.err, contains_substring("not on this computer"));
     }
     expect_eq!(calls.lock().expect("a lock").len(), 2);
@@ -376,11 +319,9 @@ fn a_chain_the_graph_does_not_allow_cannot_ask() {
 
     for args in [&[][..], &["--who"]] {
         let mut command = home.command("Papers", args);
-        let answer = run(
-            command.env("GROVE_EXTENSION", "telegram,classify"),
-            &about("Inbox/scan").to_string(),
-        );
-        expect_true!(answer.is_refused(3, "not_allowed"), "{}", answer.err);
+        command.env("GROVE_EXTENSION", "telegram,classify");
+        let answer = Answer::from(run_with(&mut command, &about("Inbox/scan").to_string()));
+        expect_true!(is_refused(&answer, 3, "not_allowed"), "{}", answer.err);
     }
     expect_eq!(home.path("seen").exists(), false);
 }

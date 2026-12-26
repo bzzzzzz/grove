@@ -44,7 +44,7 @@ through `grove`, and `crates/grove/tests/plugin.rs` tests it. `plugins/upheap/` 
 CLI, which knows a list only through `upheap`; `upheap/crates/cli/tests/plugin.rs` tests it. `web/shared/` holds the web
 parts that render a document (Markdown, diagrams, HTML blocks, fields, the theme), shared by the web apps; the root
 `pnpm-workspace.yaml` makes them one workspace with one lock file. `crates/testing` tells the tests where the programs
-and files they use are, and `tools/bazel/` holds the build's own rules.
+and files they use are and helps to run them, and `tools/bazel/` holds the build's own rules.
 
 Design docs follow the engineering base's write-up shape (`engineering/design/write-up.md` in the engineering-kit
 plugin). A fact lives in one doc: why the model is shaped so in model-design.md, its exact data and operations in

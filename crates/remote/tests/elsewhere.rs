@@ -3,17 +3,15 @@
 
 use googletest::prelude::*;
 use grove_remote::api;
+use grove_testing::{Answer, Running, free_port_below, make_executable, run_with, wait_for};
 use serde_json::{Value, json};
 use std::fs::{self};
-use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Command, Stdio};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tempfile::TempDir;
 
 /// `grove`, beside the extensions.
@@ -24,59 +22,9 @@ fn grove() -> PathBuf {
     grove_testing::program("grove").into()
 }
 
-/// A port that nothing listens on, and that no other test here gets. Asked by connecting: a listener opened here could be
-/// inherited by a program another test starts just then.
+/// Below those that `grove remote` gives to pages.
 fn free_port() -> u16 {
-    static START: LazyLock<u64> = LazyLock::new(|| RandomState::new().build_hasher().finish() % 10_000);
-    static TAKEN: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let next = (*START + TAKEN.fetch_add(1, Ordering::Relaxed)) % 10_000;
-        let port = 10_000 + next as u16;
-        if TcpStream::connect(("127.0.0.1", port)).is_err() {
-            return port;
-        }
-    }
-}
-
-fn wait_for<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
-    let until = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < until {
-        if let Some(found) = look() {
-            return found;
-        }
-        sleep(Duration::from_millis(50));
-    }
-    panic!("waited too long for {what}");
-}
-
-/// Stopped when dropped, so a failing test leaves nothing running.
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if self.0.try_wait().is_ok_and(|status| status.is_none()) {
-            let _ = Command::new("kill").arg(self.0.id().to_string()).status();
-        }
-        let _ = self.0.wait();
-    }
-}
-
-struct Answer {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
-
-impl Answer {
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.out).unwrap_or_else(|e| panic!("{e}: {}{}", self.out, self.err))
-    }
-
-    /// The exit code and the code of the refusal.
-    fn refusal(&self) -> (Option<i32>, String) {
-        let refusal: Value = serde_json::from_str(&self.err).unwrap_or_default();
-        (self.code, refusal["code"].as_str().unwrap_or_default().to_owned())
-    }
+    free_port_below(20_000)
 }
 
 struct Home(TempDir);
@@ -135,26 +83,11 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Answer {
-        self.run_with(args, "", &[])
+        self.run_in(args, "", &[])
     }
 
-    fn run_with(&self, args: &[&str], input: &str, variables: &[(&str, &str)]) -> Answer {
-        let mut child = self
-            .command(args)
-            .envs(variables.iter().copied())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("grove runs");
-        // It may refuse without reading it.
-        let _ = child.stdin.take().expect("piped").write_all(input.as_bytes());
-        let output = child.wait_with_output().expect("grove ends");
-        Answer {
-            code: output.status.code(),
-            out: String::from_utf8_lossy(&output.stdout).into_owned(),
-            err: String::from_utf8_lossy(&output.stderr).into_owned(),
-        }
+    fn run_in(&self, args: &[&str], input: &str, variables: &[(&str, &str)]) -> Answer {
+        run_with(self.command(args).envs(variables.iter().copied()), input).into()
     }
 
     fn serve(&self, extension: &str) -> Running {
@@ -235,7 +168,7 @@ impl Two {
         let token = added.out.trim().to_owned();
         let joined = self
             .here
-            .run_with(&["remote", "add", "home", &self.address()], &token, &[]);
+            .run_in(&["remote", "add", "home", &self.address()], &token, &[]);
         assert_eq!(joined.code, Some(0), "{}", joined.err);
         token
     }
@@ -337,12 +270,12 @@ fn a_graph_elsewhere_is_read_and_changed_as_one_here() {
         (&["apply"], "[{"),
         (&["apply"], bad),
     ] {
-        let run = |home: &Home| home.run_with(&[&["--graph", "Life"], args].concat(), edits, &[]);
+        let run = |home: &Home| home.run_in(&[&["--graph", "Life"], args].concat(), edits, &[]);
         let (own, got) = (run(&two.there), run(here));
         expect_eq!((got.code, &got.err), (own.code, &own.err), "{args:?}");
     }
     expect_that!(two.there.path("Life/People/Bob.md").exists(), eq(false));
-    let written = here.run_with(&["--graph", "Life", "apply", "--reason", "met"], edits, &[]);
+    let written = here.run_in(&["--graph", "Life", "apply", "--reason", "met"], edits, &[]);
     expect_eq!(written.code, Some(0), "{}", written.err);
     let bob = two.there.run(&["--graph", "Life", "get", "People/Bob"]).json();
     expect_eq!(bob["title"], "Bob the builder");
@@ -452,20 +385,20 @@ fn what_has_to_be_done_there_is_refused_here_and_extensions_do_not_reach_it() {
     expect_eq!(enable.refusal(), (Some(3), "not_allowed".to_owned()));
 
     let bot = &[("GROVE_EXTENSION", "telegram")];
-    expect_eq!(here.run_with(&["graphs"], "", bot).json(), json!([]));
+    expect_eq!(here.run_in(&["graphs"], "", bot).json(), json!([]));
     for args in [
         &["--graph", "home:Life", "tree"][..],
         &["remote", "call", "home", "Life"],
         &["browse@home", "url"],
     ] {
         expect_eq!(
-            here.run_with(args, "", bot).refusal(),
+            here.run_in(args, "", bot).refusal(),
             (Some(3), "not_allowed".to_owned()),
             "{args:?}"
         );
     }
 
-    let plain = here.run_with(&["remote", "add", "other", "http://192.0.2.1"], "token", &[]);
+    let plain = here.run_in(&["remote", "add", "other", "http://192.0.2.1"], "token", &[]);
     expect_that!(plain.err, contains_substring("without https"));
 }
 
@@ -913,7 +846,7 @@ fn notices_come_from_the_graphs_given_and_a_file_opens_in_the_reader() {
             .collect();
         let told = two
             .there
-            .run_with(&args, &notice.to_string(), &[("GROVE_EXTENSION", from)]);
+            .run_in(&args, &notice.to_string(), &[("GROVE_EXTENSION", from)]);
         assert_eq!(told.code, Some(0), "{}", told.err);
     };
     let life = two.there.path("Life");
@@ -959,7 +892,7 @@ fn notices_come_from_the_graphs_given_and_a_file_opens_in_the_reader() {
     let forged = json!({"title": "t", "from": "classify@home"}).to_string();
     let refused = two
         .here
-        .run_with(&["notify"], &forged, &[("GROVE_EXTENSION", "telegram")]);
+        .run_in(&["notify"], &forged, &[("GROVE_EXTENSION", "telegram")]);
     expect_eq!(refused.refusal(), (Some(2), "invalid_notice".to_owned()));
 }
 
@@ -1086,7 +1019,7 @@ fn a_device_that_is_taken_out_while_it_waits_gets_no_notice() {
         let args = ["--graph", life.to_str().expect("UTF-8"), "notify"];
         let told = two
             .there
-            .run_with(&args, r#"{"title": "Filed"}"#, &[("GROVE_EXTENSION", "classify")]);
+            .run_in(&args, r#"{"title": "Filed"}"#, &[("GROVE_EXTENSION", "classify")]);
         expect_eq!(told.code, Some(0));
         let answer = waiting.join().expect("an answer");
         expect_eq!(answer.status, 401);
@@ -1131,17 +1064,4 @@ fn a_capture_that_came_whole_is_made_though_the_connection_breaks() {
 
     let count = fs::read_dir(two.there.path("Life/Inbox/Trip")).map_or(0, Iterator::count);
     expect_eq!(count, 3000);
-}
-
-/// Makes the file a program that can be run. A process of its own writes a copy in its place: a file this process has
-/// open for writing is also open in what other tests start meanwhile, and Linux runs no file that is.
-fn make_executable(path: &std::path::Path) {
-    let done = std::process::Command::new("/bin/sh")
-        .args([
-            "-c",
-            "cp \"$0\" \"$0.new\" && chmod 755 \"$0.new\" && mv \"$0.new\" \"$0\"",
-        ])
-        .arg(path)
-        .status();
-    assert!(done.expect("sh runs").success(), "a program");
 }

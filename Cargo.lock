@@ -1560,6 +1560,10 @@ dependencies = [
 [[package]]
 name = "grove-testing"
 version = "0.5.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "grove-upheap"
@@ -4556,6 +4560,7 @@ version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "googletest",
+ "grove-testing",
  "indexmap",
  "mime_guess",
  "serde",

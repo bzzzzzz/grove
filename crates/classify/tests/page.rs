@@ -3,14 +3,15 @@
 
 mod common;
 
-use common::{Setup, answer, files, free_port, grove, with};
+use common::{Setup, answer, files, grove, with};
 use googletest::prelude::*;
+use grove_testing::{Killed, free_port};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -21,16 +22,6 @@ const FILED: &str = "Crafts/Bag Handles/Handle v4.txt";
 struct Site {
     setup: Setup,
     port: u16,
-}
-
-/// The server, stopped when dropped, so a failing test leaves nothing running.
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
 }
 
 struct Got {
@@ -99,11 +90,11 @@ impl Site {
         command
     }
 
-    fn serve(&self) -> Running {
+    fn serve(&self) -> Killed {
         let log = fs::File::create(self.setup.path("log")).expect("a log");
         let errors = log.try_clone().expect("a log");
         let mut command = self.grove(&["classify", "serve"]);
-        let running = Running(command.stdout(log).stderr(errors).spawn().expect("grove runs"));
+        let running = Killed(command.stdout(log).stderr(errors).spawn().expect("grove runs"));
         let start = Instant::now();
         while !self.log().contains("serving") {
             assert!(start.elapsed() < Duration::from_secs(30), "{}", self.log());

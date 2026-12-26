@@ -1,7 +1,11 @@
 [package]
 name = "grove-testing"
-description = "Where the tests find the programs they run and the repository's files, under Bazel and under Cargo."
+description = "What the tests share: where the programs they run and the repository's files are, under Bazel and under Cargo, and how to run them."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
