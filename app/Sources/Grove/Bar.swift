@@ -74,6 +74,9 @@ final class BarTextView: NSTextView {
 final class ChipButton: NSButton {
     var onPress: (() -> Void)?
 
+    // Also while another app has the keyboard, as it has when the bar waits in the corner.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     @objc func press() {
         onPress?()
     }
@@ -94,12 +97,22 @@ final class Bar: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private var chipsHeight: NSLayoutConstraint!
     private let noteLabel = NSTextField(labelWithString: "")
     private var shownChips: [Chip] = []
-    private var closing: Task<Void, Never>?
-    /// The pasteboard's change count when the bar was last closed, or at launch.
+    private let closeButton = ChipButton(title: "×", target: nil, action: nil)
+    /// Whether it waits in the corner for more, while the person works in another window.
+    private var isWaiting = false
+    /// Moves it to the corner once the mouse button is up, or closes it when nobody has come back to it.
+    private var leaving: Task<Void, Never>?
+    /// The pasteboard's change count when the bar last lost the keyboard, or at launch.
     private var seenCount = NSPasteboard.general.changeCount
     private var offer: String?
 
-    var isVisible: Bool { panel.isVisible }
+    /// How long it waits in the corner without use.
+    private static let patience: Duration = .seconds(60)
+    private static let width: CGFloat = 600
+    private static let waitingWidth: CGFloat = 340
+
+    /// Whether it is open and the keyboard is its own.
+    var isInUse: Bool { panel.isVisible && panel.isKeyWindow }
 
     init(core: Core) {
         self.core = core
@@ -119,52 +132,77 @@ final class Bar: NSObject, NSTextViewDelegate, NSWindowDelegate {
         update()
     }
 
+    /// Opens it, or takes the keyboard back to it where it waits.
     func show() {
-        closing?.cancel()
-        let pasteboard = NSPasteboard.general
-        offer = pasteboard.changeCount == seenCount ? nil : Pasteboards.offer(from: pasteboard)
-        update()
-        position()
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(textView)
+        if !panel.isVisible {
+            isWaiting = false
+            offerCopied()
+            position()
+        }
+        refocus()
         Task { await core.refresh() }
     }
 
     func close() {
-        closing?.cancel()
+        leaving?.cancel()
         seenCount = NSPasteboard.general.changeCount
         offer = nil
+        isWaiting = false
         panel.orderOut(nil)
     }
 
-    /// Clicking elsewhere closes it, keeping the draft, so the next key press opens it ready to type in.
-    func windowDidResignKey(_ notification: Notification) {
-        if NSEvent.pressedMouseButtons & 1 == 0 {
-            close()
-        } else {
-            closeAfterMouseUp()
-        }
+    /// Offers what was copied since the bar last had the keyboard.
+    private func offerCopied() {
+        let pasteboard = NSPasteboard.general
+        offer = pasteboard.changeCount == seenCount ? nil : Pasteboards.offer(from: pasteboard)
+        update()
     }
 
-    /// Pressing on a file in another app can make that app key before the drop; wait for the button to come up,
-    /// and close only if the bar didn't get the key back from the drop.
-    private func closeAfterMouseUp() {
-        closing?.cancel()
-        closing = Task {
+    /// Working elsewhere keeps it, in the corner, so that things can be collected from several windows.
+    func windowDidResignKey(_ notification: Notification) {
+        // Closing it takes the keyboard from it too.
+        guard panel.isVisible else { return }
+        seenCount = NSPasteboard.general.changeCount
+        leaving?.cancel()
+        leaving = Task {
             do {
-                while NSEvent.pressedMouseButtons & 1 != 0 { try await Task.sleep(for: .milliseconds(50)) }
+                // Pressing on a file in another app can make that app key before the drop, which is aimed at where the
+                // bar is now: wait for the button to come up, and stay if the drop gave the keyboard back.
+                if NSEvent.pressedMouseButtons & 1 != 0 {
+                    try await Self.mouseUp()
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+                guard panel.isVisible, !panel.isKeyWindow else { return }
+                isWaiting = true
+                offer = nil
+                update()
+                moveToCorner()
+                try await Task.sleep(for: Self.patience)
+                // Something may be on its way to it.
+                try await Self.mouseUp()
                 try await Task.sleep(for: .milliseconds(250))
             } catch {
                 return
             }
-            guard !Task.isCancelled, panel.isVisible, !panel.isKeyWindow else { return }
-            close()
+            if panel.isVisible, !panel.isKeyWindow { close() }
         }
     }
 
-    /// After a drop or a paste, so the note can be typed at once.
+    func windowDidBecomeKey(_ notification: Notification) {
+        leaving?.cancel()
+        guard isWaiting else { return }
+        isWaiting = false
+        offerCopied()
+        moveToCorner()
+    }
+
+    private static func mouseUp() async throws {
+        while NSEvent.pressedMouseButtons & 1 != 0 { try await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// Gives it the keyboard, also after a drop or a paste, so the note can be typed at once.
     private func refocus() {
-        closing?.cancel()
+        leaving?.cancel()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(textView)
     }
@@ -212,7 +250,14 @@ final class Bar: NSObject, NSTextViewDelegate, NSWindowDelegate {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         noteLabel.textColor = .secondaryLabelColor
         noteLabel.setContentHuggingPriority(.required, for: .horizontal)
-        let info = NSStackView(views: [icon, graphLabel, hint, spacer, noteLabel, offerLabel])
+        closeButton.isBordered = false
+        closeButton.toolTip = "Close and keep what is in it"
+        closeButton.setAccessibilityLabel("Close")
+        closeButton.setContentHuggingPriority(.required, for: .horizontal)
+        closeButton.onPress = { [weak self] in self?.close() }
+        closeButton.target = closeButton
+        closeButton.action = #selector(ChipButton.press)
+        let info = NSStackView(views: [icon, graphLabel, hint, spacer, noteLabel, offerLabel, closeButton])
         info.spacing = 6
         graphLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
@@ -261,8 +306,19 @@ final class Bar: NSObject, NSTextViewDelegate, NSWindowDelegate {
         panel.layoutIfNeeded()
         let size = panel.contentView?.fittingSize ?? panel.frame.size
         let frame = NSRect(
-            x: area.midX - 300, y: area.maxY - area.height / 3 - size.height / 2, width: 600, height: size.height)
+            x: area.midX - Self.width / 2, y: area.maxY - area.height / 3 - size.height / 2, width: Self.width,
+            height: size.height)
         panel.setFrame(frame, display: true)
+    }
+
+    /// The top right corner of the screen it is on: small while it waits, and as wide as ever to be typed in. The right
+    /// edge stays, so what is clicked there doesn't move away.
+    private func moveToCorner() {
+        guard let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let width = isWaiting ? Self.waitingWidth : Self.width
+        let height = panel.frame.height
+        let frame = NSRect(x: area.maxX - width - 12, y: area.maxY - height - 12, width: width, height: height)
+        panel.setFrame(frame, display: true, animate: true)
     }
 
     /// Opens the bar with what was dropped on the menu bar icon, and the keyboard for the note.
@@ -397,7 +453,8 @@ final class Bar: NSObject, NSTextViewDelegate, NSWindowDelegate {
             return
         }
         graphLabel.textColor = .labelColor
-        hint.stringValue = "⇥ change"
+        // The key is the bar's only while it has the keyboard.
+        hint.stringValue = isWaiting ? "" : "⇥ change"
         let destination = core.destination
         graphLabel.stringValue = "\(name) · \(destination?.text ?? "…")"
         let look: (String, NSColor)?

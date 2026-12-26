@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         bar = Bar(core: core)
         shortcut = Shortcut { [bar] in
             guard let bar else { return }
-            if bar.isVisible { bar.close() } else { bar.show() }
+            if bar.isInUse { bar.close() } else { bar.show() }
         }
         missing = MissingWindow(core: core)
         extensions = Extensions(tools: tools)
