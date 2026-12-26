@@ -1,12 +1,15 @@
 //! `apply` on graph folders: what is written, in what form, and how an interrupted one is finished.
 
+mod common;
+
+use common::{apply, edits, put};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
-use typed_graph_core::{Applied, ApplyOptions, ApplyRefusal, Edit, Graph, Ref, Writer};
-use typed_graph_files::{ApplyError, WriteError, apply, read_graph, recover};
+use typed_graph_core::{Applied, ApplyOptions, ApplyRefusal, Graph, Ref, Writer};
+use typed_graph_files::{ApplyError, WriteError, read_graph, recover};
 
 const DECLARATIONS: &str = "\
 [fields]
@@ -24,19 +27,11 @@ price = { kind = \"number\" }
 
 /// A graph folder holding the given files, declaring a type `thing`.
 fn graph(files: &[(&str, &[u8])]) -> TempDir {
-    let dir = TempDir::new().expect("a temp dir");
-    put(dir.path(), "graph.toml", b"format = \"0.1\"\n");
-    put(dir.path(), ".tree.toml", DECLARATIONS.as_bytes());
+    let dir = common::graph(&[(".tree.toml", DECLARATIONS)]);
     for (path, content) in files {
         put(dir.path(), path, content);
     }
     dir
-}
-
-fn put(root: &Path, path: &str, content: &[u8]) {
-    let full = root.join(path);
-    fs::create_dir_all(full.parent().expect("a parent")).expect("created folders");
-    fs::write(full, content).expect("written file");
 }
 
 fn read(root: &Path, path: &str) -> String {
@@ -45,10 +40,6 @@ fn read(root: &Path, path: &str) -> String {
 
 fn exists(root: &Path, path: &str) -> bool {
     root.join(path).exists()
-}
-
-fn edits(value: Value) -> Vec<Edit> {
-    serde_json::from_value(value).expect("valid edits")
 }
 
 fn run(dir: &TempDir, value: Value) -> std::result::Result<Applied, ApplyError> {

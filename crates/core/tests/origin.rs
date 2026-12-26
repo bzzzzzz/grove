@@ -1,5 +1,8 @@
 //! `origin`: who wrote a record, and which parts nobody has checked since an agent wrote them.
 
+mod common;
+
+use common::{note, path, record, text};
 use googletest::prelude::*;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -9,14 +12,6 @@ use typed_graph_core::{
     RecordInput, TypeDecl, Writer, apply,
 };
 
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
-
 fn origin(by: Option<Writer>, unconfirmed: &[&str]) -> Origin {
     Origin {
         by,
@@ -25,10 +20,6 @@ fn origin(by: Option<Writer>, unconfirmed: &[&str]) -> Origin {
             .map(|part| (*part).to_owned())
             .collect::<BTreeSet<_>>(),
     }
-}
-
-fn text(value: &str) -> FieldValue {
-    FieldValue::Text(value.into())
 }
 
 /// The root, which declares the fields and an unchangeable type, then 1 `Dir`, 2 `Doc` with a field and a link,
@@ -68,21 +59,18 @@ fn graph() -> Vec<RecordInput> {
     doc.fields
         .insert("signed".into(), FieldValue::Date("2026-01-01".into()));
     doc.fields.insert("tags".into(), FieldValue::Many(vec![text("a")]));
-    let note = RecordInput {
-        blob: Some(BlobInfo {
-            media_type: "text/markdown".into(),
-            extension: "md".into(),
-            size: 0,
-            hash: String::new(),
-        }),
-        text: Some("hi".into()),
-        ..record(0, "Note")
-    };
     let locked = RecordInput {
         r#type: Some("locked".into()),
         ..record(0, "Locked")
     };
-    vec![root, record(0, "Dir"), doc, locked, note, record(0, "Fresh")]
+    vec![
+        root,
+        record(0, "Dir"),
+        doc,
+        locked,
+        note(0, "Note", "hi"),
+        record(0, "Fresh"),
+    ]
 }
 
 fn with_origin(mut records: Vec<RecordInput>, name: &str, origin: Origin) -> Vec<RecordInput> {
@@ -110,10 +98,6 @@ fn origin_of(outcome: &Outcome, name: &str) -> Option<Origin> {
         .iter()
         .find(|record| record.name == name)
         .and_then(|record| record.origin.clone())
-}
-
-fn path(p: &str) -> Value {
-    json!({"path": p})
 }
 
 fn code(result: std::result::Result<Outcome, ApplyRefusal>) -> Option<&'static str> {

@@ -1,44 +1,22 @@
 //! The query language, through `Graph::query`: how it is read, and what it matches.
 
+mod common;
+
+use common::{blob, field, record, text, typed, with_field};
 use googletest::prelude::*;
 use indexmap::IndexMap;
 use jiff::tz::{Offset, TimeZone};
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::json;
 use typed_graph_core::{
-    BlobInfo, Content, Declarations, FieldDecl, FieldKind, FieldValue, Graph, Number, Origin, QueryOptions,
-    RecordInput, Refusal, TypeDecl, Writer,
+    Content, Declarations, FieldDecl, FieldKind, FieldValue, Graph, Number, Origin, QueryOptions, RecordInput, Refusal,
+    TypeDecl, Writer,
 };
 
 /// 2026-01-31 12:00 in a zone two hours ahead of UTC.
 fn now() -> ZonedDateTime {
     let instant: Timestamp = "2026-01-31T10:00:00Z".parse().expect("a timestamp");
     instant.to_zoned_datetime(TimeZone::fixed(Offset::constant(2)))
-}
-
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
-
-fn blob(home: usize, name: &str, extension: &str, media_type: &str, text: Option<&str>) -> RecordInput {
-    RecordInput {
-        blob: Some(BlobInfo {
-            media_type: media_type.into(),
-            extension: extension.into(),
-            size: 0,
-            hash: String::new(),
-        }),
-        text: text.map(str::to_owned),
-        ..record(home, name)
-    }
-}
-
-fn text(value: &str) -> FieldValue {
-    FieldValue::Text(value.into())
 }
 
 fn many(values: Vec<FieldValue>) -> FieldValue {
@@ -51,20 +29,6 @@ fn group(entries: Vec<(&str, FieldValue)>) -> FieldValue {
 
 fn int(value: i64) -> FieldValue {
     FieldValue::Number(Number::Integer(value))
-}
-
-fn with(mut input: RecordInput, name: &str, value: FieldValue) -> RecordInput {
-    input.fields.insert(name.to_owned(), value);
-    input
-}
-
-fn typed(mut input: RecordInput, type_name: &str) -> RecordInput {
-    input.r#type = Some(type_name.to_owned());
-    input
-}
-
-fn field(kind: FieldKind) -> FieldDecl {
-    FieldDecl::of_kind(kind)
 }
 
 fn declarations() -> Declarations {
@@ -140,17 +104,17 @@ fn root() -> RecordInput {
 /// The records of the tests, by index: 1 A, 2 B, 3 C, 4 A/Kid, 5 S, 6 Notes, 7 Notes/N1, 8 Notes/N2, 9 Notes/T,
 /// 10 .service, 11 .service/x, 12 P, 13 P/Q, 14 Ord, 15-18 Ord/O1..O4, 19 T1, 20 T2, 21 Dup1, 22 dup1, 23 D, 24 Z.
 fn world() -> Graph {
-    let a = with(record(0, "A"), "label", text("Alpha"));
-    let a = with(a, "kind", text("a"));
-    let a = with(a, "count", int(3));
-    let a = with(a, "done", FieldValue::Boolean(true));
-    let a = with(a, "due", FieldValue::Date("2026-02-01".into()));
-    let a = with(a, "at", FieldValue::Datetime("2026-02-01T10:00:00Z".into()));
-    let a = with(a, "site", text("https://x.org/Foo"));
-    let a = with(a, "owner", text("B"));
-    let a = with(a, "tags", many(vec![text("x"), text("y")]));
-    let a = with(a, "address", group(vec![("city", text("Paris")), ("zip", int(75))]));
-    let a = with(a, "memo", text("hi there"));
+    let a = with_field(record(0, "A"), "label", text("Alpha"));
+    let a = with_field(a, "kind", text("a"));
+    let a = with_field(a, "count", int(3));
+    let a = with_field(a, "done", FieldValue::Boolean(true));
+    let a = with_field(a, "due", FieldValue::Date("2026-02-01".into()));
+    let a = with_field(a, "at", FieldValue::Datetime("2026-02-01T10:00:00Z".into()));
+    let a = with_field(a, "site", text("https://x.org/Foo"));
+    let a = with_field(a, "owner", text("B"));
+    let a = with_field(a, "tags", many(vec![text("x"), text("y")]));
+    let a = with_field(a, "address", group(vec![("city", text("Paris")), ("zip", int(75))]));
+    let a = with_field(a, "memo", text("hi there"));
     let a = RecordInput {
         id: Some("a-id".into()),
         title: Some("The Alpha".into()),
@@ -159,19 +123,19 @@ fn world() -> Graph {
         sources: Some(vec![group(vec![("at", text("u")), ("kind", text("repo"))])]),
         ..a
     };
-    let b = with(record(0, "B"), "label", text("Beta"));
-    let b = with(b, "count", int(10));
-    let b = with(b, "due", FieldValue::Date("2026-01-15".into()));
-    let b = with(b, "status", text("closed"));
-    let b = with(b, "owner", text("C"));
-    let b = with(b, "quotes", many(vec![text("A")]));
-    let c = with(record(0, "C"), "label", text("gamma"));
-    let c = with(c, "kind", text("zzz"));
-    let c = with(c, "count", text("ten"));
-    let c = with(c, "weight", FieldValue::Number(Number::Float(2.5)));
-    let c = with(c, "when", FieldValue::Date("2026-01-01".into()));
-    let c = with(c, "lunch", FieldValue::Time("12:00:00".into()));
-    let c = with(c, "address", group(vec![("city", int(5)), ("zip", int(3))]));
+    let b = with_field(record(0, "B"), "label", text("Beta"));
+    let b = with_field(b, "count", int(10));
+    let b = with_field(b, "due", FieldValue::Date("2026-01-15".into()));
+    let b = with_field(b, "status", text("closed"));
+    let b = with_field(b, "owner", text("C"));
+    let b = with_field(b, "quotes", many(vec![text("A")]));
+    let c = with_field(record(0, "C"), "label", text("gamma"));
+    let c = with_field(c, "kind", text("zzz"));
+    let c = with_field(c, "count", text("ten"));
+    let c = with_field(c, "weight", FieldValue::Number(Number::Float(2.5)));
+    let c = with_field(c, "when", FieldValue::Date("2026-01-01".into()));
+    let c = with_field(c, "lunch", FieldValue::Time("12:00:00".into()));
+    let c = with_field(c, "address", group(vec![("city", int(5)), ("zip", int(3))]));
     let s = RecordInput {
         parent: Some(vec![text("A")]),
         ..record(0, "S")
@@ -206,16 +170,20 @@ fn world() -> Graph {
         p,
         record(12, "Q"),
         record(0, "Ord"),
-        with(with(record(14, "O1"), "count", int(2)), "tags", many(vec![text("a")])),
-        with(record(14, "O2"), "count", int(1)),
+        with_field(
+            with_field(record(14, "O1"), "count", int(2)),
+            "tags",
+            many(vec![text("a")]),
+        ),
+        with_field(record(14, "O2"), "count", int(1)),
         record(14, "O3"),
-        with(record(14, "O4"), "count", int(1)),
+        with_field(record(14, "O4"), "count", int(1)),
         typed(record(0, "T1"), "task"),
-        with(typed(record(0, "T2"), "task"), "req", text("set")),
+        with_field(typed(record(0, "T2"), "task"), "req", text("set")),
         record(0, "Dup1"),
         record(0, "dup1"),
-        with(record(0, "D"), "owner", text("Nowhere")),
-        with(record(0, "Z"), "due", FieldValue::Date("2026-02-28".into())),
+        with_field(record(0, "D"), "owner", text("Nowhere")),
+        with_field(record(0, "Z"), "due", FieldValue::Date("2026-02-28".into())),
         view,
     ])
 }
@@ -275,9 +243,9 @@ fn and_binds_tighter_than_or_and_not_tighter_than_and() {
 fn quoted_strings_take_two_escapes_and_any_other_backslash_is_itself() {
     let graph = world();
     let tricky = vec![
-        with(record(0, "Q1"), "label", text("say \"hi\"")),
-        with(record(0, "Q2"), "label", text("back\\slash")),
-        with(record(0, "Q3"), "label", text("a\\nb")),
+        with_field(record(0, "Q1"), "label", text("say \"hi\"")),
+        with_field(record(0, "Q2"), "label", text("back\\slash")),
+        with_field(record(0, "Q3"), "label", text("a\\nb")),
     ];
     let mut records = vec![root()];
     records.extend(tricky);
@@ -299,7 +267,7 @@ fn a_field_may_be_quoted_or_in_backticks_and_is_compared_by_key() {
     expect_eq!(run(&graph, "where `label` = Alpha"), paths(&["A"]));
     expect_eq!(run(&graph, "where `address`.`city` = Paris"), paths(&["A"]));
     expect_eq!(run(&graph, "where address.CITY = Paris"), paths(&["A"]));
-    let ordered = Graph::load(vec![root(), with(record(0, "R"), "order", text("x"))]);
+    let ordered = Graph::load(vec![root(), with_field(record(0, "R"), "order", text("x"))]);
     expect_eq!(run(&ordered, "where `order` = x"), paths(&["R"]));
 }
 
@@ -887,8 +855,8 @@ fn text_holds_whole_words_ignoring_case() {
 fn a_bare_now_or_today_is_text_where_no_time_is_held() {
     let graph = Graph::load(vec![
         root(),
-        with(record(0, "Today"), "when", text("now")),
-        with(record(0, "B"), "when", text("now-playing")),
+        with_field(record(0, "Today"), "when", text("now")),
+        with_field(record(0, "B"), "when", text("now-playing")),
     ]);
 
     expect_eq!(run(&graph, "where name = today"), paths(&["Today"]));
@@ -912,7 +880,7 @@ fn an_inverse_leads_to_its_holder_when_a_sibling_has_the_same_name() {
     let graph = Graph::load(vec![
         root(),
         record(0, "T"),
-        with(blob(0, "Scan", "md", "text/markdown", None), "quotes", quotes),
+        with_field(blob(0, "Scan", "md", "text/markdown", None), "quotes", quotes),
         blob(0, "Scan", "txt", "text/plain", None),
     ]);
 

@@ -1,16 +1,11 @@
 //! `replaces`: the built-in relation to the records a record supersedes, its inverse and its cycles.
 
-use googletest::prelude::*;
-use serde_json::{Value, json};
-use typed_graph_core::{ApplyOptions, Edit, FieldValue, Graph, RecordInput, Ref, SearchOptions, apply};
+mod common;
 
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
+use common::{graph_of, record, run, search};
+use googletest::prelude::*;
+use serde_json::json;
+use typed_graph_core::{FieldValue, Graph, RecordInput, Ref, SearchOptions};
 
 fn replacing(home: usize, name: &str, targets: &[&str]) -> RecordInput {
     RecordInput {
@@ -22,14 +17,6 @@ fn replacing(home: usize, name: &str, targets: &[&str]) -> RecordInput {
         ),
         ..record(home, name)
     }
-}
-
-fn graph(records: Vec<RecordInput>) -> Graph {
-    let root = RecordInput {
-        name: "root".into(),
-        ..Default::default()
-    };
-    Graph::load(std::iter::once(root).chain(records).collect())
 }
 
 fn view(graph: &Graph, path: &str) -> typed_graph_core::RecordView {
@@ -57,19 +44,13 @@ fn found(graph: &Graph, replaced: bool) -> Vec<String> {
         replaced,
         ..Default::default()
     };
-    let hits = graph.search("memo", &options);
+    let hits = search(graph, "memo", &options);
     hits.iter().map(|&idx| graph.view(idx, true).path).collect()
-}
-
-fn run(records: Vec<RecordInput>, edits: Value) -> typed_graph_core::Outcome {
-    let edits: Vec<Edit> = serde_json::from_value(edits).expect("the edits are valid");
-    let mut new_id = || "id".to_owned();
-    apply(records, &edits, &ApplyOptions::default(), &mut new_id).expect("the edits apply")
 }
 
 #[gtest]
 fn a_replaced_record_shows_what_replaces_it() {
-    let graph = graph(vec![record(0, "Old"), replacing(0, "New", &["Old"])]);
+    let graph = graph_of(vec![record(0, "Old"), replacing(0, "New", &["Old"])]);
 
     expect_eq!(replaced_by(&graph, "Old"), vec!["New"]);
     expect_eq!(replaced_by(&graph, "New"), Vec::<String>::new());
@@ -79,7 +60,7 @@ fn a_replaced_record_shows_what_replaces_it() {
 #[gtest]
 fn records_on_a_cycle_read_as_current_and_say_so() {
     // Self is a cycle of one, P and Q of two, R replaces P from outside, and Q replaces Z, which is not on it.
-    let graph = graph(vec![
+    let graph = graph_of(vec![
         replacing(0, "Self", &["Self"]),
         replacing(0, "P", &["Q"]),
         replacing(0, "Q", &["P", "Z"]),
@@ -107,7 +88,7 @@ fn search_leaves_out_replaced_records_unless_asked() {
     old.title = Some("memo old".into());
     let mut new = replacing(0, "New", &["Old"]);
     new.title = Some("memo new".into());
-    let graph = graph(vec![old, new]);
+    let graph = graph_of(vec![old, new]);
 
     expect_eq!(found(&graph, false), vec!["New"]);
     expect_eq!(found(&graph, true), vec!["New", "Old"]);
@@ -132,11 +113,13 @@ fn replaces_is_written_like_related() {
             {"add": {"path": "C"}, "field": "replaces", "value": {"to": {"path": "A"}}},
             {"remove": {"path": "C"}, "field": "replaces", "value": {"to": {"path": "B"}}},
         ]),
-    );
+    )
+    .expect("the edits apply");
     let c = outcome.records.iter().find(|record| record.name == "C").expect("C");
     expect_eq!(c.replaces, Some(vec![FieldValue::Text("A".into())]));
 
-    let cleared = run(outcome.records, json!([{"unset": {"path": "C"}, "field": "replaces"}]));
+    let cleared =
+        run(outcome.records, json!([{"unset": {"path": "C"}, "field": "replaces"}])).expect("the edits apply");
     let c = cleared.records.iter().find(|record| record.name == "C").expect("C");
     expect_eq!(c.replaces, None);
 }
@@ -153,7 +136,7 @@ fn a_move_rewrites_the_links_of_replaces() {
         record(0, "Dir"),
     ];
 
-    let outcome = run(records, json!([{"move": {"path": "Old"}, "to": {"path": "Dir"}}]));
+    let outcome = run(records, json!([{"move": {"path": "Old"}, "to": {"path": "Dir"}}])).expect("the edits apply");
 
     let new = outcome.records.iter().find(|record| record.name == "New").expect("New");
     expect_eq!(new.replaces, Some(vec![FieldValue::Text("Dir/Old".into())]));
@@ -161,8 +144,8 @@ fn a_move_rewrites_the_links_of_replaces() {
 
 #[gtest]
 fn the_revision_ignores_the_order_of_replaces() {
-    let one = graph(vec![record(0, "A"), record(0, "B"), replacing(0, "C", &["A", "B"])]);
-    let other = graph(vec![record(0, "A"), record(0, "B"), replacing(0, "C", &["B", "A"])]);
+    let one = graph_of(vec![record(0, "A"), record(0, "B"), replacing(0, "C", &["A", "B"])]);
+    let other = graph_of(vec![record(0, "A"), record(0, "B"), replacing(0, "C", &["B", "A"])]);
 
     expect_eq!(view(&one, "C").revision, view(&other, "C").revision);
 }

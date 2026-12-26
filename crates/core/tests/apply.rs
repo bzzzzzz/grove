@@ -1,5 +1,8 @@
 //! `apply` on records held in memory, through the public API.
 
+mod common;
+
+use common::{blob, field, find, path, record, text, typed};
 use googletest::prelude::*;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -9,45 +12,16 @@ use typed_graph_core::{
     Number, Outcome, RecordInput, Ref, SourceKind, TypeDecl, apply,
 };
 
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
-
-fn note(home: usize, name: &str) -> RecordInput {
-    let blob = BlobInfo {
-        media_type: "text/markdown".into(),
-        extension: "md".into(),
-        size: 0,
-        hash: String::new(),
-    };
-    RecordInput {
-        blob: Some(blob),
-        ..record(home, name)
-    }
-}
-
-fn typed(mut input: RecordInput, type_name: &str) -> RecordInput {
-    input.r#type = Some(type_name.to_owned());
-    input
-}
-
-fn text(value: &str) -> FieldValue {
-    FieldValue::Text(value.into())
-}
-
-fn field(kind: FieldKind) -> FieldDecl {
-    FieldDecl::of_kind(kind)
-}
-
 fn many(kind: FieldKind) -> FieldDecl {
     FieldDecl {
         many: true,
         ..field(kind)
     }
+}
+
+/// A Markdown file whose text isn't known.
+fn note(home: usize, name: &str) -> RecordInput {
+    blob(home, name, "md", "text/markdown", None)
 }
 
 fn choice(choices: &[&str]) -> FieldDecl {
@@ -164,20 +138,8 @@ fn refusal_code(result: std::result::Result<Outcome, ApplyRefusal>) -> Option<&'
     result.err().map(|refusal| refusal.code)
 }
 
-fn find<'a>(outcome: &'a Outcome, name: &str) -> &'a RecordInput {
-    outcome
-        .records
-        .iter()
-        .find(|record| record.name == name)
-        .expect("a record with the name")
-}
-
 fn problem_codes(refusal: &ApplyRefusal) -> Vec<&str> {
     refusal.problems.iter().map(|e| e.problem.code.as_str()).collect()
-}
-
-fn path(p: &str) -> Value {
-    json!({"path": p})
 }
 
 #[gtest]

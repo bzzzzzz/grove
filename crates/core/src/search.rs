@@ -196,13 +196,6 @@ impl Graph {
         found.into_iter().map(|(_, hit)| hit).collect()
     }
 
-    /// The same, with an index made for this one search from the texts the graph itself holds.
-    pub fn search(&self, text: &str, options: &SearchOptions) -> Vec<usize> {
-        let index = self.index_words(|idx| Some(Arc::new(Words::of([self.text(idx)?]))));
-        let found = self.search_in(&index, text, options);
-        found.into_iter().map(|hit| hit.record).collect()
-    }
-
     /// The records a search with these options looks at.
     pub fn searched(&self, options: &SearchOptions) -> Vec<usize> {
         let types: HashSet<String> = options.types.iter().map(|name| key_of(name)).collect();

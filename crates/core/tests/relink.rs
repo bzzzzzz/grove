@@ -1,42 +1,12 @@
 //! Links after a move, a copy, a first child and a last child, through `apply`.
 
+mod common;
+
+use common::{blob, find, note, path, record, run, text};
 use googletest::prelude::*;
 use indexmap::IndexMap;
-use serde_json::{Value, json};
-use typed_graph_core::{
-    ApplyOptions, ApplyRefusal, BlobInfo, Declarations, Edit, FieldDecl, FieldKind, FieldValue, Outcome, RecordInput,
-    TypeDecl, apply,
-};
-
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
-
-fn blob(media_type: &str, extension: &str, text: Option<&str>, home: usize, name: &str) -> RecordInput {
-    let info = BlobInfo {
-        media_type: media_type.into(),
-        extension: extension.into(),
-        size: 0,
-        hash: String::new(),
-    };
-    RecordInput {
-        blob: Some(info),
-        text: text.map(str::to_owned),
-        ..record(home, name)
-    }
-}
-
-fn note(home: usize, name: &str, text: &str) -> RecordInput {
-    blob("text/markdown", "md", Some(text), home, name)
-}
-
-fn text(value: &str) -> FieldValue {
-    FieldValue::Text(value.into())
-}
+use serde_json::json;
+use typed_graph_core::{Declarations, FieldDecl, FieldKind, FieldValue, RecordInput, TypeDecl};
 
 fn link_decl(many: bool) -> FieldDecl {
     FieldDecl {
@@ -74,24 +44,6 @@ fn root() -> RecordInput {
     }
 }
 
-fn run(records: Vec<RecordInput>, edits: Value) -> std::result::Result<Outcome, ApplyRefusal> {
-    let edits: Vec<Edit> = serde_json::from_value(edits).expect("valid edits");
-    let mut new_id = || "id".to_owned();
-    apply(records, &edits, &ApplyOptions::default(), &mut new_id)
-}
-
-fn path(p: &str) -> Value {
-    json!({"path": p})
-}
-
-fn find<'a>(outcome: &'a Outcome, name: &str) -> &'a RecordInput {
-    outcome
-        .records
-        .iter()
-        .find(|record| record.name == name)
-        .expect("a record with the name")
-}
-
 /// `Docs/Doc.md` with the text, next to `Docs/Sub` that holds `My Target.md`, `Café.md`, `Pic.jpg` and the note
 /// `Task` with a child `Part`; and the empty folder `Archive`. `Sub` is moved into `Archive`, and the text of `Doc`
 /// answered.
@@ -103,7 +55,7 @@ fn after_moving_sub(doc: &str) -> String {
         record(1, "Sub"),
         note(3, "My Target", ""),
         note(3, "Café", ""),
-        blob("image/jpeg", "jpg", None, 3, "Pic"),
+        blob(3, "Pic", "jpg", "image/jpeg", None),
         note(3, "Task", ""),
         note(7, "Part", ""),
         record(0, "Archive"),
@@ -186,8 +138,8 @@ fn parts(text_of_doc: &str) -> Vec<RecordInput> {
         root(),
         doc,
         record(0, "Parts"),
-        blob("model/3mf", "3mf", None, 2, "clip"),
-        blob("model/stl", "stl", None, 2, "other"),
+        blob(2, "clip", "3mf", "model/3mf", None),
+        blob(2, "other", "stl", "model/stl", None),
         record(0, ".service"),
         RecordInput {
             fields: [(
@@ -225,7 +177,7 @@ fn a_second_file_of_the_name_puts_the_extension_in_the_links_to_the_first() -> R
 fn a_new_file_takes_over_no_link_to_the_one_named_like_it() -> Result<()> {
     let mut records = parts("[a](Parts/IMG.CR2)");
     records[1].fields["friend"] = text("Parts/IMG.CR2");
-    records.push(blob("application/xml", "xmp", None, 2, "IMG.CR2"));
+    records.push(blob(2, "IMG.CR2", "xmp", "application/xml", None));
     let content = json!({"mediaType": "image/x-canon-cr2", "extension": "CR2", "bytes": ""});
 
     let outcome = run(
@@ -244,7 +196,7 @@ fn a_new_record_named_like_the_file_of_a_folder_takes_over_no_link_to_it() -> Re
     // The photo has a record below it, so its path is `Parts/IMG`.
     let mut records = parts("[a](Parts/IMG.CR2)");
     records[1].fields["friend"] = text("Parts/IMG.CR2");
-    records.push(blob("image/x-canon-cr2", "CR2", None, 2, "IMG"));
+    records.push(blob(2, "IMG", "CR2", "image/x-canon-cr2", None));
     records.push(record(7, "kid"));
     let content = json!({"mediaType": "application/xml", "extension": "xmp", "bytes": ""});
 
@@ -263,7 +215,7 @@ fn a_new_record_named_like_the_file_of_a_folder_takes_over_no_link_to_it() -> Re
 fn a_link_with_the_extension_drops_it_when_it_would_lead_to_a_sibling() -> Result<()> {
     let mut records = parts("[a](Parts/clip.3mf) [[Parts/clip.3mf]]");
     records[1].fields["friend"] = text("Parts/clip.3mf");
-    records.push(blob("application/xml", "xmp", None, 2, "clip.3mf"));
+    records.push(blob(2, "clip.3mf", "xmp", "application/xml", None));
 
     // With a record below it, the file is a folder at the path `Parts/clip`.
     let outcome = run(
@@ -284,7 +236,7 @@ fn a_link_with_the_extension_drops_it_when_it_would_lead_to_a_sibling() -> Resul
 fn a_new_format_puts_the_new_extension_in_the_links() -> Result<()> {
     let mut records = parts("[a](Parts/clip.stl) [b](Parts/clip.3mf) [[clip.stl]]");
     records[1].fields["friend"] = text("Parts/clip.stl");
-    records.push(blob("model/stl", "stl", None, 2, "clip"));
+    records.push(blob(2, "clip", "stl", "model/stl", None));
     let blob = json!({"mediaType": "model/step", "extension": "step", "bytes": ""});
 
     let outcome = run(records, json!([{"content": path("Parts/clip.stl"), "blob": blob}])).or_fail()?;
@@ -419,7 +371,7 @@ fn stored_links_in_every_place_are_rewritten_with_their_notes() -> Result<()> {
     let records = vec![
         root(),
         record(0, "A"),
-        blob("application/pdf", "pdf", None, 1, "Thing"),
+        blob(1, "Thing", "pdf", "application/pdf", None),
         record(0, "B"),
         holder,
     ];
@@ -693,7 +645,7 @@ fn a_path_in_a_moved_note_and_below_the_root_is_read_the_way_it_was_and_stays_re
         root(),
         note(0, "Doc", "[o](Other.md) ![p](Pic.jpg)"),
         note(0, "Other", ""),
-        blob("image/jpeg", "jpg", None, 0, "Pic"),
+        blob(0, "Pic", "jpg", "image/jpeg", None),
         record(0, "Archive"),
     ];
 
