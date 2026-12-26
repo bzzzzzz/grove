@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, ada_in_heap};
+use common::{HEAP, ada_in_heap, expect_added};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -20,16 +20,8 @@ async fn adding_a_reminder_says_when_it_joins_the_list() -> Result<()> {
         .await;
 
     // Assert
-    expect_that!(added.exited(0), eq(true));
-    expect_that!(added.stderr, eq(""));
-    expect_that!(added.stdout, starts_with("Added reminder \"Renew the domain\" ("));
+    let key = expect_added(&added, "reminder \"Renew the domain\"")?;
     expect_that!(added.stdout, ends_with("); it joins the list on 2099-03-12.\n"));
-    let key = added
-        .stdout
-        .split_once(" (")
-        .and_then(|(_, rest)| rest.split_once(')'))
-        .map(|(key, _)| key)
-        .context("a key")?;
     let item = server.read_item(&ada, HEAP, key).await?;
     expect_that!(item["kind"], eq("reminder"));
     expect_that!(item["due"]["date"], eq("2099-03-12"));

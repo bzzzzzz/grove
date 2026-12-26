@@ -529,6 +529,17 @@ mod tests {
 
     use super::*;
 
+    /// Sets up `dir`, whose instructions file is another name for `target`, and checks that the file is replaced by one
+    /// of its own and `target` left alone.
+    fn verify_replaced(dir: &Path, target: &Path) -> googletest::Result<()> {
+        set_up_directory(dir, Some("CLAUDE.md"))?;
+
+        let instructions = dir.join("CLAUDE.md");
+        verify_that!(std::fs::read_to_string(target)?, eq("mine"))?;
+        verify_that!(std::fs::symlink_metadata(&instructions)?.is_file(), eq(true))?;
+        verify_that!(std::fs::read_to_string(&instructions)?, eq(WORKSPACE_INSTRUCTIONS))
+    }
+
     #[gtest]
     fn an_instructions_file_that_is_a_symlink_is_replaced_and_its_target_left_alone() -> googletest::Result<()> {
         // Arrange: the instructions file is a link to a file elsewhere.
@@ -538,19 +549,7 @@ mod tests {
         std::fs::write(&target, "mine")?;
         std::os::unix::fs::symlink(&target, dir.path().join("CLAUDE.md"))?;
 
-        // Act
-        set_up_directory(dir.path(), Some("CLAUDE.md"))?;
-
-        // Assert
-        verify_that!(std::fs::read_to_string(&target)?, eq("mine"))?;
-        verify_that!(
-            std::fs::symlink_metadata(dir.path().join("CLAUDE.md"))?.is_file(),
-            eq(true)
-        )?;
-        verify_that!(
-            std::fs::read_to_string(dir.path().join("CLAUDE.md"))?,
-            eq(WORKSPACE_INSTRUCTIONS)
-        )
+        verify_replaced(dir.path(), &target)
     }
 
     #[gtest]
@@ -561,15 +560,7 @@ mod tests {
         std::fs::write(&target, "mine")?;
         std::fs::hard_link(&target, dir.path().join("CLAUDE.md"))?;
 
-        // Act
-        set_up_directory(dir.path(), Some("CLAUDE.md"))?;
-
-        // Assert
-        verify_that!(std::fs::read_to_string(&target)?, eq("mine"))?;
-        verify_that!(
-            std::fs::read_to_string(dir.path().join("CLAUDE.md"))?,
-            eq(WORKSPACE_INSTRUCTIONS)
-        )
+        verify_replaced(dir.path(), &target)
     }
 
     #[gtest]

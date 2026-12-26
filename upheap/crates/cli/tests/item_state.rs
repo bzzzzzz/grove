@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, ada_in_heap, ada_with_items, key};
+use common::{HEAP, ada_in_heap, ada_with_no_heap_set, expect_closed, key, with_item_after};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::Value;
@@ -39,15 +39,13 @@ async fn each_verb_moves_the_item_and_says_so() -> Result<()> {
 #[tokio::test]
 async fn repeating_a_verb_writes_nothing_and_says_it_is_already_so() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    let key = key(&items[0])?;
-    cli.run(&["item", "done", key]).await;
-    let version = server.read_item(&ada, HEAP, key).await?["version"].clone();
+    let (server, ada, cli, key) = with_item_after("done").await?;
+    let version = server.read_item(&ada, HEAP, &key).await?["version"].clone();
 
     // Act
-    let again = cli.run(&["item", "done", key]).await;
-    let as_json = cli.run(&["item", "done", key, "--json"]).await;
-    let quiet = cli.run(&["item", "done", key, "-q"]).await;
+    let again = cli.run(&["item", "done", &key]).await;
+    let as_json = cli.run(&["item", "done", &key, "--json"]).await;
+    let quiet = cli.run(&["item", "done", &key, "-q"]).await;
 
     // Assert
     expect_that!(again.stdout, eq(&format!("{key} is already Done.\n")));
@@ -55,7 +53,7 @@ async fn repeating_a_verb_writes_nothing_and_says_it_is_already_so() -> Result<(
     let read: Value = serde_json::from_str(&as_json.stdout)?;
     expect_that!(read["state"], eq("done"));
     expect_that!(quiet.stdout, eq(""));
-    expect_that!(server.read_item(&ada, HEAP, key).await?["version"], eq(&version));
+    expect_that!(server.read_item(&ada, HEAP, &key).await?["version"], eq(&version));
     Ok(())
 }
 
@@ -78,27 +76,16 @@ async fn a_state_change_is_quiet_with_quiet_and_the_item_with_json() -> Result<(
 #[tokio::test]
 async fn closing_a_wont_do_item_as_done_says_to_reopen_it_first() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    let key = key(&items[0])?;
-    cli.run(&["item", "wontdo", key]).await;
+    let (server, ada, cli, key) = with_item_after("wontdo").await?;
 
     // Act
-    let done = cli.run(&["item", "done", key]).await;
-    let as_json = cli.run(&["item", "done", key, "--json"]).await;
+    let done = cli.run(&["item", "done", &key]).await;
+    let as_json = cli.run(&["item", "done", &key, "--json"]).await;
 
     // Assert
-    expect_that!(done.exited(3), eq(true));
+    expect_closed(&done, &as_json, &key)?;
     expect_that!(done.stdout, eq(""));
-    expect_that!(done.stderr, contains_substring("(item_closed)"));
-    expect_that!(
-        done.stderr,
-        ends_with(format!(
-            "hint: reopen it first with `upheap item reopen ada/personal/{key}`\n"
-        ))
-    );
-    let problem: Value = serde_json::from_str(&as_json.stderr)?;
-    expect_that!(problem["code"], eq("item_closed"));
-    expect_that!(server.read_item(&ada, HEAP, key).await?["state"], eq("wont_do"));
+    expect_that!(server.read_item(&ada, HEAP, &key).await?["state"], eq("wont_do"));
     Ok(())
 }
 
@@ -180,9 +167,7 @@ async fn blocking_with_a_reason_says_it_and_repeating_it_writes_nothing() -> Res
 #[tokio::test]
 async fn a_bare_blocker_key_is_in_the_heap_of_the_item_named_by_path() -> Result<()> {
     // Arrange: no default heap, so only the item's own path says where anything is
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_with_no_heap_set().await?;
     let (a, b) = (key(&items[0])?, key(&items[1])?);
 
     // Act
@@ -226,17 +211,15 @@ async fn a_blocker_the_server_lacks_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn reopening_after_the_reopen_window_is_refused() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    let key = key(&items[0])?;
-    cli.run(&["item", "done", key]).await;
+    let (server, ada, cli, key) = with_item_after("done").await?;
     server.advance(Duration::from_days(8));
 
     // Act
-    let reopened = cli.run(&["item", "reopen", key]).await;
+    let reopened = cli.run(&["item", "reopen", &key]).await;
 
     // Assert
     expect_that!(reopened.exited(3), eq(true));
     expect_that!(reopened.stderr, contains_substring("(reopen_window_expired)"));
-    expect_that!(server.read_item(&ada, HEAP, key).await?["state"], eq("done"));
+    expect_that!(server.read_item(&ada, HEAP, &key).await?["state"], eq("done"));
     Ok(())
 }

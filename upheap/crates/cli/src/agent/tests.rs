@@ -58,6 +58,31 @@ async fn copilot_that_is_not_there_is_not_installed() {
     );
 }
 
+/// Checks that a review with pull requests gets the `arguments` of doing, in its own directory or not.
+pub(super) fn expect_same_as_doing<A: std::fmt::Debug + PartialEq>(arguments: impl Fn(Access, bool) -> A) {
+    for own_directory in [false, true] {
+        expect_that!(
+            arguments(Access::ReviewWithPullRequests, own_directory),
+            eq(&arguments(Access::Do, own_directory)),
+            "own directory: {own_directory}"
+        );
+    }
+}
+
+/// Checks that a review gets the `expected` arguments, in its own directory or not.
+pub(super) fn expect_review_arguments<A: std::fmt::Debug + PartialEq>(
+    arguments: impl Fn(Access, bool) -> A,
+    expected: &A,
+) {
+    for own_directory in [false, true] {
+        expect_that!(
+            arguments(Access::Review, own_directory),
+            eq(expected),
+            "own directory: {own_directory}"
+        );
+    }
+}
+
 mod processes {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
@@ -139,6 +164,34 @@ mod processes {
         }
     }
 
+    /// A script that notes its process number in `pid_file`, ignores being asked to end, and never ends on its own.
+    fn ignoring_the_request_to_end(pid_file: &Path) -> String {
+        format!(
+            "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
+            pid_file.display()
+        )
+    }
+
+    /// Checks that the run succeeded, and that its script, which noted in `seen` where it runs, ran in `run_dir`.
+    fn verify_ran_in(
+        result: std::result::Result<ToolReport, ToolError>,
+        seen: &Path,
+        run_dir: &Path,
+    ) -> googletest::Result<()> {
+        verify_that!(result?.failure, none())?;
+        verify_that!(
+            PathBuf::from(std::fs::read_to_string(seen)?.trim_end()),
+            eq(&run_dir.canonicalize()?)
+        )
+    }
+
+    /// Checks that `report` is what [`RESULT`] says.
+    fn verify_result_reported(report: &ToolReport) -> googletest::Result<()> {
+        verify_that!(report.cost_usd, eq(Some(0.25)))?;
+        verify_that!(report.failure, none())?;
+        verify_that!(report.last_message.as_deref(), eq(Some("fine")))
+    }
+
     #[gtest]
     #[tokio::test]
     async fn the_brief_arrives_on_stdin_the_environment_is_set_and_the_json_is_read() -> googletest::Result<()> {
@@ -156,10 +209,7 @@ mod processes {
         let report = tools.run(start(Access::Prepare)).await;
 
         // Assert
-        let report = report?;
-        verify_that!(report.cost_usd, eq(Some(0.25)))?;
-        verify_that!(report.failure, none())?;
-        verify_that!(report.last_message.as_deref(), eq(Some("fine")))?;
+        verify_result_reported(&report?)?;
         verify_that!(
             std::fs::read_to_string(dir.path().join("seen.stdin"))?,
             eq("The brief\nin two lines\n")
@@ -225,11 +275,7 @@ mod processes {
         let report = tools.run(start_in(&run_dir)).await;
 
         // Assert
-        verify_that!(report?.failure, none())?;
-        verify_that!(
-            PathBuf::from(std::fs::read_to_string(&seen)?.trim_end()),
-            eq(&run_dir.canonicalize()?)
-        )?;
+        verify_ran_in(report, &seen, &run_dir)?;
         verify_that!(
             std::fs::read_to_string(run_dir.join("CLAUDE.md"))?,
             contains_substring("keeps this directory for one Upheap item")
@@ -294,11 +340,7 @@ mod processes {
         let result = tools.run(start_in(&run_dir)).await;
 
         // Assert
-        verify_that!(result?.failure, none())?;
-        verify_that!(
-            PathBuf::from(std::fs::read_to_string(&seen)?.trim_end()),
-            eq(&run_dir.canonicalize()?)
-        )?;
+        verify_ran_in(result, &seen, &run_dir)?;
         verify_that!(
             std::fs::read_to_string(run_dir.join("left.txt"))?,
             eq("what the last run left")
@@ -403,10 +445,7 @@ mod processes {
         let mut runs = Vec::new();
         for _ in 0..2 {
             let dir = tempfile::tempdir()?;
-            let body = format!(
-                "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
-                dir.path().join("pid").display()
-            );
+            let body = ignoring_the_request_to_end(&dir.path().join("pid"));
             let tools = SystemTools::beside(script(dir.path(), &body)?);
             runs.push(Box::pin(tools.run(start(Access::Do))));
             dirs.push(dir);
@@ -439,11 +478,7 @@ mod processes {
         // Arrange: a script that ignores being asked to end, noting its process number, and is running.
         let dir = tempfile::tempdir()?;
         let pid_file = dir.path().join("pid");
-        let body = format!(
-            "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
-            pid_file.display()
-        );
-        let tools = SystemTools::beside(script(dir.path(), &body)?);
+        let tools = SystemTools::beside(script(dir.path(), &ignoring_the_request_to_end(&pid_file))?);
         let mut running = Box::pin(tools.run(start(Access::Do)));
         let started = is_running_until(&mut running, || pid_file.exists()).await;
         let pid = std::fs::read_to_string(&pid_file)?.trim().to_owned();
@@ -502,6 +537,29 @@ mod processes {
 
     const RESULT: &str = r#"{"type":"result","is_error":false,"total_cost_usd":0.25,"result":"fine"}"#;
 
+    /// Runs `tools` until the silence limit of [`with_silence_limit`] stops them, checks that the report says so, and
+    /// returns it with how long the run took.
+    async fn run_until_silent(tools: &SystemTools) -> googletest::Result<(ToolReport, Duration)> {
+        let before = std::time::Instant::now();
+        let report = tools.run(start(Access::Do)).await?;
+        let took = before.elapsed();
+        verify_that!(
+            report.failure.as_deref(),
+            eq(Some("The agent showed no activity for 3 seconds."))
+        )?;
+        Ok((report, took))
+    }
+
+    /// Checks that the script `body`, run with a silence limit, is reported with the [`RESULT`] it prints.
+    async fn verify_reports_its_result(body: &str) -> googletest::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let tools = with_silence_limit(dir.path(), body)?;
+
+        let report = tools.run(start(Access::Do)).await?;
+
+        verify_result_reported(&report)
+    }
+
     #[gtest]
     #[tokio::test]
     async fn the_stream_is_saved_line_for_line_and_the_result_event_makes_the_report() -> googletest::Result<()> {
@@ -528,9 +586,7 @@ mod processes {
             .await?;
 
         // Assert
-        verify_that!(report.cost_usd, eq(Some(0.25)))?;
-        verify_that!(report.failure, none())?;
-        verify_that!(report.last_message.as_deref(), eq(Some("fine")))?;
+        verify_result_reported(&report)?;
         verify_that!(std::fs::read_to_string(&log)?, eq(&format!("{}\n", events.join("\n"))))
     }
 
@@ -547,15 +603,9 @@ mod processes {
         let tools = with_silence_limit(dir.path(), &body)?;
 
         // Act
-        let before = std::time::Instant::now();
-        let report = tools.run(start(Access::Do)).await?;
-        let took = before.elapsed();
+        let (report, took) = run_until_silent(&tools).await?;
 
         // Assert: it returned soon after the limit, with the failure, and nothing of the script is left.
-        verify_that!(
-            report.failure.as_deref(),
-            eq(Some("The agent showed no activity for 3 seconds."))
-        )?;
         verify_that!(report.cost_usd, none())?;
         verify_that!(report.last_message, none())?;
         // About the 3 s silence limit. One that waited for the script's own command would take its 30 s, so the limit
@@ -608,22 +658,12 @@ mod processes {
         // Arrange
         let dir = tempfile::tempdir()?;
         let pid_file = dir.path().join("pid");
-        let body = format!(
-            "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
-            pid_file.display()
-        );
-        let tools = with_silence_limit(dir.path(), &body)?;
+        let tools = with_silence_limit(dir.path(), &ignoring_the_request_to_end(&pid_file))?;
 
         // Act
-        let before = std::time::Instant::now();
-        let report = tools.run(start(Access::Do)).await?;
-        let took = before.elapsed();
+        let (_, took) = run_until_silent(&tools).await?;
 
         // Assert: killed after the grace, and gone by the time the run returned.
-        verify_that!(
-            report.failure.as_deref(),
-            eq(Some("The agent showed no activity for 3 seconds."))
-        )?;
         verify_that!(took, ge(process::STOP_GRACE))?;
         verify_that!(is_alive(std::fs::read_to_string(&pid_file)?.trim()), eq(false))
     }
@@ -632,44 +672,23 @@ mod processes {
     #[tokio::test]
     async fn a_script_that_printed_its_result_and_then_hangs_is_stopped_and_reported_as_having_ended()
     -> googletest::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let tools = with_silence_limit(dir.path(), &format!("echo '{RESULT}'\nsleep 30"))?;
-
-        let report = tools.run(start(Access::Do)).await?;
-
-        verify_that!(report.failure, none())?;
-        verify_that!(report.cost_usd, eq(Some(0.25)))
+        verify_reports_its_result(&format!("echo '{RESULT}'\nsleep 30")).await
     }
 
     #[gtest]
     #[tokio::test]
     async fn a_script_that_prints_often_enough_is_not_silent() -> googletest::Result<()> {
-        // Arrange: 4 seconds of output, with never a second between two lines, and a limit of 3 seconds. The limit is
-        // generous because a script can take a while to start when many run at once.
-        let dir = tempfile::tempdir()?;
-        let body =
-            format!("for i in 1 2 3 4 5 6 7 8; do echo '{{\"type\":\"assistant\"}}'; sleep 0.5; done\necho '{RESULT}'");
-        let tools = with_silence_limit(dir.path(), &body)?;
-
-        // Act
-        let report = tools.run(start(Access::Do)).await?;
-
-        // Assert
-        verify_that!(report.failure, none())?;
-        verify_that!(report.cost_usd, eq(Some(0.25)))
+        // 4 seconds of output, with never a second between two lines, and a limit of 3 seconds. The limit is generous
+        // because a script can take a while to start when many run at once.
+        let events = "for i in 1 2 3 4 5 6 7 8; do echo '{\"type\":\"assistant\"}'; sleep 0.5; done";
+        verify_reports_its_result(&format!("{events}\necho '{RESULT}'")).await
     }
 
     #[gtest]
     #[tokio::test]
     async fn a_script_that_only_writes_to_stderr_is_not_silent() -> googletest::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let body = format!("for i in 1 2 3 4 5 6 7 8; do echo working >&2; sleep 0.5; done\necho '{RESULT}'");
-        let tools = with_silence_limit(dir.path(), &body)?;
-
-        let report = tools.run(start(Access::Do)).await?;
-
-        verify_that!(report.failure, none())?;
-        verify_that!(report.cost_usd, eq(Some(0.25)))
+        let noise = "for i in 1 2 3 4 5 6 7 8; do echo working >&2; sleep 0.5; done";
+        verify_reports_its_result(&format!("{noise}\necho '{RESULT}'")).await
     }
 
     #[gtest]
@@ -690,8 +709,7 @@ mod processes {
             .await?;
 
         // Assert
-        verify_that!(report.failure, none())?;
-        verify_that!(report.cost_usd, eq(Some(0.25)))
+        verify_result_reported(&report)
     }
 
     #[gtest]
@@ -704,14 +722,15 @@ mod processes {
         verify_that!(settled.is_ok(), eq(true))
     }
 
-    /// Tools whose `tool` is a script that prints `printed` when asked for its version.
-    fn tools_printing(dir: &Path, tool: Tool, printed: &str) -> std::io::Result<SystemTools> {
+    /// What the check of `tool` says when it is a script that prints `printed` when asked for its version.
+    async fn check_printing(tool: Tool, printed: &str) -> googletest::Result<std::result::Result<(), ToolError>> {
+        let dir = tempfile::tempdir()?;
         let path = stand_in(
-            dir,
+            dir.path(),
             tool.name(),
             &format!("[ \"$1\" = --version ] || exit 9\nprintf '%s\\n' '{printed}'"),
         )?;
-        Ok(SystemTools::beside(path))
+        Ok(SystemTools::beside(path).check(tool).await)
     }
 
     #[gtest]
@@ -723,10 +742,7 @@ mod processes {
             (Tool::Copilot, "GitHub Copilot CLI 1.0.112."),
             (Tool::Copilot, "GitHub Copilot CLI 1.1.3."),
         ] {
-            let dir = tempfile::tempdir()?;
-            let tools = tools_printing(dir.path(), tool, printed)?;
-
-            expect_that!(tools.check(tool).await, ok(anything()), "{printed}");
+            expect_that!(check_printing(tool, printed).await?, ok(anything()), "{printed}");
         }
         Ok(())
     }
@@ -738,16 +754,14 @@ mod processes {
             (Tool::Claude, "2.1.325 (Claude Code)", Version(2, 1, 325)),
             (Tool::Copilot, "GitHub Copilot CLI 0.9.200.", Version(0, 9, 200)),
         ] {
-            let dir = tempfile::tempdir()?;
-            let tools = tools_printing(dir.path(), tool, printed)?;
-
             expect_that!(
-                tools.check(tool).await,
+                check_printing(tool, printed).await?,
                 err(matches_pattern!(ToolError::TooOld {
                     tool: eq(&tool),
                     found: eq(&found),
                     needed: eq(&tool.min_version()),
-                }))
+                })),
+                "{printed}"
             );
         }
         Ok(())
@@ -757,11 +771,8 @@ mod processes {
     #[tokio::test]
     async fn a_tool_whose_version_cannot_be_read_is_refused_with_what_it_printed() -> googletest::Result<()> {
         for tool in [Tool::Claude, Tool::Copilot] {
-            let dir = tempfile::tempdir()?;
-            let tools = tools_printing(dir.path(), tool, "a wrapper, version unknown")?;
-
             expect_that!(
-                tools.check(tool).await,
+                check_printing(tool, "a wrapper, version unknown").await?,
                 err(matches_pattern!(ToolError::UnreadableVersion {
                     tool: eq(&tool),
                     printed: eq("a wrapper, version unknown"),

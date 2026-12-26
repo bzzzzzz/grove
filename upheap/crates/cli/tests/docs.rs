@@ -3,7 +3,10 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, file, key, with_item, with_item_in_a_run};
+use common::{
+    HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, expect_outside_refused, file, in_a_run_beside, key,
+    with_item,
+};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -200,15 +203,34 @@ fn address_of(bytes: &[u8]) -> String {
     )
 }
 
+/// [`with_item`], with a directory that holds `images`, each a name and its bytes, and `plan.md` with the text
+/// `source`. Returns the item, the directory and the path of `plan.md`.
+async fn with_plan(
+    images: &[(&str, &[u8])],
+    source: &str,
+) -> Result<(TestServer, TestCli, String, tempfile::TempDir, String)> {
+    let (server, _ada, cli, item) = with_item().await?;
+    let dir = tempfile::tempdir()?;
+    for (name, bytes) in images {
+        std::fs::write(dir.path().join(name), bytes)?;
+    }
+    let path = file(&dir, "plan.md", source)?;
+    Ok((server, cli, item, dir, path))
+}
+
+/// Checks that `item` has no document.
+async fn expect_nothing_published(cli: &TestCli, item: &str) {
+    let listed = cli.run(&["doc", "list", item, "--quiet"]).await;
+    expect_that!(listed.stdout, eq(""));
+    expect_that!(listed.exited(0), eq(true));
+}
+
 #[gtest]
 #[tokio::test]
 async fn doc_add_uploads_the_local_images_and_names_them_by_address() -> Result<()> {
     // Arrange
-    let (_server, _ada, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join("mockup.png"), PNG)?;
     let source = "# Mockups\n\nSee ![the mockup](./mockup.png \"t\") and ![again](mockup.png), or ![remote](https://x.test/a.png).\n";
-    let path = file(&dir, "plan.md", source)?;
+    let (_server, cli, item, _dir, path) = with_plan(&[("mockup.png", PNG)], source).await?;
     let address = address_of(PNG);
 
     // Act
@@ -230,13 +252,10 @@ async fn doc_add_uploads_the_local_images_and_names_them_by_address() -> Result<
 #[tokio::test]
 async fn a_missing_image_file_is_a_usage_error_before_anything_is_published() -> Result<()> {
     // Arrange
-    let (_server, _ada, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    let path = file(&dir, "plan.md", "# Plan\n\n![a](./gone.png)\n")?;
+    let (_server, cli, item, dir, path) = with_plan(&[], "# Plan\n\n![a](./gone.png)\n").await?;
 
     // Act
     let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
-    let listed = cli.run(&["doc", "list", &item, "--quiet"]).await;
 
     // Assert
     expect_that!(added.exited(2), eq(true));
@@ -245,7 +264,7 @@ async fn a_missing_image_file_is_a_usage_error_before_anything_is_published() ->
         added.stderr,
         contains_substring(dir.path().join("./gone.png").display().to_string())
     );
-    expect_that!(listed.stdout, eq(""));
+    expect_nothing_published(&cli, &item).await;
     Ok(())
 }
 
@@ -253,10 +272,8 @@ async fn a_missing_image_file_is_a_usage_error_before_anything_is_published() ->
 #[tokio::test]
 async fn a_file_that_is_not_an_image_is_refused_by_the_server_naming_the_path() -> Result<()> {
     // Arrange
-    let (_server, _ada, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join("a.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")?;
-    let path = file(&dir, "plan.md", "# Plan\n\n![a](a.svg)\n")?;
+    let svg: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    let (_server, cli, item, _dir, path) = with_plan(&[("a.svg", svg)], "# Plan\n\n![a](a.svg)\n").await?;
 
     // Act
     let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
@@ -271,17 +288,8 @@ async fn a_file_that_is_not_an_image_is_refused_by_the_server_naming_the_path() 
 #[tokio::test]
 async fn doc_revise_leaves_image_addresses_alone() -> Result<()> {
     // Arrange
-    let (_server, _ada, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join("mockup.png"), PNG)?;
-    cli.run(&[
-        "doc",
-        "add",
-        &item,
-        "--file",
-        &file(&dir, "one.md", "# P\n\n![a](mockup.png)\n")?,
-    ])
-    .await;
+    let (_server, cli, item, dir, path) = with_plan(&[("mockup.png", PNG)], "# P\n\n![a](mockup.png)\n").await?;
+    cli.run(&["doc", "add", &item, "--file", &path]).await;
     let name = format!("{item}.d1");
     let shown = cli.run(&["doc", "show", &name, "--quiet"]).await;
     // The directory has no image any more: nothing is read, and nothing is uploaded.
@@ -303,14 +311,11 @@ async fn doc_revise_leaves_image_addresses_alone() -> Result<()> {
 #[tokio::test]
 async fn doc_add_naming_an_image_address_the_item_lacks_is_refused_with_the_address_and_a_hint() -> Result<()> {
     // Arrange: the address of an image never uploaded to this item.
-    let (_server, _ada, cli, item) = with_item().await?;
-    let dir = tempfile::tempdir()?;
     let address = address_of(PNG);
-    let path = file(&dir, "plan.md", &format!("# Plan\n\n![a]({address})\n"))?;
+    let (_server, cli, item, _dir, path) = with_plan(&[], &format!("# Plan\n\n![a]({address})\n")).await?;
 
     // Act
     let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
-    let listed = cli.run(&["doc", "list", &item, "--quiet"]).await;
 
     // Assert
     expect_that!(added.exited(3), eq(true));
@@ -322,7 +327,7 @@ async fn doc_add_naming_an_image_address_the_item_lacks_is_refused_with_the_addr
         added.stderr,
         contains_substring("hint: where the source names the image by its address")
     );
-    expect_that!(listed.stdout, eq(""));
+    expect_nothing_published(&cli, &item).await;
     Ok(())
 }
 
@@ -558,26 +563,21 @@ async fn doc_diff_refuses_a_first_version_and_names_a_missing_one() -> Result<()
 #[tokio::test]
 async fn in_a_run_doc_add_and_revise_read_only_a_file_under_the_working_directory() -> Result<()> {
     // Arrange
-    let work = tempfile::tempdir()?;
-    let elsewhere = tempfile::tempdir()?;
-    let outside = file(&elsewhere, "plan.md", FIRST)?;
-    std::fs::write(work.path().join("plan.md"), FIRST)?;
-    let inside = "plan.md";
-    let (_server, _ada, cli, item) = with_item_in_a_run(work.path()).await?;
+    let run = in_a_run_beside("plan.md", FIRST.as_bytes()).await?;
+    std::fs::write(run.work.join("plan.md"), FIRST)?;
+    let (cli, item) = (&run.cli, &run.item);
 
     // Act
-    let refused_add = cli.run(&["doc", "add", &item, "--file", &outside]).await;
-    let added = cli.run(&["doc", "add", &item, "--file", inside]).await;
+    let refused_add = cli.run(&["doc", "add", item, "--file", &run.outside]).await;
+    let added = cli.run(&["doc", "add", item, "--file", "plan.md"]).await;
     let refused_revise = cli
-        .run(&["doc", "revise", &format!("{item}.d1"), "--file", &outside])
+        .run(&["doc", "revise", &format!("{item}.d1"), "--file", &run.outside])
         .await;
 
     // Assert
-    expect_that!(refused_add.exited(2), eq(true));
-    expect_that!(refused_add.stderr, contains_substring("working directory"));
+    expect_outside_refused(&refused_add, &run.outside);
     expect_that!(added.exited(0), eq(true));
-    expect_that!(refused_revise.exited(2), eq(true));
-    expect_that!(refused_revise.stderr, contains_substring("working directory"));
+    expect_outside_refused(&refused_revise, &run.outside);
     Ok(())
 }
 
@@ -585,34 +585,27 @@ async fn in_a_run_doc_add_and_revise_read_only_a_file_under_the_working_director
 #[tokio::test]
 async fn in_a_run_an_image_outside_the_working_directory_is_refused_and_one_inside_is_uploaded() -> Result<()> {
     // Arrange
-    let outer = tempfile::tempdir()?;
-    let work = outer.path().join("work");
-    std::fs::create_dir(&work)?;
-    std::fs::write(outer.path().join("secret.png"), PNG)?;
+    let run = in_a_run_beside("secret.png", PNG).await?;
+    let (cli, item, work, absolute) = (&run.cli, &run.item, &run.work, &run.outside);
     std::fs::write(work.join("mockup.png"), PNG)?;
-    let absolute = outer.path().join("secret.png").display().to_string();
-    let (_server, _ada, cli, item) = with_item_in_a_run(&work).await?;
-    let escaping = work.join("escaping.md");
-    std::fs::write(&escaping, "# Plan\n\n![a](../secret.png)\n")?;
-    let named = work.join("named.md");
-    std::fs::write(&named, format!("# Plan\n\n![a]({absolute})\n"))?;
-    let fine = work.join("fine.md");
-    std::fs::write(&fine, "# Plan\n\n![a](mockup.png)\n")?;
-    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let plan = |name: &str, image: &str| -> Result<String> {
+        let path = work.join(name);
+        std::fs::write(&path, format!("# Plan\n\n![a]({image})\n"))?;
+        Ok(path.to_string_lossy().into_owned())
+    };
+    let escaping = plan("escaping.md", "../secret.png")?;
+    let named = plan("named.md", absolute)?;
+    let fine = plan("fine.md", "mockup.png")?;
 
     // Act
-    let by_parent = cli.run(&["doc", "add", &item, "--file", &path(&escaping)]).await;
-    let by_absolute = cli.run(&["doc", "add", &item, "--file", &path(&named)]).await;
-    let listed = cli.run(&["doc", "list", &item, "--quiet"]).await;
-    let inside = cli.run(&["doc", "add", &item, "--file", &path(&fine)]).await;
+    let by_parent = cli.run(&["doc", "add", item, "--file", &escaping]).await;
+    let by_absolute = cli.run(&["doc", "add", item, "--file", &named]).await;
+    expect_nothing_published(cli, item).await;
+    let inside = cli.run(&["doc", "add", item, "--file", &fine]).await;
 
     // Assert
-    expect_that!(by_parent.exited(2), eq(true));
-    expect_that!(by_parent.stderr, contains_substring("../secret.png"));
-    expect_that!(by_parent.stderr, contains_substring("working directory"));
-    expect_that!(by_absolute.exited(2), eq(true));
-    expect_that!(by_absolute.stderr, contains_substring(absolute.clone()));
-    expect_that!(listed.stdout, eq(""));
+    expect_outside_refused(&by_parent, "../secret.png");
+    expect_outside_refused(&by_absolute, absolute);
     expect_that!(inside.exited(0), eq(true));
     Ok(())
 }

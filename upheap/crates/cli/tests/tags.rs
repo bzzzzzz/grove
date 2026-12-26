@@ -4,7 +4,8 @@ mod common;
 
 use anyhow::{Context, Result};
 use common::{
-    HEAP, TestCli, TestServer, TestUser, ada_in_an_empty_heap, ada_in_heap, ada_with_items, cli_in_heap, key,
+    HEAP, TestServer, TestUser, ada_in_an_empty_heap, ada_in_heap, ada_with_items, cli_in_heap,
+    expect_nothing_to_change, key,
 };
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -237,22 +238,11 @@ async fn tag_edit_to_the_same_name_says_nothing_changed() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn tag_edit_with_nothing_to_change_makes_no_request() -> Result<()> {
-    // Arrange: nobody is signed in and no server is set, so any request or setting lookup would fail.
-    let server = TestServer::start().await?;
-    let mut cli = TestCli::new(&server)?;
-    cli.env.server = None;
-
-    // Act
-    let human = cli.run(&["tag", "edit", "infra"]).await;
-    let quiet = cli.run(&["tag", "edit", "infra", "-q"]).await;
-
-    // Assert
-    expect_that!(
-        human.stdout,
-        eq("Nothing to change: give --name, --description, --no-description or --color.\n")
-    );
-    expect_that!(human.exited(0), eq(true));
-    expect_that!((quiet.stdout.as_str(), quiet.exited(0)), eq(("", true)));
+    expect_nothing_to_change(
+        &["tag", "edit", "infra"],
+        "Nothing to change: give --name, --description, --no-description or --color.\n",
+    )
+    .await?;
     Ok(())
 }
 

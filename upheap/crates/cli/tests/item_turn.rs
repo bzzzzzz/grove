@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, ada_in_an_empty_heap, ada_in_heap, key};
+use common::{HEAP, ada_in_an_empty_heap, ada_in_heap, key, with_item_after};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -63,13 +63,11 @@ async fn send_all_the_way_with_a_line_from_stdin_tells_the_agent() -> Result<()>
 #[tokio::test]
 async fn take_back_ends_the_turn_and_repeating_it_is_no_error() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
-    let key = key(&items[0])?;
-    cli.run(&["item", "send", key, "-q"]).await;
+    let (server, ada, cli, key) = with_item_after("send").await?;
 
     // Act
-    let taken = cli.run(&["item", "take-back", key]).await;
-    let again = cli.run(&["item", "take-back", key]).await;
+    let taken = cli.run(&["item", "take-back", &key]).await;
+    let again = cli.run(&["item", "take-back", &key]).await;
 
     // Assert
     let line = format!("No agent has {key}: Rotate the staging certs.\n");
@@ -77,7 +75,7 @@ async fn take_back_ends_the_turn_and_repeating_it_is_no_error() -> Result<()> {
     expect_that!(taken.exited(0), eq(true));
     expect_that!(again.stdout, eq(&line));
     expect_that!(again.exited(0), eq(true));
-    expect_that!(server.read_item(&ada, HEAP, key).await?["turn"], eq(&Value::Null));
+    expect_that!(server.read_item(&ada, HEAP, &key).await?["turn"], eq(&Value::Null));
     Ok(())
 }
 

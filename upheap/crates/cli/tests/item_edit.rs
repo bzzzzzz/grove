@@ -3,7 +3,9 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, ada_in_heap, file, key};
+use common::{
+    HEAP, ada_in_heap, expect_closed, expect_nothing_to_change, expect_unreadable, file, key, with_edited_item,
+};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -11,16 +13,9 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn item_edit_changes_the_fields_given_and_clears_the_ones_asked() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
+    let patch = json!({ "due": { "date": "2027-03-12", "firm": true } });
+    let (server, ada, items, cli) = with_edited_item(0, patch).await?;
     let key = key(&items[0])?;
-    server
-        .edit_item(
-            &ada,
-            HEAP,
-            key,
-            json!({ "due": { "date": "2027-03-12", "firm": true } }),
-        )
-        .await?;
 
     // Act
     let edited = cli
@@ -102,24 +97,16 @@ async fn item_edit_with_create_tags_adds_the_tag_and_keeps_the_items_other_tags(
 #[gtest]
 #[tokio::test]
 async fn item_edit_with_nothing_to_change_makes_no_request() -> Result<()> {
-    // Arrange: nobody is signed in and no server is set, so any request or setting lookup would fail.
-    let server = TestServer::start().await?;
-    let mut cli = TestCli::new(&server)?;
-    cli.env.server = None;
-
     // Act
-    let human = cli.run(&["item", "edit", "k3x9a"]).await;
-    let quiet = cli.run(&["item", "edit", "k3x9a", "-q"]).await;
+    let cli = expect_nothing_to_change(
+        &["item", "edit", "k3x9a"],
+        "Nothing to change: give a field to change, such as --title or --due.\n",
+    )
+    .await?;
     let json = cli.run(&["item", "edit", "k3x9a", "--json"]).await;
     let malformed = cli.run(&["item", "edit", "a/b"]).await;
 
     // Assert
-    expect_that!(
-        human.stdout,
-        eq("Nothing to change: give a field to change, such as --title or --due.\n")
-    );
-    expect_that!(human.exited(0), eq(true));
-    expect_that!((quiet.stdout.as_str(), quiet.exited(0)), eq(("", true)));
     expect_that!((json.stdout.as_str(), json.exited(0)), eq(("", true)));
     expect_that!(malformed.exited(2), eq(true));
     Ok(())
@@ -143,25 +130,15 @@ async fn item_edit_refuses_a_tag_it_is_also_told_to_take_off() -> Result<()> {
 #[tokio::test]
 async fn item_edit_of_a_done_item_says_to_reopen_it_first() -> Result<()> {
     // Arrange
-    let (server, ada, items, cli) = ada_in_heap().await?;
+    let (server, ada, items, cli) = with_edited_item(0, json!({ "state": "done" })).await?;
     let key = key(&items[0])?;
-    server.edit_item(&ada, HEAP, key, json!({ "state": "done" })).await?;
 
     // Act
     let edited = cli.run(&["item", "edit", key, "--title", "Too late"]).await;
     let as_json = cli.run(&["item", "edit", key, "--title", "Too late", "--json"]).await;
 
     // Assert
-    expect_that!(edited.exited(3), eq(true));
-    expect_that!(edited.stderr, contains_substring("(item_closed)"));
-    expect_that!(
-        edited.stderr,
-        ends_with(format!(
-            "hint: reopen it first with `upheap item reopen ada/personal/{key}`\n"
-        ))
-    );
-    let problem: Value = serde_json::from_str(&as_json.stderr)?;
-    expect_that!(problem["code"], eq("item_closed"));
+    expect_closed(&edited, &as_json, key)?;
     expect_that!(
         server.read_item(&ada, HEAP, key).await?["title"],
         eq("Rotate the staging certs")
@@ -260,8 +237,7 @@ async fn item_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Re
     expect_that!(after_clear["description"], eq(&Value::Null));
     expect_that!(both.exited(2), eq(true));
     expect_that!(with_clear.exited(2), eq(true));
-    expect_that!(missing.exited(2), eq(true));
-    expect_that!(missing.stderr, contains_substring("/nonexistent/context.txt"));
+    expect_unreadable(&missing, "/nonexistent/context.txt", "--context-file");
     Ok(())
 }
 

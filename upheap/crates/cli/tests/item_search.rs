@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{TestCli, TestServer, ada_in_heap, ada_with_items, key, lines_with};
+use common::{ada_in_heap, ada_with_no_heap_set, key, lines_with, signed_out};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -11,9 +11,7 @@ use serde_json::Value;
 #[tokio::test]
 async fn item_search_lists_the_name_title_and_state_of_each_match() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_with_no_heap_set().await?;
 
     // Act
     let found = cli.run(&["item", "search", "STAGING"]).await;
@@ -35,9 +33,7 @@ async fn item_search_lists_the_name_title_and_state_of_each_match() -> Result<()
 #[tokio::test]
 async fn item_search_finds_an_item_by_its_key() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_with_no_heap_set().await?;
 
     // Act
     let found = cli.run(&["item", "search", "-q", key(&items[1])?]).await;
@@ -51,9 +47,7 @@ async fn item_search_finds_an_item_by_its_key() -> Result<()> {
 #[tokio::test]
 async fn item_search_with_no_match_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_with_no_heap_set().await?;
 
     // Act
     let found = cli.run(&["item", "search", "nothing like it"]).await;
@@ -68,9 +62,7 @@ async fn item_search_with_no_match_says_so() -> Result<()> {
 #[tokio::test]
 async fn item_search_json_is_the_servers_body() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = TestCli::signed_in(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_with_no_heap_set().await?;
     let expected = server.send(&ada, "GET", "/me/search?q=wiki", None).await?;
 
     // Act
@@ -87,8 +79,7 @@ async fn item_search_json_is_the_servers_body() -> Result<()> {
 #[tokio::test]
 async fn item_search_needs_the_text() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let cli = TestCli::new(&server)?;
+    let (_server, cli) = signed_out().await?;
 
     // Act
     let found = cli.run(&["item", "search"]).await;

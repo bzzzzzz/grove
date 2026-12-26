@@ -147,6 +147,7 @@ mod tests {
     use googletest::prelude::*;
 
     use super::*;
+    use crate::agent::tests::{expect_review_arguments, expect_same_as_doing};
 
     fn strings(arguments: &[&str]) -> Vec<String> {
         arguments.iter().map(|argument| (*argument).to_owned()).collect()
@@ -200,12 +201,7 @@ mod tests {
 
     #[gtest]
     fn a_review_with_pull_requests_gets_the_arguments_of_doing() {
-        for own_directory in [false, true] {
-            expect_that!(
-                arguments(Access::ReviewWithPullRequests, own_directory, &[], None),
-                eq(&arguments(Access::Do, own_directory, &[], None))
-            );
-        }
+        expect_same_as_doing(|access, own_directory| arguments(access, own_directory, &[], None));
     }
 
     #[gtest]
@@ -213,9 +209,10 @@ mod tests {
         let mut expected = strings(&["--output-format", "json", "--no-ask-user", "--sync-session=off"]);
         expected.push("--allow-tool=shell(upheap:*)".to_owned());
         expected.extend(strings(&LOCAL_WRITES_DENIED));
-        for own_directory in [false, true] {
-            expect_that!(arguments(Access::Review, own_directory, &[], None), eq(&expected));
-        }
+        expect_review_arguments(
+            |access, own_directory| arguments(access, own_directory, &[], None),
+            &expected,
+        );
     }
 
     #[gtest]

@@ -3,16 +3,57 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, add_step, cli_in_heap, file, key, with_task};
+use common::{
+    HEAP, Outcome, TestCli, TestServer, TestUser, add_step, cli_in_heap, expect_unreadable, file, key, with_task,
+};
 use googletest::prelude::*;
 use serde_json::{Value, json};
+
+/// [`with_task`], with a step for each of `titles`, and the CLI in the task's heap.
+async fn with_steps(titles: &[&str]) -> Result<(TestServer, TestUser, Vec<Value>, TestCli, String)> {
+    let (server, ada, items, task) = with_task().await?;
+    for title in titles {
+        add_step(&server, &ada, &task, title).await?;
+    }
+    let cli = cli_in_heap(&server, &ada).await?;
+    Ok((server, ada, items, cli, task))
+}
+
+/// Adds a step with a context to `task` through the API.
+async fn add_step_with_context(
+    server: &TestServer,
+    ada: &TestUser,
+    task: &str,
+    title: &str,
+    context: &str,
+) -> Result<()> {
+    server
+        .send(
+            ada,
+            "POST",
+            &format!("/teams/ada/heaps/personal/items/{task}/steps"),
+            Some(json!({ "title": title, "context": context })),
+        )
+        .await?;
+    Ok(())
+}
+
+/// The version of the first step of `task`, which every write to the step changes.
+async fn step_version(server: &TestServer, ada: &TestUser, task: &str) -> Result<Value> {
+    Ok(server.read_item(ada, HEAP, task).await?["steps"][0]["version"].clone())
+}
+
+/// Checks that `again` only said that the step `name` is in `state` already.
+fn expect_already(again: &Outcome, name: &str, state: &str) {
+    expect_that!(again.stdout, eq(&format!("{name} is already {state}.\n")));
+    expect_that!(again.exited(0), eq(true), "{state}");
+}
 
 #[gtest]
 #[tokio::test]
 async fn step_add_says_what_it_added_and_prints_its_name_with_quiet() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _, cli, task) = with_steps(&[]).await?;
 
     // Act
     let human = cli.run(&["step", "add", &task, "Run in staging"]).await;
@@ -34,10 +75,7 @@ async fn step_add_says_what_it_added_and_prints_its_name_with_quiet() -> Result<
 #[tokio::test]
 async fn step_add_after_takes_a_step_name_or_a_number() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    add_step(&server, &ada, &task, "One").await?;
-    add_step(&server, &ada, &task, "Two").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _, cli, task) = with_steps(&["One", "Two"]).await?;
 
     // Act
     let by_name = cli
@@ -98,8 +136,7 @@ async fn step_add_after_a_step_of_another_item_is_a_usage_error() -> Result<()> 
 #[tokio::test]
 async fn step_add_reads_the_context_from_a_file_or_stdin() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _, mut cli, task) = with_steps(&[]).await?;
     let dir = tempfile::tempdir()?;
     let path = file(&dir, "context.txt", "Use the blue stack\n")?;
 
@@ -128,8 +165,7 @@ async fn step_add_reads_the_context_from_a_file_or_stdin() -> Result<()> {
     let read = server.read_item(&ada, HEAP, &task).await?;
     expect_that!(read["steps"][0]["context"], eq("Use the blue stack"));
     expect_that!(read["steps"][1]["context"], eq("From stdin\nsecond line"));
-    expect_that!(missing.exited(2), eq(true));
-    expect_that!(missing.stderr, contains_substring("/nonexistent/context.txt"));
+    expect_unreadable(&missing, "/nonexistent/context.txt", "--context-file");
     Ok(())
 }
 
@@ -137,14 +173,12 @@ async fn step_add_reads_the_context_from_a_file_or_stdin() -> Result<()> {
 #[tokio::test]
 async fn step_tick_ticks_once_and_says_so_the_second_time() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    add_step(&server, &ada, &task, "Run in staging").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _, cli, task) = with_steps(&["Run in staging"]).await?;
     let name = format!("{task}.1");
 
     // Act
     let first = cli.run(&["step", "tick", &name]).await;
-    let version = server.read_item(&ada, HEAP, &task).await?["steps"][0]["version"].clone();
+    let version = step_version(&server, &ada, &task).await?;
     let again = cli.run(&["step", "tick", &name]).await;
     let quiet = cli.run(&["step", "tick", &name, "--quiet"]).await;
     let json = cli.run(&["step", "tick", &name, "--json"]).await;
@@ -152,15 +186,11 @@ async fn step_tick_ticks_once_and_says_so_the_second_time() -> Result<()> {
     // Assert
     expect_that!(first.stdout, eq(&format!("Ticked {name}: Run in staging.\n")));
     expect_that!(first.exited(0), eq(true));
-    expect_that!(again.stdout, eq(&format!("{name} is already ticked.\n")));
-    expect_that!(again.exited(0), eq(true));
+    expect_already(&again, &name, "ticked");
     expect_that!((quiet.stdout.as_str(), quiet.exited(0)), eq(("", true)));
     let body: Value = serde_json::from_str(&json.stdout)?;
     expect_that!(body["steps"][0]["state"], eq("ticked"));
-    expect_that!(
-        server.read_item(&ada, HEAP, &task).await?["steps"][0]["version"],
-        eq(&version)
-    );
+    expect_that!(step_version(&server, &ada, &task).await?, eq(&version));
     Ok(())
 }
 
@@ -168,9 +198,7 @@ async fn step_tick_ticks_once_and_says_so_the_second_time() -> Result<()> {
 #[tokio::test]
 async fn step_drop_drops_a_step_and_is_not_repeated() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    add_step(&server, &ada, &task, "Email ops").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _, cli, task) = with_steps(&["Email ops"]).await?;
     let name = format!("{task}.1");
 
     // Act
@@ -179,8 +207,7 @@ async fn step_drop_drops_a_step_and_is_not_repeated() -> Result<()> {
 
     // Assert
     expect_that!(dropped.stdout, eq(&format!("Dropped {name}: Email ops.\n")));
-    expect_that!(again.stdout, eq(&format!("{name} is already dropped.\n")));
-    expect_that!(again.exited(0), eq(true));
+    expect_already(&again, &name, "dropped");
     Ok(())
 }
 
@@ -188,10 +215,7 @@ async fn step_drop_drops_a_step_and_is_not_repeated() -> Result<()> {
 #[tokio::test]
 async fn step_reopen_puts_a_ticked_or_dropped_step_back_to_open() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    add_step(&server, &ada, &task, "Run in staging").await?;
-    add_step(&server, &ada, &task, "Email ops").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _, cli, task) = with_steps(&["Run in staging", "Email ops"]).await?;
     let ticked = format!("{task}.1");
     let dropped = format!("{task}.2");
     cli.run(&["step", "tick", &ticked]).await;
@@ -217,24 +241,18 @@ async fn step_reopen_puts_a_ticked_or_dropped_step_back_to_open() -> Result<()> 
 #[tokio::test]
 async fn step_reopen_of_an_open_step_says_so_and_writes_nothing() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    add_step(&server, &ada, &task, "Run in staging").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _, cli, task) = with_steps(&["Run in staging"]).await?;
     let name = format!("{task}.1");
-    let version = server.read_item(&ada, HEAP, &task).await?["steps"][0]["version"].clone();
+    let version = step_version(&server, &ada, &task).await?;
 
     // Act
     let again = cli.run(&["step", "reopen", &name]).await;
     let quiet = cli.run(&["step", "reopen", &name, "--quiet"]).await;
 
     // Assert
-    expect_that!(again.stdout, eq(&format!("{name} is already open.\n")));
-    expect_that!(again.exited(0), eq(true));
+    expect_already(&again, &name, "open");
     expect_that!((quiet.stdout.as_str(), quiet.exited(0)), eq(("", true)));
-    expect_that!(
-        server.read_item(&ada, HEAP, &task).await?["steps"][0]["version"],
-        eq(&version)
-    );
+    expect_that!(step_version(&server, &ada, &task).await?, eq(&version));
     Ok(())
 }
 
@@ -242,16 +260,8 @@ async fn step_reopen_of_an_open_step_says_so_and_writes_nothing() -> Result<()> 
 #[tokio::test]
 async fn step_edit_changes_the_title_and_clears_the_context() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{task}/steps"),
-            Some(json!({ "title": "Run in staging", "context": "Blue stack" })),
-        )
-        .await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _, cli, task) = with_steps(&[]).await?;
+    add_step_with_context(&server, &ada, &task, "Run in staging", "Blue stack").await?;
     let name = format!("{task}.1");
 
     // Act
@@ -279,11 +289,7 @@ async fn step_edit_changes_the_title_and_clears_the_context() -> Result<()> {
 #[tokio::test]
 async fn step_move_puts_a_step_after_another_or_first_and_keeps_its_number() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    for title in ["One", "Two", "Three"] {
-        add_step(&server, &ada, &task, title).await?;
-    }
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _, cli, task) = with_steps(&["One", "Two", "Three"]).await?;
     let three = format!("{task}.3");
 
     // Act
@@ -313,9 +319,7 @@ async fn step_move_puts_a_step_after_another_or_first_and_keeps_its_number() -> 
 #[tokio::test]
 async fn a_name_that_is_not_a_step_is_a_usage_error_and_a_missing_step_is_not_found() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    add_step(&server, &ada, &task, "One").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _, cli, task) = with_steps(&["One"]).await?;
 
     // Act
     let mut malformed = Vec::new();
@@ -346,9 +350,7 @@ async fn a_name_that_is_not_a_step_is_a_usage_error_and_a_missing_step_is_not_fo
 #[tokio::test]
 async fn adding_to_a_note_and_changing_a_closed_task_are_refused_by_the_server() -> Result<()> {
     // Arrange
-    let (server, ada, items, task) = with_task().await?;
-    add_step(&server, &ada, &task, "One").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli, task) = with_steps(&["One"]).await?;
     let note = key(&items[1])?;
     let closed = server.read_item(&ada, HEAP, &task).await?;
     server.set_state(&ada, HEAP, &closed, "done").await?;
@@ -371,18 +373,11 @@ async fn adding_to_a_note_and_changing_a_closed_task_are_refused_by_the_server()
 #[tokio::test]
 async fn item_show_lists_the_steps_with_their_marks_and_contexts() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{task}/steps"),
-            Some(json!({ "title": "Inventory the certs", "context": "All of them\n\tincluding the old ones" })),
-        )
-        .await?;
+    let (server, ada, _, cli, task) = with_steps(&[]).await?;
+    let context = "All of them\n\tincluding the old ones";
+    add_step_with_context(&server, &ada, &task, "Inventory the certs", context).await?;
     add_step(&server, &ada, &task, "Run in staging").await?;
     add_step(&server, &ada, &task, "Email ops").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
     cli.run(&["step", "tick", &format!("{task}.1")]).await;
     cli.run(&["step", "drop", &format!("{task}.3")]).await;
 
@@ -411,8 +406,7 @@ async fn item_show_lists_the_steps_with_their_marks_and_contexts() -> Result<()>
 #[tokio::test]
 async fn item_show_has_no_steps_section_for_an_item_without_steps() -> Result<()> {
     // Arrange
-    let (server, ada, items, _) = with_task().await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli, _) = with_steps(&[]).await?;
 
     // Act
     let shown = cli.run(&["item", "show", key(&items[1])?]).await;

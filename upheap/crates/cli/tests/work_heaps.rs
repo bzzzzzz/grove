@@ -4,9 +4,17 @@
 mod common;
 
 use anyhow::Result;
-use common::ada_in_an_empty_heap;
+use common::{Outcome, TestCli, ada_in_an_empty_heap};
 use googletest::prelude::*;
 use serde_json::{Value, json};
+
+/// What `work heaps` prints, with `--quiet` too, and the body `--json` prints.
+async fn list_heaps(cli: &TestCli) -> Result<(Outcome, Outcome, Value)> {
+    let heaps = cli.run(&["work", "heaps"]).await;
+    let quiet = cli.run(&["work", "heaps", "--quiet"]).await;
+    let json = cli.run(&["work", "heaps", "--json"]).await;
+    Ok((heaps, quiet, serde_json::from_str(&json.stdout)?))
+}
 
 #[gtest]
 #[tokio::test]
@@ -15,9 +23,7 @@ async fn a_new_persons_set_is_empty_and_says_how_to_add() -> Result<()> {
     let (_server, _ada, cli) = ada_in_an_empty_heap().await?;
 
     // Act
-    let heaps = cli.run(&["work", "heaps"]).await;
-    let quiet = cli.run(&["work", "heaps", "--quiet"]).await;
-    let json = cli.run(&["work", "heaps", "--json"]).await;
+    let (heaps, quiet, body) = list_heaps(&cli).await?;
 
     // Assert
     expect_that!(heaps.exited(0), eq(true));
@@ -28,10 +34,7 @@ async fn a_new_persons_set_is_empty_and_says_how_to_add() -> Result<()> {
         )
     );
     expect_that!(quiet.stdout, eq(""));
-    expect_that!(
-        serde_json::from_str::<Value>(&json.stdout)?,
-        eq(&json!({ "heaps": [] }))
-    );
+    expect_that!(body, eq(&json!({ "heaps": [] })));
     Ok(())
 }
 
@@ -45,9 +48,7 @@ async fn accepting_says_now_then_already_and_the_heap_is_listed() -> Result<()> 
     let first = cli.run(&["work", "accept", "ada/personal"]).await;
     let again = cli.run(&["work", "accept", "personal"]).await;
     let quiet_accept = cli.run(&["work", "accept", "personal", "--quiet"]).await;
-    let heaps = cli.run(&["work", "heaps"]).await;
-    let quiet = cli.run(&["work", "heaps", "--quiet"]).await;
-    let json = cli.run(&["work", "heaps", "--json"]).await;
+    let (heaps, quiet, body) = list_heaps(&cli).await?;
 
     // Assert
     expect_that!(first.exited(0), eq(true));
@@ -67,7 +68,6 @@ async fn accepting_says_now_then_already_and_the_heap_is_listed() -> Result<()> 
     expect_that!(heaps.stdout, contains_regex(r"(?m)^HEAP\s+NAME$"));
     expect_that!(heaps.stdout, contains_regex(r"(?m)^ada/personal\s+Personal$"));
     expect_that!(quiet.stdout, eq("ada/personal\n"));
-    let body: Value = serde_json::from_str(&json.stdout)?;
     expect_that!(body["heaps"][0]["slug"], eq(&json!("personal")));
     Ok(())
 }

@@ -513,6 +513,26 @@ mod tests {
         Ok(dir)
     }
 
+    /// A root and the item directory a run has prepared in it, with the marker, locked until it is dropped.
+    fn prepared() -> std::io::Result<(tempfile::TempDir, PathBuf, File)> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("ada/work/k3x9a");
+        let marker = prepare(root.path(), &dir, "run-1", "t", "s")?;
+        Ok((root, dir, marker))
+    }
+
+    /// Makes the marker in `dir` last written at `to`.
+    fn set_modified(dir: &Path, to: SystemTime) -> std::io::Result<()> {
+        File::options().write(true).open(dir.join(MARKER))?.set_modified(to)
+    }
+
+    /// Clears `left`. Returns how that went, and the directories inside which it ended what runs.
+    fn clear(left: &Path) -> (std::io::Result<()>, Vec<PathBuf>) {
+        let mut ended = Vec::new();
+        let cleared = clear_leftover(left, |dir| ended.push(dir.to_owned()));
+        (cleared, ended)
+    }
+
     /// When the marker in `dir` was last written.
     fn modified(dir: &Path) -> Option<SystemTime> {
         std::fs::metadata(dir.join(MARKER)).ok()?.modified().ok()
@@ -554,9 +574,7 @@ mod tests {
     #[gtest]
     fn a_directory_whose_marker_another_run_holds_is_not_renamed_away() -> googletest::Result<()> {
         // The marker is locked as a run in another loop on the same root holds it: this loop's set doesn't know it.
-        let root = tempfile::tempdir()?;
-        let dir = root.path().join("ada/work/k3x9a");
-        let marker = prepare(root.path(), &dir, "run-1", "t", "s")?;
+        let (root, dir, marker) = prepared()?;
         let listed = modified(&dir);
         let live = LiveDirs::default();
 
@@ -573,10 +591,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         let dir = keep(root.path(), &["ada", "work", "k3x9a"])?;
         let listed = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
-        std::fs::File::options()
-            .write(true)
-            .open(dir.join(MARKER))?
-            .set_modified(listed)?;
+        set_modified(&dir, listed)?;
         // Another run starts there after the sweep listed it.
         drop(prepare(root.path(), &dir, "run-2", "t", "s")?);
 
@@ -591,9 +606,8 @@ mod tests {
 
     #[gtest]
     fn preparing_after_the_directory_was_renamed_away_makes_a_fresh_one() -> googletest::Result<()> {
-        let root = tempfile::tempdir()?;
-        let dir = root.path().join("ada/work/k3x9a");
-        drop(prepare(root.path(), &dir, "run-1", "t", "s")?);
+        let (root, dir, marker) = prepared()?;
+        drop(marker);
         let live = LiveDirs::default();
         let away = rename_away_once_free(&live, root.path(), &dir, modified(&dir))?;
         live.remove_emptied_parents(&dir);
@@ -608,9 +622,8 @@ mod tests {
     #[gtest]
     fn preparing_while_a_sweep_renames_the_directory_away_makes_a_fresh_one() -> googletest::Result<()> {
         // Arrange: a sweep holds the marker's lock; a run starts preparing and waits on it.
-        let root = tempfile::tempdir()?;
-        let dir = root.path().join("ada/work/k3x9a");
-        drop(prepare(root.path(), &dir, "run-1", "t", "s")?);
+        let (root, dir, marker) = prepared()?;
+        drop(marker);
         let sweeping = File::open(dir.join(MARKER))?;
         lock_once_free(&sweeping)?;
         let preparing = {
@@ -681,14 +694,8 @@ mod tests {
         let old = keep(root.path(), &["ada", "work", "aaaaa"])?;
         let future = keep(root.path(), &["ada", "work", "bbbbb"])?;
         let now = SystemTime::now();
-        let set = |dir: &Path, to: SystemTime| -> std::io::Result<()> {
-            std::fs::File::options()
-                .write(true)
-                .open(dir.join(MARKER))?
-                .set_modified(to)
-        };
-        set(&old, now - Duration::from_secs(8 * 24 * 60 * 60))?;
-        set(&future, now + Duration::from_secs(3600))?;
+        set_modified(&old, now - Duration::from_secs(8 * 24 * 60 * 60))?;
+        set_modified(&future, now + Duration::from_secs(3600))?;
 
         let mut kept = list(root.path(), now);
         kept.sort_by(|a, b| a.key.cmp(&b.key));
@@ -762,9 +769,8 @@ mod tests {
     #[gtest]
     fn a_marker_that_is_a_hard_link_is_refused_and_the_other_name_left_alone() -> googletest::Result<()> {
         // Arrange: a run's marker is another name for a file outside the directory.
-        let root = tempfile::tempdir()?;
-        let dir = root.path().join("ada/work/k3x9a");
-        drop(prepare(root.path(), &dir, "run-1", "t", "s")?);
+        let (root, dir, marker) = prepared()?;
+        drop(marker);
         let other = root.path().join("other.txt");
         std::fs::write(&other, "mine")?;
         std::fs::remove_file(dir.join(MARKER))?;
@@ -786,10 +792,9 @@ mod tests {
         std::fs::write(target.path().join("keep.txt"), "kept")?;
         let left = root.path().join(format!("{REMOVING}x"));
         std::os::unix::fs::symlink(target.path(), &left)?;
-        let mut ended = Vec::new();
 
         // Act
-        let cleared = clear_leftover(&left, |dir| ended.push(dir.to_owned()));
+        let (cleared, ended) = clear(&left);
 
         // Assert
         verify_that!(cleared, ok(anything()))?;
@@ -805,10 +810,9 @@ mod tests {
         let left = root.path().join(format!("{REMOVING}x"));
         std::fs::create_dir(&left)?;
         std::fs::write(left.join("file.txt"), "")?;
-        let mut ended = Vec::new();
 
         // Act
-        let cleared = clear_leftover(&left, |dir| ended.push(dir.to_owned()));
+        let (cleared, ended) = clear(&left);
 
         // Assert
         verify_that!(cleared, ok(anything()))?;
