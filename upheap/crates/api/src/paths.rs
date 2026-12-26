@@ -12,6 +12,7 @@ use domain::step::StepNumber;
 use domain::validation::Field;
 use domain::{ItemId, TeamId};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use service::handles::HeapRef;
 use service::{Principal, ServiceError};
 use utoipa::IntoParams;
@@ -39,69 +40,14 @@ pub(crate) struct HeapParams {
     heap: String,
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Path)]
-pub(crate) struct ItemParams {
-    /// The team's slug.
-    #[param(example = "my-team")]
-    team: String,
-    /// The heap's slug, unique within the team.
-    #[param(example = "backlog")]
-    heap: String,
-    /// The item's key, unique within the heap.
-    #[param(example = "k3x9a")]
-    item: String,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Path)]
-pub(crate) struct StepParams {
-    /// The team's slug.
-    #[param(example = "my-team")]
-    team: String,
-    /// The heap's slug, unique within the team.
-    #[param(example = "backlog")]
-    heap: String,
-    /// The item's key, unique within the heap.
-    #[param(example = "k3x9a")]
-    item: String,
-    /// The step's number within its item: a positive integer, given when the step was added.
-    #[param(example = 3)]
-    step: String,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Path)]
-pub(crate) struct QuestionParams {
-    /// The team's slug.
-    #[param(example = "my-team")]
-    team: String,
-    /// The heap's slug, unique within the team.
-    #[param(example = "backlog")]
-    heap: String,
-    /// The item's key, unique within the heap.
-    #[param(example = "k3x9a")]
-    item: String,
-    /// The question's number within its item: a positive integer, given when the question was asked.
-    #[param(example = 2)]
-    question: String,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Path)]
-pub(crate) struct DocumentParams {
-    /// The team's slug.
-    #[param(example = "my-team")]
-    team: String,
-    /// The heap's slug, unique within the team.
-    #[param(example = "backlog")]
-    heap: String,
-    /// The item's key, unique within the heap.
-    #[param(example = "k3x9a")]
-    item: String,
-    /// The document's number within its item: a positive integer, given when the document was published.
-    #[param(example = 1)]
-    document: String,
+/// The caller, checked first, and the parameters of the path.
+pub(crate) async fn caller_and_params<P: DeserializeOwned + Send>(
+    parts: &mut Parts,
+    state: &AppState,
+) -> Result<(Principal, P), ApiError> {
+    let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
+    let ApiPath(params) = ApiPath::<P>::from_request_parts(parts, state).await?;
+    Ok((principal, params))
 }
 
 /// `{team}`: a team the caller belongs to.
@@ -114,8 +60,7 @@ impl FromRequestParts<AppState> for TeamPath {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<TeamParams>::from_request_parts(parts, state).await?;
+        let (principal, params): (_, TeamParams) = caller_and_params(parts, state).await?;
         let team_id = state.services.resolve_team(principal, &handle(&params.team)?).await?;
         Ok(Self { principal, team_id })
     }
@@ -131,8 +76,7 @@ impl FromRequestParts<AppState> for HeapPath {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<HeapParams>::from_request_parts(parts, state).await?;
+        let (principal, params): (_, HeapParams) = caller_and_params(parts, state).await?;
         let heap = state
             .services
             .resolve_heap(principal, &handle(&params.team)?, &handle(&params.heap)?)
@@ -141,260 +85,128 @@ impl FromRequestParts<AppState> for HeapPath {
     }
 }
 
-/// `{team}/heaps/{heap}/items/{item}`: an item, by its key, of a heap of a team the caller belongs to.
-pub(crate) struct ItemPath {
-    pub principal: Principal,
-    pub item_id: ItemId,
+/// Declares the path of an item, or of something of an item, and its parameters: the item's own, then those listed.
+///
+/// The item is found first; then each listed parameter is read by its function, where `None` is `404`. What a
+/// parameter names isn't looked up: whether the item has it is the service's to say.
+macro_rules! item_path {
+    (
+        $(#[$path_meta:meta])*
+        $path:ident, $params:ident {
+            $( $(#[$param_meta:meta])* $param:ident => $field:ident: $type:ty = $read:expr, )*
+        }
+    ) => {
+        #[derive(Deserialize, IntoParams)]
+        #[into_params(parameter_in = Path)]
+        pub(crate) struct $params {
+            /// The team's slug.
+            #[param(example = "my-team")]
+            team: String,
+            /// The heap's slug, unique within the team.
+            #[param(example = "backlog")]
+            heap: String,
+            /// The item's key, unique within the heap.
+            #[param(example = "k3x9a")]
+            item: String,
+            $( $(#[$param_meta])* $param: String, )*
+        }
+
+        $(#[$path_meta])*
+        pub(crate) struct $path {
+            pub principal: Principal,
+            pub item_id: ItemId,
+            $( pub $field: $type, )*
+        }
+
+        impl FromRequestParts<AppState> for $path {
+            type Rejection = ApiError;
+
+            async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+                let (principal, params): (_, $params) = caller_and_params(parts, state).await?;
+                let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
+                let item_id = state
+                    .services
+                    .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
+                    .await?;
+                $( let $field = $read(&params.$param).ok_or(ServiceError::NotFound)?; )*
+                Ok(Self { principal, item_id, $( $field, )* })
+            }
+        }
+    };
 }
 
-impl FromRequestParts<AppState> for ItemPath {
-    type Rejection = ApiError;
+item_path! {
+    /// `{team}/heaps/{heap}/items/{item}`: an item, by its key, of a heap of a team the caller belongs to.
+    ItemPath, ItemParams {}
+}
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<ItemParams>::from_request_parts(parts, state).await?;
-        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
-        let item_id = state
-            .services
-            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
-            .await?;
-        Ok(Self { principal, item_id })
+item_path! {
+    /// `{team}/heaps/{heap}/items/{item}/steps/{step}`: a step, by its number.
+    StepPath, StepParams {
+        /// The step's number within its item: a positive integer, given when the step was added.
+        #[param(example = 3)]
+        step => number: StepNumber = StepNumber::parse,
     }
 }
 
-/// `{team}/heaps/{heap}/items/{item}/steps/{step}`: a step, by its number, of an item as [`ItemPath`] finds it. The
-/// step itself isn't looked up here: whether the item has it is the service's to say.
-pub(crate) struct StepPath {
-    pub principal: Principal,
-    pub item_id: ItemId,
-    pub number: StepNumber,
-}
-
-impl FromRequestParts<AppState> for StepPath {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<StepParams>::from_request_parts(parts, state).await?;
-        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
-        let item_id = state
-            .services
-            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
-            .await?;
-        let number = StepNumber::parse(&params.step).ok_or(ServiceError::NotFound)?;
-        Ok(Self {
-            principal,
-            item_id,
-            number,
-        })
+item_path! {
+    /// `{team}/heaps/{heap}/items/{item}/questions/{question}`: a question, by its number.
+    QuestionPath, QuestionParams {
+        /// The question's number within its item: a positive integer, given when the question was asked.
+        #[param(example = 2)]
+        question => number: QuestionNumber = QuestionNumber::parse,
     }
 }
 
-/// `{team}/heaps/{heap}/items/{item}/questions/{question}`: a question, by its number, of an item as [`ItemPath`] finds
-/// it. The question itself isn't looked up here: whether the item has it is the service's to say.
-pub(crate) struct QuestionPath {
-    pub principal: Principal,
-    pub item_id: ItemId,
-    pub number: QuestionNumber,
-}
-
-impl FromRequestParts<AppState> for QuestionPath {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<QuestionParams>::from_request_parts(parts, state).await?;
-        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
-        let item_id = state
-            .services
-            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
-            .await?;
-        let number = QuestionNumber::parse(&params.question).ok_or(ServiceError::NotFound)?;
-        Ok(Self {
-            principal,
-            item_id,
-            number,
-        })
+item_path! {
+    /// `{team}/heaps/{heap}/items/{item}/documents/{document}`: a document, by its number.
+    DocumentPath, DocumentParams {
+        /// The document's number within its item: a positive integer, given when the document was published.
+        #[param(example = 1)]
+        document => number: DocumentNumber = DocumentNumber::parse,
     }
 }
 
-/// `{team}/heaps/{heap}/items/{item}/documents/{document}`: a document, by its number, of an item as [`ItemPath`]
-/// finds it. The document itself isn't looked up here: whether the item has it is the service's to say.
-pub(crate) struct DocumentPath {
-    pub principal: Principal,
-    pub item_id: ItemId,
-    pub number: DocumentNumber,
-}
-
-impl FromRequestParts<AppState> for DocumentPath {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<DocumentParams>::from_request_parts(parts, state).await?;
-        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
-        let item_id = state
-            .services
-            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
-            .await?;
-        let number = DocumentNumber::parse(&params.document).ok_or(ServiceError::NotFound)?;
-        Ok(Self {
-            principal,
-            item_id,
-            number,
-        })
+item_path! {
+    /// `{team}/heaps/{heap}/items/{item}/documents/{document}/versions/{version}/blocks/{key}`: a block of a version of
+    /// a document.
+    DocumentBlockPath, DocumentBlockParams {
+        /// The document's number within its item: a positive integer, given when the document was published.
+        #[param(example = 1)]
+        document => number: DocumentNumber = DocumentNumber::parse,
+        /// The version's number within its document: a positive integer.
+        #[param(example = 1)]
+        version => version: VersionNumber = VersionNumber::parse,
+        /// The block's key in that version, as in the version's `blocks`.
+        #[param(example = "3f2a9c04b1de")]
+        key => key: String = any_text,
     }
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Path)]
-pub(crate) struct DocumentBlockParams {
-    /// The team's slug.
-    #[param(example = "my-team")]
-    team: String,
-    /// The heap's slug, unique within the team.
-    #[param(example = "backlog")]
-    heap: String,
-    /// The item's key, unique within the heap.
-    #[param(example = "k3x9a")]
-    item: String,
-    /// The document's number within its item: a positive integer, given when the document was published.
-    #[param(example = 1)]
-    document: String,
-    /// The version's number within its document: a positive integer.
-    #[param(example = 1)]
-    version: String,
-    /// The block's key in that version, as in the version's `blocks`.
-    #[param(example = "3f2a9c04b1de")]
-    key: String,
-}
-
-/// `{team}/heaps/{heap}/items/{item}/documents/{document}/versions/{version}/blocks/{key}`: a block of a version of a
-/// document, as [`ItemPath`] finds the item. Neither the document, the version nor the block is looked up here:
-/// whether they exist is the service's to say.
-pub(crate) struct DocumentBlockPath {
-    pub principal: Principal,
-    pub item_id: ItemId,
-    pub number: DocumentNumber,
-    pub version: VersionNumber,
-    pub key: String,
-}
-
-impl FromRequestParts<AppState> for DocumentBlockPath {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<DocumentBlockParams>::from_request_parts(parts, state).await?;
-        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
-        let item_id = state
-            .services
-            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
-            .await?;
-        let number = DocumentNumber::parse(&params.document).ok_or(ServiceError::NotFound)?;
-        let version = VersionNumber::parse(&params.version).ok_or(ServiceError::NotFound)?;
-        Ok(Self {
-            principal,
-            item_id,
-            number,
-            version,
-            key: params.key,
-        })
+item_path! {
+    /// `{team}/heaps/{heap}/items/{item}/images/{sha}`: an image, by its hash.
+    ImagePath, ImageParams {
+        /// The image's SHA-256, as 64 lowercase hex characters: what follows `image:` in its address.
+        sha => sha: String = any_text,
     }
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Path)]
-pub(crate) struct ImageParams {
-    /// The team's slug.
-    #[param(example = "my-team")]
-    team: String,
-    /// The heap's slug, unique within the team.
-    #[param(example = "backlog")]
-    heap: String,
-    /// The item's key, unique within the heap.
-    #[param(example = "k3x9a")]
-    item: String,
-    /// The image's SHA-256, as 64 lowercase hex characters: what follows `image:` in its address.
-    sha: String,
-}
-
-/// `{team}/heaps/{heap}/items/{item}/images/{sha}`: an image of an item, by its hash, of an item as [`ItemPath`] finds
-/// it. The image itself isn't looked up here: whether the item has it is the service's to say.
-pub(crate) struct ImagePath {
-    pub principal: Principal,
-    pub item_id: ItemId,
-    pub sha: String,
-}
-
-impl FromRequestParts<AppState> for ImagePath {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<ImageParams>::from_request_parts(parts, state).await?;
-        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
-        let item_id = state
-            .services
-            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
-            .await?;
-        Ok(Self {
-            principal,
-            item_id,
-            sha: params.sha,
-        })
+item_path! {
+    /// `{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}`: a comment of a document, by its
+    /// number.
+    DocumentCommentPath, DocumentCommentParams {
+        /// The document's number within its item: a positive integer, given when the document was published.
+        #[param(example = 1)]
+        document => number: DocumentNumber = DocumentNumber::parse,
+        /// The comment's number within its document: a positive integer, given when the comment was added.
+        #[param(example = 3)]
+        comment => comment: DocumentCommentNumber = DocumentCommentNumber::parse,
     }
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Path)]
-pub(crate) struct DocumentCommentParams {
-    /// The team's slug.
-    #[param(example = "my-team")]
-    team: String,
-    /// The heap's slug, unique within the team.
-    #[param(example = "backlog")]
-    heap: String,
-    /// The item's key, unique within the heap.
-    #[param(example = "k3x9a")]
-    item: String,
-    /// The document's number within its item: a positive integer, given when the document was published.
-    #[param(example = 1)]
-    document: String,
-    /// The comment's number within its document: a positive integer, given when the comment was added.
-    #[param(example = 3)]
-    comment: String,
-}
-
-/// `{team}/heaps/{heap}/items/{item}/documents/{document}/comments/{comment}`: a comment of a document, by its
-/// number. Neither the document nor the comment is looked up here: whether they exist is the service's to say.
-pub(crate) struct DocumentCommentPath {
-    pub principal: Principal,
-    pub item_id: ItemId,
-    pub number: DocumentNumber,
-    pub comment: DocumentCommentNumber,
-}
-
-impl FromRequestParts<AppState> for DocumentCommentPath {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<DocumentCommentParams>::from_request_parts(parts, state).await?;
-        let key = ItemKey::parse(&params.item).map_err(|_| ServiceError::NotFound)?;
-        let item_id = state
-            .services
-            .resolve_item(principal, &handle(&params.team)?, &handle(&params.heap)?, key)
-            .await?;
-        let number = DocumentNumber::parse(&params.document).ok_or(ServiceError::NotFound)?;
-        let comment = DocumentCommentNumber::parse(&params.comment).ok_or(ServiceError::NotFound)?;
-        Ok(Self {
-            principal,
-            item_id,
-            number,
-            comment,
-        })
-    }
+/// Reads a parameter that the service compares with what it has, so any text will do.
+fn any_text(raw: &str) -> Option<String> {
+    Some(raw.to_owned())
 }
 
 pub(crate) fn handle(raw: &str) -> Result<Handle, ServiceError> {

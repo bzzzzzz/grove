@@ -9,7 +9,7 @@ use service::ServiceError;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::dto::{IfMatchHeader, to_item_dto};
+use crate::dto::{IfMatchHeader, item_json};
 use crate::error::Problem;
 use crate::extract::{ApiJson, ClientTimeZone, IfMatch, TimeZoneHeader};
 use crate::paths::{ItemParams, ItemPath, StepParams, StepPath};
@@ -41,7 +41,7 @@ async fn add_step(
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
     let fields = body.to_new_step().map_err(ServiceError::from)?;
     let view = state.services.add_step(path.principal, path.item_id, fields).await?;
-    Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
+    Ok((StatusCode::CREATED, item_json(&state, view, &tz)))
 }
 
 /// Edits a step of a task and answers with the whole item. `{step}` is the step's number. Send the step's `version`
@@ -68,5 +68,5 @@ async fn update_step(
         .services
         .update_step(path.principal, path.item_id, path.number, patch, expected)
         .await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }

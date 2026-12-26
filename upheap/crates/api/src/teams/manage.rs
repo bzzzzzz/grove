@@ -4,15 +4,12 @@ use api_types::teams::{CreateNamedDto, TeamDto, TeamPatchDto};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use domain::handle::Handle;
-use domain::text::Name;
-use domain::validation::Field;
 use service::ServiceError;
 use service::teams::TeamPatch;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::{to_name, to_slug, to_team_dto};
+use super::{to_name, to_new_names, to_slug, to_team_dto};
 use crate::dto::IfMatchHeader;
 use crate::error::Problem;
 use crate::extract::{ApiJson, CurrentUser, IfMatch};
@@ -25,14 +22,8 @@ pub(super) fn routes() -> OpenApiRouter<AppState> {
 }
 
 fn to_team_patch(body: &TeamPatchDto) -> Result<TeamPatch, ServiceError> {
-    Ok(TeamPatch {
-        name: body.name.as_deref().map(Name::parse).transpose()?,
-        slug: body
-            .slug
-            .as_deref()
-            .map(|raw| Handle::parse(raw, Field::Slug))
-            .transpose()?,
-    })
+    let (name, slug) = to_new_names(body.name.as_deref(), body.slug.as_deref())?;
+    Ok(TeamPatch { name, slug })
 }
 
 /// Creates a team. The team starts without heaps.

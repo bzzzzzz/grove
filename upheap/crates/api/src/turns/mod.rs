@@ -10,7 +10,7 @@ use service::ServiceError;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::dto::to_item_dto;
+use crate::dto::item_json;
 use crate::error::Problem;
 use crate::extract::{ApiJson, ClientTimeZone, TimeZoneHeader};
 use crate::paths::{ItemParams, ItemPath};
@@ -47,7 +47,7 @@ async fn send_to_agent(
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
     let send = body.to_turn_fields().map_err(ServiceError::from)?;
     let view = state.services.send_to_agent(path.principal, path.item_id, send).await?;
-    Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
+    Ok((StatusCode::CREATED, item_json(&state, view, &tz)))
 }
 
 /// Takes an item back from the agent that has it and answers with the whole item. An item with no open turn is
@@ -66,7 +66,7 @@ async fn take_back(
     ClientTimeZone(tz): ClientTimeZone,
 ) -> Result<Json<ItemDto>, ApiError> {
     let view = state.services.take_back(path.principal, path.item_id).await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Lets the agents try again at an item whose turn is stuck (3 runs in a row failed) and answers with the whole item.
@@ -86,7 +86,7 @@ async fn retry_turn(
     ClientTimeZone(tz): ClientTimeZone,
 ) -> Result<Json<ItemDto>, ApiError> {
     let view = state.services.retry_turn(path.principal, path.item_id).await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Asks for changes to the work an agent brought to a stable state short of done, and answers with the whole item.
@@ -117,5 +117,5 @@ async fn redo_turn(
         .services
         .redo_turn(path.principal, path.item_id, line, body.accept_heap)
         .await?;
-    Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
+    Ok((StatusCode::CREATED, item_json(&state, view, &tz)))
 }

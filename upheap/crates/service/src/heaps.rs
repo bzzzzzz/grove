@@ -38,7 +38,7 @@ pub struct HeapPatch {
     pub parent: Option<Option<HeapId>>,
 }
 
-/// New weights for a heap, saved together. `None` keeps a weight.
+/// New weights for a heap, saved together or tried in a preview. `None` keeps a weight.
 #[derive(Clone, Debug, Default)]
 pub struct WeightsChange {
     pub heap: HeapPolicyPatch,

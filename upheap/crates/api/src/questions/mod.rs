@@ -9,7 +9,7 @@ use service::ServiceError;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::dto::{IfMatchHeader, to_item_dto};
+use crate::dto::{IfMatchHeader, item_json};
 use crate::error::Problem;
 use crate::extract::{ApiJson, ClientTimeZone, IfMatch, TimeZoneHeader};
 use crate::paths::{ItemParams, ItemPath, QuestionParams, QuestionPath};
@@ -44,7 +44,7 @@ async fn ask_question(
         .services
         .ask_question(path.principal, path.item_id, fields)
         .await?;
-    Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
+    Ok((StatusCode::CREATED, item_json(&state, view, &tz)))
 }
 
 /// Replies to a question of an item and answers with the whole item. `{question}` is the question's number. Send the
@@ -73,5 +73,5 @@ async fn reply_to_question(
         .services
         .reply_to_question(path.principal, path.item_id, path.number, &picked, comment, expected)
         .await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }

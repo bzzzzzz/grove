@@ -3,7 +3,6 @@
 //! The types themselves are in `api_types`, with their conversions from domain types; these need `service`, which
 //! that crate doesn't depend on, or the request's time and timezone.
 
-use crate::documents::to_document_dto;
 use api_types::comments::CommentDto;
 use api_types::common::{
     BlockerGoneDto, ContributorDto, DueDto, HeapSummaryDto, HeldBackDto, ItemActionDto, ItemDto, ItemOriginDto,
@@ -12,21 +11,26 @@ use api_types::common::{
 };
 use api_types::turns::{GoalDto, ItemTurnDto, NotSentDto, TurnDto};
 use api_types::waiting::ItemHeapDto;
-use api_types::work::{AgentHeapDto, ItemRunDto, RunReviewDto};
-use domain::Timestamp;
+use api_types::work::{AgentHeapDto, ItemRunDto, RunEndDto, RunReviewDto};
+use axum::Json;
 use domain::due::{describe_ago, describe_date, describe_due, describe_since, group_closed};
 use domain::heap::Heap;
 use domain::item::Kind;
-use domain::run::RunReview;
+use domain::run::{Run, RunReview};
 use domain::team::Team;
 use domain::turn::goal_choices;
+use domain::{Timestamp, ValidationError};
 use jiff::tz::TimeZone;
+use service::ServiceError;
 use service::agent_heaps::AgentHeap;
 use service::items::{
     CommentView, GoneBlocker, ItemOrigin, ItemRunView, ItemTurnView, ItemView, NotSent, QuestionView, RankedEntry,
     TurnView,
 };
 use utoipa::IntoParams;
+
+use crate::AppState;
+use crate::documents::to_document_dto;
 
 /// Renders an item with labels computed for `as_of` in `tz`.
 pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -> ItemDto {
@@ -274,12 +278,12 @@ pub(crate) fn to_comment_dto(view: CommentView, as_of: Timestamp, tz: &TimeZone)
 }
 
 /// A cost in millionths of a US dollar as dollars.
-pub(crate) fn micro_usd_to_usd(micro: i64) -> f64 {
+fn micro_usd_to_usd(micro: i64) -> f64 {
     micro as f64 / 1_000_000.0
 }
 
 /// A run's review as the API shows it.
-pub(crate) fn to_run_review_dto(review: &RunReview) -> RunReviewDto {
+fn to_run_review_dto(review: &RunReview) -> RunReviewDto {
     RunReviewDto {
         started_at: review.started_at.as_millis(),
         ended_at: review.ended_at.map(Timestamp::as_millis),
@@ -304,20 +308,21 @@ fn runs_cost_usd(runs: &[ItemRunView]) -> Option<f64> {
         .map(micro_usd_to_usd)
 }
 
-fn to_item_run_dto(view: ItemRunView, as_of: Timestamp, tz: &TimeZone) -> ItemRunDto {
-    let run = view.run;
+/// How a run ended and what it cost, as every view of a run shows it.
+pub(crate) struct RunOutcome {
+    pub ended_at: Option<i64>,
+    pub end: Option<RunEndDto>,
+    pub result: Option<String>,
+    pub links: Vec<String>,
+    pub failure: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub review: Option<RunReviewDto>,
+}
+
+pub(crate) fn to_run_outcome(run: &Run) -> RunOutcome {
     let ended = run.ended.as_ref();
-    ItemRunDto {
-        id: *run.id.as_uuid(),
-        started_at: run.started_at.as_millis(),
+    RunOutcome {
         ended_at: ended.map(|ended| ended.at.as_millis()),
-        tool_started_at: run.tool_started_at.map(Timestamp::as_millis),
-        tool_ended_at: run.tool_ended_at.map(Timestamp::as_millis),
-        tool: run.tool,
-        model: run.model,
-        started_label: describe_since(run.started_at, as_of, tz),
-        from_stage: run.from_stage.into(),
-        goal: view.goal.into(),
         end: ended.map(|ended| ended.end.into()),
         result: ended.and_then(|ended| ended.result.as_ref().map(|result| result.as_str().to_owned())),
         links: ended
@@ -329,6 +334,29 @@ fn to_item_run_dto(view: ItemRunView, as_of: Timestamp, tz: &TimeZone) -> ItemRu
     }
 }
 
+fn to_item_run_dto(view: ItemRunView, as_of: Timestamp, tz: &TimeZone) -> ItemRunDto {
+    let run = view.run;
+    let outcome = to_run_outcome(&run);
+    ItemRunDto {
+        id: *run.id.as_uuid(),
+        started_at: run.started_at.as_millis(),
+        ended_at: outcome.ended_at,
+        tool_started_at: run.tool_started_at.map(Timestamp::as_millis),
+        tool_ended_at: run.tool_ended_at.map(Timestamp::as_millis),
+        tool: run.tool,
+        model: run.model,
+        started_label: describe_since(run.started_at, as_of, tz),
+        from_stage: run.from_stage.into(),
+        goal: view.goal.into(),
+        end: outcome.end,
+        result: outcome.result,
+        links: outcome.links,
+        failure: outcome.failure,
+        cost_usd: outcome.cost_usd,
+        review: outcome.review,
+    }
+}
+
 pub(crate) fn to_ranked_dto(entry: RankedEntry, as_of: Timestamp, tz: &TimeZone) -> RankedItemDto {
     RankedItemDto {
         position: entry.position,
@@ -336,6 +364,16 @@ pub(crate) fn to_ranked_dto(entry: RankedEntry, as_of: Timestamp, tz: &TimeZone)
         held_back_by: entry.held_back_by.into_iter().map(HeldBackDto::from).collect(),
         item: to_item_dto(entry.view, as_of, tz),
     }
+}
+
+/// An item as the answer to a request, with its times said as of now.
+pub(crate) fn item_json(state: &AppState, view: ItemView, tz: &TimeZone) -> Json<ItemDto> {
+    Json(to_item_dto(view, state.services.now(), tz))
+}
+
+/// A time that a request sends as UTC milliseconds.
+pub(crate) fn parse_timestamp(millis: i64) -> Result<Timestamp, ServiceError> {
+    Timestamp::from_millis(millis).ok_or_else(|| ValidationError::TimestampOutOfRange.into())
 }
 
 /// The `If-Match` request header, documented once.
@@ -355,13 +393,7 @@ fn to_made_item_dto(made: service::items::MadeItem) -> MadeItemDto {
         title: made.item.title.as_str().to_owned(),
         kind: made.item.kind.into(),
         state: made.item.state.kind().into(),
-        heap: ItemHeapDto {
-            id: *made.heap.id.as_uuid(),
-            slug: made.heap.slug.to_string(),
-            name: made.heap.name.as_str().to_owned(),
-            team_slug: made.team.slug.to_string(),
-            team_name: made.team.name.as_str().to_owned(),
-        },
+        heap: to_item_heap_dto(&made.heap, &made.team),
     }
 }
 

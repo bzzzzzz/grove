@@ -5,8 +5,7 @@ pub(crate) mod personal_tokens;
 
 use api_types::agents::{ResultRowDto, ResultsDto, ResultsQuery, RunLinkDto};
 use api_types::audit::{AcrossHeapsAuditDto, AcrossHeapsAuditEntryDto, AcrossHeapsAuditQuery};
-use api_types::common::HeapSummaryDto;
-use api_types::common::{ItemActionDto, ItemRefDto};
+use api_types::common::{HeapSummaryDto, ItemActionDto, ItemRefDto};
 use api_types::heaps::RemoveAgentQuery;
 use api_types::items::{
     AcrossHeapsClosedDto, AcrossHeapsClosedItemDto, AcrossHeapsClosedQuery, AcrossHeapsItemDto, AcrossHeapsListDto,
@@ -23,26 +22,24 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use domain::due::{describe_ago, describe_at, describe_date, describe_until};
 use domain::item::Item;
-use domain::run::RunReached;
-use domain::run::{describe_limit_window, limit_held_until};
+use domain::run::{RunReached, describe_limit_window, limit_held_until};
 use domain::turn::Goal;
 use domain::user::DisplayName;
-use domain::{RunId, TeamId, Timestamp, ValidationError};
+use domain::{RunId, TeamId, Timestamp};
 use jiff::tz::TimeZone;
-use service::Principal;
-use service::ServiceError;
 use service::across_heaps::AcrossHeapsEntry;
 use service::agents::{ReachedCursor, ResultRow};
 use service::audit_log::AuditRequest;
 use service::me::{HeapOverview, MeView, TeamView};
 use service::waiting::{WaitingRow, WaitingSubject};
+use service::{Principal, ServiceError};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use uuid::Uuid;
 
+use crate::cursor::{format_cursor, parse_cursor};
 use crate::dto::{
-    IfMatchHeader, to_agent_heap_dtos, to_blocker_gone_dto, to_item_dto, to_item_heap_dto, to_question_dto,
-    to_ranked_dto, to_turn_dto,
+    IfMatchHeader, parse_timestamp, to_agent_heap_dtos, to_blocker_gone_dto, to_item_dto, to_item_heap_dto,
+    to_question_dto, to_ranked_dto, to_turn_dto,
 };
 use crate::error::Problem;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, ClientTimeZone, CurrentUser, IfMatch, TimeZoneHeader};
@@ -145,7 +142,6 @@ async fn set_item_opening(
 }
 
 fn to_waiting_row_dto(row: WaitingRow, as_of: Timestamp, tz: &TimeZone) -> WaitingRowDto {
-    let item = row.item;
     let (kind, question, stuck, blocker, left_team) = match row.subject {
         WaitingSubject::Question(question) => (
             WaitingRowKindDto::Question,
@@ -193,14 +189,9 @@ fn to_waiting_row_dto(row: WaitingRow, as_of: Timestamp, tz: &TimeZone) -> Waiti
     WaitingRowDto {
         kind,
         item: WaitingItemDto {
-            id: *item.id.as_uuid(),
-            key: item.key.to_string(),
-            title: item.title.as_str().to_owned(),
-            kind: item.kind.into(),
-            stage: Some(item.stage.into()),
             turn: row.turn.map(|turn| to_turn_dto(turn, as_of, tz)),
             with_agent: row.with_agent,
-            version: item.version.get(),
+            ..to_resting_item_dto(&row.item)
         },
         heap: to_item_heap_dto(&row.heap, &row.team),
         heap_priority: row.priority.get(),
@@ -344,11 +335,7 @@ async fn get_items(
     ClientTimeZone(tz): ClientTimeZone,
     ApiQuery(query): ApiQuery<AcrossHeapsQuery>,
 ) -> Result<Json<AcrossHeapsListDto>, ApiError> {
-    let as_of = query
-        .as_of
-        .map(|ms| Timestamp::from_millis(ms).ok_or(ValidationError::TimestampOutOfRange))
-        .transpose()
-        .map_err(ServiceError::from)?;
+    let as_of = query.as_of.map(parse_timestamp).transpose()?;
     let view = query.to_view().map_err(ServiceError::from)?;
     if query.team.is_none() && !query.tag.is_empty() {
         return Err(ApiError::BadRequest {
@@ -416,7 +403,11 @@ async fn get_closed_items(
     ClientTimeZone(tz): ClientTimeZone,
     ApiQuery(query): ApiQuery<AcrossHeapsClosedQuery>,
 ) -> Result<Json<AcrossHeapsClosedDto>, ApiError> {
-    let cursor = query.cursor.as_deref().map(crate::items::parse_cursor).transpose()?;
+    let cursor = query
+        .cursor
+        .as_deref()
+        .map(crate::items::parse_closed_cursor)
+        .transpose()?;
     let team = resolve_team(&state, principal, query.team.as_deref()).await?;
     let page = state.services.list_closed_across_heaps(principal, team, cursor).await?;
     let now = state.services.now();
@@ -429,7 +420,7 @@ async fn get_closed_items(
                 item: to_item_dto(row.item, now, &tz),
             })
             .collect(),
-        next_cursor: page.next.map(|c| format!("{}.{}", c.closed_at.as_millis(), c.id)),
+        next_cursor: page.next.map(|c| format_cursor(c.closed_at, c.id)),
     }))
 }
 
@@ -451,7 +442,7 @@ async fn get_audit(
 ) -> Result<Json<AcrossHeapsAuditDto>, ApiError> {
     let request = AuditRequest {
         entity_id: None,
-        after: query.cursor.as_deref().map(crate::audit::parse_cursor).transpose()?,
+        after: query.cursor.as_deref().map(crate::audit::from_cursor).transpose()?,
     };
     let team = resolve_team(&state, principal, query.team.as_deref()).await?;
     let page = state
@@ -467,7 +458,7 @@ async fn get_audit(
                 entry: crate::audit::to_audit_entry_dto(row.entry),
             })
             .collect(),
-        next_cursor: page.next.map(crate::audit::format_cursor),
+        next_cursor: page.next.map(crate::audit::to_cursor),
     }))
 }
 
@@ -502,8 +493,8 @@ async fn get_search(
     }))
 }
 
-/// The item of a row on the Agents page. It has no open turn: the agent has finished with it, or it was never sent.
-fn to_agent_item_dto(item: &Item) -> WaitingItemDto {
+/// The item of a row, with no open turn: on the Agents page the agent has finished with it, or it was never sent.
+fn to_resting_item_dto(item: &Item) -> WaitingItemDto {
     WaitingItemDto {
         id: *item.id.as_uuid(),
         key: item.key.to_string(),
@@ -533,7 +524,7 @@ fn to_result_row_dto(row: ResultRow, as_of: Timestamp, tz: &TimeZone) -> ResultR
         day: local.date().to_string(),
         day_label: describe_date(ended.at, as_of, tz),
         time: local.strftime("%H:%M").to_string(),
-        item: to_agent_item_dto(&row.item),
+        item: to_resting_item_dto(&row.item),
         heap: to_item_heap_dto(&row.heap, &row.team),
         goal: row.goal.into(),
         reached: ended.reached.map(Into::into),
@@ -571,24 +562,12 @@ async fn get_results(
             .into_iter()
             .map(|row| to_result_row_dto(row, as_of, &tz))
             .collect(),
-        next_cursor: page
-            .next
-            .map(|cursor| format!("{}.{}", cursor.ended_at.as_millis(), cursor.id)),
+        next_cursor: page.next.map(|c| format_cursor(c.ended_at, c.id)),
     }))
 }
 
 fn parse_results_cursor(raw: &str) -> Result<ReachedCursor, ApiError> {
-    let invalid = || ApiError::BadRequest {
-        code: "invalid_cursor",
-        detail: "cursor is not one this server issued".to_owned(),
-    };
-    let (millis, id) = raw.split_once('.').ok_or_else(invalid)?;
-    let ended_at = millis
-        .parse()
-        .ok()
-        .and_then(Timestamp::from_millis)
-        .ok_or_else(invalid)?;
-    let id = Uuid::parse_str(id).map_err(|_| invalid())?;
+    let (ended_at, id) = parse_cursor(raw)?;
     Ok(ReachedCursor {
         ended_at,
         id: RunId::from_uuid(id),

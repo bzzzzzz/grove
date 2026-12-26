@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use domain::audit::AuditAction;
 use domain::comment::Comment;
 use domain::handle::ItemKey;
-use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch};
+use domain::heap::{Heap, HeapPolicy};
 use domain::item::{
     BlockerGone, Item, ItemPatch, ItemSummary, Kind, MAX_HEAP_OPEN_ITEMS, NewItem, NewOrigin, StateKind, Title,
 };
@@ -33,6 +33,7 @@ use crate::agent_heaps::takes_work_from;
 use crate::audit::{GoalMetHow, describe_new_item, diff_freed};
 use crate::documents::{DocumentView, build_document_views};
 use crate::error::check_version;
+use crate::heaps::WeightsChange;
 use crate::item_writes::{commit_if_in_run, commit_item_view};
 use crate::work::{split_in_turn, wrong_item};
 use crate::{Principal, RandomSource, ServiceError, Services, commit, cut_page};
@@ -270,15 +271,6 @@ pub struct RankedList {
     /// How many child heaps over [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST) were left out
     /// of `child_heaps`, those with the caller's lowest heap priority. Always 0 without child heaps.
     pub heaps_left_out: u32,
-}
-
-/// Weights to rank a heap with instead of the stored ones, without saving them. Weights left out keep their stored
-/// value.
-#[derive(Clone, Debug, Default)]
-pub struct WeightsDraft {
-    pub heap: HeapPolicyPatch,
-    /// A tag order to rank with instead of the stored one, the highest first.
-    pub tag_order: Option<Vec<TagId>>,
 }
 
 /// An item near the top of the list, with where the stored weights put it.
@@ -583,7 +575,7 @@ impl Services {
         &self,
         principal: Principal,
         heap_id: HeapId,
-        draft: WeightsDraft,
+        draft: WeightsChange,
         limit: usize,
     ) -> Result<RankingPreview, ServiceError> {
         let heap = authorize_heap(&self.db, principal, heap_id).await?;

@@ -7,7 +7,7 @@ use service::account_history::{AccountEvent, AccountEventKind, AccountHistoryPag
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::audit::{format_cursor, parse_cursor};
+use crate::audit::{from_cursor, to_cursor};
 use crate::error::Problem;
 use crate::extract::{ApiQuery, ClientTimeZone, CurrentUser, TimeZoneHeader};
 use crate::{ApiError, AppState};
@@ -37,7 +37,7 @@ fn to_account_event_dto(event: AccountEvent) -> AccountEventDto {
 pub(crate) fn to_account_history_dto(page: AccountHistoryPage) -> AccountHistoryDto {
     AccountHistoryDto {
         entries: page.entries.into_iter().map(to_account_event_dto).collect(),
-        next_cursor: page.next.map(format_cursor),
+        next_cursor: page.next.map(to_cursor),
     }
 }
 
@@ -57,7 +57,7 @@ async fn get_history(
     ClientTimeZone(tz): ClientTimeZone,
     ApiQuery(query): ApiQuery<AccountHistoryQueryDto>,
 ) -> Result<Json<AccountHistoryDto>, ApiError> {
-    let after = query.cursor.as_deref().map(parse_cursor).transpose()?;
+    let after = query.cursor.as_deref().map(from_cursor).transpose()?;
     let page = state.services.list_account_history(principal, after, &tz).await?;
     Ok(Json(to_account_history_dto(page)))
 }

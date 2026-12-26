@@ -18,18 +18,19 @@ use domain::run::{
     PullRequestLink, REVIEW_MAX_LINKS, RunLink, RunResult, check_tool_times, cut_failure, cut_tool_text, parse_cost_usd,
 };
 use domain::validation::Field;
-use domain::{RunId, Timestamp, TurnId, ValidationError};
+use domain::{RunId, TurnId, ValidationError};
 use serde::Deserialize;
-use service::ServiceError;
-use service::work::{RunView, WaitingInHeap, WorkItem};
+use service::work::{QueueView, RunView, WaitingInHeap, WorkItem};
+use service::{Principal, ServiceError};
 use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::dto::{to_comment_dto, to_item_heap_dto};
+use crate::dto::{parse_timestamp, to_comment_dto, to_item_heap_dto, to_run_outcome};
 use crate::error::Problem;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, ClientTimeZone, CurrentUser, TimeZoneHeader, agent_name};
+use crate::paths::caller_and_params;
 use crate::{ApiError, AppState};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -74,7 +75,7 @@ struct RunParams {
 
 /// `{run}`: a run, by its ID, as the caller's. Whether it exists and is theirs is the service's to say.
 struct RunPath {
-    principal: service::Principal,
+    principal: Principal,
     run_id: RunId,
 }
 
@@ -82,8 +83,7 @@ impl FromRequestParts<AppState> for RunPath {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let CurrentUser(principal) = CurrentUser::from_request_parts(parts, state).await?;
-        let ApiPath(params) = ApiPath::<RunParams>::from_request_parts(parts, state).await?;
+        let (principal, params): (_, RunParams) = caller_and_params(parts, state).await?;
         let run_id = Uuid::parse_str(&params.run)
             .map(RunId::from_uuid)
             .map_err(|_| ServiceError::NotFound)?;
@@ -120,28 +120,21 @@ fn work_item_dto(work: &WorkItem) -> WorkItemDto {
 
 fn run_dto(view: &RunView) -> RunDto {
     let run = &view.run;
-    let ended = run.ended.as_ref();
+    let outcome = to_run_outcome(run);
     RunDto {
         id: *run.id.as_uuid(),
         item: work_item_dto(&view.work),
         started_at: run.started_at.as_millis(),
         heard_at: run.heard_at.as_millis(),
         from_stage: run.from_stage.into(),
-        ended_at: ended.map(|ended| ended.at.as_millis()),
-        end: ended.map(|ended| ended.end.into()),
-        result: ended.and_then(|ended| ended.result.as_ref().map(|result| result.as_str().to_owned())),
-        links: ended
-            .map(|ended| ended.links.iter().map(|link| link.as_str().to_owned()).collect())
-            .unwrap_or_default(),
-        failure: ended.and_then(|ended| ended.failure.clone()),
-        cost_usd: run.cost_micro_usd.map(crate::dto::micro_usd_to_usd),
-        review: run.review.as_ref().map(crate::dto::to_run_review_dto),
+        ended_at: outcome.ended_at,
+        end: outcome.end,
+        result: outcome.result,
+        links: outcome.links,
+        failure: outcome.failure,
+        cost_usd: outcome.cost_usd,
+        review: outcome.review,
     }
-}
-
-/// A tool time sent as UTC milliseconds.
-fn parse_tool_time(millis: i64) -> Result<Timestamp, ServiceError> {
-    Timestamp::from_millis(millis).ok_or_else(|| ValidationError::TimestampOutOfRange.into())
 }
 
 /// The first item of the queue over some heaps (none means your agent's heaps), and how many items wait for the person.
@@ -165,15 +158,7 @@ async fn next_item(
     CurrentUser(principal): CurrentUser,
     ApiQuery(query): ApiQuery<NextQuery>,
 ) -> Result<Json<WorkNextDto>, ApiError> {
-    let heaps = split_heaps(&query.heaps);
-    let queue = state
-        .services
-        .queue_for_agent(
-            principal,
-            &heaps,
-            agent_name(query.agent.as_deref())?.as_ref().map(DeviceName::as_str),
-        )
-        .await?;
+    let queue = read_queue(&state, principal, &query).await?;
     Ok(Json(WorkNextDto {
         item: queue.items.first().map(|queued| work_item_dto(&queued.work)),
         waiting_count: queue.waiting_count,
@@ -199,15 +184,7 @@ async fn queue_items(
     CurrentUser(principal): CurrentUser,
     ApiQuery(query): ApiQuery<NextQuery>,
 ) -> Result<Json<WorkQueueDto>, ApiError> {
-    let heaps = split_heaps(&query.heaps);
-    let queue = state
-        .services
-        .queue_for_agent(
-            principal,
-            &heaps,
-            agent_name(query.agent.as_deref())?.as_ref().map(DeviceName::as_str),
-        )
-        .await?;
+    let queue = read_queue(&state, principal, &query).await?;
     Ok(Json(WorkQueueDto {
         items: queue
             .items
@@ -223,6 +200,13 @@ async fn queue_items(
         waiting_count: queue.waiting_count,
         waiting: waiting_dtos(&queue.waiting),
     }))
+}
+
+async fn read_queue(state: &AppState, principal: Principal, query: &NextQuery) -> Result<QueueView, ApiError> {
+    let heaps = split_heaps(&query.heaps);
+    let agent = agent_name(query.agent.as_deref())?;
+    let agent = agent.as_ref().map(DeviceName::as_str);
+    Ok(state.services.queue_for_agent(principal, &heaps, agent).await?)
 }
 
 /// `?heaps=` as a list: split on commas and trimmed. Nothing at all is an empty list.
@@ -501,13 +485,13 @@ async fn finish_run(
         .map(parse_cost_usd)
         .transpose()
         .map_err(ServiceError::from)?;
-    let tool_started_at = body.tool_started_at.map(parse_tool_time).transpose()?;
-    let tool_ended_at = body.tool_ended_at.map(parse_tool_time).transpose()?;
+    let tool_started_at = body.tool_started_at.map(parse_timestamp).transpose()?;
+    let tool_ended_at = body.tool_ended_at.map(parse_timestamp).transpose()?;
     check_tool_times(tool_started_at, tool_ended_at).map_err(ServiceError::from)?;
     let failure = body.failure.as_deref().and_then(cut_failure);
     let tool = body.tool.as_deref().and_then(cut_tool_text);
     let model = body.model.as_deref().and_then(cut_tool_text);
-    let limit_resets_at = body.limit_resets_at.map(parse_tool_time).transpose()?;
+    let limit_resets_at = body.limit_resets_at.map(parse_timestamp).transpose()?;
     let limit_window = body.limit_window.as_deref().and_then(cut_tool_text);
     let view = state
         .services

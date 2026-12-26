@@ -24,217 +24,170 @@ use crate::steps::NewStepDto;
 use crate::turns::{AgentStateDto, GoalDto, SendToAgentDto};
 use crate::waiting::ItemHeapDto;
 
-/// The list view. Every parameter is optional; leaving them all out gives the default view: in-progress items
-/// pinned, open items shown, blocked items hidden, by priority.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct RankedQuery {
-    /// The `as_of` from an earlier response, to keep the order stable. Omit to rank at the current time.
-    pub as_of: Option<i64>,
-    /// Where open items go. Defaults to `shown`.
-    pub open: Option<StateModeDto>,
-    /// Where in-progress items go. Defaults to `pinned`.
-    pub in_progress: Option<StateModeDto>,
-    /// Where blocked items go. Defaults to `hidden`.
-    pub blocked: Option<StateModeDto>,
-    /// Whether shown blocked items get their own group or are mixed in with the open items. Defaults to `grouped`.
-    pub blocked_layout: Option<BlockedLayoutDto>,
-    /// Whether the response lists the heap's reminders to come in `reminders`. Defaults to `hidden`.
-    pub reminders: Option<RemindersModeDto>,
-    /// Whether the list also holds the items of the heaps directly under this one, merged with this heap's by your
-    /// heap priorities: `off` or `direct`. Defaults to `off`.
-    pub children: Option<ChildrenModeDto>,
-    /// What each group is sorted by. Ties keep priority order. Defaults to `priority`.
-    pub sort: Option<SortDto>,
-    /// Keep items with any of these tags, comma-separated. Tags of the same heap.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<Uuid>>, style = Form, explode = false)]
-    pub tag: Vec<Uuid>,
-    /// Keep items with any of these efforts, comma-separated.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<SizeDto>>, style = Form, explode = false)]
-    pub effort: Vec<SizeDto>,
-    /// Keep items with any of these impacts, comma-separated.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<SizeDto>>, style = Form, explode = false)]
-    pub impact: Vec<SizeDto>,
-    /// Keep items with any of these needs, comma-separated.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<NeedDto>>, style = Form, explode = false)]
-    pub need: Vec<NeedDto>,
-    /// Keep items in any of these agent states, comma-separated.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<AgentStateDto>>, style = Form, explode = false)]
-    pub agent: Vec<AgentStateDto>,
-    /// Keep items whose open turn goes to any of these, comma-separated. A turn sent all the way goes to `done`.
-    /// Items without an open turn match none.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<GoalDto>>, style = Form, explode = false)]
-    pub going_to: Vec<GoalDto>,
+/// Declares the query of a list view: the settings that every list takes, once, among those of its own, which come in
+/// the order the API documents them.
+macro_rules! list_query {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident {
+            first { $($first:tt)* }
+            view { $($view:tt)* }
+            $(#[$tag_doc:meta])*
+            tag
+        }
+    ) => {
+        #[derive(Clone, Debug, Default, Serialize, Deserialize, IntoParams)]
+        #[into_params(parameter_in = Query)]
+        $(#[$meta])*
+        pub struct $name {
+            $($first)*
+            /// The `as_of` from an earlier response, to keep the order stable. Omit to rank at the current time.
+            pub as_of: Option<i64>,
+            /// Where open items go. Defaults to `shown`.
+            pub open: Option<StateModeDto>,
+            /// Where in-progress items go. Defaults to `pinned`.
+            pub in_progress: Option<StateModeDto>,
+            /// Where blocked items go. Defaults to `hidden`.
+            pub blocked: Option<StateModeDto>,
+            /// Whether shown blocked items get their own group or are mixed in with the open items. Defaults to `grouped`.
+            pub blocked_layout: Option<BlockedLayoutDto>,
+            $($view)*
+            $(#[$tag_doc])*
+            #[serde(
+                default,
+                deserialize_with = "comma_separated",
+                serialize_with = "comma_joined",
+                skip_serializing_if = "Vec::is_empty"
+            )]
+            #[param(value_type = Option<Vec<Uuid>>, style = Form, explode = false)]
+            pub tag: Vec<Uuid>,
+            /// Keep items with any of these efforts, comma-separated.
+            #[serde(
+                default,
+                deserialize_with = "comma_separated",
+                serialize_with = "comma_joined",
+                skip_serializing_if = "Vec::is_empty"
+            )]
+            #[param(value_type = Option<Vec<SizeDto>>, style = Form, explode = false)]
+            pub effort: Vec<SizeDto>,
+            /// Keep items with any of these impacts, comma-separated.
+            #[serde(
+                default,
+                deserialize_with = "comma_separated",
+                serialize_with = "comma_joined",
+                skip_serializing_if = "Vec::is_empty"
+            )]
+            #[param(value_type = Option<Vec<SizeDto>>, style = Form, explode = false)]
+            pub impact: Vec<SizeDto>,
+            /// Keep items with any of these needs, comma-separated.
+            #[serde(
+                default,
+                deserialize_with = "comma_separated",
+                serialize_with = "comma_joined",
+                skip_serializing_if = "Vec::is_empty"
+            )]
+            #[param(value_type = Option<Vec<NeedDto>>, style = Form, explode = false)]
+            pub need: Vec<NeedDto>,
+            /// Keep items in any of these agent states, comma-separated.
+            #[serde(
+                default,
+                deserialize_with = "comma_separated",
+                serialize_with = "comma_joined",
+                skip_serializing_if = "Vec::is_empty"
+            )]
+            #[param(value_type = Option<Vec<AgentStateDto>>, style = Form, explode = false)]
+            pub agent: Vec<AgentStateDto>,
+            /// Keep items whose open turn goes to any of these, comma-separated. A turn sent all the way goes to `done`.
+            /// Items without an open turn match none.
+            #[serde(
+                default,
+                deserialize_with = "comma_separated",
+                serialize_with = "comma_joined",
+                skip_serializing_if = "Vec::is_empty"
+            )]
+            #[param(value_type = Option<Vec<GoalDto>>, style = Form, explode = false)]
+            pub going_to: Vec<GoalDto>,
+        }
+
+        impl $name {
+            /// The view with the settings that every list takes, and `own` for the rest. Fails on an agent state or a
+            /// goal this server doesn't know.
+            fn view_with(&self, own: ViewSettings) -> Result<ListView, ValidationError> {
+                let mut view = ViewSettings {
+                    open: self.open,
+                    in_progress: self.in_progress,
+                    blocked: self.blocked,
+                    blocked_layout: self.blocked_layout,
+                    tag: self.tag.clone(),
+                    effort: self.effort.clone(),
+                    impact: self.impact.clone(),
+                    need: self.need.clone(),
+                    ..own
+                }
+                .to_view();
+                let agent = self.agent.iter().copied().map(AgentState::try_from);
+                view.filter.agent = agent.collect::<Result<_, _>>()?;
+                let going_to = self.going_to.iter().copied().map(Goal::try_from);
+                view.filter.going_to = going_to.collect::<Result<_, _>>()?;
+                Ok(view)
+            }
+        }
+    };
+}
+
+list_query! {
+    /// The list view. Every parameter is optional; leaving them all out gives the default view: in-progress items
+    /// pinned, open items shown, blocked items hidden, by priority.
+    pub struct RankedQuery {
+        first {}
+        view {
+            /// Whether the response lists the heap's reminders to come in `reminders`. Defaults to `hidden`.
+            pub reminders: Option<RemindersModeDto>,
+            /// Whether the list also holds the items of the heaps directly under this one, merged with this heap's by your
+            /// heap priorities: `off` or `direct`. Defaults to `off`.
+            pub children: Option<ChildrenModeDto>,
+            /// What each group is sorted by. Ties keep priority order. Defaults to `priority`.
+            pub sort: Option<SortDto>,
+        }
+        /// Keep items with any of these tags, comma-separated. Tags of the same heap.
+        tag
+    }
 }
 
 impl RankedQuery {
     /// The view the query asks for, with defaults for what it leaves out.
     pub fn to_view(&self) -> Result<ListView, ValidationError> {
-        let view = ViewSettings {
-            open: self.open,
-            in_progress: self.in_progress,
-            blocked: self.blocked,
-            blocked_layout: self.blocked_layout,
+        self.view_with(ViewSettings {
             reminders: self.reminders,
             children: self.children,
             sort: self.sort,
-            tag: self.tag.clone(),
-            effort: self.effort.clone(),
-            impact: self.impact.clone(),
-            need: self.need.clone(),
-        }
-        .to_view();
-        with_agent_filters(view, &self.agent, &self.going_to)
+            ..ViewSettings::default()
+        })
     }
 }
 
-/// `view` with the agent filters of a query. Fails on a state or goal this server doesn't know.
-fn with_agent_filters(
-    mut view: ListView,
-    agent: &[AgentStateDto],
-    going_to: &[GoalDto],
-) -> Result<ListView, ValidationError> {
-    view.filter.agent = agent
-        .iter()
-        .copied()
-        .map(AgentState::try_from)
-        .collect::<Result<_, _>>()?;
-    view.filter.going_to = going_to.iter().copied().map(Goal::try_from).collect::<Result<_, _>>()?;
-    Ok(view)
-}
-
-/// The view of the list across all heaps (`GET /me/items`). Every parameter is optional; leaving them all out gives
-/// the default view: in-progress items pinned, open items shown, blocked items hidden, by priority. The list has no
-/// single heap, so it takes no `sort`, takes `tag` only with `team`, and refuses any
-/// parameter it doesn't know.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-#[serde(deny_unknown_fields)]
-pub struct AcrossHeapsQuery {
-    /// Only the heaps of this team, by its slug. A team you aren't in is `not_found`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub team: Option<String>,
-    /// The `as_of` from an earlier response, to keep the order stable. Omit to rank at the current time.
-    pub as_of: Option<i64>,
-    /// Where open items go. Defaults to `shown`.
-    pub open: Option<StateModeDto>,
-    /// Where in-progress items go. Defaults to `pinned`.
-    pub in_progress: Option<StateModeDto>,
-    /// Where blocked items go. Defaults to `hidden`.
-    pub blocked: Option<StateModeDto>,
-    /// Whether shown blocked items get their own group or are mixed in with the open items. Defaults to `grouped`.
-    pub blocked_layout: Option<BlockedLayoutDto>,
-    /// Keep items with any of these tags, comma-separated. Only with `team`, and tags of that team.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<Uuid>>, style = Form, explode = false)]
-    pub tag: Vec<Uuid>,
-    /// Keep items with any of these efforts, comma-separated.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<SizeDto>>, style = Form, explode = false)]
-    pub effort: Vec<SizeDto>,
-    /// Keep items with any of these impacts, comma-separated.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<SizeDto>>, style = Form, explode = false)]
-    pub impact: Vec<SizeDto>,
-    /// Keep items with any of these needs, comma-separated.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<NeedDto>>, style = Form, explode = false)]
-    pub need: Vec<NeedDto>,
-    /// Keep items in any of these agent states, comma-separated.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<AgentStateDto>>, style = Form, explode = false)]
-    pub agent: Vec<AgentStateDto>,
-    /// Keep items whose open turn goes to any of these, comma-separated. A turn sent all the way goes to `done`.
-    /// Items without an open turn match none.
-    #[serde(
-        default,
-        deserialize_with = "comma_separated",
-        serialize_with = "comma_joined",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    #[param(value_type = Option<Vec<GoalDto>>, style = Form, explode = false)]
-    pub going_to: Vec<GoalDto>,
+list_query! {
+    /// The view of the list across all heaps (`GET /me/items`). Every parameter is optional; leaving them all out gives
+    /// the default view: in-progress items pinned, open items shown, blocked items hidden, by priority. The list has no
+    /// single heap, so it takes no `sort`, takes `tag` only with `team`, and refuses any
+    /// parameter it doesn't know.
+    #[serde(deny_unknown_fields)]
+    pub struct AcrossHeapsQuery {
+        first {
+            /// Only the heaps of this team, by its slug. A team you aren't in is `not_found`.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub team: Option<String>,
+        }
+        view {}
+        /// Keep items with any of these tags, comma-separated. Only with `team`, and tags of that team.
+        tag
+    }
 }
 
 impl AcrossHeapsQuery {
     /// The view the query asks for, with defaults for what it leaves out: sorted by priority.
     pub fn to_view(&self) -> Result<ListView, ValidationError> {
-        let view = ViewSettings {
-            open: self.open,
-            in_progress: self.in_progress,
-            blocked: self.blocked,
-            blocked_layout: self.blocked_layout,
-            reminders: None,
-            children: None,
-            sort: None,
-            tag: self.tag.clone(),
-            effort: self.effort.clone(),
-            impact: self.impact.clone(),
-            need: self.need.clone(),
-        }
-        .to_view();
-        with_agent_filters(view, &self.agent, &self.going_to)
+        self.view_with(ViewSettings::default())
     }
 }
 
