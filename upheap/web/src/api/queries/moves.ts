@@ -10,6 +10,7 @@ import {
   invalidateHeap,
   itemEditsScope,
   writeSavedItem,
+  atNewestVersion,
   newestVersion,
   refreshLists,
 } from "./keys";
@@ -46,10 +47,7 @@ export function useMoveItem(heap: HeapRef) {
     mutationFn: async ({ item, to }: { item: Item; to: HeapRef & { id: string } }) =>
       unwrap(
         await api.POST("/api/v1/teams/{team}/heaps/{heap}/items/{item}/move", {
-          params: {
-            path: { ...heap, item: item.key },
-            header: { "If-Match": `"${newestVersion(queryClient, heap, item)}"` },
-          },
+          params: atNewestVersion(queryClient, heap, item),
           body: { heap_id: to.id },
         }),
       ),

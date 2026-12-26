@@ -21,6 +21,9 @@ export type AcrossHeapsQuery = Omit<NonNullable<paths["/api/v1/me/items"]["get"]
  */
 export type HeapRef = { team: string; heap: string };
 
+/** The header of a write that is refused if what it changes is no longer at `version`. */
+export const ifMatch = (version: number) => ({ "If-Match": `"${version}"` });
+
 /** The heap of something the API gives with its heap, such as an item in Waiting for me. */
 export const heapOf = ({ heap }: { heap: { team_slug: string; slug: string } }): HeapRef => ({
   team: heap.team_slug,

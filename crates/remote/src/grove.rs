@@ -5,7 +5,6 @@ use grove_person::Fault;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
-use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -20,12 +19,8 @@ impl Grove {
 
     /// Runs it to its end.
     pub async fn run(&self, args: Vec<OsString>, input: Option<&str>) -> io::Result<Ran> {
-        let mut child = Command::new(&self.0)
-            .args(args)
-            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        let command = grove_person::command::piped(&self.0, input.is_some());
+        let mut child = Command::from(command).args(args).spawn()?;
         let stdin = child.stdin.take();
         let feed = async {
             if let (Some(mut stdin), Some(input)) = (stdin, input) {

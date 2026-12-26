@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { api, ensureOk, unwrap, type HeapRef } from "../client";
+import { api, ifMatch, ensureOk, unwrap, type HeapRef } from "../client";
 import type { CreateHeapRequest, Heap, HeapLink, HeapWeightsPatchRequest, RankingPreviewRequest } from "../schema";
 import {
   apiKey,
@@ -89,7 +89,7 @@ export function useUpdateHeap(team: string) {
     }) =>
       unwrap(
         await api.PATCH("/api/v1/teams/{team}/heaps/{heap}", {
-          params: { path: { team, heap: heap.slug }, header: { "If-Match": `"${heap.version}"` } },
+          params: { path: { team, heap: heap.slug }, header: ifMatch(heap.version) },
           body: patch,
         }),
       ),
@@ -201,7 +201,7 @@ export function useUpdateWeights(heapRef: HeapRef) {
     mutationFn: async ({ heap, body }: { heap: Heap; body: HeapWeightsPatchRequest }) =>
       unwrap(
         await api.PATCH("/api/v1/teams/{team}/heaps/{heap}/weights", {
-          params: { path: heapRef, header: { "If-Match": `"${heap.version}"` } },
+          params: { path: heapRef, header: ifMatch(heap.version) },
           body,
         }),
       ),

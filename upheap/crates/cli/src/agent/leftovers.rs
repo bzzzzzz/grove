@@ -131,95 +131,22 @@ fn end(refresh: sysinfo::ProcessRefreshKind, matches: impl Fn(&sysinfo::Process)
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::os::unix::process::CommandExt;
-    use std::process::Command;
-    use std::time::{Duration, Instant};
-
     use googletest::prelude::*;
+    use grove_testing::{Leftover, is_alive, is_gone_soon, stay_if_leftover};
 
     use super::*;
 
-    /// What the leftovers are: this test binary, started again to run [`stays_for_a_leftover`] and nothing else. A
-    /// system `sleep` is no use: on macOS the environment of Apple's own programs can't be read, so a run's mark is
-    /// never seen on them, as it is on the dev servers and watchers that are real leftovers.
-    const STAYS: &str = "UPHEAP_TEST_STAYS";
-
-    /// Not a test: the body of a leftover. Does nothing unless a test started this binary to stay.
+    /// Not a test: the body of a leftover.
     #[gtest]
     fn stays_for_a_leftover() {
-        if std::env::var_os(STAYS).is_some() {
-            std::thread::sleep(Duration::from_secs(30));
-        }
+        stay_if_leftover();
     }
 
-    /// Kills the process on drop, so a test that fails early leaves nothing behind.
-    struct Leftover(u32);
-
-    impl Drop for Leftover {
-        fn drop(&mut self) {
-            let _ = Command::new("kill")
-                .args(["-KILL", &self.0.to_string()])
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
-    }
-
-    /// Starts a leftover with `UPHEAP_RUN=<run_id>`, detached as a real one is: in a process group of its own, its
-    /// shell gone and the process reparented to init. `prefix` is run in the shell first, and its settings are kept.
-    fn start_leftover(prefix: &str, run_id: &str) -> googletest::Result<Leftover> {
-        let script = format!(
-            "({prefix} exec \"$0\" --exact agent::leftovers::tests::stays_for_a_leftover) >/dev/null 2>&1 & echo $!"
-        );
-        let output = Command::new("sh")
-            .arg("-c")
-            .arg(script)
-            .arg(std::env::current_exe()?)
-            .env("UPHEAP_RUN", run_id)
-            .env(STAYS, "1")
-            .process_group(0)
-            .output()?;
-        let leftover = Leftover(String::from_utf8(output.stdout)?.trim().parse()?);
-        // The shell prints the pid before it has become the leftover, and until then its environment can't be read.
-        let exe = std::env::current_exe()?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !has_become_the_leftover(leftover.0, &exe) {
-            verify_that!(Instant::now() < deadline, eq(true))?;
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Ok(leftover)
-    }
-
-    /// Whether `pid` runs `exe` now. Its command line is the test binary's only once it has exec'd: before, it is the
-    /// shell's, which names the test too.
-    fn has_become_the_leftover(pid: u32, exe: &std::path::Path) -> bool {
-        Command::new("ps")
-            .args(["-o", "command=", "-p", &pid.to_string()])
-            .output()
-            .is_ok_and(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .trim_start()
-                    .starts_with(&*exe.to_string_lossy())
-            })
-    }
-
-    fn is_alive(pid: u32) -> bool {
-        Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-
-    /// Waits up to 10 seconds for `pid` to be gone: init reaps it after it is signalled, slowly on a busy machine.
-    fn is_gone_soon(pid: u32) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while is_alive(pid) {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        true
+    /// Starts a leftover with `UPHEAP_RUN=<run_id>`. `first` is run in its shell before, and its settings are kept.
+    fn start_leftover(first: &str, run_id: &str) -> Leftover {
+        Leftover::start("agent::leftovers::tests::stays_for_a_leftover", first, |shell| {
+            shell.env("UPHEAP_RUN", run_id);
+        })
     }
 
     /// A run id of this test process's own, so that two test processes at once don't end each other's leftovers.
@@ -230,8 +157,8 @@ mod tests {
     #[gtest]
     fn a_process_of_the_run_is_ended_and_one_of_another_run_is_not() -> googletest::Result<()> {
         // Arrange
-        let ours = start_leftover("", &run_id("a"))?;
-        let other = start_leftover("", &run_id("ab"))?;
+        let ours = start_leftover("", &run_id("a"));
+        let other = start_leftover("", &run_id("ab"));
 
         // Act
         let ended = end_run(&run_id("a"));
@@ -249,7 +176,7 @@ mod tests {
     #[gtest]
     fn a_process_that_ignores_term_is_killed_after_the_grace() -> googletest::Result<()> {
         // Arrange
-        let stubborn = start_leftover("trap \'\' TERM;", &run_id("stubborn"))?;
+        let stubborn = start_leftover("trap \'\' TERM;", &run_id("stubborn"));
 
         // Act
         let ended = end_run(&run_id("stubborn"));

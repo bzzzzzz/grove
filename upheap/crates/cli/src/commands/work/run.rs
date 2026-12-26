@@ -1843,14 +1843,13 @@ impl Shared<'_> {
         if !self.once {
             text.push_str(" Asking again in a minute.");
         }
+        self.write_now(&text)
+    }
+
+    /// `text` after the time it is now.
+    fn write_now(&self, text: &str) -> std::io::Result<()> {
         let now = self.local_time(self.app.now().as_millisecond());
-        self.write(|out| {
-            out.line_parts(&[
-                (now.as_str(), Tone::Dim),
-                ("  ", Tone::Plain),
-                (text.as_str(), Tone::Plain),
-            ])
-        })
+        self.write(|out| out.line_parts(&[(now.as_str(), Tone::Dim), ("  ", Tone::Plain), (text, Tone::Plain)]))
     }
 
     /// `14:07  Can't reach the server. Trying again in a minute.`, on stderr, once for each stretch of it.
@@ -1886,24 +1885,13 @@ impl Shared<'_> {
         if self.mode != Mode::Human {
             return;
         }
-        let now = self.app.now();
-        let window = limit
-            .window
-            .as_ref()
-            .map_or(String::new(), |window| format!(" ({window})"));
         let text = format!(
-            "Claude limit reached{window}, waiting until {}.",
+            "{}, waiting until {}.",
+            limit_reached(limit),
             self.local_time_or_date(until.as_millisecond())
         );
-        let at = self.local_time(now.as_millisecond());
         // Nowhere left to say it if stdout is gone.
-        let _ = self.write(|out| {
-            out.line_parts(&[
-                (at.as_str(), Tone::Dim),
-                ("  ", Tone::Plain),
-                (text.as_str(), Tone::Plain),
-            ])
-        });
+        let _ = self.write_now(&text);
     }
 
     /// `--once` after a run hit the limit: when to run again, on stderr. Nothing is waited for.
@@ -1911,10 +1899,6 @@ impl Shared<'_> {
         if self.mode != Mode::Human {
             return;
         }
-        let window = limit
-            .window
-            .as_ref()
-            .map_or(String::new(), |window| format!(" ({window})"));
         let again = match limit.resets_at {
             Some(resets_at) => format!(
                 "It resets at {}; run again after {}.",
@@ -1923,7 +1907,7 @@ impl Shared<'_> {
             ),
             None => format!("Try again in {}.", spoken_duration(LIMIT_FALLBACK)),
         };
-        self.note(&format!("Claude limit reached{window}. {again}"));
+        self.note(&format!("{}. {again}", limit_reached(limit)));
     }
 
     /// Waits while a hold lasts, by the wall clock, looked at every `heartbeat_check` so a machine that slept through
@@ -2001,6 +1985,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn zone_of(zone: Option<&str>) -> jiff::tz::TimeZone {
     zone.and_then(|name| jiff::tz::TimeZone::get(name).ok())
         .unwrap_or(jiff::tz::TimeZone::UTC)
+}
+
+/// `Claude limit reached (five_hour)`, without the window when it isn't known.
+fn limit_reached(limit: &UsageLimit) -> String {
+    let window = limit.window.as_ref();
+    let window = window.map_or(String::new(), |window| format!(" ({window})"));
+    format!("Claude limit reached{window}")
 }
 
 /// `ms`, UTC milliseconds, as `HH:MM` in the time zone named by `zone`, or in UTC when there is none or it is unknown.

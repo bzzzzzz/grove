@@ -36,6 +36,7 @@ use serde::de::DeserializeOwned;
 use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
 use crate::commands::{SharedArgs, UsageError};
 use crate::lookup::{HeapHandle, HeapName, resolve_heap};
+use crate::output::{Cell, Tone};
 
 use self::heaps::{change_agent_heap, missing_agent_heaps};
 use crate::{App, CliError};
@@ -269,6 +270,16 @@ pub(super) fn missing_agents(err: ClientError, run: Option<&str>) -> CliError {
         },
         other => other.into(),
     }
+}
+
+/// The cells of a row that name the item and where it is going: `k3x9a  Rotate the certs  Work  note → with context`.
+pub(super) fn item_cells(item: &WorkItemDto) -> [Cell; 4] {
+    [
+        Cell::toned(item.key.clone(), Tone::Strong),
+        Cell::new(item.title.clone()),
+        Cell::new(item.heap.name.clone()),
+        Cell::new(journey(item)),
+    ]
 }
 
 /// `note → with context`: where the item is going.

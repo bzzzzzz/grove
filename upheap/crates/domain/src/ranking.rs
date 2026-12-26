@@ -1475,6 +1475,15 @@ mod tests {
         );
     }
 
+    /// The gaps of an idea with nothing set, in their order.
+    fn every_gap() -> [HeldBack; 3] {
+        [
+            gap(Gap::Need, "Need: Idea"),
+            gap(Gap::Due, "No due date"),
+            gap(Gap::Size, "Effort and impact not set"),
+        ]
+    }
+
     #[gtest]
     fn a_factor_with_weight_zero_never_holds_an_item_back() {
         let bare = ItemForRanking {
@@ -1502,14 +1511,7 @@ mod tests {
             ..HeapPolicy::default()
         };
 
-        expect_that!(
-            held_back_by(&no_need, bare),
-            elements_are![
-                eq(&gap(Gap::Need, "Need: Idea")),
-                eq(&gap(Gap::Due, "No due date")),
-                eq(&gap(Gap::Size, "Effort and impact not set"))
-            ]
-        );
+        expect_that!(held_back_by(&no_need, bare), container_eq(every_gap()));
         expect_that!(
             held_back_by(&no_need_or_age, bare),
             elements_are![
@@ -1538,14 +1540,7 @@ mod tests {
             ..item(2, 0)
         };
 
-        expect_that!(
-            held_back_by(&HeapPolicy::default(), bare),
-            elements_are![
-                eq(&gap(Gap::Need, "Need: Idea")),
-                eq(&gap(Gap::Due, "No due date")),
-                eq(&gap(Gap::Size, "Effort and impact not set"))
-            ]
-        );
+        expect_that!(held_back_by(&HeapPolicy::default(), bare), container_eq(every_gap()));
     }
 
     #[gtest]

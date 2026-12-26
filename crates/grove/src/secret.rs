@@ -12,7 +12,7 @@ use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
 /// What `security` ends with when there is no such item.
 const NOT_FOUND: i32 = 44;
@@ -182,11 +182,8 @@ fn found(output: &Output) -> Result<bool, Failure> {
 
 fn security(program: &Path, args: &[&str], input: Option<&str>) -> Result<Output, Failure> {
     let failed = |source| Failure::Keychain(format!("cannot run {}: {source}", program.display()));
-    let mut child = Command::new(program)
+    let mut child = grove_person::command::piped(program, input.is_some())
         .args(args)
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .map_err(failed)?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {

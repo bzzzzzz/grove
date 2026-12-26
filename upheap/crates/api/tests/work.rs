@@ -1945,8 +1945,7 @@ async fn two_claims_at_once_never_get_the_same_item() -> Result<()> {
     let second = w.add_sent("Renew the domain").await?;
 
     // Act
-    let (a, b) = tokio::join!(w.claim(), w.claim());
-    let (a, b) = (a?, b?);
+    let (a, b) = tokio::try_join!(w.claim(), w.claim())?;
 
     // Assert
     expect_that!(a.status, eq(StatusCode::CREATED));
@@ -1971,8 +1970,7 @@ async fn two_claims_at_once_on_one_item_give_it_to_one() -> Result<()> {
     let _key = w.add_sent("Rotate the certs").await?;
 
     // Act
-    let (a, b) = tokio::join!(w.claim(), w.claim());
-    let (a, b) = (a?, b?);
+    let (a, b) = tokio::try_join!(w.claim(), w.claim())?;
 
     // Assert
     let claimed = [&a, &b].into_iter().filter(|r| r.status == StatusCode::CREATED).count();

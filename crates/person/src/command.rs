@@ -4,7 +4,8 @@ use crate::Fault;
 use serde_json::Value;
 use std::fmt::Display;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// Prints what `grove` and its apps are to know of the extension, when they ask with `--describe`, and whether they did.
 /// It is no command for a person.
@@ -45,4 +46,14 @@ pub fn grove(command: &str) -> Result<PathBuf, Fault> {
     std::env::var_os("GROVE_BIN")
         .map(PathBuf::from)
         .ok_or_else(|| Fault::Said(format!("run this as {command}: GROVE_BIN is not set")))
+}
+
+/// `program`, to be run with what it prints kept, and with a pipe to its standard input when `has_input`.
+pub fn piped(program: &Path, has_input: bool) -> Command {
+    let mut command = Command::new(program);
+    command
+        .stdin(if has_input { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
 }

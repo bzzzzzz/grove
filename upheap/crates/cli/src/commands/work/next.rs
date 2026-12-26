@@ -5,7 +5,7 @@
 
 use api_types::work::WorkNextDto;
 
-use super::{QueueArgs, journey, nothing_to_do_text, read_queue};
+use super::{QueueArgs, item_cells, nothing_to_do_text, read_queue};
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
 
@@ -19,12 +19,7 @@ pub async fn run(args: QueueArgs, app: &App, out: &mut Output) -> Result<(), Cli
         (Mode::Quiet, Some(item)) => out.line(&item.key)?,
         (Mode::Quiet, None) => {}
         (Mode::Human, Some(item)) => {
-            let mut row = vec![
-                Cell::toned(item.key.clone(), Tone::Strong),
-                Cell::new(item.title.clone()),
-                Cell::new(item.heap.name.clone()),
-                Cell::new(journey(item)),
-            ];
+            let mut row = Vec::from(item_cells(item));
             if item.started {
                 row.push(Cell::toned("started, ready to go on", Tone::Dim));
             }

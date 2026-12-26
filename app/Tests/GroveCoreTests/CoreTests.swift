@@ -365,6 +365,13 @@ func folder() -> URL {
         return core
     }
 
+    /// The same with the file `a` in the bar, and the id of its item.
+    func readyWithAFile(_ tools: FakeTools, _ dir: URL) async throws -> (core: Core, id: UUID) {
+        let core = await ready(tools, dir)
+        await core.addFiles([try source("a")]).value
+        return (core, core.draft.items[0].id)
+    }
+
     func exists(_ dir: URL, _ relative: String) -> Bool {
         FileManager.default.fileExists(atPath: dir.appendingPathComponent(relative).path)
     }
@@ -428,9 +435,7 @@ func folder() -> URL {
     @Test func successDeletesTheItemAndFailureKeepsIt() async throws {
         let tools = FakeTools()
         let dir = folder()
-        let core = await ready(tools, dir)
-        await core.addFiles([try source("a")]).value
-        let id = core.draft.items[0].id
+        let (core, id) = try await readyWithAFile(tools, dir)
         let relative = "items/\(id.uuidString)/a"
         #expect(exists(dir, relative))
         await failToSend(core, tools)
@@ -747,9 +752,7 @@ func folder() -> URL {
     @Test func throwingAwayDropsTheCaptureAndItsItem() async throws {
         let tools = FakeTools()
         let dir = folder()
-        let core = await ready(tools, dir)
-        await core.addFiles([try source("a")]).value
-        let id = core.draft.items[0].id
+        let (core, id) = try await readyWithAFile(tools, dir)
         await failToSend(core, tools)
         #expect(exists(dir, "items/\(id.uuidString)/a"))
         core.throwAway(id: core.captures[0].id)

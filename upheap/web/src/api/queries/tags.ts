@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap, type HeapRef } from "../client";
+import { api, ifMatch, unwrap, type HeapRef } from "../client";
 import type { CreateTagRequest, Tag, TagList, TagPatchRequest } from "../schema";
 import { tagsKey, teamTagsKey, invalidateHeap, invalidateTeamTags } from "./keys";
 
@@ -51,7 +51,7 @@ export function useUpdateTagIn(scope: TagScope) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ tag, patch, confirm }: { tag: Tag; patch: TagPatchRequest; confirm?: string }) => {
-      const header = { "If-Match": `"${tag.version}"` };
+      const header = ifMatch(tag.version);
       return unwrap(
         scope.kind === "heap"
           ? await api.PATCH("/api/v1/teams/{team}/heaps/{heap}/tags/{tag_id}", {

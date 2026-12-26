@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef, type ListViewQuery } from "../client";
 import type { Item, ListSort, PlaceSide, RankedList } from "../schema";
-import { invalidateHeap, itemEditsScope, placingKey, rankedKey, writeSavedItem, newestVersion } from "./keys";
+import { invalidateHeap, itemEditsScope, placingKey, rankedKey, writeSavedItem, atNewestVersion } from "./keys";
 
 /**
  * Puts the ranked row `id` on `side` of the row `anchor`, in a list that has both in its ranked group. The rest of
@@ -43,10 +43,7 @@ export function usePlaceItem(heap: HeapRef) {
     mutationFn: async ({ item, anchor, side, asOf }: { item: Item; anchor: string; side: PlaceSide; asOf: number }) =>
       unwrap(
         await api.POST("/api/v1/teams/{team}/heaps/{heap}/items/{item}/place", {
-          params: {
-            path: { ...heap, item: item.key },
-            header: { "If-Match": `"${newestVersion(queryClient, heap, item)}"` },
-          },
+          params: atNewestVersion(queryClient, heap, item),
           body: { anchor, side, as_of: asOf },
         }),
       ),
@@ -72,10 +69,7 @@ export function useResetPlacement(heap: HeapRef) {
     mutationFn: async ({ item }: { item: Item }) =>
       unwrap(
         await api.DELETE("/api/v1/teams/{team}/heaps/{heap}/items/{item}/place", {
-          params: {
-            path: { ...heap, item: item.key },
-            header: { "If-Match": `"${newestVersion(queryClient, heap, item)}"` },
-          },
+          params: atNewestVersion(queryClient, heap, item),
         }),
       ),
     onSuccess: (saved) => writeSavedItem(queryClient, heap, saved),

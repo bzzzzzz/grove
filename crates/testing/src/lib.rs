@@ -7,18 +7,22 @@
 
 mod home;
 mod http;
+mod leftover;
 mod process;
 mod secrets;
+mod telegram;
 mod texts;
 
 pub use home::Home;
 pub use http::{Request, answer, read_request};
+pub use leftover::{Leftover, is_alive, is_gone_soon, stay_if_leftover};
 pub use process::{
     Answer, Killed, Running, expect_says, free_port, free_port_below, git, make_executable, run_with, wait_for,
     wait_until,
 };
 
 pub use secrets::{keep_secrets_in, stand_in_security, token_file};
+pub use telegram::telegram_message;
 pub use texts::{random_words, reordered_pair};
 
 use std::env;

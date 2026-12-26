@@ -871,6 +871,11 @@ mod tests {
         ReplyError::Invalid(error)
     }
 
+    /// A reply with `picks` and no comment is refused as `error`.
+    fn expect_refused(open: &Question, picks: &[u32], error: ValidationError) {
+        expect_that!(refused(open, picks), some(eq(&invalid(error))), "{picks:?}");
+    }
+
     /// Why a reply that picks `picked` is refused.
     fn refused(question: &Question, picked: &[u32]) -> Option<ReplyError> {
         reply(question, picked, "").err()
@@ -1000,19 +1005,10 @@ mod tests {
         let answered = reply(&open, &[1], "").expect("valid");
         expect_that!(picked_of(&answered), some(eq(&vec![1])));
         expect_that!(answered.reply.and_then(|r| r.comment), none());
-        expect_that!(refused(&open, &[]), some(eq(&invalid(ValidationError::PickNone))));
-        expect_that!(
-            refused(&open, &[0, 1]),
-            some(eq(&invalid(ValidationError::PickTooMany)))
-        );
-        expect_that!(
-            refused(&open, &[2]),
-            some(eq(&invalid(ValidationError::PickOutOfRange)))
-        );
-        expect_that!(
-            refused(&open, &[0, 0]),
-            some(eq(&invalid(ValidationError::PickRepeated)))
-        );
+        expect_refused(&open, &[], ValidationError::PickNone);
+        expect_refused(&open, &[0, 1], ValidationError::PickTooMany);
+        expect_refused(&open, &[2], ValidationError::PickOutOfRange);
+        expect_refused(&open, &[0, 0], ValidationError::PickRepeated);
     }
 
     #[gtest]
@@ -1022,11 +1018,8 @@ mod tests {
         let answered = reply(&open, &[2, 0], "").expect("valid");
         expect_that!(picked_of(&answered), some(eq(&vec![0, 2])));
         expect_that!(reply(&open, &[0, 1, 2], ""), ok(anything()));
-        expect_that!(refused(&open, &[]), some(eq(&invalid(ValidationError::PickNone))));
-        expect_that!(
-            refused(&open, &[1, 1]),
-            some(eq(&invalid(ValidationError::PickRepeated)))
-        );
+        expect_refused(&open, &[], ValidationError::PickNone);
+        expect_refused(&open, &[1, 1], ValidationError::PickRepeated);
     }
 
     #[gtest]
@@ -1035,15 +1028,9 @@ mod tests {
 
         expect_that!(reply(&open, &[0], ""), ok(anything()));
         expect_that!(reply(&open, &[1], "No access"), ok(anything()));
-        expect_that!(refused(&open, &[]), some(eq(&invalid(ValidationError::PickNone))));
-        expect_that!(
-            refused(&open, &[0, 1]),
-            some(eq(&invalid(ValidationError::PickTooMany)))
-        );
-        expect_that!(
-            refused(&open, &[2]),
-            some(eq(&invalid(ValidationError::PickOutOfRange)))
-        );
+        expect_refused(&open, &[], ValidationError::PickNone);
+        expect_refused(&open, &[0, 1], ValidationError::PickTooMany);
+        expect_refused(&open, &[2], ValidationError::PickOutOfRange);
     }
 
     #[gtest]

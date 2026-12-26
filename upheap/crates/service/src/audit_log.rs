@@ -149,9 +149,7 @@ impl Services {
         let mut names = Names::default();
         self.insert_heap_entry_names(&mut names, &entries, Some((heap_id, heap.team_id)))
             .await?;
-        self.insert_user_names(&mut names, &entries).await?;
-        let runs = self.find_audit_runs(principal.user_id, &entries).await?;
-        Ok(present_page_off_workers(entries, next, names, runs, tz).await)
+        self.present_read(principal, entries, next, names, tz).await
     }
 
     /// Adds what entries made in heaps name: the heaps, their tags, and the items. `home` is
@@ -239,8 +237,6 @@ impl Services {
 
         let mut names = Names::default();
         self.insert_heap_entry_names(&mut names, &entries, None).await?;
-        self.insert_user_names(&mut names, &entries).await?;
-        let runs = self.find_audit_runs(principal.user_id, &entries).await?;
         // The scope reads entries of these heaps only, so each has its heap among them.
         let places: Vec<Option<(Heap, Team)>> = entries
             .iter()
@@ -251,7 +247,7 @@ impl Services {
                     .map(|viewable| (viewable.heap.clone(), viewable.team.clone()))
             })
             .collect();
-        let page = present_page_off_workers(entries, next, names, runs, tz).await;
+        let page = self.present_read(principal, entries, next, names, tz).await?;
         Ok(AcrossHeapsAuditPage {
             rows: page
                 .entries
@@ -264,6 +260,20 @@ impl Services {
                 .collect(),
             next: page.next,
         })
+    }
+
+    /// The page of the `entries` read, as `principal` sees it. `names` has what they name but the people, who are added.
+    async fn present_read(
+        &self,
+        principal: Principal,
+        entries: Vec<AuditEntry>,
+        next: Option<AuditCursor>,
+        mut names: Names,
+        tz: &TimeZone,
+    ) -> Result<AuditPage, ServiceError> {
+        self.insert_user_names(&mut names, &entries).await?;
+        let runs = self.find_audit_runs(principal.user_id, &entries).await?;
+        Ok(present_page_off_workers(entries, next, names, runs, tz).await)
     }
 
     /// The runs `entries` were made in, with the item each worked on where `viewer` may view its heap.
@@ -350,9 +360,7 @@ impl Services {
         for tag in store::tags::list_team_tags(&self.db, team_id).await? {
             names.insert(*tag.id.as_uuid(), tag.name.as_str());
         }
-        self.insert_user_names(&mut names, &entries).await?;
-        let runs = self.find_audit_runs(principal.user_id, &entries).await?;
-        Ok(present_page_off_workers(entries, next, names, runs, tz).await)
+        self.present_read(principal, entries, next, names, tz).await
     }
 
     pub(crate) async fn read_page(

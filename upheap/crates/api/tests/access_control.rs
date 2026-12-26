@@ -14,9 +14,7 @@ use axum::http::{Method, StatusCode};
 use common::{TestApp, TestResponse, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-/// The first bytes of a PNG, which is all an upload checks.
-const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+use upheap_testing::PNG;
 
 /// Who an endpoint is open to.
 #[derive(Clone, Copy)]

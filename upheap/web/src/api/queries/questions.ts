@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap, type HeapRef } from "../client";
+import { api, ifMatch, unwrap, type HeapRef } from "../client";
 import type { AskQuestionRequest, Item, Question, QuestionReplyRequest, Waiting } from "../schema";
 import { closedKey, itemKey, waitingKey, acrossClosedKey, writeSavedItem, refreshLists } from "./keys";
 
@@ -54,7 +54,7 @@ export function useReplyToQuestion(heap: HeapRef, itemId: string) {
         await api.PATCH("/api/v1/teams/{team}/heaps/{heap}/items/{item}/questions/{question}", {
           params: {
             path: { ...heap, item: itemId, question: String(question.number) },
-            header: { "If-Match": `"${version}"` },
+            header: ifMatch(version),
           },
           body: { reply },
         }),

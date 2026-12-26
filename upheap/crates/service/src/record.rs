@@ -85,8 +85,8 @@ impl Services {
         now: Timestamp,
     ) -> Result<(), ServiceError> {
         let entity = (EntityType::Team, *team_id.as_uuid());
-        let entry = self.new_entry(team_id, principal.user_id, action, entity, diff, now);
-        Ok(insert_audit_entry(txn, &entry).await?)
+        self.record_outside_heaps(txn, principal, team_id, action, entity, diff, now)
+            .await
     }
 
     /// Records `action` of the caller on themselves in the team `team_id`: for their own settings, their personal one.
@@ -100,6 +100,22 @@ impl Services {
         now: Timestamp,
     ) -> Result<(), ServiceError> {
         let entity = (EntityType::User, *principal.user_id.as_uuid());
+        self.record_outside_heaps(txn, principal, team_id, action, entity, diff, now)
+            .await
+    }
+
+    /// Records `action` on `entity` in the log of the team `team_id` alone.
+    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
+    async fn record_outside_heaps(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        team_id: TeamId,
+        action: AuditAction,
+        entity: (EntityType, Uuid),
+        diff: Value,
+        now: Timestamp,
+    ) -> Result<(), ServiceError> {
         let entry = self.new_entry(team_id, principal.user_id, action, entity, diff, now);
         Ok(insert_audit_entry(txn, &entry).await?)
     }

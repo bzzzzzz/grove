@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap, type HeapRef } from "../client";
+import { api, ifMatch, unwrap, type HeapRef } from "../client";
 import type { AddStepRequest, Item, Step, StepPatch } from "../schema";
 import { itemKey, invalidateHeap, writeSavedItem } from "./keys";
 
@@ -48,7 +48,7 @@ export function useUpdateStep(heap: HeapRef, taskKey: string) {
         await api.PATCH("/api/v1/teams/{team}/heaps/{heap}/items/{item}/steps/{step}", {
           params: {
             path: { ...heap, item: taskKey, step: String(step.number) },
-            header: { "If-Match": `"${version}"` },
+            header: ifMatch(version),
           },
           body: patch,
         }),

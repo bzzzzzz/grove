@@ -8,6 +8,7 @@ use common::{CSRF, TestApp, TestResponse, actions, field_refusal, note, refusal}
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::IMAGE_MAX_BYTES;
+use upheap_testing::PNG;
 
 const FIRST: &str = "# Plan\n\nFirst paragraph.\n\n- one\n- two\n\n```mermaid\ngraph TD; A-->B\n```\n";
 
@@ -677,8 +678,6 @@ async fn a_run_comments_on_its_own_item_only() -> Result<()> {
     expect_that!(reply.body["code"], eq(&json!("run_wrong_item")));
     Ok(())
 }
-
-const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
 
 impl Documents {
     /// The path of the images of the item with `key`, with `rest` after it.

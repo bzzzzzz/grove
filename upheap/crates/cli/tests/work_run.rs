@@ -224,6 +224,11 @@ async fn run_two_workers_watched<T>(
     Ok((outcome?, done))
 }
 
+/// Waits until both workers of [`run_two_workers_watched`] have started a run.
+async fn both_started(tool: &StandIn) -> Result<()> {
+    wait_until("both runs", || tool.starts().len() == 2).await
+}
+
 /// Runs `work run --once` and takes the turn on `note` back once `ready`. Checks that the loop ended well and stopped
 /// the tool.
 async fn run_taken_back(
@@ -991,7 +996,7 @@ async fn one_ctrl_c_with_two_runs_lets_both_end_and_claims_nothing_new() -> Resu
 
     // Act
     let (outcome, ()) = run_two_workers_watched(&cli, &tool, async |terminal| {
-        wait_until("both runs", || tool.starts().len() == 2).await?;
+        both_started(&tool).await?;
         terminal
             .ctrl_c_and_read("Stopping after the current runs. Ctrl-C again stops them now.")
             .await?;
@@ -1035,7 +1040,7 @@ async fn a_second_ctrl_c_stops_every_run() -> Result<()> {
 
     // Act
     let (outcome, ()) = run_two_workers_watched(&cli, &tool, async |terminal| {
-        wait_until("both runs", || tool.starts().len() == 2).await?;
+        both_started(&tool).await?;
         terminal.ctrl_c_twice("Stopping after the current runs.").await
     })
     .await?;
@@ -2712,92 +2717,31 @@ async fn an_empty_model_is_refused_before_any_request() -> Result<()> {
     Ok(())
 }
 
-/// What an agent run leaves behind is ended with the run. The leftovers are this test binary, started again to run
-/// [`stays_for_a_leftover`]: on macOS the environment of Apple's own programs, `sleep` among them, can't be read, so a
-/// run's mark would never be seen on them as it is on a dev server.
+/// What an agent run leaves behind is ended with the run.
 mod leftovers {
-    use std::os::unix::process::CommandExt;
     use std::path::Path;
-    use std::process::Command;
     use std::sync::Mutex;
-    use std::time::Instant;
+
+    use grove_testing::{Leftover, is_gone_soon, stay_if_leftover};
 
     use super::*;
 
-    const STAYS: &str = "UPHEAP_TEST_STAYS";
-
-    /// Not a test: the body of a leftover. Does nothing unless a test started this binary to stay.
+    /// Not a test: the body of a leftover.
     #[gtest]
     fn stays_for_a_leftover() {
-        if std::env::var_os(STAYS).is_some() {
-            std::thread::sleep(StdDuration::from_secs(60));
-        }
+        stay_if_leftover();
     }
 
-    /// Kills the process on drop, so a test that fails early leaves nothing behind.
-    struct Leftover(u32);
-
-    impl Drop for Leftover {
-        fn drop(&mut self) {
-            let _ = Command::new("kill")
-                .args(["-KILL", &self.0.to_string()])
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
-    }
-
-    /// Starts a leftover with `env` and, when given, `cwd`, detached as a real one is: in a process group of its own,
-    /// its shell gone and the process reparented to init. Returns once the shell has become the leftover.
-    fn start_leftover(env: &[(String, String)], cwd: Option<&Path>) -> Result<Leftover> {
-        let exe = std::env::current_exe()?;
-        let mut shell = Command::new("sh");
-        shell
-            .arg("-c")
-            .arg(r#"(exec "$0" --exact leftovers::stays_for_a_leftover) >/dev/null 2>&1 & echo $!"#)
-            .arg(&exe)
-            .env_remove("UPHEAP_RUN")
-            .env(STAYS, "1")
-            .envs(env.iter().map(|(name, value)| (name, value)))
-            .process_group(0);
-        if let Some(cwd) = cwd {
-            shell.current_dir(cwd);
-        }
-        let leftover = Leftover(String::from_utf8(shell.output()?.stdout)?.trim().parse()?);
-        // Until it has exec'd, its environment and directory can't be read. Its command line is the test binary's only
-        // once it has: before, it is the shell's, which names the test too.
-        let deadline = Instant::now() + StdDuration::from_secs(10);
-        loop {
-            let command = Command::new("ps")
-                .args(["-o", "command=", "-p", &leftover.0.to_string()])
-                .output()?;
-            if String::from_utf8_lossy(&command.stdout)
-                .trim_start()
-                .starts_with(&*exe.to_string_lossy())
-            {
-                return Ok(leftover);
+    /// Starts a leftover with `env` and, when given, `cwd`.
+    fn start_leftover(env: &[(String, String)], cwd: Option<&Path>) -> Leftover {
+        Leftover::start("leftovers::stays_for_a_leftover", "", |shell| {
+            shell
+                .env_remove("UPHEAP_RUN")
+                .envs(env.iter().map(|(name, value)| (name, value)));
+            if let Some(cwd) = cwd {
+                shell.current_dir(cwd);
             }
-            anyhow::ensure!(Instant::now() < deadline, "the leftover didn't start");
-            std::thread::sleep(StdDuration::from_millis(10));
-        }
-    }
-
-    /// Whether `pid` is gone, waiting up to 10 seconds for init to reap it, which is slow on a busy machine.
-    fn is_gone_soon(pid: u32) -> bool {
-        let deadline = Instant::now() + StdDuration::from_secs(10);
-        loop {
-            let alive = Command::new("kill")
-                .args(["-0", &pid.to_string()])
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success());
-            if !alive {
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(StdDuration::from_millis(20));
-        }
+        })
     }
 
     /// An agent that starts a leftover with the environment its run gave it, then does `then`.
@@ -2810,7 +2754,7 @@ mod leftovers {
         StandIn::new(move |start: ToolStart| {
             let (left, then) = (left.clone(), then.clone());
             async move {
-                let leftover = start_leftover(&start.env, None).map_err(|err| would_not_start(&err.to_string()))?;
+                let leftover = start_leftover(&start.env, None);
                 left.lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .push(leftover);
@@ -2879,7 +2823,7 @@ mod leftovers {
         let dir = kept_directory(&server.url, parent.path(), "ada", "personal", "zzzzz", 1)?;
         let inside = dir.join("deeper");
         std::fs::create_dir(&inside)?;
-        let leftover = start_leftover(&[], Some(&inside))?;
+        let leftover = start_leftover(&[], Some(&inside));
 
         // Act
         let outcome = sweep(&cli, parent.path()).await;

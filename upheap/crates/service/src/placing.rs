@@ -1,9 +1,11 @@
 //! Placing an item by hand in its heap's list, and undoing it (`domain::ranking`, Placement).
 
 use domain::audit::AuditAction;
+use domain::heap::Heap;
 use domain::item::{Item, ItemError, StateKind};
 use domain::ranking::{CURRENT_FORMULA, ItemForRanking, PlaceSide, placement_for};
 use domain::{ItemId, Timestamp, Version};
+use store::DatabaseTransaction;
 
 use crate::audit::diff_placed;
 use crate::error::check_version;
@@ -12,6 +14,23 @@ use crate::items::{ItemView, ordered_tags};
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
+    /// Begins a write of the item's placement, which only the person may make, on an open item still at version
+    /// `expected`.
+    async fn begin_placing(
+        &self,
+        principal: Principal,
+        item_id: ItemId,
+        expected: Version,
+    ) -> Result<(DatabaseTransaction, Item, Heap), ServiceError> {
+        refuse_run(principal)?;
+        let (txn, item, heap) = self.begin_item_write(principal, item_id).await?;
+        check_version(item.version, expected)?;
+        if item.is_closed() {
+            return Err(ItemError::Closed { item_id }.into());
+        }
+        Ok((txn, item, heap))
+    }
+
     /// Places the item right above or below `anchor`, another item of its heap that ranks, if the item is still at
     /// version `expected`. Its fields don't change: it gets a multiplier on its own score that puts it between the
     /// anchor and the item next to it, and keeps it until it is placed again or reset. The heap is ranked once, at
@@ -32,9 +51,7 @@ impl Services {
         requested_as_of: Option<Timestamp>,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        refuse_run(principal)?;
-        let (txn, item, heap) = self.begin_item_write(principal, item_id).await?;
-        check_placeable(&item, expected)?;
+        let (txn, item, heap) = self.begin_placing(principal, item_id, expected).await?;
 
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
@@ -84,9 +101,7 @@ impl Services {
         item_id: ItemId,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        refuse_run(principal)?;
-        let (txn, item, heap) = self.begin_item_write(principal, item_id).await?;
-        check_placeable(&item, expected)?;
+        let (txn, item, heap) = self.begin_placing(principal, item_id, expected).await?;
 
         let now = self.now();
         let saved = if item.placement.is_some() {
@@ -135,13 +150,4 @@ impl Services {
         .await?;
         Ok(saved)
     }
-}
-
-/// The version check and the closed check both writes of a placement start with.
-fn check_placeable(item: &Item, expected: Version) -> Result<(), ServiceError> {
-    check_version(item.version, expected)?;
-    if item.is_closed() {
-        return Err(ItemError::Closed { item_id: item.id }.into());
-    }
-    Ok(())
 }

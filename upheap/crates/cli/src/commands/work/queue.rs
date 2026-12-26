@@ -5,7 +5,7 @@
 use api_types::common::StateDto;
 use api_types::work::WorkQueueDto;
 
-use super::{QueueArgs, journey, nothing_to_do_text, read_queue};
+use super::{QueueArgs, item_cells, nothing_to_do_text, read_queue};
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
 
@@ -42,20 +42,16 @@ pub async fn run(args: QueueArgs, app: &App, out: &mut Output) -> Result<(), Cli
                     } else {
                         ""
                     };
-                    vec![
-                        Cell::new((index + 1).to_string()),
-                        Cell::toned(item.key.clone(), Tone::Strong),
-                        Cell::new(item.title.clone()),
-                        Cell::new(item.heap.name.clone()),
-                        Cell::new(journey(item)),
-                        Cell::toned(
-                            format!(
-                                "#{} {group}, priority {}{started}{limited}",
-                                queued.heap_position, queued.heap_priority
-                            ),
-                            Tone::Dim,
+                    let mut row = vec![Cell::new((index + 1).to_string())];
+                    row.extend(item_cells(item));
+                    row.push(Cell::toned(
+                        format!(
+                            "#{} {group}, priority {}{started}{limited}",
+                            queued.heap_position, queued.heap_priority
                         ),
-                    ]
+                        Tone::Dim,
+                    ));
+                    row
                 })
                 .collect();
             out.table(&rows)?;

@@ -9,6 +9,7 @@ use common::{
 };
 use googletest::prelude::*;
 use serde_json::Value;
+use upheap_testing::PNG;
 
 // The tab checks that `show --quiet` gives the source back byte for byte.
 const FIRST: &str = "# Rotate the certs\n\nUse the internal CA.\n\n- one\n- two\n\n```make\nall:\n\tbuild\n```\n";
@@ -190,8 +191,6 @@ async fn doc_list_and_item_show_list_the_documents_with_their_latest_title() -> 
     expect_unknown_item(&unknown);
     Ok(())
 }
-
-const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
 
 fn address_of(bytes: &[u8]) -> String {
     format!(

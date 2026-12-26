@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use api_types::problem::Problem;
-use reqwest::{RequestBuilder, Response, StatusCode, Url};
+use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -216,8 +216,7 @@ impl ApiClient {
         query: &(impl Serialize + ?Sized),
         body: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<T>, ClientError> {
-        self.fetch(self.http.post(self.api_url(path)).query(query).json(body))
-            .await
+        self.with_query(Method::POST, path, query, body).await
     }
 
     /// `DELETE /api/v1/<path>`, for an endpoint that answers with a body.
@@ -299,8 +298,7 @@ impl ApiClient {
         query: &(impl Serialize + ?Sized),
         body: &(impl Serialize + ?Sized),
     ) -> Result<Fetched<T>, ClientError> {
-        self.fetch(self.http.put(self.api_url(path)).query(query).json(body))
-            .await
+        self.with_query(Method::PUT, path, query, body).await
     }
 
     /// `POST /api/v1/<path>` with `body` as JSON, for the item or other row at `version`, as [`ApiClient::patch`].
@@ -312,6 +310,18 @@ impl ApiClient {
     ) -> Result<Fetched<T>, ClientError> {
         self.fetch(at_version(self.http.post(self.api_url(path)), version).json(body))
             .await
+    }
+
+    /// `method /api/v1/<path>` with `query` on the URL and `body` as JSON.
+    async fn with_query<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &[&str],
+        query: &(impl Serialize + ?Sized),
+        body: &(impl Serialize + ?Sized),
+    ) -> Result<Fetched<T>, ClientError> {
+        let request = self.http.request(method, self.api_url(path));
+        self.fetch(request.query(query).json(body)).await
     }
 
     /// Sends `request` and reads the body of its answer as `T`.

@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useRef } from "react";
-import { api, ensureOk, unwrap, type AcrossHeapsQuery } from "../client";
+import { api, ifMatch, ensureOk, unwrap, type AcrossHeapsQuery } from "../client";
 import type { ItemOpening, Me, User } from "../schema";
 import { apiKey, waitingKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
 
@@ -81,7 +81,7 @@ export function useUpdateMe() {
     mutationFn: async ({ user, display_name }: { user: User; display_name: string }) =>
       unwrap(
         await api.PATCH("/api/v1/me", {
-          params: { header: { "If-Match": `"${user.version}"` } },
+          params: { header: ifMatch(user.version) },
           body: { display_name },
         }),
       ),

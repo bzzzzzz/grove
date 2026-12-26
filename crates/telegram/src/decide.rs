@@ -173,12 +173,7 @@ mod tests {
     const OWNER: i64 = 7;
 
     fn update(from: i64, chat: &str, extra: Value) -> Update {
-        let mut message =
-            json!({"message_id": 1, "from": {"id": from, "first_name": "Ann"}, "chat": {"id": from, "type": chat}});
-        message
-            .as_object_mut()
-            .expect("an object")
-            .extend(extra.as_object().expect("an object").clone());
+        let message = grove_testing::telegram_message(1, from, chat, &extra);
         serde_json::from_value(json!({"update_id": 1, "message": message})).expect("an update")
     }
 

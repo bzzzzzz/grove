@@ -120,13 +120,10 @@ fn describe() -> serde_json::Value {
 
 /// Runs the command line and returns its exit code.
 pub async fn run() -> u8 {
-    if grove_person::command::is_described(describe) {
-        return 0;
-    }
-    let command = Cli::parse().command;
-    let done = match Grove::given("grove share") {
-        Err(fault) => Err(Failure::Said(fault.to_string())),
-        Ok(grove) => match command {
+    grove_person::command::run("grove share", describe, async || {
+        let command = Cli::parse().command;
+        let grove = Grove::given("grove share").map_err(|fault| Failure::Said(fault.to_string()))?;
+        match command {
             Command::Serve => serve::serve(grove).await,
             Command::Add {
                 name,
@@ -137,9 +134,9 @@ pub async fn run() -> u8 {
             Command::Link { name } => link(&grove, &name).await,
             Command::List => list(&grove).await,
             Command::Remove { name } => remove(&name),
-        },
-    };
-    grove_person::command::end("grove share", done)
+        }
+    })
+    .await
 }
 
 async fn add(

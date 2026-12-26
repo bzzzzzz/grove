@@ -3,7 +3,7 @@
 //! The plumbing under `work run`, public so a script can drive its own loop. The run belongs to the caller; the
 //! command prints how to use it, and everything the agent then does is written with `UPHEAP_RUN` set.
 
-use super::{QueueArgs, agent_name, claim_next, journey, nothing_to_do_text, resolve_heaps};
+use super::{QueueArgs, agent_name, claim_next, item_cells, nothing_to_do_text, resolve_heaps};
 use crate::commands::UsageError;
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
@@ -23,14 +23,8 @@ pub async fn run(args: QueueArgs, app: &App, out: &mut Output) -> Result<(), Cli
         (Mode::Quiet, Some(run)) => out.line(&run.id.to_string())?,
         (Mode::Quiet, None) => {}
         (Mode::Human, Some(run)) => {
-            let item = &run.item;
-            let row = vec![
-                Cell::toned(format!("Run {}", run.id), Tone::Dim),
-                Cell::toned(item.key.clone(), Tone::Strong),
-                Cell::new(item.title.clone()),
-                Cell::new(item.heap.name.clone()),
-                Cell::new(journey(item)),
-            ];
+            let mut row = vec![Cell::toned(format!("Run {}", run.id), Tone::Dim)];
+            row.extend(item_cells(&run.item));
             out.table(&[row])?;
             out.line(&format!("export UPHEAP_RUN={}", run.id))?;
         }

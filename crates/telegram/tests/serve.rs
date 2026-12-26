@@ -1,7 +1,9 @@
 //! `grove telegram serve` against a Telegram that is a thread on localhost, and a graph made by `grove init`.
 
 use googletest::prelude::*;
-use grove_testing::{Request, keep_secrets_in, make_executable, read_request, token_file, wait_until, write_file};
+use grove_testing::{
+    Request, keep_secrets_in, make_executable, read_request, telegram_message, token_file, wait_until, write_file,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
@@ -116,13 +118,7 @@ impl Telegram {
 }
 
 fn message(id: i64, from: i64, chat: &str, extra: Value) -> Value {
-    let mut message =
-        json!({"message_id": id, "from": {"id": from, "first_name": "Ann"}, "chat": {"id": from, "type": chat}});
-    message
-        .as_object_mut()
-        .expect("an object")
-        .extend(extra.as_object().expect("an object").clone());
-    json!({"update_id": 100 + id, "message": message})
+    json!({"update_id": 100 + id, "message": telegram_message(id, from, chat, &extra)})
 }
 
 /// A photo of the album `g1`.

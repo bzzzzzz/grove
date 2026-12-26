@@ -1,5 +1,5 @@
 import { useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api, unwrap, type HeapRef } from "../client";
+import { api, ifMatch, unwrap, type HeapRef } from "../client";
 import type { CreateItemRequest, Item, ItemPatchRequest, ItemState } from "../schema";
 import {
   apiKey,
@@ -11,7 +11,7 @@ import {
   itemEditsScope,
   itemEditKey,
   writeSavedItem,
-  newestVersion,
+  atNewestVersion,
   writeListedItem,
 } from "./keys";
 
@@ -69,10 +69,7 @@ async function patchAtNewestVersion(
 ) {
   return unwrap(
     await api.PATCH("/api/v1/teams/{team}/heaps/{heap}/items/{item}", {
-      params: {
-        path: { ...heap, item: item.key },
-        header: { "If-Match": `"${newestVersion(queryClient, heap, item)}"` },
-      },
+      params: atNewestVersion(queryClient, heap, item),
       body: patch,
     }),
   );
@@ -188,7 +185,7 @@ export function useUnblock(heap: HeapRef) {
 const reopen = async (heap: HeapRef, item: Item) =>
   unwrap(
     await api.POST("/api/v1/teams/{team}/heaps/{heap}/items/{item}/reopen", {
-      params: { path: { ...heap, item: item.key }, header: { "If-Match": `"${item.version}"` } },
+      params: { path: { ...heap, item: item.key }, header: ifMatch(item.version) },
     }),
   );
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { api, unwrap } from "../client";
+import { api, ifMatch, unwrap } from "../client";
 import type { Team } from "../schema";
 import { teamKey, invalidateMe, invalidateTeam } from "./keys";
 
@@ -33,7 +33,7 @@ export function useUpdateTeam() {
     mutationFn: async ({ team, patch }: { team: Team; patch: { name?: string; slug?: string } }) =>
       unwrap(
         await api.PATCH("/api/v1/teams/{team}", {
-          params: { path: { team: team.slug }, header: { "If-Match": `"${team.version}"` } },
+          params: { path: { team: team.slug }, header: ifMatch(team.version) },
           body: patch,
         }),
       ),

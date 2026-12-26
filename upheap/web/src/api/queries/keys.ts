@@ -3,7 +3,7 @@
 // share. Every key is built from the path it reads, so prefix-based invalidations line up and a path that isn't in
 // the API fails the type check.
 import { type QueryClient } from "@tanstack/react-query";
-import { type HeapRef, type ListViewQuery } from "../client";
+import { ifMatch, type HeapRef, type ListViewQuery } from "../client";
 import type { Item, paths, RankedList, Waiting, WaitingRow } from "../schema";
 
 /** The operation a path's query reads: its `get`, or its `post` for a path with no `get`. */
@@ -234,6 +234,12 @@ export async function writeListedItem(queryClient: QueryClient, heap: HeapRef, s
 /** The newest version of `item` known: the one given, or the cached one if a save has landed since. */
 export const newestVersion = (queryClient: QueryClient, heap: HeapRef, item: Pick<Item, "key" | "version">) =>
   Math.max(item.version, queryClient.getQueryData<Item>(itemKey(heap, item.key))?.version ?? 0);
+
+/** The parameters of a write to `item` at the newest version of it known. */
+export const atNewestVersion = (queryClient: QueryClient, heap: HeapRef, item: Pick<Item, "key" | "version">) => ({
+  path: { ...heap, item: item.key },
+  header: ifMatch(newestVersion(queryClient, heap, item)),
+});
 
 /** Takes the stuck row of the item `itemId` out of the cached Waiting for me, and out of its count. */
 export function dropStuckRow(queryClient: QueryClient, itemId: string) {

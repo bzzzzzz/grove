@@ -170,6 +170,18 @@ fn parse_heap_refs(refs: &[String]) -> Result<Vec<(Handle, Handle)>, ValidationE
     Ok(parsed)
 }
 
+/// The runs that haven't ended on the items of `heaps`: the items of the live ones, and the lapsed ones.
+async fn split_unended_runs(
+    db: &impl ConnectionTrait,
+    heaps: &[QueueHeap],
+    now: Timestamp,
+) -> Result<(HashSet<ItemId>, Vec<Run>), ServiceError> {
+    let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
+    let runs = store::runs::list_unended_runs_in_heaps(db, &heap_ids).await?;
+    let (live, lapsed): (Vec<Run>, Vec<Run>) = runs.into_iter().partition(|run| run.is_live(now));
+    Ok((live.iter().map(|run| run.item_id).collect(), lapsed))
+}
+
 impl Services {
     /// The queue over `heaps` (each `team/heap` by slug; none means all of the caller's agent heaps), in the order a
     /// claim takes it, and how many items wait for the person. It holds only the turns the caller opened, in heaps of
@@ -189,16 +201,8 @@ impl Services {
     ) -> Result<QueueView, ServiceError> {
         let heaps = self.resolve_queue_heaps(principal, heaps, agent).await?;
         let now = self.now();
-        let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
-        let mut live = HashSet::new();
-        let mut lapsed = HashSet::new();
-        for run in store::runs::list_unended_runs_in_heaps(&self.db, &heap_ids).await? {
-            if run.is_live(now) {
-                live.insert(run.item_id);
-            } else {
-                lapsed.insert(run.turn_id);
-            }
-        }
+        let (live, lapsed) = split_unended_runs(&self.db, &heaps, now).await?;
+        let lapsed = lapsed.iter().map(|run| run.turn_id).collect();
         let queue = self
             .read_queue(&self.db, principal.user_id, &heaps, &live, &lapsed, now)
             .await?;
@@ -252,16 +256,7 @@ impl Services {
         let outside_heaps = store::heaps::find_heaps(&txn, &outside).await?;
 
         let now = self.now();
-        let heap_ids: Vec<HeapId> = heaps.iter().map(|queue| queue.heap.id).collect();
-        let mut live = HashSet::new();
-        let mut lapsed = Vec::new();
-        for run in store::runs::list_unended_runs_in_heaps(&txn, &heap_ids).await? {
-            if run.is_lapsed(now) {
-                lapsed.push(run);
-            } else {
-                live.insert(run.item_id);
-            }
-        }
+        let (live, lapsed) = split_unended_runs(&txn, &heaps, now).await?;
         if !lapsed.is_empty() {
             let item_ids: Vec<ItemId> = lapsed.iter().map(|run| run.item_id).collect();
             let heap_of: HashMap<ItemId, HeapId> = store::items::list_items_by_ids(&txn, &item_ids)
@@ -442,8 +437,7 @@ impl Services {
         // A turn sent all the way goes on: the next one opens in the same transaction, so the item is never the
         // person's in between.
         let next = self.open_next_turn(&txn, &heap, in_run, &turn, &item, now).await?;
-        let view = self.run_view(&txn, ended_run).await?;
-        commit(txn).await?;
+        let view = self.commit_run_view(txn, ended_run).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -512,8 +506,7 @@ impl Services {
         .await?;
         self.release_turn_work(&txn, &heap, in_run, &turn, TakeBackWhy::HandedBack, now)
             .await?;
-        let view = self.run_view(&txn, ended_run).await?;
-        commit(txn).await?;
+        let view = self.commit_run_view(txn, ended_run).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -571,8 +564,7 @@ impl Services {
         )
         .await?;
         self.release_if_outside_agent_heaps(&txn, &heap, &turn, now).await?;
-        let view = self.run_view(&txn, ended_run).await?;
-        commit(txn).await?;
+        let view = self.commit_run_view(txn, ended_run).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -730,8 +722,7 @@ impl Services {
         run.tool_started_at = run.tool_started_at.or(tool_started_at);
         run.tool_ended_at = run.tool_ended_at.or(tool_ended_at);
         store::runs::set_run_tool_and_model(&txn, run.id, tool.as_deref(), model.as_deref()).await?;
-        let view = self.run_view(&txn, run).await?;
-        commit(txn).await?;
+        let view = self.commit_run_view(txn, run).await?;
 
         tracing::info!(
             run_id = %run_id,
@@ -760,8 +751,7 @@ impl Services {
             failure: None,
             links: Vec::new(),
         });
-        let view = self.run_view(&txn, run).await?;
-        commit(txn).await?;
+        let view = self.commit_run_view(txn, run).await?;
 
         tracing::info!(run_id = %run_id, user_id = %principal.user_id, "run review started");
         Ok(view)
@@ -795,8 +785,7 @@ impl Services {
         store::runs::finish_review(&txn, run.id, &review).await?;
         let link_count = review.links.len();
         run.review = Some(review);
-        let view = self.run_view(&txn, run).await?;
-        commit(txn).await?;
+        let view = self.commit_run_view(txn, run).await?;
 
         tracing::info!(
             run_id = %run_id,
@@ -1319,6 +1308,14 @@ impl Services {
             waiting_count,
             waiting,
         })
+    }
+
+    /// Ends a write to `run`: saves it, and returns the run as [`run_view`](Self::run_view) does, read in the write's
+    /// transaction.
+    async fn commit_run_view(&self, txn: DatabaseTransaction, run: Run) -> Result<RunView, ServiceError> {
+        let view = self.run_view(&txn, run).await?;
+        commit(txn).await?;
+        Ok(view)
     }
 
     /// `run` with the item it holds, its heap, team and turn.
