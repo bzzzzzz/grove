@@ -8,16 +8,20 @@ use common::{CSRF, TestApp, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// The heap's `open_count` as `/me`, the team and the heap itself report it, in that order.
-async fn open_counts(app: &TestApp, session: Option<&str>, team: &str, heap: &str) -> Result<[Value; 3]> {
-    let me = app.send(Method::GET, "/api/v1/me", session, None).await?;
-    let in_me = me.body["teams"]
+/// The heap in the team, as `/me` returns them, or `null`.
+fn heap_in_me<'a>(me: &'a Value, team: &str, heap: &str) -> &'a Value {
+    me["teams"]
         .as_array()
         .and_then(|teams| teams.iter().find(|t| t["id"] == team))
         .and_then(|t| t["heaps"].as_array())
         .and_then(|heaps| heaps.iter().find(|h| h["id"] == heap))
-        .map(|h| h["open_count"].clone())
-        .unwrap_or(Value::Null);
+        .unwrap_or(&Value::Null)
+}
+
+/// The heap's `open_count` as `/me`, the team and the heap itself report it, in that order.
+async fn open_counts(app: &TestApp, session: Option<&str>, team: &str, heap: &str) -> Result<[Value; 3]> {
+    let me = app.send(Method::GET, "/api/v1/me", session, None).await?;
+    let in_me = heap_in_me(&me.body, team, heap)["open_count"].clone();
     let detail = app.send(Method::GET, &app.team_url(team).await?, session, None).await?;
     let in_team = detail.body["heaps"]
         .as_array()
@@ -26,16 +30,6 @@ async fn open_counts(app: &TestApp, session: Option<&str>, team: &str, heap: &st
         .unwrap_or(Value::Null);
     let own = app.send(Method::GET, &app.heap_url(heap).await?, session, None).await?;
     Ok([in_me, in_team, own.body["open_count"].clone()])
-}
-
-/// Patches the item `item`, as returned by the API, and returns it as saved.
-async fn patch_item(app: &TestApp, session: &str, item: &Value, body: Value) -> Result<Value> {
-    let url = app.item_url(item["id"].as_str().context("item has no id")?).await?;
-    let saved = app
-        .patch(session, &url, &item["version"], body)
-        .await?
-        .ensure(StatusCode::OK, "patch")?;
-    Ok(saved.body)
 }
 
 #[gtest]
@@ -52,16 +46,16 @@ async fn a_heap_counts_what_its_list_shows_by_default() -> Result<()> {
     let added = open_counts(&app, Some(&ada), &team, &heap).await?;
 
     // Act: one starts, one is blocked by another, and one closes.
-    patch_item(&app, &ada, &items[0], json!({ "state": "in_progress" })).await?;
+    app.change_item(&ada, &items[0], json!({ "state": "in_progress" }))
+        .await?;
     let blocker = items[1]["id"].clone();
-    patch_item(
-        &app,
+    app.change_item(
         &ada,
         &items[3],
         json!({ "state": "blocked", "blocked_by_item_id": blocker }),
     )
     .await?;
-    let done = patch_item(&app, &ada, &items[2], json!({ "state": "done" })).await?;
+    let done = app.change_item(&ada, &items[2], json!({ "state": "done" })).await?;
     let changed = open_counts(&app, Some(&ada), &team, &heap).await?;
     let list = app.get(&ada, &format!("{}/items", app.heap_url(&heap).await?)).await?;
     let reopened = app
@@ -146,15 +140,11 @@ async fn me_reports_the_total_open_count_with_everything_below() -> Result<()> {
 
     // Assert
     let counts = |heap: &str| {
-        me["teams"]
-            .as_array()
-            .and_then(|teams| teams.iter().find(|t| t["id"] == team))
-            .and_then(|t| t["heaps"].as_array())
-            .and_then(|heaps| heaps.iter().find(|h| h["id"] == heap))
-            .map(|h| (h["open_count"].clone(), h["total_open_count"].clone()))
+        let heap = heap_in_me(&me, &team, heap);
+        (heap["open_count"].clone(), heap["total_open_count"].clone())
     };
-    expect_that!(counts(&top), some(eq(&(json!(1), json!(3)))));
-    expect_that!(counts(&below[0]), some(eq(&(json!(0), json!(2)))));
-    expect_that!(counts(&below[1]), some(eq(&(json!(2), json!(2)))));
+    expect_that!(counts(&top), eq(&(json!(1), json!(3))));
+    expect_that!(counts(&below[0]), eq(&(json!(0), json!(2))));
+    expect_that!(counts(&below[1]), eq(&(json!(2), json!(2))));
     Ok(())
 }

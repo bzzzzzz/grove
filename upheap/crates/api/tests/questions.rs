@@ -4,73 +4,29 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse, actions, allowed_actions, note};
+use common::{TestApp, actions, allowed_actions, own_note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-async fn ask(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    app.post(session, &format!("{}/questions", app.item_path(heap, key).await?), body)
-        .await
-}
-
-async fn reply(
-    app: &TestApp,
-    session: &str,
-    heap: &str,
-    key: &str,
-    number: &str,
-    version: &Value,
-    body: Value,
-) -> Result<TestResponse> {
-    app.patch(
-        session,
-        &format!("{}/questions/{number}", app.item_path(heap, key).await?),
-        version,
-        body,
-    )
-    .await
-}
-
-/// Closes the item and returns the response.
-async fn close(app: &TestApp, session: &str, heap: &str, key: &str, version: &Value) -> Result<TestResponse> {
-    app.patch(
-        session,
-        &app.item_path(heap, key).await?,
-        version,
-        json!({ "state": "done" }),
-    )
-    .await
-}
 
 #[gtest]
 #[tokio::test]
 async fn questions_are_numbered_in_order_and_leave_the_items_version_alone() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let before = app.get_item(&session, &heap, &key).await?;
+    let note = own_note().await?;
+    let before = note.get().await?;
 
     // Act
-    let first = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({
+    let first = note
+        .ask(json!({
             "kind": "question",
             "text": " Which CA? ",
             "details": "Internal or public",
             "choices": ["Internal", "Let's Encrypt"],
-        }),
-    )
-    .await?;
-    let second = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "request", "text": "Put a staging token in the vault." }),
-    )
-    .await?;
+        }))
+        .await?;
+    let second = note
+        .ask(json!({ "kind": "request", "text": "Put a staging token in the vault." }))
+        .await?;
 
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));
@@ -104,19 +60,16 @@ async fn questions_are_numbered_in_order_and_leave_the_items_version_alone() -> 
 #[tokio::test]
 async fn list_rows_carry_no_questions() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Why?" }),
-    )
-    .await?;
+    let note = own_note().await?;
+    note.ask_why().await?;
 
     // Act
-    let listed = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
+    let listed = note
+        .app
+        .get(
+            &note.session,
+            &format!("{}/items", note.app.heap_url(&note.heap).await?),
+        )
         .await?;
 
     // Assert
@@ -136,48 +89,36 @@ async fn list_rows_carry_no_questions() -> Result<()> {
 #[tokio::test]
 async fn a_question_names_a_step_of_the_item_even_a_dropped_one() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let item = app.get_item(&session, &heap, &key).await?;
-    let item_url = app.item_path(&heap, &key).await?;
-    app.patch(&session, &item_url, &item["version"], json!({ "kind": "task" }))
+    let note = own_note().await?;
+    let item = note.get().await?;
+    let item_url = note.app.item_path(&note.heap, &note.key).await?;
+    note.app
+        .patch(&note.session, &item_url, &item["version"], json!({ "kind": "task" }))
         .await?;
     for title in ["One", "Two"] {
-        app.post(&session, &format!("{item_url}/steps"), json!({ "title": title }))
+        note.app
+            .post(&note.session, &format!("{item_url}/steps"), json!({ "title": title }))
             .await?;
     }
-    app.patch(
-        &session,
-        &format!("{item_url}/steps/2"),
-        &json!(1),
-        json!({ "state": "dropped" }),
-    )
-    .await?;
+    note.app
+        .patch(
+            &note.session,
+            &format!("{item_url}/steps/2"),
+            &json!(1),
+            json!({ "state": "dropped" }),
+        )
+        .await?;
 
     // Act
-    let asked = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "About the dropped one", "step": 2 }),
-    )
-    .await?;
-    let unknown = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "About nothing", "step": 3 }),
-    )
-    .await?;
-    let zero = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "About zero", "step": 0 }),
-    )
-    .await?;
+    let asked = note
+        .ask(json!({ "kind": "question", "text": "About the dropped one", "step": 2 }))
+        .await?;
+    let unknown = note
+        .ask(json!({ "kind": "question", "text": "About nothing", "step": 3 }))
+        .await?;
+    let zero = note
+        .ask(json!({ "kind": "question", "text": "About zero", "step": 0 }))
+        .await?;
 
     // Assert
     expect_that!(asked.status, eq(StatusCode::CREATED));
@@ -194,7 +135,7 @@ async fn a_question_names_a_step_of_the_item_even_a_dropped_one() -> Result<()> 
 #[tokio::test]
 async fn invalid_questions_are_refused_naming_the_field() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = own_note().await?;
     let cases = [
         (json!({ "kind": "question", "text": "  " }), "text", "field_empty"),
         (
@@ -263,19 +204,12 @@ async fn invalid_questions_are_refused_naming_the_field() -> Result<()> {
 
     // Act and assert
     for (body, field, code) in cases {
-        let refused = ask(&app, &session, &heap, &key, body.clone()).await?;
+        let refused = note.ask(body.clone()).await?;
         expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY), "{body}");
         expect_that!(refused.body["field"], eq(&json!(field)), "{body}");
         expect_that!(refused.body["code"], eq(&json!(code)), "{body}");
     }
-    let fine = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "x".repeat(300) }),
-    )
-    .await?;
+    let fine = note.ask(json!({ "kind": "question", "text": "x".repeat(300) })).await?;
     expect_that!(fine.status, eq(StatusCode::CREATED));
     Ok(())
 }
@@ -284,47 +218,19 @@ async fn invalid_questions_are_refused_naming_the_field() -> Result<()> {
 #[tokio::test]
 async fn a_question_without_choices_is_replied_to_with_a_comment() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let before = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Which CA?" }),
-    )
-    .await?;
+    let note = own_note().await?;
+    let before = note.ask(json!({ "kind": "question", "text": "Which CA?" })).await?;
 
     // Act
-    let blank = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "comment": "  " } }),
-    )
-    .await?;
-    let picked = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [0], "comment": "x" } }),
-    )
-    .await?;
-    let answered = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "comment": " The internal one " } }),
-    )
-    .await?;
+    let blank = note
+        .reply("1", &json!(1), json!({ "reply": { "comment": "  " } }))
+        .await?;
+    let picked = note
+        .reply("1", &json!(1), json!({ "reply": { "picked": [0], "comment": "x" } }))
+        .await?;
+    let answered = note
+        .reply("1", &json!(1), json!({ "reply": { "comment": " The internal one " } }))
+        .await?;
 
     // Assert
     expect_that!(blank.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -348,85 +254,33 @@ async fn a_question_without_choices_is_replied_to_with_a_comment() -> Result<()>
 #[tokio::test]
 async fn a_question_with_choices_is_replied_to_by_picking() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "One?", "choices": ["A", "B"] }),
-    )
-    .await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Any?", "choices": ["A", "B", "C"], "many": true }),
-    )
-    .await?;
+    let note = own_note().await?;
+    note.ask(json!({ "kind": "question", "text": "One?", "choices": ["A", "B"] }))
+        .await?;
+    note.ask(json!({ "kind": "question", "text": "Any?", "choices": ["A", "B", "C"], "many": true }))
+        .await?;
 
     // Act
-    let none = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [] } }),
-    )
-    .await?;
-    let two = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [0, 1] } }),
-    )
-    .await?;
-    let out_of_range = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [2] } }),
-    )
-    .await?;
-    let repeated = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "2",
-        &json!(1),
-        json!({ "reply": { "picked": [0, 0] } }),
-    )
-    .await?;
-    let one = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [1], "comment": "Because" } }),
-    )
-    .await?;
-    let all = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "2",
-        &json!(1),
-        json!({ "reply": { "picked": [2, 0, 1] } }),
-    )
-    .await?;
+    let none = note.reply("1", &json!(1), json!({ "reply": { "picked": [] } })).await?;
+    let two = note
+        .reply("1", &json!(1), json!({ "reply": { "picked": [0, 1] } }))
+        .await?;
+    let out_of_range = note
+        .reply("1", &json!(1), json!({ "reply": { "picked": [2] } }))
+        .await?;
+    let repeated = note
+        .reply("2", &json!(1), json!({ "reply": { "picked": [0, 0] } }))
+        .await?;
+    let one = note
+        .reply(
+            "1",
+            &json!(1),
+            json!({ "reply": { "picked": [1], "comment": "Because" } }),
+        )
+        .await?;
+    let all = note
+        .reply("2", &json!(1), json!({ "reply": { "picked": [2, 0, 1] } }))
+        .await?;
 
     // Assert
     for refused in [&none, &two, &out_of_range, &repeated] {
@@ -455,55 +309,22 @@ async fn a_question_with_choices_is_replied_to_by_picking() -> Result<()> {
 #[tokio::test]
 async fn a_request_is_replied_to_with_done_or_cant_be_done() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "request", "text": "Do it" }),
-    )
-    .await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "request", "text": "Do that" }),
-    )
-    .await?;
+    let note = own_note().await?;
+    note.ask(json!({ "kind": "request", "text": "Do it" })).await?;
+    note.ask(json!({ "kind": "request", "text": "Do that" })).await?;
 
     // Act
-    let empty = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [] } }),
-    )
-    .await?;
-    let done = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [0], "comment": "Token is in the vault." } }),
-    )
-    .await?;
-    let cant = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "2",
-        &json!(1),
-        json!({ "reply": { "picked": [1] } }),
-    )
-    .await?;
+    let empty = note.reply("1", &json!(1), json!({ "reply": { "picked": [] } })).await?;
+    let done = note
+        .reply(
+            "1",
+            &json!(1),
+            json!({ "reply": { "picked": [0], "comment": "Token is in the vault." } }),
+        )
+        .await?;
+    let cant = note
+        .reply("2", &json!(1), json!({ "reply": { "picked": [1] } }))
+        .await?;
 
     // Assert
     expect_that!(empty.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -519,18 +340,11 @@ async fn a_request_is_replied_to_with_done_or_cant_be_done() -> Result<()> {
 #[tokio::test]
 async fn a_body_without_a_reply_is_refused() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Why?" }),
-    )
-    .await?;
+    let note = own_note().await?;
+    note.ask_why().await?;
 
     // Act
-    let refused = reply(&app, &session, &heap, &key, "1", &json!(1), json!({})).await?;
+    let refused = note.reply("1", &json!(1), json!({})).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -542,42 +356,21 @@ async fn a_body_without_a_reply_is_refused() -> Result<()> {
 #[tokio::test]
 async fn a_stale_version_is_refused_and_so_is_a_reply_after_someone_elses() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Why?" }),
-    )
-    .await?;
+    let note = own_note().await?;
+    note.ask_why().await?;
     let body = json!({ "reply": { "comment": "Because" } });
     let other = json!({ "reply": { "comment": "Since" } });
 
     // Act
-    let stale = reply(&app, &session, &heap, &key, "1", &json!(7), body.clone()).await?;
-    let first = reply(&app, &session, &heap, &key, "1", &json!(1), body.clone()).await?;
-    let late = reply(&app, &session, &heap, &key, "1", &json!(1), other).await?;
-    let missing = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "2",
-        &json!(1),
-        json!({ "reply": { "comment": "x" } }),
-    )
-    .await?;
-    let nonsense = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "abc",
-        &json!(1),
-        json!({ "reply": { "comment": "x" } }),
-    )
-    .await?;
+    let stale = note.reply("1", &json!(7), body.clone()).await?;
+    let first = note.reply("1", &json!(1), body.clone()).await?;
+    let late = note.reply("1", &json!(1), other).await?;
+    let missing = note
+        .reply("2", &json!(1), json!({ "reply": { "comment": "x" } }))
+        .await?;
+    let nonsense = note
+        .reply("abc", &json!(1), json!({ "reply": { "comment": "x" } }))
+        .await?;
 
     // Assert
     expect_that!(stale.status, eq(StatusCode::CONFLICT));
@@ -595,45 +388,29 @@ async fn a_stale_version_is_refused_and_so_is_a_reply_after_someone_elses() -> R
 #[tokio::test]
 async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_both_replies() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let id = app.get_item(&session, &heap, &key).await?["id"]
-        .as_str()
-        .context("no id")?
-        .to_owned();
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Which CA?", "choices": ["Internal", "Let's Encrypt"] }),
-    )
-    .await?;
-    let first = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [0], "comment": "Cheaper" } }),
-    )
-    .await?;
-    app.clock.advance(domain::Duration::from_millis(5));
+    let note = own_note().await?;
+    note.ask(json!({ "kind": "question", "text": "Which CA?", "choices": ["Internal", "Let's Encrypt"] }))
+        .await?;
+    let first = note
+        .reply(
+            "1",
+            &json!(1),
+            json!({ "reply": { "picked": [0], "comment": "Cheaper" } }),
+        )
+        .await?;
+    note.app.clock.advance(domain::Duration::from_millis(5));
 
     // Act
-    let changed = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &first.body["questions"][0]["version"],
-        json!({ "reply": { "picked": [1], "comment": "Cheaper" } }),
-    )
-    .await?;
-    let item = app.get_item(&session, &heap, &key).await?;
-    let history = app.history(&session, &heap, &id).await?;
-    let entries = app.audit_entries(&id).await?;
+    let changed = note
+        .reply(
+            "1",
+            &first.body["questions"][0]["version"],
+            json!({ "reply": { "picked": [1], "comment": "Cheaper" } }),
+        )
+        .await?;
+    let item = note.get().await?;
+    let history = note.history().await?;
+    let entries = note.entries().await?;
 
     // Assert
     expect_that!(changed.status, eq(StatusCode::OK));
@@ -671,24 +448,10 @@ async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_
 #[tokio::test]
 async fn the_same_reply_changes_nothing_and_writes_no_history() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let id = app.get_item(&session, &heap, &key).await?["id"]
-        .as_str()
-        .context("no id")?
-        .to_owned();
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Which?", "choices": ["A", "B", "C"], "many": true }),
-    )
-    .await?;
-    reply(
-        &app,
-        &session,
-        &heap,
-        &key,
+    let note = own_note().await?;
+    note.ask(json!({ "kind": "question", "text": "Which?", "choices": ["A", "B", "C"], "many": true }))
+        .await?;
+    note.reply(
         "1",
         &json!(1),
         json!({ "reply": { "picked": [2, 0], "comment": "Both" } }),
@@ -696,17 +459,14 @@ async fn the_same_reply_changes_nothing_and_writes_no_history() -> Result<()> {
     .await?;
 
     // Act
-    let same = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(2),
-        json!({ "reply": { "picked": [0, 2], "comment": "  Both " } }),
-    )
-    .await?;
-    let entries = app.audit_entries(&id).await?;
+    let same = note
+        .reply(
+            "1",
+            &json!(2),
+            json!({ "reply": { "picked": [0, 2], "comment": "  Both " } }),
+        )
+        .await?;
+    let entries = note.entries().await?;
 
     // Assert
     expect_that!(same.status, eq(StatusCode::OK));
@@ -719,49 +479,26 @@ async fn the_same_reply_changes_nothing_and_writes_no_history() -> Result<()> {
 #[tokio::test]
 async fn a_reply_is_not_changed_on_a_closed_item_and_the_change_must_fit_the_question() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Which?", "choices": ["A", "B"] }),
-    )
-    .await?;
-    let answered = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [0] } }),
-    )
-    .await?;
+    let note = own_note().await?;
+    note.ask(json!({ "kind": "question", "text": "Which?", "choices": ["A", "B"] }))
+        .await?;
+    let answered = note
+        .reply("1", &json!(1), json!({ "reply": { "picked": [0] } }))
+        .await?;
     let version = answered.body["questions"][0]["version"].clone();
 
     // Act
-    let invalid = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &version,
-        json!({ "reply": { "picked": [5] } }),
-    )
-    .await?;
-    let closed = close(&app, &session, &heap, &key, &answered.body["version"]).await?;
-    let on_closed = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &closed.body["questions"][0]["version"],
-        json!({ "reply": { "picked": [1] } }),
-    )
-    .await?;
+    let invalid = note.reply("1", &version, json!({ "reply": { "picked": [5] } })).await?;
+    let closed = note
+        .patch(&answered.body["version"], json!({ "state": "done" }))
+        .await?;
+    let on_closed = note
+        .reply(
+            "1",
+            &closed.body["questions"][0]["version"],
+            json!({ "reply": { "picked": [1] } }),
+        )
+        .await?;
 
     // Assert
     expect_that!(invalid.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -775,54 +512,27 @@ async fn a_reply_is_not_changed_on_a_closed_item_and_the_change_must_fit_the_que
 #[tokio::test]
 async fn a_closed_item_takes_no_questions_and_reopening_does_not_bring_withdrawn_ones_back() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let asked = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Why?" }),
-    )
-    .await?;
-    let closed = close(&app, &session, &heap, &key, &asked.body["version"]).await?;
+    let note = own_note().await?;
+    let asked = note.ask_why().await?;
+    let closed = note.patch(&asked.body["version"], json!({ "state": "done" })).await?;
 
     // Act
-    let asking = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "And?" }),
-    )
-    .await?;
-    let replying = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(2),
-        json!({ "reply": { "comment": "x" } }),
-    )
-    .await?;
-    let reopened = app
+    let asking = note.ask(json!({ "kind": "question", "text": "And?" })).await?;
+    let replying = note
+        .reply("1", &json!(2), json!({ "reply": { "comment": "x" } }))
+        .await?;
+    let reopened = note
+        .app
         .patch(
-            &session,
-            &app.item_path(&heap, &key).await?,
+            &note.session,
+            &note.app.item_path(&note.heap, &note.key).await?,
             &closed.body["version"],
             json!({ "state": "open" }),
         )
         .await?;
-    let replied_after = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(2),
-        json!({ "reply": { "comment": "x" } }),
-    )
-    .await?;
+    let replied_after = note
+        .reply("1", &json!(2), json!({ "reply": { "comment": "x" } }))
+        .await?;
 
     // Assert
     let withdrawn = &closed.body["questions"][0];
@@ -849,27 +559,22 @@ async fn a_closed_item_takes_no_questions_and_reopening_does_not_bring_withdrawn
 #[tokio::test]
 async fn closing_withdraws_the_open_questions_and_leaves_the_answered_one_alone() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = own_note().await?;
     for text in ["First?", "Second?", "Third?"] {
-        ask(&app, &session, &heap, &key, json!({ "kind": "question", "text": text })).await?;
+        note.ask(json!({ "kind": "question", "text": text })).await?;
     }
-    let answered = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "2",
-        &json!(1),
-        json!({ "reply": { "comment": "Yes" } }),
-    )
-    .await?;
+    let answered = note
+        .reply("2", &json!(1), json!({ "reply": { "comment": "Yes" } }))
+        .await?;
     let id = answered.body["id"].as_str().context("no id")?;
-    app.clock.advance(domain::Duration::from_millis(1));
+    note.app.clock.advance(domain::Duration::from_millis(1));
 
     // Act
-    let closed = close(&app, &session, &heap, &key, &answered.body["version"]).await?;
-    let waiting = app.read(&session, "/api/v1/me/waiting").await?;
-    let entries = app.audit_entries(id).await?;
+    let closed = note
+        .patch(&answered.body["version"], json!({ "state": "done" }))
+        .await?;
+    let waiting = note.app.read(&note.session, "/api/v1/me/waiting").await?;
+    let entries = note.app.audit_entries(id).await?;
 
     // Assert
     let states: Vec<&Value> = closed.body["questions"]
@@ -917,37 +622,16 @@ async fn closing_withdraws_the_open_questions_and_leaves_the_answered_one_alone(
 #[tokio::test]
 async fn an_archived_heap_refuses_question_writes_and_offers_nothing() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Why?" }),
-    )
-    .await?;
-    app.set_heap_archived(&heap, true).await?;
+    let note = own_note().await?;
+    note.ask_why().await?;
+    note.app.set_heap_archived(&note.heap, true).await?;
 
     // Act
-    let asking = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "And?" }),
-    )
-    .await?;
-    let replying = reply(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "comment": "x" } }),
-    )
-    .await?;
-    let read = app.get_item(&session, &heap, &key).await?;
+    let asking = note.ask(json!({ "kind": "question", "text": "And?" })).await?;
+    let replying = note
+        .reply("1", &json!(1), json!({ "reply": { "comment": "x" } }))
+        .await?;
+    let read = note.get().await?;
 
     // Assert
     expect_that!(asking.status, eq(StatusCode::CONFLICT));
@@ -963,36 +647,31 @@ async fn an_archived_heap_refuses_question_writes_and_offers_nothing() -> Result
 #[tokio::test]
 async fn someone_outside_the_team_finds_nothing() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Why?" }),
-    )
-    .await?;
-    let (stranger, _) = app.register("eve@example.test").await?;
+    let note = own_note().await?;
+    note.ask_why().await?;
+    let (stranger, _) = note.app.register("eve@example.test").await?;
 
     // Act
-    let asking = ask(
-        &app,
-        &stranger,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "Spy" }),
-    )
-    .await?;
-    let replying = reply(
-        &app,
-        &stranger,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "comment": "x" } }),
-    )
-    .await?;
+    let asking = note
+        .app
+        .ask(
+            &stranger,
+            &note.heap,
+            &note.key,
+            json!({ "kind": "question", "text": "Spy" }),
+        )
+        .await?;
+    let replying = note
+        .app
+        .reply(
+            &stranger,
+            &note.heap,
+            &note.key,
+            "1",
+            &json!(1),
+            json!({ "reply": { "comment": "x" } }),
+        )
+        .await?;
 
     // Assert
     expect_that!(asking.status, eq(StatusCode::NOT_FOUND));
@@ -1014,24 +693,19 @@ async fn a_member_who_is_not_an_admin_can_ask_and_reply() -> Result<()> {
     let key = app.new_item_key(&admin, &heap, json!({ "title": "Item" })).await?;
 
     // Act
-    let asked = ask(
-        &app,
-        &member,
-        &heap,
-        &key,
-        json!({ "kind": "request", "text": "Please" }),
-    )
-    .await?;
-    let replied = reply(
-        &app,
-        &member,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "reply": { "picked": [0] } }),
-    )
-    .await?;
+    let asked = app
+        .ask(&member, &heap, &key, json!({ "kind": "request", "text": "Please" }))
+        .await?;
+    let replied = app
+        .reply(
+            &member,
+            &heap,
+            &key,
+            "1",
+            &json!(1),
+            json!({ "reply": { "picked": [0] } }),
+        )
+        .await?;
 
     // Assert
     expect_that!(asked.status, eq(StatusCode::CREATED));
@@ -1043,28 +717,16 @@ async fn a_member_who_is_not_an_admin_can_ask_and_reply() -> Result<()> {
 #[tokio::test]
 async fn an_item_has_at_most_one_hundred_questions() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = own_note().await?;
     for n in 1..=100 {
-        let asked = ask(
-            &app,
-            &session,
-            &heap,
-            &key,
-            json!({ "kind": "question", "text": format!("Question {n}") }),
-        )
-        .await?;
+        let asked = note
+            .ask(json!({ "kind": "question", "text": format!("Question {n}") }))
+            .await?;
         anyhow::ensure!(asked.status == StatusCode::CREATED, "question {n}: {}", asked.body);
     }
 
     // Act
-    let one_more = ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "kind": "question", "text": "One more" }),
-    )
-    .await?;
+    let one_more = note.ask(json!({ "kind": "question", "text": "One more" })).await?;
 
     // Assert
     expect_that!(one_more.status, eq(StatusCode::CONFLICT));
@@ -1076,29 +738,17 @@ async fn an_item_has_at_most_one_hundred_questions() -> Result<()> {
 #[tokio::test]
 async fn an_items_history_describes_the_questions_asked_and_answered() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let item = app.get_item(&session, &heap, &key).await?;
-    let id = item["id"].as_str().context("no id")?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    ask(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({
-            "kind": "question",
-            "text": "Which CA?",
-            "choices": ["Internal", "Let's Encrypt"],
-            "many": true,
-        }),
-    )
+    let note = own_note().await?;
+    note.app.clock.advance(domain::Duration::from_millis(1));
+    note.ask(json!({
+        "kind": "question",
+        "text": "Which CA?",
+        "choices": ["Internal", "Let's Encrypt"],
+        "many": true,
+    }))
     .await?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    reply(
-        &app,
-        &session,
-        &heap,
-        &key,
+    note.app.clock.advance(domain::Duration::from_millis(1));
+    note.reply(
         "1",
         &json!(1),
         json!({ "reply": { "picked": [0, 1], "comment": "Both" } }),
@@ -1106,8 +756,8 @@ async fn an_items_history_describes_the_questions_asked_and_answered() -> Result
     .await?;
 
     // Act
-    let history = app.history(&session, &heap, id).await?;
-    let entries = app.audit_entries(id).await?;
+    let history = note.history().await?;
+    let entries = note.entries().await?;
 
     // Assert
     let answered = &history["entries"][0];

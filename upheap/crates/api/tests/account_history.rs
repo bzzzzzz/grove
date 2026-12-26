@@ -5,12 +5,10 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-const EMAIL: &str = "ada@example.test";
 
 async fn history(app: &TestApp, session: &str, query: &str) -> Result<TestResponse> {
     app.get(session, &format!("/api/v1/me/history{query}")).await
@@ -36,8 +34,7 @@ fn field<'a>(entries: &'a [Value], name: &str) -> Vec<&'a str> {
 #[tokio::test]
 async fn a_new_user_has_no_history() -> Result<()> {
     // Arrange: signing up and the profile are recorded in the same team, and aren't part of the history.
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
     let me = app.get(&session, "/api/v1/me").await?;
     app.patch(
         &session,
@@ -60,8 +57,7 @@ async fn a_new_user_has_no_history() -> Result<()> {
 #[tokio::test]
 async fn another_users_events_are_not_listed() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register(EMAIL).await?;
+    let (app, ada, _) = registered().await?;
     let (bob, _) = app.register("bob@example.test").await?;
     put_item_opening(&app, &bob, "full_screen").await?;
 
@@ -78,8 +74,7 @@ async fn another_users_events_are_not_listed() -> Result<()> {
 #[tokio::test]
 async fn pages_continue_with_the_cursor_without_repeats() -> Result<()> {
     // Arrange: events at different times, for two whole pages and one more.
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
     for n in 0..101 {
         app.clock.advance(Duration::from_minutes(1));
         let opening = if n % 2 == 0 { "full_screen" } else { "pane" };
@@ -122,8 +117,7 @@ async fn pages_continue_with_the_cursor_without_repeats() -> Result<()> {
 #[tokio::test]
 async fn it_needs_a_sign_in_and_a_personal_token_may_read_it() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
     put_item_opening(&app, &session, "full_screen").await?;
     let made = app.make_personal_token(&session, "laptop", None).await?;
     let access = made.body["secret"].as_str().context("no secret")?.to_owned();
@@ -145,8 +139,7 @@ async fn it_needs_a_sign_in_and_a_personal_token_may_read_it() -> Result<()> {
 #[tokio::test]
 async fn the_time_label_is_in_the_requests_time_zone() -> Result<()> {
     // Arrange: the test clock starts at 12:00 UTC on 1 Jan 2027; the harness sends Europe/Berlin.
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
     put_item_opening(&app, &session, "full_screen").await?;
 
     // Act
@@ -164,11 +157,9 @@ async fn the_time_label_is_in_the_requests_time_zone() -> Result<()> {
 #[tokio::test]
 async fn a_priority_change_is_listed_for_the_person_who_made_it_only() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register(EMAIL).await?;
-    let (bob, _) = app.register("bob@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let (team, heap) = app.shared_heap(&ada).await?;
-    app.add_member(&team, &app.user_id(&bob).await?).await?;
+    let bob = app.register_member(&team, "bob@example.test").await?;
     app.clock.advance(Duration::from_minutes(1));
 
     // Act
@@ -195,18 +186,14 @@ async fn a_priority_change_is_listed_for_the_person_who_made_it_only() -> Result
 #[tokio::test]
 async fn an_entry_without_a_name_reads_the_heaps_current_name() -> Result<()> {
     // Arrange: an entry written before the name was recorded.
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register(EMAIL).await?;
+    let (app, ada, _) = registered().await?;
     let (_, heap) = app.shared_heap(&ada).await?;
     app.set_priority(&ada, &heap, 3).await?;
     app.strip_audit_names(&app.user_id(&ada).await?).await?;
-    let heap_path = app.heap_url(&heap).await?;
-    let read = app.read(&ada, &heap_path).await?;
 
     // Act
     let before_rename = history(&app, &ada, "").await?;
-    app.patch(&ada, &heap_path, &read["version"], json!({ "name": "Renamed" }))
-        .await?;
+    app.rename_heap(&ada, &heap, "Renamed").await?;
     let after_rename = history(&app, &ada, "").await?;
 
     // Assert
@@ -225,14 +212,9 @@ async fn an_entry_without_a_name_reads_the_heaps_current_name() -> Result<()> {
 #[tokio::test]
 async fn default_heap_changes_are_listed_with_the_heaps_names() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register(EMAIL).await?;
+    let (app, ada, _) = registered().await?;
     let (team, first) = app.shared_heap(&ada).await?;
-    let team_url = app.team_url(&team).await?;
-    let made = app
-        .post(&ada, &format!("{team_url}/heaps"), json!({ "name": "Second" }))
-        .await?;
-    let second = made.body["id"].as_str().context("no heap id")?.to_owned();
+    let second = app.new_heap(&ada, &team, json!({ "name": "Second" })).await?;
 
     // Act
     app.set_default(&ada, &first).await?;
@@ -259,15 +241,11 @@ async fn default_heap_changes_are_listed_with_the_heaps_names() -> Result<()> {
 #[tokio::test]
 async fn a_default_heap_entry_without_names_reads_the_heaps_current_name() -> Result<()> {
     // Arrange: an entry written before the names were recorded, then the heap renamed.
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register(EMAIL).await?;
+    let (app, ada, _) = registered().await?;
     let (_, heap) = app.shared_heap(&ada).await?;
     app.set_default(&ada, &heap).await?;
     app.strip_audit_names(&app.user_id(&ada).await?).await?;
-    let heap_path = app.heap_url(&heap).await?;
-    let read = app.read(&ada, &heap_path).await?;
-    app.patch(&ada, &heap_path, &read["version"], json!({ "name": "Renamed" }))
-        .await?;
+    app.rename_heap(&ada, &heap, "Renamed").await?;
 
     // Act
     let listed = history(&app, &ada, "").await?;
@@ -284,8 +262,7 @@ async fn a_default_heap_entry_without_names_reads_the_heaps_current_name() -> Re
 #[tokio::test]
 async fn item_opening_changes_are_listed() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register(EMAIL).await?;
+    let (app, ada, _) = registered().await?;
     let put = async |way: &str| {
         app.put(&ada, "/api/v1/me/item-opening", json!({ "item_opening": way }))
             .await

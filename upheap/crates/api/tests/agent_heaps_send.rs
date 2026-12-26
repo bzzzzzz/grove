@@ -112,6 +112,15 @@ impl TwoPeople {
         Ok(())
     }
 
+    /// Adds another heap to Ada's agent heaps.
+    async fn accept_too(&self, heap: &str) -> Result<()> {
+        self.app
+            .accept_heap(&self.admin, heap)
+            .await?
+            .ensure(StatusCode::OK, "accept")?;
+        Ok(())
+    }
+
     async fn agent_heaps(&self, session: &str) -> Result<Vec<String>> {
         let got = self.app.read(session, "/api/v1/me/agent-heaps").await?;
         Ok(texts(&got["heaps"], "/id").into_iter().map(str::to_owned).collect())
@@ -483,10 +492,7 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_open_when_its_ori
     // Arrange
     let w = two_people().await?;
     let (made_id, key) = holding_in_a_made_heap(&w).await?;
-    w.app
-        .accept_heap(&w.admin, &made_id)
-        .await?
-        .ensure(StatusCode::OK, "accept")?;
+    w.accept_too(&made_id).await?;
 
     // Act
     let done = w.leave(&w.admin, false).await?;
@@ -898,10 +904,7 @@ async fn a_turn_in_a_made_heap_stays_when_the_note_moves_to_another_heap_of_the_
     let w = two_people().await?;
     let (note, made_id, key) = holding_below_a_note(&w).await?;
     let other = make_heap(&w, "Other", None).await?;
-    w.app
-        .accept_heap(&w.admin, &other)
-        .await?
-        .ensure(StatusCode::OK, "accept")?;
+    w.accept_too(&other).await?;
 
     // Act
     move_note(&w, &w.admin, &note, &other).await?;
@@ -917,10 +920,7 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_when_the_note_mov
     // Arrange
     let w = two_people().await?;
     let (note, made_id, key) = holding_below_a_note(&w).await?;
-    w.app
-        .accept_heap(&w.admin, &made_id)
-        .await?
-        .ensure(StatusCode::OK, "accept")?;
+    w.accept_too(&made_id).await?;
     let elsewhere = make_heap(&w, "Elsewhere", None).await?;
 
     // Act
@@ -988,10 +988,7 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_when_the_heap_abo
     // Arrange
     let w = two_people().await?;
     let (_, made_id, key) = holding_below_a_note(&w).await?;
-    w.app
-        .accept_heap(&w.admin, &made_id)
-        .await?
-        .ensure(StatusCode::OK, "accept")?;
+    w.accept_too(&made_id).await?;
 
     // Act
     w.app.archive_heap(&w.admin, &w.heap).await?;

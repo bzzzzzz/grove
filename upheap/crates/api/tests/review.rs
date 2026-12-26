@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, World, actions, code, id_of, world};
+use common::{TestResponse, World, actions, allowed_actions, code, id_of, question, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -55,20 +55,6 @@ impl World {
     }
 }
 
-fn offered(item: &Value) -> Vec<&str> {
-    item["allowed_actions"]
-        .as_array()
-        .map(|all| all.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
-}
-
-fn question(item: &Value, number: u64) -> &Value {
-    item["questions"]
-        .as_array()
-        .and_then(|all| all.iter().find(|q| q["number"] == json!(number)))
-        .unwrap_or(&Value::Null)
-}
-
 #[gtest]
 #[tokio::test]
 async fn a_review_asked_in_a_done_run_has_its_link_piece_and_round() -> Result<()> {
@@ -101,9 +87,10 @@ async fn a_review_needs_a_done_run_on_a_task_with_a_link() -> Result<()> {
     let (key, run) = w.task_in_a_done_run(1).await?;
     let by_hand = w
         .app
-        .post(
+        .ask(
             &w.session,
-            &format!("{}/questions", w.item_path(&key).await?),
+            &w.heap,
+            &key,
             json!({ "kind": "review", "text": "x", "link": PR1 }),
         )
         .await?;
@@ -235,10 +222,7 @@ async fn a_taken_back_review_does_not_count_toward_the_round() -> Result<()> {
     let w = world().await?;
     let (key, run) = w.task_in_a_done_run(1).await?;
     w.review(&run, &key, PR1, None).await?;
-    let back = w
-        .app
-        .delete(&w.session, &format!("{}/turn", w.item_path(&key).await?))
-        .await?;
+    let back = w.app.take_back(&w.session, &w.heap, &key).await?;
     w.send_turn(&key).await?;
     let again = w.claimed().await?;
 
@@ -531,16 +515,16 @@ async fn asking_for_changes_reopens_a_turn_to_the_same_goal_at_the_earlier_stage
 
     // Assert
     expect_that!(before["stage"], eq(&json!("with_context")));
-    expect_that!(offered(&before), contains(eq(&"redo_turn")));
+    expect_that!(allowed_actions(&before), contains(eq(&"redo_turn")));
     expect_that!(redone.status, eq(StatusCode::CREATED));
     expect_that!(redone.body["stage"], eq(&json!("as_written")));
     expect_that!(redone.body["turn"]["goal"], eq(&json!("with_context")));
     expect_that!(redone.body["turn"]["line"], eq(&json!("Use the new CA.")));
     expect_that!(redone.body["turn"]["source"], eq(&json!("go_ahead")));
-    expect_that!(offered(&redone.body), not(contains(eq(&"redo_turn"))));
+    expect_that!(allowed_actions(&redone.body), not(contains(eq(&"redo_turn"))));
     let id = id_of(&redone.body);
     let entries = w.app.audit_entries(id).await?;
-    let actions: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
+    let actions = actions(&entries);
     let tail = &actions[actions.len().saturating_sub(3)..];
     expect_that!(tail, eq(&["turn_reached", "turn_redone", "turn_opened"]));
     Ok(())
@@ -557,9 +541,7 @@ async fn there_is_nothing_to_redo_with_an_open_turn_a_taken_back_one_or_a_repeat
     w.send_turn(&sent).await?;
     let taken_back = w.defined_task("Taken back", 0).await?;
     w.send_turn(&taken_back).await?;
-    w.app
-        .delete(&w.session, &format!("{}/turn", w.item_path(&taken_back).await?))
-        .await?;
+    w.app.take_back(&w.session, &w.heap, &taken_back).await?;
 
     // Act
     let open = redo(&w, &sent, "x").await?;

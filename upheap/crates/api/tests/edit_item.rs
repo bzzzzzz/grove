@@ -5,54 +5,65 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse, registered};
+use common::{TestResponse, World, id_of, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// Creates an item from `body` and returns its ID.
-async fn create(app: &TestApp, session: &str, heap: &str, body: Value) -> Result<String> {
-    let item = app.new_item(session, heap, body).await?;
-    Ok(item["id"].as_str().unwrap_or_default().to_owned())
-}
+impl World {
+    /// Creates an item from `body` and returns its ID.
+    async fn create(&self, body: Value) -> Result<String> {
+        let item = self.app.new_item(&self.session, &self.heap, body).await?;
+        Ok(id_of(&item).to_owned())
+    }
 
-/// Sends a `PATCH` for item `item` at `version`.
-async fn patch(app: &TestApp, session: &str, item: &str, version: u64, body: Value) -> Result<TestResponse> {
-    app.patch(session, &app.item_url(&item).await?, &json!(version), body)
-        .await
+    /// Adds an item called `title` and closes it as done.
+    async fn closed_item(&self, title: &str) -> Result<String> {
+        let item = self.create(json!({ "title": title })).await?;
+        self.patch(&item, 1, json!({ "state": "done" }))
+            .await?
+            .ensure(StatusCode::OK, "close")?;
+        Ok(item)
+    }
+
+    /// Sends a `PATCH` for item `item` at `version`.
+    async fn patch(&self, item: &str, version: u64, body: Value) -> Result<TestResponse> {
+        self.app
+            .patch(&self.session, &self.app.item_url(item).await?, &json!(version), body)
+            .await
+    }
 }
 
 #[gtest]
 #[tokio::test]
 async fn one_save_changes_every_field_in_one_version_and_one_audit_entry() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let blocker = create(&app, &session, &heap, json!({ "title": "Upgrade the database" })).await?;
-    let item = create(&app, &session, &heap, json!({ "title": "Migrate" })).await?;
-    let tag = app.new_tag_id(&session, &heap, "infra").await?;
+    let w = world().await?;
+    let blocker = w.create(json!({ "title": "Upgrade the database" })).await?;
+    let item = w.create(json!({ "title": "Migrate" })).await?;
+    let tag = w.app.new_tag_id(&w.session, &w.heap, "infra").await?;
     // Audit entries in the same millisecond have no fixed order, so the save happens later.
-    app.clock.advance(Duration::from_millis(1));
+    w.app.clock.advance(Duration::from_millis(1));
 
     // Act
-    let saved = patch(
-        &app,
-        &session,
-        &item,
-        1,
-        json!({
-            "title": "Migrate the reports",
-            "description": "After the upgrade.",
-            "effort": "l",
-            "impact": "xl",
-            "due": { "date": "2027-02-01", "firm": true },
-            "tag_ids": [tag],
-            "state": "blocked",
-            "blocked_by_item_id": blocker,
-        }),
-    )
-    .await?;
-    let fetched = app.read(&session, &app.item_url(&item).await?).await?;
-    let audit = app.audit_entries(&item).await?;
+    let saved = w
+        .patch(
+            &item,
+            1,
+            json!({
+                "title": "Migrate the reports",
+                "description": "After the upgrade.",
+                "effort": "l",
+                "impact": "xl",
+                "due": { "date": "2027-02-01", "firm": true },
+                "tag_ids": [tag],
+                "state": "blocked",
+                "blocked_by_item_id": blocker,
+            }),
+        )
+        .await?;
+    let fetched = w.app.read(&w.session, &w.app.item_url(&item).await?).await?;
+    let audit = w.app.audit_entries(&item).await?;
 
     // Assert
     expect_that!(saved.status, eq(StatusCode::OK));
@@ -76,30 +87,25 @@ async fn one_save_changes_every_field_in_one_version_and_one_audit_entry() -> Re
 #[tokio::test]
 async fn null_unsets_the_optional_fields() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let item = create(
-        &app,
-        &session,
-        &heap,
-        json!({
+    let w = world().await?;
+    let item = w
+        .create(json!({
             "title": "Task",
             "description": "Details",
             "effort": "s",
             "impact": "m",
             "due": { "date": "2027-02-01", "firm": false },
-        }),
-    )
-    .await?;
+        }))
+        .await?;
 
     // Act
-    let saved = patch(
-        &app,
-        &session,
-        &item,
-        1,
-        json!({ "description": null, "effort": null, "impact": null, "due": null, "tag_ids": [] }),
-    )
-    .await?;
+    let saved = w
+        .patch(
+            &item,
+            1,
+            json!({ "description": null, "effort": null, "impact": null, "due": null, "tag_ids": [] }),
+        )
+        .await?;
 
     // Assert
     expect_that!(saved.status, eq(StatusCode::OK));
@@ -111,24 +117,15 @@ async fn null_unsets_the_optional_fields() -> Result<()> {
     Ok(())
 }
 
-/// Creates an item and closes it as done; it's then at version 2.
-async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<String> {
-    let item = create(app, session, heap, json!({ "title": title })).await?;
-    patch(app, session, &item, 1, json!({ "state": "done" }))
-        .await?
-        .ensure(StatusCode::OK, "close")?;
-    Ok(item)
-}
-
 #[gtest]
 #[tokio::test]
 async fn a_closed_item_refuses_edits_while_it_stays_closed() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let item = closed_item(&app, &session, &heap, "Task").await?;
+    let w = world().await?;
+    let item = w.closed_item("Task").await?;
 
     // Act
-    let edited = patch(&app, &session, &item, 2, json!({ "title": "Edited" })).await?;
+    let edited = w.patch(&item, 2, json!({ "title": "Edited" })).await?;
 
     // Assert
     expect_that!(edited.status, eq(StatusCode::CONFLICT));
@@ -140,11 +137,11 @@ async fn a_closed_item_refuses_edits_while_it_stays_closed() -> Result<()> {
 #[tokio::test]
 async fn one_save_reopens_a_closed_item_and_edits_it() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let item = closed_item(&app, &session, &heap, "Task").await?;
+    let w = world().await?;
+    let item = w.closed_item("Task").await?;
 
     // Act
-    let reopened = patch(&app, &session, &item, 2, json!({ "state": "open", "title": "Edited" })).await?;
+    let reopened = w.patch(&item, 2, json!({ "state": "open", "title": "Edited" })).await?;
 
     // Assert
     expect_that!(reopened.status, eq(StatusCode::OK));
@@ -158,19 +155,14 @@ async fn one_save_reopens_a_closed_item_and_edits_it() -> Result<()> {
 #[tokio::test]
 async fn one_save_reopens_a_closed_item_as_blocked_with_its_blocker() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let blocker = create(&app, &session, &heap, json!({ "title": "Upgrade the database" })).await?;
-    let item = closed_item(&app, &session, &heap, "Migrate").await?;
+    let w = world().await?;
+    let blocker = w.create(json!({ "title": "Upgrade the database" })).await?;
+    let item = w.closed_item("Migrate").await?;
 
     // Act
-    let reopened = patch(
-        &app,
-        &session,
-        &item,
-        2,
-        json!({ "state": "blocked", "blocked_by_item_id": blocker }),
-    )
-    .await?;
+    let reopened = w
+        .patch(&item, 2, json!({ "state": "blocked", "blocked_by_item_id": blocker }))
+        .await?;
 
     // Assert
     expect_that!(reopened.status, eq(StatusCode::OK));
@@ -191,11 +183,12 @@ fn actions(item: &Value) -> Vec<&str> {
 #[tokio::test]
 async fn a_new_item_is_a_note_as_written_that_can_become_a_task() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let w = world().await?;
 
     // Act
-    let item = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
+    let item = w
+        .app
+        .new_item(&w.session, &w.heap, json!({ "title": "Rotate the certs" }))
         .await?;
 
     // Assert
@@ -210,14 +203,15 @@ async fn a_new_item_is_a_note_as_written_that_can_become_a_task() -> Result<()> 
 #[tokio::test]
 async fn a_note_becomes_a_task_in_place() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let note = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
+    let w = world().await?;
+    let note = w
+        .app
+        .new_item(&w.session, &w.heap, json!({ "title": "Rotate the certs" }))
         .await?;
     let id = note["id"].as_str().unwrap_or_default();
 
     // Act
-    let task = patch(&app, &session, id, 1, json!({ "kind": "task" })).await?;
+    let task = w.patch(id, 1, json!({ "kind": "task" })).await?;
 
     // Assert
     expect_that!(task.status, eq(StatusCode::OK));
@@ -236,12 +230,12 @@ async fn a_note_becomes_a_task_in_place() -> Result<()> {
 #[tokio::test]
 async fn a_task_never_goes_back_to_a_note() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let id = create(&app, &session, &heap, json!({ "title": "Rotate the certs" })).await?;
-    patch(&app, &session, &id, 1, json!({ "kind": "task" })).await?;
+    let w = world().await?;
+    let id = w.create(json!({ "title": "Rotate the certs" })).await?;
+    w.patch(&id, 1, json!({ "kind": "task" })).await?;
 
     // Act
-    let back = patch(&app, &session, &id, 2, json!({ "kind": "note" })).await?;
+    let back = w.patch(&id, 2, json!({ "kind": "note" })).await?;
 
     // Assert
     expect_that!(back.status, eq(StatusCode::CONFLICT));
@@ -254,14 +248,16 @@ async fn a_task_never_goes_back_to_a_note() -> Result<()> {
 #[tokio::test]
 async fn only_a_task_can_be_defined() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let note = create(&app, &session, &heap, json!({ "title": "A note" })).await?;
-    let other = create(&app, &session, &heap, json!({ "title": "Another" })).await?;
+    let w = world().await?;
+    let note = w.create(json!({ "title": "A note" })).await?;
+    let other = w.create(json!({ "title": "Another" })).await?;
 
     // Act
-    let refused = patch(&app, &session, &note, 1, json!({ "stage": "defined" })).await?;
-    let with_context = patch(&app, &session, &note, 1, json!({ "stage": "with_context" })).await?;
-    let both = patch(&app, &session, &other, 1, json!({ "kind": "task", "stage": "defined" })).await?;
+    let refused = w.patch(&note, 1, json!({ "stage": "defined" })).await?;
+    let with_context = w.patch(&note, 1, json!({ "stage": "with_context" })).await?;
+    let both = w
+        .patch(&other, 1, json!({ "kind": "task", "stage": "defined" }))
+        .await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
@@ -279,12 +275,12 @@ async fn only_a_task_can_be_defined() -> Result<()> {
 #[tokio::test]
 async fn a_kind_or_stage_the_server_doesnt_know_is_refused_naming_the_field() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let item = create(&app, &session, &heap, json!({ "title": "A note" })).await?;
+    let w = world().await?;
+    let item = w.create(json!({ "title": "A note" })).await?;
 
     // Act
-    let kind = patch(&app, &session, &item, 1, json!({ "kind": "habit" })).await?;
-    let stage = patch(&app, &session, &item, 1, json!({ "stage": "reviewed" })).await?;
+    let kind = w.patch(&item, 1, json!({ "kind": "habit" })).await?;
+    let stage = w.patch(&item, 1, json!({ "stage": "reviewed" })).await?;
 
     // Assert
     expect_that!(kind.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -299,14 +295,14 @@ async fn a_kind_or_stage_the_server_doesnt_know_is_refused_naming_the_field() ->
 #[tokio::test]
 async fn a_closed_item_shows_no_stage_refuses_kind_changes_and_keeps_both_when_reopened() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let item = create(&app, &session, &heap, json!({ "title": "Task" })).await?;
-    patch(&app, &session, &item, 1, json!({ "kind": "task", "stage": "defined" })).await?;
-    let closed = patch(&app, &session, &item, 2, json!({ "state": "done" })).await?;
+    let w = world().await?;
+    let item = w.create(json!({ "title": "Task" })).await?;
+    w.patch(&item, 1, json!({ "kind": "task", "stage": "defined" })).await?;
+    let closed = w.patch(&item, 2, json!({ "state": "done" })).await?;
 
     // Act
-    let refused = patch(&app, &session, &item, 3, json!({ "kind": "task" })).await?;
-    let reopened = patch(&app, &session, &item, 3, json!({ "state": "open" })).await?;
+    let refused = w.patch(&item, 3, json!({ "kind": "task" })).await?;
+    let reopened = w.patch(&item, 3, json!({ "state": "open" })).await?;
 
     // Assert
     expect_that!(closed.body["kind"], eq(&json!("task")));
@@ -323,18 +319,24 @@ async fn a_closed_item_shows_no_stage_refuses_kind_changes_and_keeps_both_when_r
 #[tokio::test]
 async fn an_item_is_created_as_a_task_when_the_kind_says_so() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let w = world().await?;
 
     // Act
-    let task = app
-        .create_item(&session, &heap, json!({ "title": "Rotate keys", "kind": "task" }))
+    let task = w
+        .app
+        .create_item(&w.session, &w.heap, json!({ "title": "Rotate keys", "kind": "task" }))
         .await?;
-    let note = app
-        .create_item(&session, &heap, json!({ "title": "Maybe", "kind": "note" }))
+    let note = w
+        .app
+        .create_item(&w.session, &w.heap, json!({ "title": "Maybe", "kind": "note" }))
         .await?;
-    let unset = app.create_item(&session, &heap, json!({ "title": "Plain" })).await?;
-    let null = app
-        .create_item(&session, &heap, json!({ "title": "Null", "kind": null }))
+    let unset = w
+        .app
+        .create_item(&w.session, &w.heap, json!({ "title": "Plain" }))
+        .await?;
+    let null = w
+        .app
+        .create_item(&w.session, &w.heap, json!({ "title": "Null", "kind": null }))
         .await?;
 
     // Assert
@@ -353,13 +355,14 @@ async fn an_item_is_created_as_a_task_when_the_kind_says_so() -> Result<()> {
 #[tokio::test]
 async fn an_unknown_kind_on_create_is_refused_and_adds_nothing() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let w = world().await?;
 
     // Act
-    let refused = app
-        .create_item(&session, &heap, json!({ "title": "Remind me", "kind": "habit" }))
+    let refused = w
+        .app
+        .create_item(&w.session, &w.heap, json!({ "title": "Remind me", "kind": "habit" }))
         .await?;
-    let list = app.items(&session, &heap, "").await?;
+    let list = w.app.items(&w.session, &w.heap, "").await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -373,19 +376,14 @@ async fn an_unknown_kind_on_create_is_refused_and_adds_nothing() -> Result<()> {
 #[tokio::test]
 async fn a_field_the_item_patch_does_not_have_is_refused_and_nothing_is_saved() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let item = create(&app, &session, &heap, json!({ "title": "A note" })).await?;
+    let w = world().await?;
+    let item = w.create(json!({ "title": "A note" })).await?;
 
     // Act
-    let edited = patch(
-        &app,
-        &session,
-        &item,
-        1,
-        json!({ "title": "Renamed", "titel": "Renamed" }),
-    )
-    .await?;
-    let fetched = app.read(&session, &app.item_url(&item).await?).await?;
+    let edited = w
+        .patch(&item, 1, json!({ "title": "Renamed", "titel": "Renamed" }))
+        .await?;
+    let fetched = w.app.read(&w.session, &w.app.item_url(&item).await?).await?;
 
     // Assert
     expect_that!(edited.status, eq(StatusCode::BAD_REQUEST));

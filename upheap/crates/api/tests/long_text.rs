@@ -4,9 +4,9 @@
 
 mod common;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::http::StatusCode;
-use common::registered;
+use common::note;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -19,12 +19,9 @@ fn longest(fill: char) -> String {
 #[tokio::test]
 async fn the_longest_contexts_in_four_byte_characters_are_saved_and_replaced_whole() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let (app, session, heap, key) = note().await?;
     let (first, second) = (longest('😀'), longest('🚀'));
-    let note = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let item_url = app.item_url(note["id"].as_str().context("no id")?).await?;
+    let item_url = app.item_path(&heap, &key).await?;
     let heap_url = app.heap_url(&heap).await?;
     let heap_version = app.get(&session, &heap_url).await?.body["version"].clone();
 
@@ -33,7 +30,7 @@ async fn the_longest_contexts_in_four_byte_characters_are_saved_and_replaced_who
         .patch(
             &session,
             &item_url,
-            &note["version"],
+            &json!(1),
             json!({ "description": first, "kind": "task" }),
         )
         .await?;
@@ -94,12 +91,9 @@ async fn the_longest_contexts_in_four_byte_characters_are_saved_and_replaced_who
 #[tokio::test]
 async fn the_longest_question_details_and_reply_comment_in_four_byte_characters_are_stored_whole() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let (app, session, heap, key) = note().await?;
     let (details, comment) = (longest('😀'), longest('🚀'));
-    let note = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let item_url = app.item_url(note["id"].as_str().context("no id")?).await?;
+    let item_url = app.item_path(&heap, &key).await?;
 
     // Act
     let asked = app
@@ -131,12 +125,9 @@ async fn the_longest_question_details_and_reply_comment_in_four_byte_characters_
 #[tokio::test]
 async fn the_longest_comment_in_four_byte_characters_is_stored_whole() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let (app, session, heap, key) = note().await?;
     let body = longest('😀');
-    let note = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let item_url = app.item_url(note["id"].as_str().context("no id")?).await?;
+    let item_url = app.item_path(&heap, &key).await?;
 
     // Act
     let added = app

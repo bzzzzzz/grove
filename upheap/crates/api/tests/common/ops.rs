@@ -89,6 +89,15 @@ impl TestApp {
         Ok(())
     }
 
+    pub async fn rename_heap(&self, session: &str, heap_id: &str, name: &str) -> Result<()> {
+        let path = self.heap_url(heap_id).await?;
+        let version = self.read(session, &path).await?["version"].clone();
+        self.patch(session, &path, &version, json!({ "name": name }))
+            .await?
+            .ensure(StatusCode::OK, "rename")?;
+        Ok(())
+    }
+
     /// Turns the heap's `agents_prepare` setting to `on`.
     pub async fn set_prepare(&self, session: &str, heap_id: &str, on: bool) -> Result<TestResponse> {
         let path = self.heap_url(heap_id).await?;
@@ -139,6 +148,29 @@ impl TestApp {
         self.post(
             session,
             &format!("{}/questions", self.item_path(heap_id, key).await?),
+            body,
+        )
+        .await
+    }
+
+    /// Changes question `number` of the item at `version`, as `body` says.
+    pub async fn reply(
+        &self,
+        session: &str,
+        heap_id: &str,
+        key: &str,
+        number: &str,
+        version: &Value,
+        body: Value,
+    ) -> Result<TestResponse> {
+        let path = format!("{}/questions/{number}", self.item_path(heap_id, key).await?);
+        self.patch(session, &path, version, body).await
+    }
+
+    pub async fn comment(&self, session: &str, heap_id: &str, key: &str, body: Value) -> Result<TestResponse> {
+        self.post(
+            session,
+            &format!("{}/comments", self.item_path(heap_id, key).await?),
             body,
         )
         .await

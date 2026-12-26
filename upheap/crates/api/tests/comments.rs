@@ -4,34 +4,24 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, actions, allowed_actions, note};
+use common::{CSRF, actions, allowed_actions, own_note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-async fn comment(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    app.post(session, &format!("{}/comments", app.item_path(heap, key).await?), body)
-        .await
-}
 
 #[gtest]
 #[tokio::test]
 async fn comments_are_numbered_in_order_and_leave_the_items_version_alone() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let before = app.get_item(&session, &heap, &key).await?;
+    let note = own_note().await?;
+    let before = note.get().await?;
 
     // Act
-    let first = comment(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "body": "  Use the internal CA\nfor staging.  " }),
-    )
-    .await?;
-    app.clock.advance(domain::Duration::from_days(2));
-    let second = comment(&app, &session, &heap, &key, json!({ "body": "Done." })).await?;
-    let after = app.get_item(&session, &heap, &key).await?;
+    let first = note
+        .comment(json!({ "body": "  Use the internal CA\nfor staging.  " }))
+        .await?;
+    note.app.clock.advance(domain::Duration::from_days(2));
+    let second = note.comment(json!({ "body": "Done." })).await?;
+    let after = note.get().await?;
 
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));
@@ -61,19 +51,20 @@ async fn comments_are_numbered_in_order_and_leave_the_items_version_alone() -> R
 #[tokio::test]
 async fn a_closed_item_takes_a_comment_and_offers_it() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let item = app.get_item(&session, &heap, &key).await?;
-    app.patch(
-        &session,
-        &app.item_path(&heap, &key).await?,
-        &item["version"],
-        json!({ "state": "done" }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "close")?;
+    let note = own_note().await?;
+    let item = note.get().await?;
+    note.app
+        .patch(
+            &note.session,
+            &note.app.item_path(&note.heap, &note.key).await?,
+            &item["version"],
+            json!({ "state": "done" }),
+        )
+        .await?
+        .ensure(StatusCode::OK, "close")?;
 
     // Act
-    let added = comment(&app, &session, &heap, &key, json!({ "body": "Rotated on Friday." })).await?;
+    let added = note.comment(json!({ "body": "Rotated on Friday." })).await?;
 
     // Assert
     expect_that!(added.status, eq(StatusCode::CREATED));
@@ -90,10 +81,10 @@ async fn a_closed_item_takes_a_comment_and_offers_it() -> Result<()> {
 #[tokio::test]
 async fn an_open_item_offers_the_comment_action() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = own_note().await?;
 
     // Act
-    let item = app.get_item(&session, &heap, &key).await?;
+    let item = note.get().await?;
 
     // Assert
     expect_that!(allowed_actions(&item), contains(eq(&"comment")));
@@ -104,12 +95,12 @@ async fn an_open_item_offers_the_comment_action() -> Result<()> {
 #[tokio::test]
 async fn a_comment_in_an_archived_heap_is_refused() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    app.set_heap_archived(&heap, true).await?;
+    let note = own_note().await?;
+    note.app.set_heap_archived(&note.heap, true).await?;
 
     // Act
-    let refused = comment(&app, &session, &heap, &key, json!({ "body": "Too late" })).await?;
-    let item = app.get_item(&session, &heap, &key).await?;
+    let refused = note.comment(json!({ "body": "Too late" })).await?;
+    let item = note.get().await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
@@ -122,12 +113,12 @@ async fn a_comment_in_an_archived_heap_is_refused() -> Result<()> {
 #[tokio::test]
 async fn a_blank_or_too_long_body_is_refused_on_the_body_field() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = own_note().await?;
 
     // Act
-    let blank = comment(&app, &session, &heap, &key, json!({ "body": " \n\t " })).await?;
-    let too_long = comment(&app, &session, &heap, &key, json!({ "body": "x".repeat(20_001) })).await?;
-    let longest = comment(&app, &session, &heap, &key, json!({ "body": "é".repeat(20_000) })).await?;
+    let blank = note.comment(json!({ "body": " \n\t " })).await?;
+    let too_long = note.comment(json!({ "body": "x".repeat(20_001) })).await?;
+    let longest = note.comment(json!({ "body": "é".repeat(20_000) })).await?;
 
     // Assert
     expect_that!(blank.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -142,11 +133,11 @@ async fn a_blank_or_too_long_body_is_refused_on_the_body_field() -> Result<()> {
 #[tokio::test]
 async fn an_unknown_field_or_a_missing_body_is_an_invalid_body() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = own_note().await?;
 
     // Act
-    let unknown = comment(&app, &session, &heap, &key, json!({ "body": "Hi", "text": "extra" })).await?;
-    let missing = comment(&app, &session, &heap, &key, json!({})).await?;
+    let unknown = note.comment(json!({ "body": "Hi", "text": "extra" })).await?;
+    let missing = note.comment(json!({})).await?;
 
     // Assert
     expect_that!(unknown.status, eq(StatusCode::BAD_REQUEST));
@@ -159,15 +150,15 @@ async fn an_unknown_field_or_a_missing_body_is_an_invalid_body() -> Result<()> {
 #[tokio::test]
 async fn an_item_has_at_most_two_hundred_comments() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = own_note().await?;
     for n in 1..=200 {
-        let added = comment(&app, &session, &heap, &key, json!({ "body": format!("Comment {n}") })).await?;
+        let added = note.comment(json!({ "body": format!("Comment {n}") })).await?;
         anyhow::ensure!(added.status == StatusCode::CREATED, "comment {n}: {}", added.body);
     }
 
     // Act
-    let one_more = comment(&app, &session, &heap, &key, json!({ "body": "One more" })).await?;
-    let item = app.get_item(&session, &heap, &key).await?;
+    let one_more = note.comment(json!({ "body": "One more" })).await?;
+    let item = note.get().await?;
 
     // Assert
     expect_that!(one_more.status, eq(StatusCode::CONFLICT));
@@ -180,12 +171,16 @@ async fn an_item_has_at_most_two_hundred_comments() -> Result<()> {
 #[tokio::test]
 async fn list_rows_carry_no_comments() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    comment(&app, &session, &heap, &key, json!({ "body": "Hello" })).await?;
+    let note = own_note().await?;
+    note.comment(json!({ "body": "Hello" })).await?;
 
     // Act
-    let listed = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
+    let listed = note
+        .app
+        .get(
+            &note.session,
+            &format!("{}/items", note.app.heap_url(&note.heap).await?),
+        )
         .await?;
 
     // Assert
@@ -202,15 +197,13 @@ async fn list_rows_carry_no_comments() -> Result<()> {
 #[tokio::test]
 async fn an_items_history_says_who_commented_and_what() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let item = app.get_item(&session, &heap, &key).await?;
-    let id = item["id"].as_str().context("no id")?;
-    app.clock.advance(domain::Duration::from_millis(1));
-    comment(&app, &session, &heap, &key, json!({ "body": "Use the internal CA." })).await?;
+    let note = own_note().await?;
+    note.app.clock.advance(domain::Duration::from_millis(1));
+    note.comment(json!({ "body": "Use the internal CA." })).await?;
 
     // Act
-    let history = app.history(&session, &heap, id).await?;
-    let entries = app.audit_entries(id).await?;
+    let history = note.history().await?;
+    let entries = note.entries().await?;
 
     // Assert
     let entry = &history["entries"][0];
@@ -238,43 +231,47 @@ async fn an_items_history_says_who_commented_and_what() -> Result<()> {
 #[tokio::test]
 async fn a_comment_written_in_a_run_names_the_run_and_a_persons_names_none() -> Result<()> {
     // Arrange: the note is sent to an agent, and a run claims it.
-    let (app, session, heap, key) = note().await?;
-    app.accept_heap(&session, &heap).await?;
-    let path = app.item_path(&heap, &key).await?;
-    let sent = app
-        .post(&session, &format!("{path}/turn"), json!({ "reach": "one" }))
+    let note = own_note().await?;
+    note.app.accept_heap(&note.session, &note.heap).await?;
+    let path = note.app.item_path(&note.heap, &note.key).await?;
+    let sent = note
+        .app
+        .post(&note.session, &format!("{path}/turn"), json!({ "reach": "one" }))
         .await?;
     assert_that!(sent.status, eq(StatusCode::CREATED));
-    let heap_ref = app
-        .heap_url(&heap)
+    let heap_ref = note
+        .app
+        .heap_url(&note.heap)
         .await?
         .strip_prefix("/api/v1/teams/")
         .context("heap url")?
         .replace("/heaps/", "/");
-    app.accept_heap(&session, &heap).await?;
-    let claimed = app
-        .post(&session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
+    note.app.accept_heap(&note.session, &note.heap).await?;
+    let claimed = note
+        .app
+        .post(&note.session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
         .await?;
     assert_that!(claimed.status, eq(StatusCode::CREATED));
     let run = claimed.body["run"]["id"].clone();
     let run_header = run.as_str().context("no run")?;
 
     // Act: the agent comments in its run, as the CLI does, and then the person does.
-    let by_agent = app
+    let by_agent = note
+        .app
         .send_with(
             Method::POST,
             &format!("{path}/comments"),
-            Some(&session),
+            Some(&note.session),
             Some(json!({ "body": "Wrote the context." })),
             &[CSRF, ("upheap-run", run_header)],
         )
         .await?;
-    let by_person = comment(&app, &session, &heap, &key, json!({ "body": "Thanks." })).await?;
+    let by_person = note.comment(json!({ "body": "Thanks." })).await?;
 
     // Assert
     assert_that!(by_agent.status, eq(StatusCode::CREATED));
     assert_that!(by_person.status, eq(StatusCode::CREATED));
-    let read = app.get_item(&session, &heap, &key).await?;
+    let read = note.get().await?;
     expect_that!(read["comments"][0]["run_id"], eq(&run));
     expect_that!(read["comments"][1]["run_id"], eq(&Value::Null));
     Ok(())

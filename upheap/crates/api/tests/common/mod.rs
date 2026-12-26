@@ -5,6 +5,7 @@
 
 mod held;
 mod ops;
+mod own_note;
 mod people;
 mod world;
 
@@ -29,6 +30,7 @@ use upheap_testing::{ManualClock, ScriptedKeys};
 pub use {
     held::{Held, held},
     ops::{HEAP_ACTIONS, actions, diff_of, id_of, question, texts},
+    own_note::{OwnNote, own_note},
     people::{TwoHeaps, TwoPeople, two_heaps, two_people},
     world::{World, world},
 };

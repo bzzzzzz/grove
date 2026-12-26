@@ -5,11 +5,9 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestResponse, World, code, world};
+use common::{TestResponse, World, code, question, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-impl World {}
 
 impl World {
     /// Publishes a document with `versions` versions on the item. The document is number 1 on a fresh item.
@@ -41,13 +39,6 @@ impl World {
         )
         .await
     }
-}
-
-fn question(item: &Value, number: u64) -> &Value {
-    item["questions"]
-        .as_array()
-        .and_then(|all| all.iter().find(|q| q["number"] == json!(number)))
-        .unwrap_or(&Value::Null)
 }
 
 #[gtest]

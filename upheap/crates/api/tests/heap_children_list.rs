@@ -20,8 +20,7 @@ struct World {
 
 async fn world() -> Result<World> {
     let (app, session, _) = registered().await?;
-    let me = app.me(&session).await?;
-    let team = me["teams"][0]["id"].as_str().context("no team")?.to_owned();
+    let team = app.personal_team_id(&session).await?;
     let mut world = World {
         app,
         session,
@@ -36,11 +35,7 @@ async fn world() -> Result<World> {
     let b = world.heap("Ccc archived child", Some(&world.parent)).await?;
     world.g = world.heap("Ddd grandchild", Some(&world.a)).await?;
     world.item(&b, json!({ "title": "In archived" })).await?;
-    world
-        .app
-        .post_empty(&world.session, &format!("{}/archive", world.app.heap_url(&b).await?))
-        .await?
-        .ensure(StatusCode::OK, "archive")?;
+    world.app.archive_heap(&world.session, &b).await?;
     Ok(world)
 }
 
@@ -50,16 +45,7 @@ impl World {
         if let Some(parent) = parent {
             body["parent_id"] = json!(parent);
         }
-        let created = self
-            .app
-            .post(
-                &self.session,
-                &format!("{}/heaps", self.app.team_url(&self.team).await?),
-                body,
-            )
-            .await?
-            .ensure(StatusCode::CREATED, "create")?;
-        Ok(created.body["id"].as_str().context("no id")?.to_owned())
+        self.app.new_heap(&self.session, &self.team, body).await
     }
 
     /// Adds an item and returns its body.

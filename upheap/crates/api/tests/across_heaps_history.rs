@@ -8,12 +8,6 @@ use common::{TestApp, id_of, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
-    let response = app.get(session, path).await?;
-    anyhow::ensure!(response.status == StatusCode::OK, "{path} failed: {}", response.body);
-    Ok(response.body)
-}
-
 /// Makes an item called `title` in `heap`, closes it as done a minute later, and returns it.
 async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<Value> {
     let item = app.new_item(session, heap, json!({ "title": title })).await?;
@@ -75,7 +69,7 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
     // Arrange
     let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
-    let personal_name = get(&app, &session, &app.heap_url(&personal).await?).await?["name"]
+    let personal_name = app.read(&session, &app.heap_url(&personal).await?).await?["name"]
         .as_str()
         .context("name")?
         .to_owned();
@@ -86,14 +80,11 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
         .await?;
 
     // Act
-    let all = get(&app, &session, "/api/v1/me/items/closed").await?;
-    let scoped = get(&app, &session, "/api/v1/me/items/closed?team=shared").await?;
-    let own = get(
-        &app,
-        &session,
-        &format!("{}/items/closed", app.heap_url(&shared).await?),
-    )
-    .await?;
+    let all = app.read(&session, "/api/v1/me/items/closed").await?;
+    let scoped = app.read(&session, "/api/v1/me/items/closed?team=shared").await?;
+    let own = app
+        .read(&session, &format!("{}/items/closed", app.heap_url(&shared).await?))
+        .await?;
 
     // Assert
     expect_that!(
@@ -124,9 +115,11 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     closed_item(&app, &session, &personal, "Three").await?;
 
     // Act
-    let first = get(&app, &session, "/api/v1/me/items/closed").await?;
+    let first = app.read(&session, "/api/v1/me/items/closed").await?;
     let cursor = first["next_cursor"].as_str().context("no cursor")?;
-    let second = get(&app, &session, &format!("/api/v1/me/items/closed?cursor={cursor}")).await?;
+    let second = app
+        .read(&session, &format!("/api/v1/me/items/closed?cursor={cursor}"))
+        .await?;
     let bad = app.get(&session, "/api/v1/me/items/closed?cursor=nope").await?;
 
     // Assert
@@ -155,8 +148,8 @@ async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_
     app.set_heap_archived(&archived, true).await?;
 
     // Act
-    let closed = get(&app, &session, "/api/v1/me/items/closed").await?;
-    let history = get(&app, &session, "/api/v1/me/audit").await?;
+    let closed = app.read(&session, "/api/v1/me/items/closed").await?;
+    let history = app.read(&session, "/api/v1/me/audit").await?;
 
     // Assert
     let titles: Vec<String> = closed_rows(&closed).into_iter().map(|(_, title)| title).collect();
@@ -206,11 +199,13 @@ async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> 
     closed_item(&app, &session, &shared, "Plan the launch").await?;
 
     // Act
-    let all = get(&app, &session, "/api/v1/me/audit").await?;
+    let all = app.read(&session, "/api/v1/me/audit").await?;
     let cursor = all["next_cursor"].as_str().context("no cursor")?;
-    let next = get(&app, &session, &format!("/api/v1/me/audit?cursor={cursor}")).await?;
-    let scoped = get(&app, &session, "/api/v1/me/audit?team=shared").await?;
-    let own = get(&app, &session, &format!("{}/audit", app.heap_url(&shared).await?)).await?;
+    let next = app.read(&session, &format!("/api/v1/me/audit?cursor={cursor}")).await?;
+    let scoped = app.read(&session, "/api/v1/me/audit?team=shared").await?;
+    let own = app
+        .read(&session, &format!("{}/audit", app.heap_url(&shared).await?))
+        .await?;
 
     // Assert
     let entry = |heap: &str, action: &str, label: &str| (heap.to_owned(), action.to_owned(), label.to_owned());

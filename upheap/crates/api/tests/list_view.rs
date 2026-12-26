@@ -5,53 +5,82 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse, registered, titles};
+use common::{TestResponse, World, id_of, registered, titles, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// Adds an item and returns its ID.
-async fn add(app: &TestApp, session: &str, heap: &str, body: Value) -> Result<String> {
-    let item = app.new_item(session, heap, body).await?;
-    Ok(item["id"].as_str().unwrap_or_default().to_owned())
-}
+impl World {
+    /// Adds an item and returns its ID.
+    async fn add(&self, body: Value) -> Result<String> {
+        let item = self.app.new_item(&self.session, &self.heap, body).await?;
+        Ok(id_of(&item).to_owned())
+    }
 
-/// Moves a new item (version 1) to `state`.
-async fn move_to(app: &TestApp, session: &str, item: &str, state: &str) -> Result<()> {
-    app.patch(
-        session,
-        &app.item_url(&item).await?,
-        &json!(1),
-        json!({ "state": state }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "move")?;
-    Ok(())
-}
+    /// Moves a new item (version 1) to `state`.
+    async fn move_to(&self, item: &str, state: &str) -> Result<()> {
+        self.app
+            .patch(
+                &self.session,
+                &self.app.item_url(item).await?,
+                &json!(1),
+                json!({ "state": state }),
+            )
+            .await?
+            .ensure(StatusCode::OK, "move")?;
+        Ok(())
+    }
 
-async fn list(app: &TestApp, session: &str, heap: &str, query: &str) -> Result<TestResponse> {
-    app.get(session, &format!("{}/items?{query}", app.heap_url(&heap).await?))
-        .await
-}
+    /// Adds a note with a context, so an agent may take it, and returns its ID.
+    async fn note(&self, title: &str) -> Result<String> {
+        self.add(json!({ "title": title, "description": "Everything is a mess." }))
+            .await
+    }
 
-/// A heap with an open, an in-progress and a blocked item.
-async fn one_of_each_state(app: &TestApp, session: &str, heap: &str) -> Result<()> {
-    add(app, session, heap, json!({ "title": "Open", "effort": "m" })).await?;
-    let in_progress = add(app, session, heap, json!({ "title": "In progress" })).await?;
-    move_to(app, session, &in_progress, "in_progress").await?;
-    let blocked = add(app, session, heap, json!({ "title": "Blocked", "effort": "s" })).await?;
-    move_to(app, session, &blocked, "blocked").await?;
-    Ok(())
+    /// Sends the item to an agent with `reach`.
+    async fn send_to_agent(&self, item: &str, reach: &str) -> Result<()> {
+        let path = format!("{}/turn", self.app.item_url(item).await?);
+        self.app
+            .post(&self.session, &path, json!({ "reach": reach, "accept_heap": true }))
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
+        Ok(())
+    }
+
+    /// Blocks a new item on `blocker`.
+    async fn block(&self, item: &str, blocker: &str) -> Result<()> {
+        let blocked = json!({ "state": "blocked", "blocked_by_item_id": blocker });
+        self.app
+            .patch(&self.session, &self.app.item_url(item).await?, &json!(1), blocked)
+            .await?
+            .ensure(StatusCode::OK, "block")?;
+        Ok(())
+    }
+
+    async fn list(&self, query: &str) -> Result<TestResponse> {
+        let path = format!("{}/items?{query}", self.app.heap_url(&self.heap).await?);
+        self.app.get(&self.session, &path).await
+    }
+
+    /// Adds an open, an in-progress and a blocked item.
+    async fn add_one_of_each_state(&self) -> Result<()> {
+        self.add(json!({ "title": "Open", "effort": "m" })).await?;
+        let in_progress = self.add(json!({ "title": "In progress" })).await?;
+        self.move_to(&in_progress, "in_progress").await?;
+        let blocked = self.add(json!({ "title": "Blocked", "effort": "s" })).await?;
+        self.move_to(&blocked, "blocked").await?;
+        Ok(())
+    }
 }
 
 #[gtest]
 #[tokio::test]
 async fn by_default_in_progress_is_pinned_and_blocked_is_hidden_but_counted() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    one_of_each_state(&app, &session, &heap).await?;
+    let w = world().await?;
+    w.add_one_of_each_state().await?;
 
     // Act
-    let response = list(&app, &session, &heap, "").await?;
+    let response = w.list("").await?;
 
     // Assert
     expect_that!(response.status, eq(StatusCode::OK));
@@ -66,11 +95,11 @@ async fn by_default_in_progress_is_pinned_and_blocked_is_hidden_but_counted() ->
 #[tokio::test]
 async fn each_state_can_be_pinned_shown_or_hidden() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    one_of_each_state(&app, &session, &heap).await?;
+    let w = world().await?;
+    w.add_one_of_each_state().await?;
 
     // Act
-    let response = list(&app, &session, &heap, "open=hidden&in_progress=shown&blocked=pinned").await?;
+    let response = w.list("open=hidden&in_progress=shown&blocked=pinned").await?;
 
     // Assert
     expect_that!(titles(&response.body["pinned"]), elements_are![eq("Blocked")]);
@@ -83,12 +112,12 @@ async fn each_state_can_be_pinned_shown_or_hidden() -> Result<()> {
 #[tokio::test]
 async fn shown_blocked_items_are_grouped_or_mixed_in_by_priority() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    one_of_each_state(&app, &session, &heap).await?;
+    let w = world().await?;
+    w.add_one_of_each_state().await?;
 
     // Act
-    let grouped = list(&app, &session, &heap, "blocked=shown").await?;
-    let mixed = list(&app, &session, &heap, "blocked=shown&blocked_layout=mixed").await?;
+    let grouped = w.list("blocked=shown").await?;
+    let mixed = w.list("blocked=shown&blocked_layout=mixed").await?;
 
     // Assert
     expect_that!(titles(&grouped.body["ranked"]), elements_are![eq("Open")]);
@@ -103,34 +132,19 @@ async fn shown_blocked_items_are_grouped_or_mixed_in_by_priority() -> Result<()>
 #[tokio::test]
 async fn the_tag_filter_keeps_matching_items_in_priority_order() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let infra = app.new_tag_id(&session, &heap, "infra").await?;
-    let docs = app.new_tag_id(&session, &heap, "docs").await?;
-    let other = app.new_tag_id(&session, &heap, "other").await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Large", "effort": "l", "tag_ids": [infra] }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Medium", "effort": "m", "tag_ids": [other] }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Small", "effort": "s", "tag_ids": [docs, infra] }),
-    )
-    .await?;
+    let w = world().await?;
+    let infra = w.app.new_tag_id(&w.session, &w.heap, "infra").await?;
+    let docs = w.app.new_tag_id(&w.session, &w.heap, "docs").await?;
+    let other = w.app.new_tag_id(&w.session, &w.heap, "other").await?;
+    w.add(json!({ "title": "Large", "effort": "l", "tag_ids": [infra] }))
+        .await?;
+    w.add(json!({ "title": "Medium", "effort": "m", "tag_ids": [other] }))
+        .await?;
+    w.add(json!({ "title": "Small", "effort": "s", "tag_ids": [docs, infra] }))
+        .await?;
 
     // Act
-    let response = list(&app, &session, &heap, &format!("tag={infra},{docs}")).await?;
+    let response = w.list(&format!("tag={infra},{docs}")).await?;
 
     // Assert
     expect_that!(response.status, eq(StatusCode::OK));
@@ -147,34 +161,18 @@ async fn the_tag_filter_keeps_matching_items_in_priority_order() -> Result<()> {
 #[tokio::test]
 async fn a_blocker_keeps_the_priority_of_a_blocked_item_that_is_filtered_out() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let infra = app.new_tag_id(&session, &heap, "infra").await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Medium", "effort": "m", "tag_ids": [infra] }),
-    )
-    .await?;
-    let blocker = add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Large blocker", "effort": "l", "tag_ids": [infra] }),
-    )
-    .await?;
-    let urgent = add(&app, &session, &heap, json!({ "title": "Urgent", "effort": "s" })).await?;
-    app.patch(
-        &session,
-        &app.item_url(&urgent).await?,
-        &json!(1),
-        json!({ "state": "blocked", "blocked_by_item_id": blocker }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "block")?;
+    let w = world().await?;
+    let infra = w.app.new_tag_id(&w.session, &w.heap, "infra").await?;
+    w.add(json!({ "title": "Medium", "effort": "m", "tag_ids": [infra] }))
+        .await?;
+    let blocker = w
+        .add(json!({ "title": "Large blocker", "effort": "l", "tag_ids": [infra] }))
+        .await?;
+    let urgent = w.add(json!({ "title": "Urgent", "effort": "s" })).await?;
+    w.block(&urgent, &blocker).await?;
 
     // Act
-    let response = list(&app, &session, &heap, &format!("tag={infra}")).await?;
+    let response = w.list(&format!("tag={infra}")).await?;
 
     // Assert
     expect_that!(
@@ -188,32 +186,17 @@ async fn a_blocker_keeps_the_priority_of_a_blocked_item_that_is_filtered_out() -
 #[tokio::test]
 async fn the_size_filters_keep_items_with_one_of_the_sizes() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Small", "effort": "s", "impact": "xl" }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Medium", "effort": "m", "impact": "s" }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Large", "effort": "l", "impact": "xl" }),
-    )
-    .await?;
-    add(&app, &session, &heap, json!({ "title": "Unsized" })).await?;
+    let w = world().await?;
+    w.add(json!({ "title": "Small", "effort": "s", "impact": "xl" }))
+        .await?;
+    w.add(json!({ "title": "Medium", "effort": "m", "impact": "s" }))
+        .await?;
+    w.add(json!({ "title": "Large", "effort": "l", "impact": "xl" }))
+        .await?;
+    w.add(json!({ "title": "Unsized" })).await?;
 
     // Act
-    let response = list(&app, &session, &heap, "effort=m,l&impact=xl").await?;
+    let response = w.list("effort=m,l&impact=xl").await?;
 
     // Assert
     expect_that!(titles(&response.body["ranked"]), elements_are![eq("Large")]);
@@ -224,25 +207,13 @@ async fn the_size_filters_keep_items_with_one_of_the_sizes() -> Result<()> {
 #[tokio::test]
 async fn the_need_filter_keeps_items_with_one_of_the_needs() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Critical", "need": "critical" }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Expected", "need": "expected" }),
-    )
-    .await?;
-    add(&app, &session, &heap, json!({ "title": "Idea", "need": "idea" })).await?;
+    let w = world().await?;
+    w.add(json!({ "title": "Critical", "need": "critical" })).await?;
+    w.add(json!({ "title": "Expected", "need": "expected" })).await?;
+    w.add(json!({ "title": "Idea", "need": "idea" })).await?;
 
     // Act
-    let response = list(&app, &session, &heap, "need=critical,expected").await?;
+    let response = w.list("need=critical,expected").await?;
 
     // Assert
     expect_that!(
@@ -257,26 +228,16 @@ async fn the_need_filter_keeps_items_with_one_of_the_needs() -> Result<()> {
 #[tokio::test]
 async fn sorting_by_due_lists_the_soonest_first_and_renumbers_positions() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let w = world().await?;
     let due = |date: &str| json!({ "date": date, "firm": false });
-    add(&app, &session, &heap, json!({ "title": "Small", "effort": "s" })).await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Medium", "effort": "m", "due": due("2027-06-01") }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Large", "effort": "l", "due": due("2027-03-01") }),
-    )
-    .await?;
+    w.add(json!({ "title": "Small", "effort": "s" })).await?;
+    w.add(json!({ "title": "Medium", "effort": "m", "due": due("2027-06-01") }))
+        .await?;
+    w.add(json!({ "title": "Large", "effort": "l", "due": due("2027-03-01") }))
+        .await?;
 
     // Act
-    let response = list(&app, &session, &heap, "sort=due").await?;
+    let response = w.list("sort=due").await?;
 
     // Assert
     expect_that!(
@@ -292,12 +253,12 @@ async fn sorting_by_due_lists_the_soonest_first_and_renumbers_positions() -> Res
 #[tokio::test]
 async fn a_tag_of_another_heap_is_refused() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let (other_session, other_heap) = app.register("bob@example.test").await?;
-    let foreign = app.new_tag_id(&other_session, &other_heap, "infra").await?;
+    let w = world().await?;
+    let (other_session, other_heap) = w.app.register("bob@example.test").await?;
+    let foreign = w.app.new_tag_id(&other_session, &other_heap, "infra").await?;
 
     // Act
-    let response = list(&app, &session, &heap, &format!("tag={foreign}")).await?;
+    let response = w.list(&format!("tag={foreign}")).await?;
 
     // Assert
     expect_that!(response.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -310,10 +271,10 @@ async fn a_tag_of_another_heap_is_refused() -> Result<()> {
 #[tokio::test]
 async fn an_unknown_sort_is_a_bad_request() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let w = world().await?;
 
     // Act
-    let response = list(&app, &session, &heap, "sort=title").await?;
+    let response = w.list("sort=title").await?;
 
     // Assert
     expect_that!(response.status, eq(StatusCode::BAD_REQUEST));
@@ -325,22 +286,15 @@ async fn an_unknown_sort_is_a_bad_request() -> Result<()> {
 #[tokio::test]
 async fn grouped_blocked_items_stay_in_priority_order_whatever_the_sort() -> Result<()> {
     // Arrange: small waits for large, so large inherits its priority and comes first; by effort it would be last.
-    let (app, session, heap) = registered().await?;
-    let small = add(&app, &session, &heap, json!({ "title": "Small", "effort": "s" })).await?;
-    let large = add(&app, &session, &heap, json!({ "title": "Large", "effort": "l" })).await?;
-    move_to(&app, &session, &large, "blocked").await?;
-    app.patch(
-        &session,
-        &app.item_url(&small).await?,
-        &json!(1),
-        json!({ "state": "blocked", "blocked_by_item_id": large }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "block")?;
+    let w = world().await?;
+    let small = w.add(json!({ "title": "Small", "effort": "s" })).await?;
+    let large = w.add(json!({ "title": "Large", "effort": "l" })).await?;
+    w.move_to(&large, "blocked").await?;
+    w.block(&small, &large).await?;
 
     // Act
-    let by_priority = list(&app, &session, &heap, "blocked=shown").await?;
-    let by_effort = list(&app, &session, &heap, "blocked=shown&sort=effort").await?;
+    let by_priority = w.list("blocked=shown").await?;
+    let by_effort = w.list("blocked=shown&sort=effort").await?;
 
     // Assert
     expect_that!(
@@ -358,32 +312,14 @@ async fn grouped_blocked_items_stay_in_priority_order_whatever_the_sort() -> Res
 #[tokio::test]
 async fn sorting_by_need_lists_the_most_needed_first() -> Result<()> {
     // Arrange: added from least to most needed, so the order comes from the sort.
-    let (app, session, heap) = registered().await?;
-    add(&app, &session, &heap, json!({ "title": "Idea", "need": "idea" })).await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Nice", "need": "nice_to_have" }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Critical", "need": "critical" }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Expected", "need": "expected" }),
-    )
-    .await?;
+    let w = world().await?;
+    w.add(json!({ "title": "Idea", "need": "idea" })).await?;
+    w.add(json!({ "title": "Nice", "need": "nice_to_have" })).await?;
+    w.add(json!({ "title": "Critical", "need": "critical" })).await?;
+    w.add(json!({ "title": "Expected", "need": "expected" })).await?;
 
     // Act
-    let response = list(&app, &session, &heap, "sort=need").await?;
+    let response = w.list("sort=need").await?;
 
     // Assert
     expect_that!(
@@ -397,26 +333,15 @@ async fn sorting_by_need_lists_the_most_needed_first() -> Result<()> {
 #[tokio::test]
 async fn sorting_by_effort_and_by_impact_puts_unset_values_last() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    add(&app, &session, &heap, json!({ "title": "Unsized" })).await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Large", "effort": "l", "impact": "xl" }),
-    )
-    .await?;
-    add(
-        &app,
-        &session,
-        &heap,
-        json!({ "title": "Small", "effort": "s", "impact": "s" }),
-    )
-    .await?;
+    let w = world().await?;
+    w.add(json!({ "title": "Unsized" })).await?;
+    w.add(json!({ "title": "Large", "effort": "l", "impact": "xl" }))
+        .await?;
+    w.add(json!({ "title": "Small", "effort": "s", "impact": "s" })).await?;
 
     // Act
-    let by_effort = list(&app, &session, &heap, "sort=effort").await?;
-    let by_impact = list(&app, &session, &heap, "sort=impact").await?;
+    let by_effort = w.list("sort=effort").await?;
+    let by_impact = w.list("sort=impact").await?;
 
     // Assert
     expect_that!(
@@ -434,17 +359,17 @@ async fn sorting_by_effort_and_by_impact_puts_unset_values_last() -> Result<()> 
 #[tokio::test]
 async fn the_hidden_count_only_counts_items_the_filters_keep() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let infra = app.new_tag_id(&session, &heap, "infra").await?;
-    let tagged = add(&app, &session, &heap, json!({ "title": "Tagged", "tag_ids": [infra] })).await?;
-    let untagged = add(&app, &session, &heap, json!({ "title": "Untagged" })).await?;
+    let w = world().await?;
+    let infra = w.app.new_tag_id(&w.session, &w.heap, "infra").await?;
+    let tagged = w.add(json!({ "title": "Tagged", "tag_ids": [infra] })).await?;
+    let untagged = w.add(json!({ "title": "Untagged" })).await?;
     for item in [&tagged, &untagged] {
-        move_to(&app, &session, item, "blocked").await?;
+        w.move_to(item, "blocked").await?;
     }
 
     // Act
-    let filtered = list(&app, &session, &heap, &format!("tag={infra}")).await?;
-    let unfiltered = list(&app, &session, &heap, "tag=").await?;
+    let filtered = w.list(&format!("tag={infra}")).await?;
+    let unfiltered = w.list("tag=").await?;
 
     // Assert
     expect_that!(filtered.body["hidden_count"], eq(&json!(1)));
@@ -457,14 +382,14 @@ async fn the_hidden_count_only_counts_items_the_filters_keep() -> Result<()> {
 #[tokio::test]
 async fn the_list_counts_what_the_filters_leave_out_and_what_is_in_progress() -> Result<()> {
     // Arrange: an open, an in-progress and a blocked item, and a small open one, which the filter keeps alone.
-    let (app, session, heap) = registered().await?;
-    one_of_each_state(&app, &session, &heap).await?;
-    add(&app, &session, &heap, json!({ "title": "Small", "effort": "s" })).await?;
+    let w = world().await?;
+    w.add_one_of_each_state().await?;
+    w.add(json!({ "title": "Small", "effort": "s" })).await?;
 
     // Act
-    let unfiltered = list(&app, &session, &heap, "").await?;
-    let filtered = list(&app, &session, &heap, "effort=s").await?;
-    let in_progress_hidden = list(&app, &session, &heap, "effort=s&in_progress=hidden").await?;
+    let unfiltered = w.list("").await?;
+    let filtered = w.list("effort=s").await?;
+    let in_progress_hidden = w.list("effort=s&in_progress=hidden").await?;
 
     // Assert: blocked is hidden by default, so the view lists three items without its filters.
     expect_that!(unfiltered.body["unfiltered_count"], eq(&json!(3)));
@@ -482,7 +407,7 @@ async fn the_list_counts_what_the_filters_leave_out_and_what_is_in_progress() ->
 #[tokio::test]
 async fn malformed_list_values_are_bad_requests() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
+    let w = world().await?;
 
     for query in [
         "effort=xs",
@@ -492,7 +417,7 @@ async fn malformed_list_values_are_bad_requests() -> Result<()> {
         "blocked=collapsed",
     ] {
         // Act
-        let response = list(&app, &session, &heap, query).await?;
+        let response = w.list(query).await?;
 
         // Assert
         expect_that!(response.status, eq(StatusCode::BAD_REQUEST), "{query}");
@@ -510,49 +435,28 @@ async fn a_non_member_filtering_by_a_tag_of_the_heap_gets_not_found() -> Result<
     let (stranger, _) = app.register("eve@example.test").await?;
 
     // Act
-    let response = list(&app, &stranger, &heap, &format!("tag={infra}")).await?;
+    let response = app
+        .get(&stranger, &format!("{}/items?tag={infra}", app.heap_url(&heap).await?))
+        .await?;
 
     // Assert
     expect_that!(response.status, eq(StatusCode::NOT_FOUND));
     Ok(())
 }
 
-/// Sends the item to an agent with `reach`.
-async fn send_to_agent(app: &TestApp, session: &str, item: &str, reach: &str) -> Result<()> {
-    app.post(
-        session,
-        &format!("{}/turn", app.item_url(item).await?),
-        json!({ "reach": reach, "accept_heap": true }),
-    )
-    .await?
-    .ensure(StatusCode::CREATED, "send")?;
-    Ok(())
-}
-
-/// A note with a context, so an agent may take it.
-async fn note(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<String> {
-    add(
-        app,
-        session,
-        heap,
-        json!({ "title": title, "description": "Everything is a mess." }),
-    )
-    .await
-}
-
 #[gtest]
 #[tokio::test]
 async fn the_agent_filter_keeps_items_with_an_agent_that_is_queued_or_running() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let sent = note(&app, &session, &heap, "Sent").await?;
-    note(&app, &session, &heap, "Unsent").await?;
-    send_to_agent(&app, &session, &sent, "one").await?;
+    let w = world().await?;
+    let sent = w.note("Sent").await?;
+    w.note("Unsent").await?;
+    w.send_to_agent(&sent, "one").await?;
 
     // Act
-    let queued = list(&app, &session, &heap, "agent=queued").await?;
-    let none = list(&app, &session, &heap, "agent=none").await?;
-    let unknown = list(&app, &session, &heap, "agent=asleep").await?;
+    let queued = w.list("agent=queued").await?;
+    let none = w.list("agent=none").await?;
+    let unknown = w.list("agent=asleep").await?;
 
     // Assert
     expect_that!(titles(&queued.body["ranked"]), elements_are![eq("Sent")]);
@@ -566,22 +470,14 @@ async fn the_agent_filter_keeps_items_with_an_agent_that_is_queued_or_running() 
 #[tokio::test]
 async fn a_claimed_item_is_running_and_no_longer_queued() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    app.accept_heap(&session, &heap).await?;
-    let sent = note(&app, &session, &heap, "Sent").await?;
-    send_to_agent(&app, &session, &sent, "one").await?;
-    let heap_url = app.heap_url(&heap).await?;
-    app.post(
-        &session,
-        "/api/v1/work/runs",
-        json!({ "heaps": [heap_url.replace("/api/v1/teams/", "").replace("/heaps/", "/")] }),
-    )
-    .await?
-    .ensure(StatusCode::CREATED, "claim")?;
+    let w = world().await?;
+    let sent = w.note("Sent").await?;
+    w.send_to_agent(&sent, "one").await?;
+    w.claimed().await?;
 
     // Act
-    let running = list(&app, &session, &heap, "agent=running").await?;
-    let queued = list(&app, &session, &heap, "agent=queued").await?;
+    let running = w.list("agent=running").await?;
+    let queued = w.list("agent=queued").await?;
 
     // Assert
     expect_that!(titles(&running.body["ranked"]), elements_are![eq("Sent")]);
@@ -594,13 +490,13 @@ async fn a_claimed_item_is_running_and_no_longer_queued() -> Result<()> {
 #[tokio::test]
 async fn going_to_done_matches_a_note_sent_all_the_way() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let sent = note(&app, &session, &heap, "Sent").await?;
-    send_to_agent(&app, &session, &sent, "all_the_way").await?;
+    let w = world().await?;
+    let sent = w.note("Sent").await?;
+    w.send_to_agent(&sent, "all_the_way").await?;
 
     // Act
-    let done = list(&app, &session, &heap, "going_to=done").await?;
-    let with_context = list(&app, &session, &heap, "going_to=with_context").await?;
+    let done = w.list("going_to=done").await?;
+    let with_context = w.list("going_to=with_context").await?;
 
     // Assert
     expect_that!(titles(&done.body["ranked"]), elements_are![eq("Sent")]);
@@ -612,25 +508,26 @@ async fn going_to_done_matches_a_note_sent_all_the_way() -> Result<()> {
 #[tokio::test]
 async fn an_open_question_makes_the_item_wait_and_a_blocked_item_with_a_turn_is_held() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let asked = note(&app, &session, &heap, "Asked").await?;
-    let blocked = note(&app, &session, &heap, "Blocked").await?;
-    send_to_agent(&app, &session, &asked, "one").await?;
-    send_to_agent(&app, &session, &blocked, "one").await?;
-    move_to(&app, &session, &blocked, "blocked").await?;
-    app.post(
-        &session,
-        &format!("{}/questions", app.item_url(&asked).await?),
-        json!({ "kind": "question", "text": "Which CA?" }),
-    )
-    .await?
-    .ensure(StatusCode::CREATED, "ask")?;
+    let w = world().await?;
+    let asked = w.note("Asked").await?;
+    let blocked = w.note("Blocked").await?;
+    w.send_to_agent(&asked, "one").await?;
+    w.send_to_agent(&blocked, "one").await?;
+    w.move_to(&blocked, "blocked").await?;
+    w.app
+        .post(
+            &w.session,
+            &format!("{}/questions", w.app.item_url(&asked).await?),
+            json!({ "kind": "question", "text": "Which CA?" }),
+        )
+        .await?
+        .ensure(StatusCode::CREATED, "ask")?;
 
     // Act
-    let waits = list(&app, &session, &heap, "agent=waits").await?;
-    let queued = list(&app, &session, &heap, "agent=queued").await?;
-    let queued_with_blocked = list(&app, &session, &heap, "agent=queued&blocked=shown").await?;
-    let held = list(&app, &session, &heap, "agent=blocked&blocked=shown").await?;
+    let waits = w.list("agent=waits").await?;
+    let queued = w.list("agent=queued").await?;
+    let queued_with_blocked = w.list("agent=queued&blocked=shown").await?;
+    let held = w.list("agent=blocked&blocked=shown").await?;
 
     // Assert
     expect_that!(titles(&waits.body["ranked"]), elements_are![eq("Asked")]);

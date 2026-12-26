@@ -4,17 +4,16 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, allowed_actions, registered};
+use common::{OwnNote, TestApp, actions, allowed_actions, own_note, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
-async fn note() -> Result<(TestApp, String, String, String)> {
-    let (app, session, heap) = registered().await?;
-    // A send is refused in a heap outside the agent's heaps, and a heap prepares only for an adder who has it there.
-    app.accept_heap(&session, &heap).await?;
-    let key = add(&app, &session, &heap, "Rotate the certs").await?;
-    Ok((app, session, heap, key))
+/// Ada's note in a heap that her agents take work from: a send is refused in another, and a heap prepares only for an
+/// adder who has it there.
+async fn note() -> Result<OwnNote> {
+    let note = own_note().await?;
+    note.app.accept_heap(&note.session, &note.heap).await?;
+    Ok(note)
 }
 
 /// Adds a note to the heap and returns its key.
@@ -31,20 +30,15 @@ async fn audit_actions(app: &TestApp, item: &Value) -> Result<Vec<String>> {
 #[tokio::test]
 async fn sending_opens_a_turn_and_leaves_the_items_version_alone() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let before = app.get_item(&session, &heap, &key).await?;
+    let note = note().await?;
+    let before = note.get().await?;
 
     // Act
-    let sent = app
-        .send_turn(
-            &session,
-            &heap,
-            &key,
-            json!({ "reach": "all_the_way", "line": "  Use the new CA.  " }),
-        )
+    let sent = note
+        .send_turn(json!({ "reach": "all_the_way", "line": "  Use the new CA.  " }))
         .await?;
-    let read = app.get_item(&session, &heap, &key).await?;
-    let entries = app.audit_entries(before["id"].as_str().context("no id")?).await?;
+    let read = note.get().await?;
+    let entries = note.entries().await?;
 
     // Assert
     expect_that!(sent.status, eq(StatusCode::CREATED));
@@ -87,18 +81,18 @@ async fn sending_opens_a_turn_and_leaves_the_items_version_alone() -> Result<()>
 #[tokio::test]
 async fn an_item_an_agent_has_cannot_be_sent_again() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
+    let note = note().await?;
+    note.send_turn(json!({ "reach": "one" })).await?;
 
     // Act
-    let again = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
-    let read = app.get_item(&session, &heap, &key).await?;
+    let again = note.send_turn(json!({ "reach": "one" })).await?;
+    let read = note.get().await?;
 
     // Assert
     expect_that!(again.status, eq(StatusCode::CONFLICT));
     expect_that!(again.body["code"], eq(&json!("turn_open")));
     expect_that!(
-        audit_actions(&app, &read).await?,
+        audit_actions(&note.app, &read).await?,
         elements_are![eq("item_created"), eq("turn_opened")]
     );
     Ok(())
@@ -108,17 +102,18 @@ async fn an_item_an_agent_has_cannot_be_sent_again() -> Result<()> {
 #[tokio::test]
 async fn a_closed_item_and_an_archived_heap_refuse_a_send() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let other = add(&app, &session, &heap, "Another").await?;
-    app.edit_item(&session, &heap, &key, json!({ "state": "done" })).await?;
-    app.set_heap_archived(&heap, true).await?;
-    let in_archived = app
-        .send_turn(&session, &heap, &other, json!({ "reach": "one" }))
+    let note = note().await?;
+    let other = add(&note.app, &note.session, &note.heap, "Another").await?;
+    note.edit(json!({ "state": "done" })).await?;
+    note.app.set_heap_archived(&note.heap, true).await?;
+    let in_archived = note
+        .app
+        .send_turn(&note.session, &note.heap, &other, json!({ "reach": "one" }))
         .await?;
-    app.set_heap_archived(&heap, false).await?;
+    note.app.set_heap_archived(&note.heap, false).await?;
 
     // Act
-    let closed = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
+    let closed = note.send_turn(json!({ "reach": "one" })).await?;
 
     // Assert
     expect_that!(closed.status, eq(StatusCode::CONFLICT));
@@ -132,33 +127,19 @@ async fn a_closed_item_and_an_archived_heap_refuse_a_send() -> Result<()> {
 #[tokio::test]
 async fn the_line_is_bounded_and_blank_means_none() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = note().await?;
 
     // Act
-    let too_long = app
-        .send_turn(
-            &session,
-            &heap,
-            &key,
-            json!({ "reach": "one", "line": "x".repeat(2_001) }),
-        )
+    let too_long = note
+        .send_turn(json!({ "reach": "one", "line": "x".repeat(2_001) }))
         .await?;
-    let unknown_reach = app.send_turn(&session, &heap, &key, json!({ "reach": "far" })).await?;
-    let unknown_field = app
-        .send_turn(&session, &heap, &key, json!({ "reach": "one", "stage": "done" }))
+    let unknown_reach = note.send_turn(json!({ "reach": "far" })).await?;
+    let unknown_field = note.send_turn(json!({ "reach": "one", "stage": "done" })).await?;
+    let at_the_limit = note
+        .send_turn(json!({ "reach": "one", "line": format!("{}\nsecond line", "x".repeat(1_900)) }))
         .await?;
-    let at_the_limit = app
-        .send_turn(
-            &session,
-            &heap,
-            &key,
-            json!({ "reach": "one", "line": format!("{}\nsecond line", "x".repeat(1_900)) }),
-        )
-        .await?;
-    app.take_back(&session, &heap, &key).await?;
-    let blank = app
-        .send_turn(&session, &heap, &key, json!({ "reach": "one", "line": " \n " }))
-        .await?;
+    note.take_back().await?;
+    let blank = note.send_turn(json!({ "reach": "one", "line": " \n " })).await?;
 
     // Assert
     expect_that!(too_long.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -182,14 +163,14 @@ async fn the_line_is_bounded_and_blank_means_none() -> Result<()> {
 #[tokio::test]
 async fn taking_back_ends_the_turn_and_a_second_take_back_is_a_no_op() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
-    let before = app.get_item(&session, &heap, &key).await?;
+    let note = note().await?;
+    note.send_turn(json!({ "reach": "one" })).await?;
+    let before = note.get().await?;
 
     // Act
-    let taken = app.take_back(&session, &heap, &key).await?;
-    let again = app.take_back(&session, &heap, &key).await?;
-    let entries = app.audit_entries(before["id"].as_str().context("no id")?).await?;
+    let taken = note.take_back().await?;
+    let again = note.take_back().await?;
+    let entries = note.entries().await?;
 
     // Assert
     expect_that!(taken.status, eq(StatusCode::OK));
@@ -199,9 +180,8 @@ async fn taking_back_ends_the_turn_and_a_second_take_back_is_a_no_op() -> Result
     expect_that!(allowed_actions(&taken.body), contains(eq(&"send_to_agent")));
     expect_that!(again.status, eq(StatusCode::OK));
     expect_that!(again.body, eq(&taken.body));
-    let kinds: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        kinds,
+        actions(&entries),
         elements_are![eq(&"item_created"), eq(&"turn_opened"), eq(&"turn_taken_back")]
     );
     expect_that!(entries[2].1, eq(&json!({ "goal": "with_context", "why": "take_back" })));
@@ -212,27 +192,17 @@ async fn taking_back_ends_the_turn_and_a_second_take_back_is_a_no_op() -> Result
 #[tokio::test]
 async fn starting_and_closing_take_the_turn_back_but_blocking_and_editing_do_not() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let id = app.get_item(&session, &heap, &key).await?["id"]
-        .as_str()
-        .context("no id")?
-        .to_owned();
-    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
+    let note = note().await?;
+    note.send_turn(json!({ "reach": "one" })).await?;
 
     // Act
-    let blocked = app
-        .edit_item(&session, &heap, &key, json!({ "state": "blocked" }))
-        .await?;
-    let unblocked = app.edit_item(&session, &heap, &key, json!({ "state": "open" })).await?;
-    let renamed = app
-        .edit_item(&session, &heap, &key, json!({ "title": "Rotate all the certs" }))
-        .await?;
-    let started = app
-        .edit_item(&session, &heap, &key, json!({ "state": "in_progress" }))
-        .await?;
-    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
-    let closed = app.edit_item(&session, &heap, &key, json!({ "state": "done" })).await?;
-    let entries = app.audit_entries(&id).await?;
+    let blocked = note.edit(json!({ "state": "blocked" })).await?;
+    let unblocked = note.edit(json!({ "state": "open" })).await?;
+    let renamed = note.edit(json!({ "title": "Rotate all the certs" })).await?;
+    let started = note.edit(json!({ "state": "in_progress" })).await?;
+    note.send_turn(json!({ "reach": "one" })).await?;
+    let closed = note.edit(json!({ "state": "done" })).await?;
+    let entries = note.entries().await?;
 
     // Assert
     expect_that!(blocked.body["turn"]["goal"], eq(&json!("with_context")));
@@ -241,9 +211,8 @@ async fn starting_and_closing_take_the_turn_back_but_blocking_and_editing_do_not
     expect_that!(started.body["turn"], eq(&Value::Null));
     expect_that!(closed.body["turn"], eq(&Value::Null));
     expect_that!(closed.body["with_agent"], eq(&json!(false)));
-    let kinds: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
     expect_that!(
-        kinds,
+        actions(&entries),
         elements_are![
             eq(&"item_created"),
             eq(&"turn_opened"),
@@ -266,12 +235,12 @@ async fn starting_and_closing_take_the_turn_back_but_blocking_and_editing_do_not
 #[tokio::test]
 async fn reopening_finds_no_turn() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
-    app.edit_item(&session, &heap, &key, json!({ "state": "done" })).await?;
+    let note = note().await?;
+    note.send_turn(json!({ "reach": "one" })).await?;
+    note.edit(json!({ "state": "done" })).await?;
 
     // Act
-    let reopened = app.edit_item(&session, &heap, &key, json!({ "state": "open" })).await?;
+    let reopened = note.edit(json!({ "state": "open" })).await?;
 
     // Assert
     expect_that!(reopened.status, eq(StatusCode::OK));
@@ -498,7 +467,12 @@ async fn setting_agents_prepare_is_audited_with_before_and_after() -> Result<()>
 #[tokio::test]
 async fn archiving_a_heap_takes_back_every_open_turn() -> Result<()> {
     // Arrange: in a heap under the root, which can't be archived.
-    let (app, session, root, _) = note().await?;
+    let OwnNote {
+        app,
+        session,
+        heap: root,
+        ..
+    } = note().await?;
     let heap = app.child_heap(&session, &root, "Work").await?;
     app.accept_heap(&session, &heap).await?;
     let first = add(&app, &session, &heap, "Rotate the certs").await?;
@@ -548,11 +522,11 @@ async fn archiving_a_heap_takes_back_every_open_turn() -> Result<()> {
 #[tokio::test]
 async fn taking_back_in_an_archived_heap_is_refused() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    app.set_heap_archived(&heap, true).await?;
+    let note = note().await?;
+    note.app.set_heap_archived(&note.heap, true).await?;
 
     // Act
-    let taken = app.take_back(&session, &heap, &key).await?;
+    let taken = note.take_back().await?;
 
     // Assert
     expect_that!(taken.status, eq(StatusCode::CONFLICT));
@@ -564,7 +538,13 @@ async fn taking_back_in_an_archived_heap_is_refused() -> Result<()> {
 #[tokio::test]
 async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Result<()> {
     // Arrange
-    let (app, session, heap, with) = note().await?;
+    let OwnNote {
+        app,
+        session,
+        heap,
+        key: with,
+        ..
+    } = note().await?;
     let waiting = add(&app, &session, &heap, "Waiting").await?;
     let without = add(&app, &session, &heap, "Without").await?;
     let closed = add(&app, &session, &heap, "Closed").await?;
@@ -617,7 +597,13 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
 #[tokio::test]
 async fn the_goal_is_the_next_stable_state_of_the_item() -> Result<()> {
     // Arrange
-    let (app, session, heap, note_key) = note().await?;
+    let OwnNote {
+        app,
+        session,
+        heap,
+        key: note_key,
+        ..
+    } = note().await?;
     let with_context = add(&app, &session, &heap, "With context").await?;
     app.edit_item(&session, &heap, &with_context, json!({ "stage": "with_context" }))
         .await?;
@@ -651,16 +637,17 @@ async fn the_goal_is_the_next_stable_state_of_the_item() -> Result<()> {
 #[tokio::test]
 async fn an_item_with_an_open_question_may_be_sent_and_stays_waiting() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    app.post(
-        &session,
-        &format!("{}/questions", app.item_path(&heap, &key).await?),
-        json!({ "kind": "question", "text": "Which CA?" }),
-    )
-    .await?;
+    let note = note().await?;
+    note.app
+        .post(
+            &note.session,
+            &format!("{}/questions", note.app.item_path(&note.heap, &note.key).await?),
+            json!({ "kind": "question", "text": "Which CA?" }),
+        )
+        .await?;
 
     // Act
-    let waiting = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
+    let waiting = note.send_turn(json!({ "reach": "one" })).await?;
 
     // Assert
     expect_that!(waiting.status, eq(StatusCode::CREATED));
@@ -674,17 +661,15 @@ async fn an_item_with_an_open_question_may_be_sent_and_stays_waiting() -> Result
 #[tokio::test]
 async fn a_blocked_item_is_sent_and_its_turn_waits_until_it_is_unblocked() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let blocked = app
-        .edit_item(&session, &heap, &key, json!({ "state": "blocked" }))
-        .await?;
+    let note = note().await?;
+    let blocked = note.edit(json!({ "state": "blocked" })).await?;
 
     // Act
-    let sent = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
-    let read = app.get_item(&session, &heap, &key).await?;
-    let audit = audit_actions(&app, &read).await?;
-    app.edit_item(&session, &heap, &key, json!({ "state": "open" })).await?;
-    let unblocked = app.get_item(&session, &heap, &key).await?;
+    let sent = note.send_turn(json!({ "reach": "one" })).await?;
+    let read = note.get().await?;
+    let audit = audit_actions(&note.app, &read).await?;
+    note.edit(json!({ "state": "open" })).await?;
+    let unblocked = note.get().await?;
 
     // Assert
     expect_that!(allowed_actions(&blocked.body), contains(eq(&"send_to_agent")));
@@ -726,7 +711,7 @@ async fn an_item_added_blocked_and_sent_waits_until_it_is_unblocked() -> Result<
 #[tokio::test]
 async fn someone_outside_the_team_finds_nothing() -> Result<()> {
     // Arrange
-    let (app, _session, heap, key) = note().await?;
+    let OwnNote { app, heap, key, .. } = note().await?;
     let (outsider, _) = app.register("eve@example.test").await?;
     let path = format!("{}/turn", app.item_path(&heap, &key).await?);
 
@@ -751,7 +736,13 @@ async fn add_task(app: &TestApp, session: &str, heap: &str, title: &str) -> Resu
 #[tokio::test]
 async fn an_item_lists_the_goals_it_may_be_sent_to() -> Result<()> {
     // Arrange
-    let (app, session, heap, note_key) = note().await?;
+    let OwnNote {
+        app,
+        session,
+        heap,
+        key: note_key,
+        ..
+    } = note().await?;
     let task = add_task(&app, &session, &heap, "A task").await?;
     let reminder = app
         .new_item(
@@ -776,14 +767,11 @@ async fn an_item_lists_the_goals_it_may_be_sent_to() -> Result<()> {
 #[tokio::test]
 async fn a_note_as_written_may_be_sent_straight_to_defined_in_one_turn() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let before = app.get_item(&session, &heap, &key).await?;
+    let note = note().await?;
 
     // Act
-    let sent = app
-        .send_turn(&session, &heap, &key, json!({ "reach": "one", "goal": "defined" }))
-        .await?;
-    let entries = app.audit_entries(before["id"].as_str().context("no id")?).await?;
+    let sent = note.send_turn(json!({ "reach": "one", "goal": "defined" })).await?;
+    let entries = note.entries().await?;
 
     // Assert
     expect_that!(sent.status, eq(StatusCode::CREATED));
@@ -799,16 +787,11 @@ async fn a_note_as_written_may_be_sent_straight_to_defined_in_one_turn() -> Resu
 #[tokio::test]
 async fn all_the_way_on_a_note_as_written_opens_one_turn_at_defined() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = note().await?;
 
     // Act
-    let defined = app
-        .send_turn(
-            &session,
-            &heap,
-            &key,
-            json!({ "reach": "all_the_way", "goal": "defined" }),
-        )
+    let defined = note
+        .send_turn(json!({ "reach": "all_the_way", "goal": "defined" }))
         .await?;
 
     // Assert
@@ -822,10 +805,10 @@ async fn all_the_way_on_a_note_as_written_opens_one_turn_at_defined() -> Result<
 #[tokio::test]
 async fn one_turn_on_a_note_as_written_with_no_goal_opens_at_with_context() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
+    let note = note().await?;
 
     // Act
-    let sent = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
+    let sent = note.send_turn(json!({ "reach": "one" })).await?;
 
     // Assert
     expect_that!(sent.status, eq(StatusCode::CREATED));
@@ -837,19 +820,26 @@ async fn one_turn_on_a_note_as_written_with_no_goal_opens_at_with_context() -> R
 #[tokio::test]
 async fn the_default_goal_may_be_sent_with_either_reach() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let with_context = add(&app, &session, &heap, "With context").await?;
-    app.edit_item(&session, &heap, &with_context, json!({ "stage": "with_context" }))
+    let note = note().await?;
+    let with_context = add(&note.app, &note.session, &note.heap, "With context").await?;
+    note.app
+        .edit_item(
+            &note.session,
+            &note.heap,
+            &with_context,
+            json!({ "stage": "with_context" }),
+        )
         .await?;
 
     // Act
-    let one = app
-        .send_turn(&session, &heap, &key, json!({ "reach": "one", "goal": "with_context" }))
+    let one = note
+        .send_turn(json!({ "reach": "one", "goal": "with_context" }))
         .await?;
-    let all = app
+    let all = note
+        .app
         .send_turn(
-            &session,
-            &heap,
+            &note.session,
+            &note.heap,
             &with_context,
             json!({ "reach": "all_the_way", "goal": "defined" }),
         )
@@ -867,30 +857,39 @@ async fn the_default_goal_may_be_sent_with_either_reach() -> Result<()> {
 #[tokio::test]
 async fn a_goal_the_item_cannot_go_to_is_refused_and_an_unknown_one_is_unknown() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = note().await?;
-    let with_context = add(&app, &session, &heap, "With context").await?;
-    app.edit_item(&session, &heap, &with_context, json!({ "stage": "with_context" }))
+    let note = note().await?;
+    let with_context = add(&note.app, &note.session, &note.heap, "With context").await?;
+    note.app
+        .edit_item(
+            &note.session,
+            &note.heap,
+            &with_context,
+            json!({ "stage": "with_context" }),
+        )
         .await?;
-    let task = add_task(&app, &session, &heap, "A task").await?;
+    let task = add_task(&note.app, &note.session, &note.heap, "A task").await?;
 
     // Act
-    let done_on_note = app
-        .send_turn(&session, &heap, &key, json!({ "reach": "one", "goal": "done" }))
-        .await?;
-    let earlier = app
+    let done_on_note = note.send_turn(json!({ "reach": "one", "goal": "done" })).await?;
+    let earlier = note
+        .app
         .send_turn(
-            &session,
-            &heap,
+            &note.session,
+            &note.heap,
             &with_context,
             json!({ "reach": "one", "goal": "with_context" }),
         )
         .await?;
-    let done_on_task = app
-        .send_turn(&session, &heap, &task, json!({ "reach": "one", "goal": "done" }))
+    let done_on_task = note
+        .app
+        .send_turn(
+            &note.session,
+            &note.heap,
+            &task,
+            json!({ "reach": "one", "goal": "done" }),
+        )
         .await?;
-    let unknown = app
-        .send_turn(&session, &heap, &key, json!({ "reach": "one", "goal": "far" }))
-        .await?;
+    let unknown = note.send_turn(json!({ "reach": "one", "goal": "far" })).await?;
 
     // Assert
     for refused in [&done_on_note, &earlier, &done_on_task] {

@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
-use common::TestApp;
+use common::{TestApp, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::json;
@@ -23,6 +23,13 @@ fn id_of(response: &common::TestResponse) -> Result<String> {
     Ok(response.body["token"]["id"].as_str().context("no id")?.to_owned())
 }
 
+/// Ada with a personal token called "ci". Returns the app, her session and the token's secret.
+async fn with_a_token() -> Result<(TestApp, String, String)> {
+    let (app, session, _) = registered().await?;
+    let secret = secret_of(&app.make_personal_token(&session, "ci", None).await?)?;
+    Ok((app, session, secret))
+}
+
 async fn list(app: &TestApp, session: &str) -> Result<common::TestResponse> {
     app.get(session, "/api/v1/me/personal-tokens").await
 }
@@ -35,8 +42,7 @@ async fn revoke(app: &TestApp, session: &str, id: &str) -> Result<common::TestRe
 #[tokio::test]
 async fn a_made_token_is_listed_without_its_secret_and_expires_in_ninety_days() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
 
     // Act
     let made = app.make_personal_token(&session, "  ci ", None).await?;
@@ -69,9 +75,7 @@ async fn a_made_token_is_listed_without_its_secret_and_expires_in_ninety_days() 
 #[tokio::test]
 async fn the_secret_works_as_a_bearer_token_and_records_its_use() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
-    let secret = secret_of(&app.make_personal_token(&session, "ci", None).await?)?;
+    let (app, session, secret) = with_a_token().await?;
 
     // Act
     let me = app.send_bearer(Method::GET, "/api/v1/me", &secret, None).await?;
@@ -88,9 +92,7 @@ async fn the_secret_works_as_a_bearer_token_and_records_its_use() -> Result<()> 
 #[tokio::test]
 async fn last_used_is_written_at_most_once_a_minute() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
-    let secret = secret_of(&app.make_personal_token(&session, "ci", None).await?)?;
+    let (app, _, secret) = with_a_token().await?;
     app.send_bearer(Method::GET, "/api/v1/me", &secret, None).await?;
     let first = app.token_last_used_at().await?;
 
@@ -112,8 +114,7 @@ async fn last_used_is_written_at_most_once_a_minute() -> Result<()> {
 #[tokio::test]
 async fn a_revoked_token_is_refused_and_gone_from_the_list() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
     let made = app.make_personal_token(&session, "ci", None).await?;
     let secret = secret_of(&made)?;
     let id = id_of(&made)?;
@@ -142,8 +143,7 @@ async fn a_revoked_token_is_refused_and_gone_from_the_list() -> Result<()> {
 #[tokio::test]
 async fn an_expired_token_is_refused_and_not_listed() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
     let made = app.make_personal_token(&session, "ci", Some("30_days")).await?;
     let secret = secret_of(&made)?;
     let id = id_of(&made)?;
@@ -191,8 +191,7 @@ async fn an_unknown_token_is_unauthenticated() -> Result<()> {
 #[tokio::test]
 async fn another_users_token_cannot_be_revoked_and_is_not_told_apart_from_none() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
     let (other, _) = app.register("grace@example.test").await?;
     let made = app.make_personal_token(&session, "ci", None).await?;
     let secret = secret_of(&made)?;
@@ -213,9 +212,7 @@ async fn another_users_token_cannot_be_revoked_and_is_not_told_apart_from_none()
 #[tokio::test]
 async fn a_bearer_token_cannot_make_or_list_tokens() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
-    let secret = secret_of(&app.make_personal_token(&session, "ci", None).await?)?;
+    let (app, session, secret) = with_a_token().await?;
 
     // Act
     let made = app
@@ -244,8 +241,7 @@ async fn a_bearer_token_cannot_make_or_list_tokens() -> Result<()> {
 #[tokio::test]
 async fn a_bad_name_or_expiry_is_refused() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
 
     // Act
     let empty = app.make_personal_token(&session, "   ", None).await?;
@@ -268,8 +264,7 @@ async fn a_bad_name_or_expiry_is_refused() -> Result<()> {
 #[tokio::test]
 async fn a_field_the_token_request_does_not_have_is_refused_and_no_token_is_made() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
 
     // Act
     let made = app
@@ -291,8 +286,7 @@ async fn a_field_the_token_request_does_not_have_is_refused_and_no_token_is_made
 #[tokio::test]
 async fn a_user_has_at_most_fifty_live_tokens_and_a_revoked_one_does_not_count() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register(EMAIL).await?;
+    let (app, session, _) = registered().await?;
     let first = app.make_personal_token(&session, "token 0", None).await?;
     for n in 1..50 {
         let made = app.make_personal_token(&session, &format!("token {n}"), None).await?;

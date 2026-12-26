@@ -33,16 +33,6 @@ fn titles(list: &Value, group: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Makes a heap called `name` in the team of `team_id`, and returns its ID.
-async fn make_heap(app: &TestApp, session: &str, team_id: &str, name: &str) -> Result<String> {
-    let team_url = app.team_url(team_id).await?;
-    let made = app
-        .post(session, &format!("{team_url}/heaps"), json!({ "name": name }))
-        .await?
-        .ensure(StatusCode::CREATED, "heap")?;
-    Ok(made.body["id"].as_str().context("heap id")?.to_owned())
-}
-
 #[gtest]
 #[tokio::test]
 async fn nothing_listed_is_an_empty_list() -> Result<()> {
@@ -155,8 +145,8 @@ async fn equal_scores_in_two_heaps_order_by_heap_name_whatever_order_the_heaps_w
     let (app, session, _) = registered().await?;
     let (team, _) = app.shared_heap(&session).await?;
     // Made in reverse, so neither creation order nor ID order is the name order.
-    let beta = make_heap(&app, &session, &team, "Beta").await?;
-    let alpha = make_heap(&app, &session, &team, "Alpha").await?;
+    let beta = app.new_heap(&session, &team, json!({ "name": "Beta" })).await?;
+    let alpha = app.new_heap(&session, &team, json!({ "name": "Alpha" })).await?;
     item(&app, &session, &beta, "In Beta", "expected").await?;
     item(&app, &session, &alpha, "In Alpha", "expected").await?;
 
@@ -272,7 +262,7 @@ async fn archived_heaps_and_other_peoples_heaps_are_left_out() -> Result<()> {
     let (app, session, personal) = registered().await?;
     let (team, _) = app.shared_heap(&session).await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
-    let archived = make_heap(&app, &session, &team, "Archived").await?;
+    let archived = app.new_heap(&session, &team, json!({ "name": "Archived" })).await?;
     item(&app, &session, &personal, "Mine", "expected").await?;
     item(&app, &session, &archived, "In an archived heap", "critical").await?;
     item(&app, &other, &bobs_heap, "Bob's", "critical").await?;
@@ -410,7 +400,7 @@ async fn team_filter_world() -> Result<TeamFilterWorld> {
     let (app, session, _) = registered().await?;
     let (team, first) = app.shared_heap(&session).await?;
     let team_url = app.team_url(&team).await?;
-    let second = make_heap(&app, &session, &team, "Second").await?;
+    let second = app.new_heap(&session, &team, json!({ "name": "Second" })).await?;
     let tag = app
         .post(&session, &format!("{team_url}/tags"), json!({ "name": "Ops" }))
         .await?

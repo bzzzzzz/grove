@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, registered};
+use common::{CSRF, TestApp, TestResponse, id_of, names, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -54,11 +54,7 @@ async fn a_new_team_has_a_root_heap() -> Result<()> {
         team["allowed_actions"],
         eq(&json!(["rename", "change_slug", "create_heap"]))
     );
-    let names: Vec<&str> = me["teams"]
-        .as_array()
-        .map(|teams| teams.iter().filter_map(|t| t["name"].as_str()).collect())
-        .unwrap_or_default();
-    expect_that!(names, elements_are![eq(&"Ada"), eq(&"Platform")]);
+    expect_that!(names(&me, "teams"), elements_are![eq(&"Ada"), eq(&"Platform")]);
     Ok(())
 }
 
@@ -74,16 +70,13 @@ async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() 
     // Arrange
     let (app, ada, _) = registered().await?;
     let team = create_team(&app, &ada, "Platform").await?;
-    let id = team["id"].as_str().context("no id")?.to_owned();
+    let id = id_of(&team).to_owned();
     let path = app.team_url(&id).await?;
     let root = heaps_of(&app, &ada, &id).await?[0]["id"]
         .as_str()
         .context("no root")?
         .to_owned();
-    let child = app
-        .post(&ada, &format!("{path}/heaps"), json!({ "name": "Infra" }))
-        .await?;
-    anyhow::ensure!(child.status == StatusCode::CREATED, "child: {}", child.body);
+    app.new_heap(&ada, &id, json!({ "name": "Infra" })).await?;
 
     // Act
     let renamed = app
@@ -128,7 +121,7 @@ async fn renaming_a_team_needs_its_current_version() -> Result<()> {
     // Arrange
     let (app, ada, _) = registered().await?;
     let team = create_team(&app, &ada, "Platform").await?;
-    let id = team["id"].as_str().context("no id")?.to_owned();
+    let id = id_of(&team).to_owned();
     let path = app.team_url(&id).await?;
 
     // Act

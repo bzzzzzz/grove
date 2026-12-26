@@ -4,7 +4,7 @@
 
 mod common;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::http::StatusCode;
 use common::{TestApp, id_of, registered};
 use googletest::prelude::*;
@@ -43,20 +43,14 @@ async fn world(priorities: [i64; 3]) -> Result<World> {
 
 impl World {
     async fn child(&self, parent: &str, name: &str, priority: i64) -> Result<String> {
-        let path = self.app.heap_url(parent).await?;
-        let team = path.split("/heaps/").next().context("heap url")?;
+        let team = self.app.personal_team_id(&self.session).await?;
         let heap = json!({ "name": name, "parent_id": parent });
-        let made = self
-            .app
-            .post(&self.session, &format!("{team}/heaps"), heap)
-            .await?
-            .ensure(StatusCode::CREATED, "heap")?;
-        let child = id_of(&made.body);
+        let child = self.app.new_heap(&self.session, &team, heap).await?;
         self.app
-            .set_priority(&self.session, child, priority)
+            .set_priority(&self.session, &child, priority)
             .await?
             .ensure(StatusCode::OK, "priority")?;
-        Ok(child.to_owned())
+        Ok(child)
     }
 
     /// Makes `OTHERS` heaps in `parent` with an item each. They have the highest priority, so none is left out.
@@ -70,6 +64,15 @@ impl World {
         Ok(items)
     }
 
+    /// Adds an item to each of the three heaps: "In Aaa", "In Bbb" and "In Ccc".
+    async fn add_one_to_each_heap(&self) -> Result<()> {
+        for (heap, title) in self.heaps.iter().zip(["In Aaa", "In Bbb", "In Ccc"]) {
+            let item = json!({ "title": title });
+            self.app.new_item(&self.session, heap, item).await?;
+        }
+        Ok(())
+    }
+
     async fn ask(&self, item: &Value) -> Result<()> {
         let path = self.app.item_url(id_of(item)).await?;
         let question = json!({ "kind": "question", "text": "Which one?" });
@@ -79,11 +82,6 @@ impl World {
             .ensure(StatusCode::CREATED, "ask")?;
         Ok(())
     }
-}
-
-async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
-    let response = app.read(session, path).await?;
-    Ok(response)
 }
 
 /// The titles in `group` but those of the other heaps' items, sorted.
@@ -107,12 +105,10 @@ async fn the_list_across_heaps_leaves_out_the_heap_with_the_lowest_priority() ->
     // Arrange
     let w = world([3, 1, 2]).await?;
     w.add_others(&w.personal).await?;
-    for (heap, title) in w.heaps.iter().zip(["In Aaa", "In Bbb", "In Ccc"]) {
-        w.app.new_item(&w.session, heap, json!({ "title": title })).await?;
-    }
+    w.add_one_to_each_heap().await?;
 
     // Act
-    let list = get(&w.app, &w.session, "/api/v1/me/items").await?;
+    let list = w.app.read(&w.session, "/api/v1/me/items").await?;
 
     // Assert
     expect_that!(
@@ -135,7 +131,7 @@ async fn the_list_across_heaps_leaves_nothing_out_under_the_cap() -> Result<()> 
     }
 
     // Act
-    let list = get(&w.app, &w.session, "/api/v1/me/items").await?;
+    let list = w.app.read(&w.session, "/api/v1/me/items").await?;
 
     // Assert
     expect_that!(list["count"], eq(&json!(MAX_HEAPS_PER_REQUEST)));
@@ -149,12 +145,10 @@ async fn equal_priorities_keep_the_earlier_heap() -> Result<()> {
     // Arrange
     let w = world([1, 1, 1]).await?;
     w.add_others(&w.personal).await?;
-    for (heap, title) in w.heaps.iter().zip(["In Aaa", "In Bbb", "In Ccc"]) {
-        w.app.new_item(&w.session, heap, json!({ "title": title })).await?;
-    }
+    w.add_one_to_each_heap().await?;
 
     // Act
-    let list = get(&w.app, &w.session, "/api/v1/me/items").await?;
+    let list = w.app.read(&w.session, "/api/v1/me/items").await?;
 
     // Assert
     expect_that!(
@@ -179,7 +173,7 @@ async fn waiting_for_me_leaves_out_the_rows_of_the_heap_with_the_lowest_priority
     }
 
     // Act
-    let waiting = get(&w.app, &w.session, "/api/v1/me/waiting").await?;
+    let waiting = w.app.read(&w.session, "/api/v1/me/waiting").await?;
 
     // Assert
     expect_that!(
@@ -207,12 +201,13 @@ async fn a_heap_with_children_keeps_itself_and_the_child_with_the_higher_priorit
         .await?;
 
     // Act
-    let list = get(
-        &w.app,
-        &w.session,
-        &format!("{}/items?children=direct", w.app.heap_url(parent).await?),
-    )
-    .await?;
+    let list = w
+        .app
+        .read(
+            &w.session,
+            &format!("{}/items?children=direct", w.app.heap_url(parent).await?),
+        )
+        .await?;
 
     // Assert
     expect_that!(

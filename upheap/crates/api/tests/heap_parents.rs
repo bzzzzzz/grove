@@ -18,8 +18,7 @@ struct Ada {
 
 async fn ada() -> Result<Ada> {
     let (app, session, home) = registered().await?;
-    let me = app.me(&session).await?;
-    let team = me["teams"][0]["id"].as_str().context("no team")?.to_owned();
+    let team = app.personal_team_id(&session).await?;
     Ok(Ada {
         app,
         session,
@@ -35,18 +34,20 @@ impl Ada {
         Ok(created.body["id"].as_str().context("no id")?.to_owned())
     }
 
+    /// "Top", "Child" under it, and "Grandchild" under that.
+    async fn three_generations(&self) -> Result<[String; 3]> {
+        let top = self.heap("Top", None).await?;
+        let child = self.heap("Child", Some(&top)).await?;
+        let grandchild = self.heap("Grandchild", Some(&child)).await?;
+        Ok([top, child, grandchild])
+    }
+
     async fn create(&self, name: &str, parent: Option<&str>) -> Result<TestResponse> {
         let mut body = json!({ "name": name });
         if let Some(parent) = parent {
             body["parent_id"] = json!(parent);
         }
-        self.app
-            .post(
-                &self.session,
-                &format!("{}/heaps", self.app.team_url(&self.team).await?),
-                body,
-            )
-            .await
+        self.app.create_heap(&self.session, &self.team, body).await
     }
 
     async fn get(&self, heap: &str) -> Result<Value> {
@@ -182,9 +183,7 @@ async fn a_patch_that_renames_and_moves_a_heap_moves_its_version_once() -> Resul
 async fn a_cycle_is_refused_and_nothing_changes() -> Result<()> {
     // Arrange
     let ada = ada().await?;
-    let top = ada.heap("Top", None).await?;
-    let child = ada.heap("Child", Some(&top)).await?;
-    let grandchild = ada.heap("Grandchild", Some(&child)).await?;
+    let [top, child, grandchild] = ada.three_generations().await?;
 
     // Act
     let own = ada.set_parent(&top, Some(&top)).await?;
@@ -344,9 +343,7 @@ async fn a_run_makes_a_heap_only_under_the_heap_of_its_note() -> Result<()> {
 async fn archiving_a_heap_with_active_heaps_under_it_asks_first() -> Result<()> {
     // Arrange
     let ada = ada().await?;
-    let top = ada.heap("Top", None).await?;
-    let child = ada.heap("Child", Some(&top)).await?;
-    let grandchild = ada.heap("Grandchild", Some(&child)).await?;
+    let [top, child, grandchild] = ada.three_generations().await?;
 
     // Act
     let refused = ada.archive(&top, false).await?;
@@ -372,9 +369,7 @@ async fn archiving_a_heap_with_active_heaps_under_it_asks_first() -> Result<()> 
 async fn archiving_with_descendants_archives_them_and_takes_back_their_turns() -> Result<()> {
     // Arrange: a note sent to an agent in the grandchild.
     let ada = ada().await?;
-    let top = ada.heap("Top", None).await?;
-    let child = ada.heap("Child", Some(&top)).await?;
-    let grandchild = ada.heap("Grandchild", Some(&child)).await?;
+    let [top, child, grandchild] = ada.three_generations().await?;
     let item = ada
         .app
         .new_item(&ada.session, &grandchild, json!({ "title": "Rotate the certs" }))
