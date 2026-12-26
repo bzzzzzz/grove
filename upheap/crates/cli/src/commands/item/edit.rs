@@ -6,14 +6,12 @@ use api_types::tags::TagListDto;
 use clap::Args;
 use uuid::Uuid;
 
-use super::common::{
-    add_missing_tags, check_tag_names, describe_due_flag, locate_item, merge_tag_ids, resolve_due, tags_not_added_note,
-};
+use super::common::{add_missing_tags, describe_due_flag, locate_item, merge_tag_ids, resolve_due, tags_to_put_on};
 use crate::client::NO_QUERY;
-use crate::commands::heap_api::{HeapApi, read_context, read_description};
-use crate::commands::{HeapArgs, SharedArgs, UsageError, parse_api_value};
-use crate::lookup::{ItemName, LookupError, resolve_tags, resolve_tags_or_missing};
-use crate::output::{Mode, Output};
+use crate::commands::heap_api::{read_context, read_description};
+use crate::commands::{HeapArgs, UsageError, parse_api_value};
+use crate::lookup::{ItemName, resolve_tags};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -68,8 +66,6 @@ pub struct EditArgs {
     pub no_description: bool,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 impl EditArgs {
@@ -97,9 +93,7 @@ impl EditArgs {
 pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = ItemName::parse(&args.item)?;
     if !args.has_changes() {
-        if out.mode() == Mode::Human {
-            out.line("Nothing to change: give a field to change, such as --title or --due.")?;
-        }
+        out.human_line("Nothing to change: give a field to change, such as --title or --due.")?;
         return Ok(());
     }
     let at = locate_item(&args.item, name, args.heap.name.as_deref(), app)?;
@@ -109,30 +103,17 @@ pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliE
         (None, None, true) => Some(None),
         (None, None, false) => None,
     };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let item = api.get_item(&args.item, &at.key).await?;
+    let (api, key) = at.open(&args.heap.shared, app).await?;
+    let item = api.get_item(&args.item, &key).await?;
     // With --create-tags, the tags the heap doesn't have are added after everything else is read, right before the patch.
     let mut missing_tags = Vec::new();
     let tag_change = if args.tag.is_empty() && args.untag.is_empty() {
         None
     } else {
         let tags = api.get::<TagListDto>(&["tags"], NO_QUERY).await?;
-        let added = if args.create_tags {
-            let (found, missing) = resolve_tags_or_missing(&args.tag, &tags.value, &heap);
-            check_tag_names(&missing)?;
-            missing_tags = missing;
-            found
-        } else {
-            resolve_tags(&args.tag, &tags.value, &heap).map_err(LookupError::offering_add)?
-        };
-        let removed = resolve_tags(&args.untag, &tags.value, &heap)?;
+        let (added, missing) = tags_to_put_on(&args.tag, args.create_tags, &tags.value, &api.heap)?;
+        missing_tags = missing;
+        let removed = resolve_tags(&args.untag, &tags.value, &api.heap)?;
         if let Some(position) = added.iter().position(|id| removed.contains(id)) {
             return Err(UsageError::TagAndUntag {
                 name: args.tag.get(position).cloned().unwrap_or_default(),
@@ -142,28 +123,14 @@ pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliE
         Some((added, removed))
     };
     let due = match (&args.due, args.no_due) {
-        (Some(raw), _) => Some(Some(resolve_due(raw, &client, &token).await?)),
+        (Some(raw), _) => Some(Some(resolve_due(raw, &api.client).await?)),
         (None, true) => Some(None),
         (None, false) => None,
     };
     let tag_ids = match tag_change {
         Some((mut added, removed)) => {
             let failed_what = format!("{} wasn't changed", item.value.key);
-            let (new, failure) = match add_missing_tags(&missing_tags, &api).await {
-                Ok(new) => (new, None),
-                Err(failed) => (failed.added, Some((failed.left, failed.error))),
-            };
-            if out.mode() != Mode::Json {
-                for tag in &new {
-                    out.note(&format!("Added tag \"{}\".", tag.name))?;
-                }
-                if let Some((left, _)) = &failure {
-                    out.note(&tags_not_added_note(left, &failed_what))?;
-                }
-            }
-            if let Some((_, error)) = failure {
-                return Err(error);
-            }
+            let new = add_missing_tags(&missing_tags, &failed_what, &api, out).await?;
             added.extend(new.iter().map(|tag| tag.id));
             Some(merge_tags(&item.value, added, &removed))
         }
@@ -180,15 +147,13 @@ pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliE
         tag_ids,
         ..ItemPatchDto::default()
     };
-    let edited = api.patch_item(&at.key, item.value.version, &patch).await?;
-    match out.mode() {
-        Mode::Json => out.json(&edited.body)?,
-        Mode::Quiet => {}
-        Mode::Human if edited.value.version == item.value.version => {
-            out.line(&format!("No change to {}.", edited.value.key))?;
-        }
-        Mode::Human => out.line(&format!("Updated {}: {}.", edited.value.key, edited.value.title))?,
-    }
+    let edited = api.patch_item(&key, item.value.version, &patch).await?;
+    let line = if edited.value.version == item.value.version {
+        format!("No change to {}.", edited.value.key)
+    } else {
+        format!("Updated {}: {}.", edited.value.key, edited.value.title)
+    };
+    out.result(&edited.body, None, &line)?;
     Ok(())
 }
 
@@ -223,17 +188,15 @@ mod tests {
     use googletest::prelude::*;
     use serde_json::json;
 
+    use super::super::common::tests::sample_item;
     use super::*;
 
     fn item_with_tags(tags: &[Uuid]) -> googletest::Result<ItemDto> {
-        Ok(serde_json::from_value(json!({
-            "id": Uuid::new_v4(), "key": "k3x9a", "heap_id": Uuid::new_v4(), "title": "Rotate the staging certs",
-            "description": null, "kind": "note", "stage": "as_written", "stage_choices": [], "state": "open", "blocked_by": null, "need": "expected",
-            "effort": null, "impact": null, "due": null,
-            "tags": tags.iter().map(|id| json!({ "id": id, "name": id.to_string() })).collect::<Vec<_>>(),
-            "created_at": 0, "created_label": "today", "created_by": null, "closed_at": null,
-            "closed_label": null, "closed_by": null, "closed_group": null, "steps": [], "step_progress": null, "version": 1, "allowed_actions": [],
-        }))?)
+        let tags: Vec<_> = tags
+            .iter()
+            .map(|id| json!({ "id": id, "name": id.to_string() }))
+            .collect();
+        sample_item(json!({ "kind": "note", "tags": tags }))
     }
 
     #[gtest]

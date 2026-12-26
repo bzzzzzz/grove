@@ -31,7 +31,7 @@ pub use crate::agent::{
 };
 pub use crate::auth::{KeychainStore, TokenStore, TokenStoreError};
 pub use crate::client::HttpClients;
-use crate::client::{ApiClient, ClientError, Credential};
+use crate::client::{ApiClient, Credential};
 use crate::commands::{SharedArgs, UsageError};
 use crate::config::SettingError;
 pub use crate::config::{ConfigError, ConfigFile, create_private_dir, open_private_log, update_config};
@@ -195,19 +195,19 @@ enum ItemCommand {
     /// Change an item's fields
     Edit(commands::item::edit::EditArgs),
     /// Move an item to in progress
-    Start(commands::item::state::StateArgs),
+    Start(commands::ItemArgs),
     /// Move an item to blocked, optionally naming what it waits for
     Block(commands::item::state::BlockArgs),
     /// Close an item as done
-    Done(commands::item::state::StateArgs),
+    Done(commands::ItemArgs),
     /// Close an item as won't do
-    Wontdo(commands::item::state::StateArgs),
+    Wontdo(commands::ItemArgs),
     /// Move an item back to open, from any state
-    Reopen(commands::item::state::StateArgs),
+    Reopen(commands::ItemArgs),
     /// Make a note a task, in place: it keeps its key, age and history
-    ToTask(commands::item::state::StateArgs),
+    ToTask(commands::ItemArgs),
     /// Close a note as became, once items are made from it with `item add --from`
-    Became(commands::item::state::StateArgs),
+    Became(commands::ItemArgs),
     /// Make a note a step of an existing task in its heap, and close the note as became
     ToStep(commands::item::to_step::ToStepArgs),
     /// Move one or several items to another heap, of any team you may edit items in, with their context, steps,
@@ -219,7 +219,7 @@ enum ItemCommand {
     /// Send an item to an agent: to its next stable state, or on until done with --all-the-way
     Send(commands::item::turn::SendArgs),
     /// Take an item back from the agent that has it; what the agent changed stays
-    TakeBack(commands::item::state::StateArgs),
+    TakeBack(commands::ItemArgs),
 }
 
 #[derive(Subcommand)]
@@ -265,7 +265,7 @@ enum CommentCommand {
     /// Add a comment to an item: what you learn, decide or did, without touching its context
     Add(commands::comment::add::AddArgs),
     /// The comments on an item, oldest first
-    List(commands::comment::list::ListArgs),
+    List(commands::ItemArgs),
 }
 
 #[derive(Subcommand)]
@@ -279,7 +279,7 @@ enum DocCommand {
     /// What changed between two versions of a document: the latest and the one before unless --from and --to say
     Diff(commands::doc::diff::DiffArgs),
     /// The documents on an item. A comment counts as new when it came after the latest version was published
-    List(commands::doc::list::ListArgs),
+    List(commands::ItemArgs),
     /// The comments on a document, in threads
     Comments(commands::doc::comments::CommentsArgs),
     /// Comment on a document, on one of its blocks or on the whole of it
@@ -303,13 +303,13 @@ enum TagCommand {
 #[derive(Subcommand)]
 enum WorkCommand {
     /// The item an agent would work on next, without taking it
-    Next(commands::work::next::NextArgs),
+    Next(commands::work::QueueArgs),
     /// The agents' whole queue, in order, with why each item is there
-    Queue(commands::work::queue::QueueArgs),
+    Queue(commands::work::QueueArgs),
     /// What the agents reached in the last 30 days, newest first
     Log(commands::work::log::LogArgs),
     /// Take the next item and start a run on it
-    Claim(commands::work::claim::ClaimArgs),
+    Claim(commands::work::QueueArgs),
     /// The heaps this host takes work from
     Heaps(commands::work::heaps::HeapsListArgs),
     /// Add a heap to the heaps this host takes work from
@@ -341,7 +341,7 @@ enum HeapCommand {
     /// Make a heap the default for commands that work in one
     Use(commands::heap::use_heap::UseArgs),
     /// A heap's name, weights and context
-    Show(commands::heap::show::ShowArgs),
+    Show(commands::heap::HeapNameArgs),
     /// Write or clear a heap's context
     Edit(commands::heap::edit::EditArgs),
     /// Change a heap's ranking weights in one save
@@ -350,7 +350,7 @@ enum HeapCommand {
     /// Archive a heap, read-only for everyone; with --with-descendants, the heaps under it too
     Archive(commands::heap::archive::ArchiveArgs),
     /// Make an archived heap writable again, with the heaps archived with it
-    Unarchive(commands::heap::archive::UnarchiveArgs),
+    Unarchive(commands::heap::HeapNameArgs),
 }
 
 #[derive(Subcommand)]
@@ -391,11 +391,11 @@ impl Command {
     /// The flags every command that talks to the server takes. `None` for one that doesn't.
     fn shared(&self) -> Option<&SharedArgs> {
         Some(match self {
-            Self::Item(ItemCommand::Add(args)) => &args.shared,
-            Self::Item(ItemCommand::List(args)) => &args.shared,
+            Self::Item(ItemCommand::Add(args)) => &args.heap.shared,
+            Self::Item(ItemCommand::List(args)) => &args.heap.shared,
             Self::Item(ItemCommand::Search(args)) => &args.shared,
-            Self::Item(ItemCommand::Show(args)) => &args.shared,
-            Self::Item(ItemCommand::Edit(args)) => &args.shared,
+            Self::Item(ItemCommand::Show(args)) => &args.heap.shared,
+            Self::Item(ItemCommand::Edit(args)) => &args.heap.shared,
             Self::Item(
                 ItemCommand::Start(args)
                 | ItemCommand::Done(args)
@@ -403,38 +403,40 @@ impl Command {
                 | ItemCommand::Reopen(args)
                 | ItemCommand::ToTask(args)
                 | ItemCommand::Became(args),
-            ) => &args.shared,
-            Self::Item(ItemCommand::Block(args)) => &args.state.shared,
-            Self::Item(ItemCommand::ToStep(args)) => &args.state.shared,
-            Self::Item(ItemCommand::Move(args)) => &args.shared,
-            Self::Item(ItemCommand::Place(args)) => &args.shared,
-            Self::Item(ItemCommand::Send(args)) => &args.shared,
-            Self::Item(ItemCommand::TakeBack(args)) => &args.shared,
-            Self::Step(StepCommand::Add(args)) => &args.shared,
-            Self::Step(StepCommand::Tick(args) | StepCommand::Drop(args) | StepCommand::Reopen(args)) => &args.shared,
-            Self::Step(StepCommand::Edit(args)) => &args.shared,
-            Self::Step(StepCommand::Move(args)) => &args.shared,
+            ) => &args.heap.shared,
+            Self::Item(ItemCommand::Block(args)) => &args.state.heap.shared,
+            Self::Item(ItemCommand::ToStep(args)) => &args.state.heap.shared,
+            Self::Item(ItemCommand::Move(args)) => &args.heap.shared,
+            Self::Item(ItemCommand::Place(args)) => &args.heap.shared,
+            Self::Item(ItemCommand::Send(args)) => &args.heap.shared,
+            Self::Item(ItemCommand::TakeBack(args)) => &args.heap.shared,
+            Self::Step(StepCommand::Add(args)) => &args.heap.shared,
+            Self::Step(StepCommand::Tick(args) | StepCommand::Drop(args) | StepCommand::Reopen(args)) => {
+                &args.heap.shared
+            }
+            Self::Step(StepCommand::Edit(args)) => &args.heap.shared,
+            Self::Step(StepCommand::Move(args)) => &args.heap.shared,
             Self::Question(QuestionCommand::List(args)) => &args.shared,
-            Self::Question(QuestionCommand::Ask(args)) => &args.shared,
-            Self::Question(QuestionCommand::Request(args)) => &args.shared,
-            Self::Question(QuestionCommand::Review(args)) => &args.shared,
-            Self::Question(QuestionCommand::DocReview(args)) => &args.shared,
-            Self::Question(QuestionCommand::ProposeDone(args)) => &args.shared,
-            Self::Comment(CommentCommand::Add(args)) => &args.shared,
-            Self::Comment(CommentCommand::List(args)) => &args.shared,
-            Self::Doc(DocCommand::Add(args)) => &args.shared,
-            Self::Doc(DocCommand::Revise(args)) => &args.shared,
-            Self::Doc(DocCommand::Show(args)) => &args.shared,
-            Self::Doc(DocCommand::Diff(args)) => &args.shared,
-            Self::Doc(DocCommand::List(args)) => &args.shared,
-            Self::Doc(DocCommand::Comments(args)) => &args.shared,
-            Self::Doc(DocCommand::Comment(args)) => &args.shared,
-            Self::Doc(DocCommand::Reply(args)) => &args.shared,
-            Self::Question(QuestionCommand::Reply(args)) => &args.shared,
-            Self::Tag(TagCommand::List(args)) => &args.shared,
-            Self::Tag(TagCommand::Add(args)) => &args.shared,
-            Self::Tag(TagCommand::Edit(args)) => &args.shared,
-            Self::Tag(TagCommand::Promote(args)) => &args.shared,
+            Self::Question(QuestionCommand::Ask(args)) => &args.heap.shared,
+            Self::Question(QuestionCommand::Request(args)) => &args.heap.shared,
+            Self::Question(QuestionCommand::Review(args)) => &args.heap.shared,
+            Self::Question(QuestionCommand::DocReview(args)) => &args.heap.shared,
+            Self::Question(QuestionCommand::ProposeDone(args)) => &args.heap.shared,
+            Self::Comment(CommentCommand::Add(args)) => &args.heap.shared,
+            Self::Comment(CommentCommand::List(args)) => &args.heap.shared,
+            Self::Doc(DocCommand::Add(args)) => &args.heap.shared,
+            Self::Doc(DocCommand::Revise(args)) => &args.heap.shared,
+            Self::Doc(DocCommand::Show(args)) => &args.heap.shared,
+            Self::Doc(DocCommand::Diff(args)) => &args.heap.shared,
+            Self::Doc(DocCommand::List(args)) => &args.heap.shared,
+            Self::Doc(DocCommand::Comments(args)) => &args.heap.shared,
+            Self::Doc(DocCommand::Comment(args)) => &args.heap.shared,
+            Self::Doc(DocCommand::Reply(args)) => &args.heap.shared,
+            Self::Question(QuestionCommand::Reply(args)) => &args.heap.shared,
+            Self::Tag(TagCommand::List(args)) => &args.heap.shared,
+            Self::Tag(TagCommand::Add(args)) => &args.heap.shared,
+            Self::Tag(TagCommand::Edit(args)) => &args.heap.shared,
+            Self::Tag(TagCommand::Promote(args)) => &args.heap.shared,
             Self::Heap(HeapCommand::Add(args)) => &args.shared,
             Self::Work(WorkCommand::Next(args)) => &args.shared,
             Self::Work(WorkCommand::Queue(args)) => &args.shared,
@@ -783,18 +785,25 @@ impl App {
         config::resolve_heap(flag, self.env.heap.as_deref(), self.config.heap.as_deref()).ok()
     }
 
-    /// A client of `server`.
-    pub fn client(&self, server: Url) -> Result<ApiClient, ClientError> {
-        ApiClient::new(&self.http, server, self.env.time_zone.clone())
-            .map(|client| client.in_run(self.env.run.clone()).in_review(self.env.review.clone()))
+    /// A client of the server [`App::server`] finds, as the caller.
+    pub async fn connect(&self, shared: &SharedArgs) -> Result<ApiClient, CliError> {
+        self.connect_to(self.server(shared)?).await
     }
 
-    /// The credential for `client`'s server: `UPHEAP_TOKEN` when it is set, which is sent to the server the
+    /// A client of `server`, as the caller, writing in the run or the review the environment names.
+    pub async fn connect_to(&self, server: Url) -> Result<ApiClient, CliError> {
+        let http = self.http.for_server(&server)?;
+        let credential = self.credential(&server).await?;
+        let client = ApiClient::new(http, server, credential, self.env.time_zone.clone());
+        Ok(client.in_run(self.env.run.clone()).in_review(self.env.review.clone()))
+    }
+
+    /// The credential for `server`: `UPHEAP_TOKEN` when it is set, which is sent to the server the
     /// environment or config file names only. Without it, for a server on this machine's loopback address, the owner's
     /// token that `grove upheap setup` keeps in the keychain, when there is one. Otherwise there is none, and the
     /// error says how to get one.
-    pub async fn access_token(&self, client: &ApiClient) -> Result<Credential, CliError> {
-        match credential_source(self.env.token.is_some(), client.server(), self.env.local_server_port) {
+    async fn credential(&self, server: &Url) -> Result<Credential, CliError> {
+        match credential_source(self.env.token.is_some(), server, self.env.local_server_port) {
             CredentialSource::Env => {
                 if let Some(token) = &self.env.token {
                     return Ok(Credential::Bearer(token.clone()));
@@ -808,7 +817,7 @@ impl App {
             CredentialSource::Nothing => {}
         }
         Err(auth::NoCredential {
-            server: config::server_key(client.server()),
+            server: config::server_key(server),
         }
         .into())
     }

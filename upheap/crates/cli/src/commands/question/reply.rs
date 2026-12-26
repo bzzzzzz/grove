@@ -12,12 +12,12 @@ use api_types::common::{QuestionDto, QuestionStateDto};
 use api_types::questions::{QuestionPatchDto, ReplyDto};
 use clap::Args;
 
-use crate::commands::heap_api::{HeapApi, read_text_file, read_text_flag};
-use crate::commands::item::common::locate_item;
-use crate::commands::{HeapArgs, SharedArgs, UsageError};
+use crate::commands::heap_api::{read_text_file, read_text_flag};
+use crate::commands::item::common::locate_part;
+use crate::commands::{HeapArgs, UsageError};
 use crate::error::QuestionRefusal;
-use crate::lookup::{QuestionName, match_choices};
-use crate::output::{Mode, Output};
+use crate::lookup::{PartKind, PartName, match_choices};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -41,13 +41,11 @@ pub struct ReplyArgs {
     pub change: bool,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// Replies to the question. Human output names it; `--quiet` prints nothing and `--json` prints the item.
 pub async fn run_reply(args: ReplyArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = QuestionName::parse(&args.question)?;
+    let name = PartName::parse(PartKind::Question, &args.question)?;
     if args.picks.is_empty() && args.comment.is_none() && args.comment_file.is_none() {
         return Err(UsageError::EmptyReply.into());
     }
@@ -56,24 +54,17 @@ pub async fn run_reply(args: ReplyArgs, app: &App, out: &mut Output) -> Result<(
         (None, Some(path)) => Some(read_text_file(path, "--comment-file", app).await?),
         (None, None) => None,
     };
-    let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let item = api.get_item(&name.item_typed, &at.key).await?;
+    let at = locate_part(&name, &args.heap, app)?;
+    let (api, key) = at.open(&args.heap.shared, app).await?;
+    let item = api.get_item(&name.item_typed, &key).await?;
     let question = item
         .value
         .questions
         .iter()
         .flatten()
         .find(|question| question.number == name.number)
-        .ok_or_else(|| api.no_such_question(&at.key, name.number))?;
-    let full_name = format!("{}.q{}", at.key, question.number);
+        .ok_or_else(|| api.no_such_question(&key, name.number))?;
+    let full_name = format!("{key}.q{}", question.number);
     if question.state == QuestionStateDto::Withdrawn {
         return Err(CliError::QuestionRefused {
             name: full_name,
@@ -82,11 +73,7 @@ pub async fn run_reply(args: ReplyArgs, app: &App, out: &mut Output) -> Result<(
     }
     let picked = match_choices(&full_name, &args.picks, &question.choices)?;
     if question.state == QuestionStateDto::Answered && is_same_reply(question, &picked, comment.as_deref()) {
-        match out.mode() {
-            Mode::Json => out.json(&item.body)?,
-            Mode::Quiet => {}
-            Mode::Human => out.line(&format!("{full_name} is already answered with that."))?,
-        }
+        out.result(&item.body, None, &format!("{full_name} is already answered with that."))?;
         return Ok(());
     }
     if question.state == QuestionStateDto::Answered && !args.change {
@@ -99,18 +86,14 @@ pub async fn run_reply(args: ReplyArgs, app: &App, out: &mut Output) -> Result<(
         reply: Some(ReplyDto { picked, comment }),
     };
     let replied = api
-        .patch_question(&at.key, question.number, question.version, &patch)
+        .patch_question(&key, question.number, question.version, &patch)
         .await?;
     let verb = if question.state == QuestionStateDto::Answered {
         "Changed the reply to"
     } else {
         "Replied to"
     };
-    match out.mode() {
-        Mode::Json => out.json(&replied.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&format!("{verb} {}.q{}: {}", at.key, question.number, question.text))?,
-    }
+    out.result(&replied.body, None, &format!("{verb} {full_name}: {}", question.text))?;
     Ok(())
 }
 

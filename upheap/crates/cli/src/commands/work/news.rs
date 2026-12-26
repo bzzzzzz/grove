@@ -19,10 +19,9 @@ pub(crate) async fn show_new_comments(app: &App, shared: &SharedArgs, out: &mut 
     let Some(run) = app.env.run.as_deref() else {
         return Ok(());
     };
-    let client = app.client(app.server(shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(shared).await?;
     let fetched = client
-        .post::<NewCommentsDto>(&["work", "runs", run, "new-comments"], &serde_json::json!({}), &token)
+        .post::<NewCommentsDto>(&["work", "runs", run, "new-comments"], &serde_json::json!({}))
         .await;
     let news = match fetched {
         Ok(fetched) => fetched.value,

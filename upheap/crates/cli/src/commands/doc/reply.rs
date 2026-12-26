@@ -6,13 +6,12 @@
 use api_types::documents::AddDocumentReplyDto;
 use clap::Args;
 
-use super::comment::comment_text;
 use super::parse_comment_number;
-use crate::commands::heap_api::HeapApi;
-use crate::commands::item::common::locate_item;
-use crate::commands::{HeapArgs, SharedArgs};
-use crate::lookup::DocumentName;
-use crate::output::{Mode, Output};
+use crate::commands::HeapArgs;
+use crate::commands::comment::read_comment;
+use crate::commands::item::common::locate_part;
+use crate::lookup::{PartKind, PartName};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -31,37 +30,21 @@ pub struct ReplyArgs {
     pub file: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// Adds the reply. Human output names it and its thread; `--quiet` prints its number and `--json` the server's body.
 pub async fn run(args: ReplyArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = DocumentName::parse(&args.document)?;
-    let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
-    let body = comment_text(args.text, args.file.as_deref(), app).await?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
+    let name = PartName::parse(PartKind::Document, &args.document)?;
+    let at = locate_part(&name, &args.heap, app)?;
+    let body = read_comment(args.text, args.file.as_deref(), app).await?;
+    let (api, key) = at.open(&args.heap.shared, app).await?;
     let added = api
-        .post_document_comment(&at.key, name.number, Some(args.comment), &AddDocumentReplyDto { body })
+        .post_document_comment(&key, name.number, Some(args.comment), &AddDocumentReplyDto { body })
         .await?;
     let number = added.value.added;
     let reply = added.value.comments.iter().find(|comment| comment.number == number);
-    match out.mode() {
-        Mode::Json => out.json(&added.body)?,
-        Mode::Quiet => out.line(&format!("c{number}"))?,
-        Mode::Human => out.line(&format!(
-            "Replied on {}.d{} (c{number}, in c{}'s thread).",
-            at.key,
-            name.number,
-            reply.and_then(|reply| reply.reply_to).unwrap_or(number)
-        ))?,
-    }
+    let thread = reply.and_then(|reply| reply.reply_to).unwrap_or(number);
+    let line = format!("Replied on {key}.d{} (c{number}, in c{thread}'s thread).", name.number);
+    out.result(&added.body, Some(&format!("c{number}")), &line)?;
     Ok(())
 }

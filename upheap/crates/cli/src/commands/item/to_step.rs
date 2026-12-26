@@ -4,14 +4,14 @@
 //! and, in a run, that the note is the run's item, which also reaches the run's turn. The CLI resolves the task to
 //! its ID and says what happened.
 
-use api_types::common::{ItemDto, MadeStepDto, StateDto};
+use api_types::common::{ItemDto, MadeStepDto};
 use api_types::items::ItemToStepDto;
 use clap::Args;
 
 use super::add::item_id_of;
+use super::became::say_turn_reached;
 use super::common::locate_item;
-use super::state::StateArgs;
-use crate::commands::heap_api::HeapApi;
+use crate::commands::ItemArgs;
 use crate::lookup::ItemName;
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
@@ -19,7 +19,7 @@ use crate::{App, CliError};
 #[derive(Args, Debug)]
 pub struct ToStepArgs {
     #[command(flatten)]
-    pub state: StateArgs,
+    pub state: ItemArgs,
     /// The task that gets the step, named like ITEM. It must be an open task in the same heap
     #[arg(long, value_name = "TASK")]
     pub task: String,
@@ -28,21 +28,14 @@ pub struct ToStepArgs {
 /// Makes the note a step at the end of the task's steps, and closes the note as became. In a run, the turn is
 /// reached with it.
 pub async fn run(args: ToStepArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let args_state = args.state;
-    let name = ItemName::parse(&args_state.item)?;
+    let note_args = args.state;
+    let name = ItemName::parse(&note_args.item)?;
     let task_name = ItemName::parse(&args.task)?;
-    let at = locate_item(&args_state.item, name, args_state.heap.name.as_deref(), app)?;
-    let client = app.client(app.server(&args_state.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let task_id = item_id_of(task_name, &args.task, &heap, &client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
+    let at = locate_item(&note_args.item, name, note_args.heap.name.as_deref(), app)?;
+    let (api, key) = at.open(&note_args.heap.shared, app).await?;
+    let task_id = item_id_of(task_name, &args.task, &api).await?;
     let note = api
-        .to_step_item(&args_state.item, &at.key, &ItemToStepDto { task_id })
+        .post_to_item(&note_args.item, &key, "to-step", &ItemToStepDto { task_id })
         .await?;
     match out.mode() {
         Mode::Json => out.json(&note.body)?,
@@ -58,12 +51,9 @@ pub async fn run(args: ToStepArgs, app: &App, out: &mut Output) -> Result<(), Cl
                     note.value.key, note.value.title, step.task.key, step.number, step.task.key, step.task.title
                 ))?;
             }
-            if app.env.run.is_some() && note.value.state == StateDto::Became {
-                out.line("The turn is reached.")?;
-            }
         }
     }
-    Ok(())
+    say_turn_reached(&note.value, app, out)
 }
 
 /// The step the note became on the task `task_id`: its newest one there.

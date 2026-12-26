@@ -1,12 +1,12 @@
 //! `upheap work review-finish <RUN> [--cost-usd <n>] [--model <name>] [--failure <text>] [--link <url>]...`: finish the
 //! review of a run, and record what it cost and left.
 
-use api_types::work::{ReviewFinishRequestDto, RunDto};
+use api_types::work::ReviewFinishRequestDto;
 use clap::Args;
 
-use super::{in_run_refused, missing_agents};
+use super::{in_run_refused, post_to_run};
 use crate::commands::SharedArgs;
-use crate::output::{Mode, Output};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -34,30 +34,20 @@ pub struct ReviewFinishArgs {
 /// prints nothing and `--json` the run. Refused inside a run.
 pub async fn run(args: ReviewFinishArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     in_run_refused(app, "review-finish")?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.shared).await?;
     let body = ReviewFinishRequestDto {
         cost_usd: args.cost_usd,
         model: args.model,
         failure: args.failure,
         links: args.links,
     };
-    let finished = client
-        .post::<RunDto>(&["work", "runs", &args.run, "review", "finish"], &body, &token)
-        .await
-        .map_err(|err| missing_agents(err, Some(&args.run)))?;
-    match out.mode() {
-        Mode::Json => out.json(&finished.body)?,
-        Mode::Quiet => {}
-        Mode::Human => {
-            let links = finished.value.review.as_ref().map_or(0, |review| review.links.len());
-            let counted = match links {
-                0 => String::new(),
-                1 => " (1 link)".to_owned(),
-                n => format!(" ({n} links)"),
-            };
-            out.line(&format!("Review finished on run {}{counted}.", finished.value.id))?;
-        }
-    }
+    let finished = post_to_run(&client, &args.run, &["review", "finish"], &body).await?;
+    let counted = match finished.value.review.as_ref().map_or(0, |review| review.links.len()) {
+        0 => String::new(),
+        1 => " (1 link)".to_owned(),
+        n => format!(" ({n} links)"),
+    };
+    let line = format!("Review finished on run {}{counted}.", finished.value.id);
+    out.result(&finished.body, None, &line)?;
     Ok(())
 }

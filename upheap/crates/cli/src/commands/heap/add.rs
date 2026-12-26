@@ -7,7 +7,7 @@ use clap::Args;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
-use crate::commands::heap_api::{ensure_same_team, read_context, resolve_parent};
+use crate::commands::heap_api::{HeapApi, ensure_same_team, read_context, resolve_parent};
 use crate::commands::item::add::item_id_of;
 use crate::commands::item::common::locate_item;
 use crate::lookup::{HeapHandle, ItemName, find_personal_team, team_heaps};
@@ -53,10 +53,9 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         Some(path) => Some(read_context(path, app).await?),
         None => None,
     };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.shared).await?;
     // The caller's heaps name the parent in the output, whichever the server picked.
-    let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
+    let me = client.get::<MeDto>(&["me"], NO_QUERY).await?;
     let parent = match &args.parent {
         Some(typed) => Some(resolve_parent(typed, &me.value)?),
         None => None,
@@ -64,9 +63,12 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     let (team, origin_id, from_key) = match (from_name, args.from.as_deref()) {
         (Some(name), Some(typed)) => {
             let at = locate_item(typed, name.clone(), None, app)?;
-            let note_heap = at.heap.resolve(&client, &token).await?;
-            let id = item_id_of(name, typed, &note_heap, &client, &token).await?;
-            (note_heap.team, Some(id), Some(at.key))
+            let note_api = HeapApi {
+                heap: at.heap.resolve(&client).await?,
+                client: client.clone(),
+            };
+            let id = item_id_of(name, typed, &note_api).await?;
+            (note_api.heap.team, Some(id), Some(at.key))
         }
         _ => {
             let team = match (args.team, &parent) {
@@ -87,9 +89,7 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
         origin_id,
         parent_id: parent.as_ref().map(|(_, id)| *id),
     };
-    let added = client
-        .post::<HeapDto>(&["teams", &team, "heaps"], &body, &token)
-        .await?;
+    let added = client.post::<HeapDto>(&["teams", &team, "heaps"], &body).await?;
     let under = added.value.parent_id.and_then(|id| {
         team_heaps(&me.value, &team)
             .iter()

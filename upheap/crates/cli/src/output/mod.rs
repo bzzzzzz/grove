@@ -111,6 +111,33 @@ impl Output {
         writeln!(self.stdout, "{line}")
     }
 
+    /// Writes what most commands end with: the server's `body` with `--json`, the line `quiet` with `--quiet`, or
+    /// nothing when it is `None`, and the line `human` otherwise.
+    pub fn result(&mut self, body: &str, quiet: Option<&str>, human: &str) -> std::io::Result<()> {
+        match self.mode {
+            Mode::Json => self.json(body),
+            Mode::Quiet => quiet.map_or(Ok(()), |line| self.line(line)),
+            Mode::Human => self.line(human),
+        }
+    }
+
+    /// Writes a line to stdout for a person, and nothing in the other modes.
+    pub fn human_line(&mut self, text: &str) -> std::io::Result<()> {
+        if self.mode == Mode::Human {
+            self.line(text)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Writes `rows` to stdout in aligned columns, as [`Output::render_table`] lays them out.
+    pub fn table(&mut self, rows: &[Vec<Cell>]) -> std::io::Result<()> {
+        for line in self.render_table(rows) {
+            self.table_line("", &line)?;
+        }
+        Ok(())
+    }
+
     /// Writes a line of a table from [`Output::render_table`] to stdout, after `prefix`.
     pub fn table_line(&mut self, prefix: &str, line: &TableLine) -> std::io::Result<()> {
         writeln!(self.stdout, "{}{}", defuse(prefix), line.0)

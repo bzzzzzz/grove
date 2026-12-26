@@ -6,9 +6,9 @@
 use api_types::work::{FinishRequestDto, RunDto, RunEndDto};
 use clap::Args;
 
-use super::{current_run, end_word, missing_agents};
+use super::{current_run, end_word, post_to_run};
 use crate::commands::SharedArgs;
-use crate::output::{Mode, Output};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -27,22 +27,14 @@ pub struct FinishArgs {
 /// when it is set, `($0.31)`; `--quiet` prints nothing and `--json` the run. Needs `UPHEAP_RUN`.
 pub async fn run(args: FinishArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let run = current_run(app, "finish")?.to_owned();
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.shared).await?;
     let body = FinishRequestDto {
         cost_usd: args.cost_usd,
         failure: args.failure,
         ..Default::default()
     };
-    let finished = client
-        .post::<RunDto>(&["work", "runs", &run, "finish"], &body, &token)
-        .await
-        .map_err(|err| missing_agents(err, Some(&run)))?;
-    match out.mode() {
-        Mode::Json => out.json(&finished.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&ended_text(&finished.value))?,
-    }
+    let finished = post_to_run(&client, &run, &["finish"], &body).await?;
+    out.result(&finished.body, None, &ended_text(&finished.value))?;
     Ok(())
 }
 

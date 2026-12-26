@@ -4,12 +4,11 @@ use api_types::tags::{CreateTagDto, TagDto};
 use clap::Args;
 use domain::tag::TagColor;
 
-use super::color_parser;
 use super::refusal::TeamTagWrite;
-use crate::commands::heap_api::{HeapApi, TeamApi, named_heap, read_description, resolve_heap_handle};
-use crate::commands::{HeapArgs, SharedArgs};
-use crate::config::SettingError;
-use crate::output::{Mode, Output};
+use super::{TagScope, color_parser};
+use crate::commands::HeapArgs;
+use crate::commands::heap_api::{TeamApi, open_heap, read_description};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -33,35 +32,25 @@ pub struct AddArgs {
     pub confirm: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// Adds the tag, with the name as typed: the server checks it. Human output and `--quiet` give the name the
 /// server kept, and `--json` the created tag.
 pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let heap_name = match &args.team {
-        Some(_) => None,
-        None => Some(named_heap(args.heap.name.as_deref(), app)?),
-    };
+    let scope = TagScope::find(args.team.as_deref(), &args.heap, app)?;
     let description = match &args.description {
         Some(raw) => Some(read_description(raw, app).await?),
         None => None,
     };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.heap.shared).await?;
     let body = CreateTagDto {
         name: args.name.clone(),
         description,
         color: args.color.map(Into::into),
     };
-    let (added, line) = match (&args.team, heap_name) {
-        (Some(team), _) => {
-            let api = TeamApi {
-                client: &client,
-                token: &token,
-                team,
-            };
+    let (added, line) = match scope {
+        TagScope::Team(team) => {
+            let api = TeamApi { client: &client, team };
             let write = TeamTagWrite::Add {
                 team,
                 name: &args.name,
@@ -76,22 +65,13 @@ pub async fn run(args: AddArgs, app: &App, out: &mut Output) -> Result<(), CliEr
             let line = format!("Added team tag \"{}\" to {team}.", added.value.name);
             (added, line)
         }
-        (None, name) => {
-            let heap = resolve_heap_handle(name.ok_or(SettingError::NoHeap)?, &client, &token).await?;
-            let api = HeapApi {
-                client: &client,
-                token: &token,
-                heap: &heap,
-            };
+        TagScope::Heap(name) => {
+            let api = open_heap(name, client).await?;
             let added = api.post::<TagDto>(&["tags"], &body).await?;
             let line = format!("Added tag \"{}\".", added.value.name);
             (added, line)
         }
     };
-    match out.mode() {
-        Mode::Json => out.json(&added.body)?,
-        Mode::Quiet => out.line(&added.value.name)?,
-        Mode::Human => out.line(&line)?,
-    }
+    out.result(&added.body, Some(&added.value.name), &line)?;
     Ok(())
 }

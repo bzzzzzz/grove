@@ -10,27 +10,15 @@ use api_types::items::ItemPatchDto;
 use clap::Args;
 
 use super::common::{ItemLocation, locate_item};
-use crate::commands::heap_api::HeapApi;
-use crate::commands::{HeapArgs, SharedArgs};
+use crate::commands::ItemArgs;
 use crate::lookup::ItemName;
-use crate::output::{Mode, Output};
+use crate::output::Output;
 use crate::{App, CliError};
-
-#[derive(Args, Debug)]
-pub struct StateArgs {
-    /// The item: its key, team/heap/key, or a link to it
-    #[arg(value_name = "ITEM")]
-    pub item: String,
-    #[command(flatten)]
-    pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
-}
 
 #[derive(Args, Debug)]
 pub struct BlockArgs {
     #[command(flatten)]
-    pub state: StateArgs,
+    pub state: ItemArgs,
     /// The item it waits for, named like ITEM. It must be in the same heap and not closed
     #[arg(long, value_name = "ITEM")]
     pub by: Option<String>,
@@ -82,7 +70,7 @@ impl StateVerb {
 }
 
 /// Moves the item to the verb's state, or says it's there already.
-pub async fn run_verb(verb: StateVerb, args: StateArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
+pub async fn run_verb(verb: StateVerb, args: ItemArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     change_state(verb, &args, None, None, app, out).await
 }
 
@@ -109,7 +97,7 @@ enum BlockerSpot<'a> {
 
 async fn change_state(
     verb: StateVerb,
-    args: &StateArgs,
+    args: &ItemArgs,
     by: Option<&str>,
     reason: Option<&str>,
     app: &App,
@@ -128,25 +116,13 @@ async fn change_state(
         )),
         None => None,
     };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let item = api.get_item(&args.item, &at.key).await?;
+    let (api, key) = at.open(&args.heap.shared, app).await?;
+    let item = api.get_item(&args.item, &key).await?;
     // The blocker may be in another heap, which the server then refuses; it needs the blocker's ID to say so.
     let blocker = match blocker_at {
         Some((typed, BlockerSpot::SameHeap(key))) => Some(api.get_item(typed, &key).await?.value),
         Some((typed, BlockerSpot::Located(at))) => {
-            let blocker_heap = at.heap.resolve(&client, &token).await?;
-            let blocker_api = HeapApi {
-                client: &client,
-                token: &token,
-                heap: &blocker_heap,
-            };
+            let blocker_api = api.in_heap(at.heap.resolve(&api.client).await?);
             Some(blocker_api.get_item(typed, &at.key).await?.value)
         }
         None => None,
@@ -157,11 +133,8 @@ async fn change_state(
         && blocker_id.is_none_or(|id| item.value.blocked_by.as_ref().is_some_and(|current| current.id == id))
         && reason.is_none_or(|text| item.value.blocked_reason.as_deref() == Some(text.trim()));
     if is_already {
-        match out.mode() {
-            Mode::Json => out.json(&item.body)?,
-            Mode::Quiet => {}
-            Mode::Human => out.line(&format!("{} is already {}.", item.value.key, target.label()))?,
-        }
+        let line = format!("{} is already {}.", item.value.key, target.label());
+        out.result(&item.body, None, &line)?;
         return Ok(());
     }
     let patch = ItemPatchDto {
@@ -170,11 +143,7 @@ async fn change_state(
         blocked_reason: reason.map(|text| Some(text.to_owned())),
         ..ItemPatchDto::default()
     };
-    let moved = api.patch_item(&at.key, item.value.version, &patch).await?;
-    match out.mode() {
-        Mode::Json => out.json(&moved.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&verb.done_line(&moved.value))?,
-    }
+    let moved = api.patch_item(&key, item.value.version, &patch).await?;
+    out.result(&moved.body, None, &verb.done_line(&moved.value))?;
     Ok(())
 }

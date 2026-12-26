@@ -24,11 +24,10 @@ pub struct LogArgs {
 /// to a line. A page that isn't the last ends with the command for the older runs. No runs print a sentence saying
 /// so. `--quiet` prints each run's item as `team/heap/key`; `--json` the server's answer. Exit 0 either way.
 pub async fn run(args: LogArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.shared).await?;
     let older = args.cursor.is_some();
     let query = ResultsQuery { cursor: args.cursor };
-    let results = client.get::<ResultsDto>(&["me", "results"], &query, &token).await?;
+    let results = client.get::<ResultsDto>(&["me", "results"], &query).await?;
     match out.mode() {
         Mode::Json => out.json(&results.body)?,
         Mode::Quiet => {

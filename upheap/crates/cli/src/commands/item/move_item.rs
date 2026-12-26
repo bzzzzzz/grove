@@ -18,14 +18,10 @@ use api_types::items::{ItemMoveDto, ItemVersionDto, ItemsMoveDto, ItemsMovedDto}
 use api_types::me::MeDto;
 use clap::Args;
 
-use super::common::{is_stale_or_closed, locate_item};
-use crate::client::ApiClient;
-use crate::client::ClientError;
-use crate::client::Credential;
-use crate::client::Fetched;
-use crate::client::NO_QUERY;
+use super::common::{STALE_OR_CLOSED, locate_item};
+use crate::client::{ApiClient, ClientError, Fetched, NO_QUERY};
+use crate::commands::HeapArgs;
 use crate::commands::heap_api::{HeapApi, resolve_heap_handle};
-use crate::commands::{HeapArgs, SharedArgs};
 use crate::lookup::{HeapHandle, HeapName, ItemName, resolve_heap};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
@@ -42,8 +38,6 @@ pub struct MoveArgs {
     pub to: String,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// What a move of one item came to: the item as it is now, and as it was when it moved, or none when it was in the
@@ -87,27 +81,19 @@ async fn move_one(args: &MoveArgs, typed: &str, app: &App) -> Result<Moved, CliE
     let name = ItemName::parse(typed)?;
     let at = locate_item(typed, name, args.heap.name.as_deref(), app)?;
     let target_name = HeapName::parse(&args.to)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let (client, token) = (&client, &token);
-    let heap = at.heap.resolve(client, token).await?;
-    let target = resolve_target(target_name, &heap, client, token).await?;
-    let api = HeapApi {
-        client,
-        token,
-        heap: &heap,
-    };
-    let item = api.get_item(typed, &at.key).await?;
-    if target == heap {
+    let (api, key) = at.open(&args.heap.shared, app).await?;
+    let target = resolve_target(target_name, &api.heap, &api.client).await?;
+    let item = api.get_item(typed, &key).await?;
+    if target == api.heap {
         return Ok(Moved {
             item,
             before: None,
             target: target.to_string(),
         });
     }
-    let heap_id = target_id(&target, client, token).await?;
+    let heap_id = target_id(&api.in_heap(target.clone())).await?;
     let body = ItemMoveDto { heap_id };
-    let after = api.post_item_action(&at.key, "move", item.value.version, &body).await?;
+    let after = api.post_item_action(&key, "move", item.value.version, &body).await?;
     Ok(Moved {
         item: after,
         before: Some(item.value),
@@ -115,14 +101,10 @@ async fn move_one(args: &MoveArgs, typed: &str, app: &App) -> Result<Moved, CliE
     })
 }
 
-/// The ID of the target heap: the body of a move names the heap by ID, which its path doesn't give.
-async fn target_id(target: &HeapHandle, client: &ApiClient, token: &Credential) -> Result<uuid::Uuid, CliError> {
-    let api = HeapApi {
-        client,
-        token,
-        heap: target,
-    };
-    Ok(api.get::<HeapDto>(&[], NO_QUERY).await?.value.id)
+/// The ID of the target heap, whose calls are `target`: the body of a move names the heap by ID, which its path
+/// doesn't give.
+async fn target_id(target: &HeapApi) -> Result<uuid::Uuid, CliError> {
+    Ok(target.get::<HeapDto>(&[], NO_QUERY).await?.value.id)
 }
 
 /// Moves several items with one request. Everything that doesn't depend on an item is settled first, and every item
@@ -135,30 +117,24 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
         let name = ItemName::parse(typed)?;
         located.push((typed, locate_item(typed, name, args.heap.name.as_deref(), app)?));
     }
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let (client, token) = (&client, &token);
+    let client = app.connect(&args.heap.shared).await?;
     let mut places = Vec::new();
     for (typed, at) in located {
-        places.push((typed, at.key, at.heap.resolve(client, token).await?));
+        places.push((typed, at.key, at.heap.resolve(&client).await?));
     }
     let Some((_, _, first_heap)) = places.first() else {
         unreachable!("clap requires an item");
     };
-    let target = resolve_target(target_name, first_heap, client, token).await?;
-    let heap_id = target_id(&target, client, token).await?;
+    let target = resolve_target(target_name, first_heap, &client).await?;
+    let target_api = HeapApi { client, heap: target };
+    let heap_id = target_id(&target_api).await?;
 
     // Each item as it was read, with the heap it was in, in the order given.
     let mut sent = Vec::new();
     for (typed, key, heap) in places {
-        let item = HeapApi {
-            client,
-            token,
-            heap: &heap,
-        }
-        .get_item(typed, &key)
-        .await?;
-        sent.push((item.value, heap));
+        let api = target_api.in_heap(heap);
+        let item = api.get_item(typed, &key).await?;
+        sent.push((item.value, api));
     }
     let body = ItemsMoveDto {
         heap_id,
@@ -170,8 +146,10 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
             })
             .collect(),
     };
-    let answer = client
-        .post::<ItemsMovedDto>(&["teams", target.team.as_str(), "items", "move"], &body, token)
+    let target = &target_api.heap;
+    let answer = target_api
+        .client
+        .post::<ItemsMovedDto>(&["teams", target.team.as_str(), "items", "move"], &body)
         .await?;
     if out.mode() == Mode::Json {
         out.json(&answer.body)?;
@@ -186,7 +164,7 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
     let mut moved = answer.value.moved.iter().peekable();
     let mut unchanged = answer.value.unchanged.iter().peekable();
     let mut not_moved = answer.value.not_moved.iter().peekable();
-    for (before, heap) in &sent {
+    for (before, api) in &sent {
         let done = if let Some(after) = moved.next_if(|after| after.id == before.id) {
             moved_count += 1;
             Some((after, moved_lines(before, after, &target_text)))
@@ -210,7 +188,7 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
                 }
             }
         } else if let Some(refused) = not_moved.next_if(|refused| refused.id == before.id) {
-            let err = refusal(refused, heap, &before.key)?;
+            let err = refusal(refused, api, &before.key)?;
             first_failure.get_or_insert(err.exit_code());
             // Told on stderr in every mode but JSON, whose body on stdout already holds it, as a single move's
             // refusal is told.
@@ -236,21 +214,14 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
 }
 
 /// The refusal of one item in a batch, as the failure of a single move of it would be.
-fn refusal(refused: &api_types::items::ItemNotMovedDto, heap: &HeapHandle, key: &str) -> Result<CliError, CliError> {
+fn refusal(refused: &api_types::items::ItemNotMovedDto, api: &HeapApi, key: &str) -> Result<CliError, CliError> {
     let body = serde_json::to_string(&refused.problem).map_err(std::io::Error::other)?;
     let problem = serde_json::from_str(&body).map_err(std::io::Error::other)?;
     let source = ClientError::Problem {
         problem: Box::new(problem),
         body,
     };
-    Ok(if is_stale_or_closed(&source) {
-        CliError::ItemRefused {
-            name: format!("{heap}/{key}"),
-            source,
-        }
-    } else {
-        source.into()
-    })
+    Ok(api.refused_item(key, source, STALE_OR_CLOSED))
 }
 
 /// The heap to move to. A bare slug is looked for in the item's team first; when that team has no such heap it is
@@ -259,10 +230,9 @@ async fn resolve_target(
     name: HeapName<'_>,
     item_heap: &HeapHandle,
     client: &ApiClient,
-    token: &Credential,
 ) -> Result<HeapHandle, CliError> {
     if let HeapName::Bare(slug) = name {
-        let me = client.get::<MeDto>(&["me"], NO_QUERY, token).await?;
+        let me = client.get::<MeDto>(&["me"], NO_QUERY).await?;
         let in_team = HeapName::Full {
             team: &item_heap.team,
             heap: slug,
@@ -271,7 +241,7 @@ async fn resolve_target(
             return Ok(handle);
         }
     }
-    resolve_heap_handle(name, client, token).await
+    resolve_heap_handle(name, client).await
 }
 
 /// What the move did, line by line: that it moved, a key that changed, and the tags and values left behind.

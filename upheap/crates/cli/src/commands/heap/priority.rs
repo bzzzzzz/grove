@@ -5,8 +5,8 @@ use clap::Args;
 use domain::heap::HeapPriority;
 
 use crate::commands::SharedArgs;
-use crate::commands::heap_api::{HeapApi, named_heap, resolve_heap_handle};
-use crate::output::{Mode, Output};
+use crate::commands::heap_api::open_named_heap;
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -31,26 +31,15 @@ pub struct PriorityArgs {
 /// Sets the priority and says what it is now. `--json` prints the heap as the server returns it, and `--quiet`
 /// nothing. Setting the value already stored succeeds.
 pub async fn run(args: PriorityArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = named_heap(args.heap.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let handle = resolve_heap_handle(name, &client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &handle,
-    };
+    let api = open_named_heap(args.heap.as_deref(), &args.shared, app).await?;
     let body = HeapPriorityRequestDto {
         priority: i64::from(args.priority),
     };
     let saved = api.put_declared::<HeapDto>(&["priority"], &body).await?;
-    match out.mode() {
-        Mode::Json => out.json(&saved.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&format!(
-            "Your priority for {}: {}.",
-            saved.value.name, saved.value.priority
-        ))?,
-    }
+    out.result(
+        &saved.body,
+        None,
+        &format!("Your priority for {}: {}.", saved.value.name, saved.value.priority),
+    )?;
     Ok(())
 }

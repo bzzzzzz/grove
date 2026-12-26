@@ -2,13 +2,12 @@
 //! another heap.
 
 use api_types::heaps::{HeapDto, HeapLinkDto, HeapPatchDto};
-use api_types::me::MeDto;
 use clap::{ArgGroup, Args};
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;
-use crate::commands::heap_api::{HeapApi, ensure_same_team, named_heap, read_context, resolve_parent};
-use crate::lookup::{LookupError, find_heap, root_heap, team_heaps};
+use crate::commands::heap_api::{FoundHeap, ensure_same_team, named_heap, read_context, resolve_parent};
+use crate::lookup::LookupError;
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -94,11 +93,9 @@ fn apply_link_changes(
 pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let links_given = !args.link.is_empty() || !args.unlink.is_empty() || args.no_links;
     if args.context_file.is_none() && !args.no_context && !links_given && args.parent.is_none() {
-        if out.mode() == Mode::Human {
-            out.line(
-                "Nothing to change: give --context-file, --no-context, --link, --unlink, --no-links or --parent.",
-            )?;
-        }
+        out.human_line(
+            "Nothing to change: give --context-file, --no-context, --link, --unlink, --no-links or --parent.",
+        )?;
         return Ok(());
     }
     let name = named_heap(args.heap.as_deref(), app)?;
@@ -106,12 +103,10 @@ pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliE
         Some(path) => Some(Some(read_context(path, app).await?)),
         None => args.no_context.then_some(None),
     };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
-    let (handle, overview) = find_heap(name, &me.value)?;
-    let root = root_heap(team_heaps(&me.value, &handle.team));
-    if args.parent.is_some() && root.is_some_and(|root| root.heap.id == overview.heap.id) {
+    let found = FoundHeap::read(name, &args.shared, app).await?;
+    let api = &found.api;
+    let handle = &api.heap;
+    if args.parent.is_some() && found.is_root() {
         return Err(LookupError::RootHasNoParent {
             heap: handle.to_string(),
         }
@@ -119,16 +114,11 @@ pub async fn run(args: EditArgs, app: &App, out: &mut Output) -> Result<(), CliE
     }
     let parent = match &args.parent {
         Some(typed) => {
-            let (parent, id) = resolve_parent(typed, &me.value)?;
+            let (parent, id) = resolve_parent(typed, &found.me)?;
             ensure_same_team(&parent, &handle.team)?;
             Some((parent, id))
         }
         None => None,
-    };
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &handle,
     };
     let current = api.get::<HeapDto>(&[], NO_QUERY).await?;
     let context_given = context.is_some();

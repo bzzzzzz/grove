@@ -11,12 +11,10 @@ use api_types::common::{ItemDto, QuestionKindDto};
 use api_types::questions::AskQuestionDto;
 use clap::Args;
 
-use crate::commands::heap_api::{HeapApi, read_text_file};
-use crate::commands::item::common::ItemLocation;
-use crate::commands::item::common::locate_item;
-use crate::commands::step::add::{StepRef, names_item};
-use crate::commands::{HeapArgs, SharedArgs, UsageError};
-use crate::lookup::{DocumentName, ItemName};
+use crate::commands::HeapArgs;
+use crate::commands::heap_api::read_text_file;
+use crate::commands::item::common::{PartRef, locate_item};
+use crate::lookup::{ItemName, PartKind, PartName};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -46,8 +44,6 @@ pub struct AskArgs {
     pub document: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 #[derive(Args, Debug)]
@@ -73,8 +69,6 @@ pub struct ReviewArgs {
     pub document: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 #[derive(Args, Debug)]
@@ -90,8 +84,6 @@ pub struct DocReviewArgs {
     pub details_file: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 #[derive(Args, Debug)]
@@ -110,8 +102,6 @@ pub struct ProposeDoneArgs {
     pub document: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 #[derive(Args, Debug)]
@@ -133,25 +123,22 @@ pub struct RequestArgs {
     pub document: Option<String>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// Asks a question. Human output names it; `--quiet` prints its name and `--json` the item.
 pub async fn run_ask(args: AskArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let asking = Asking {
-        kind: QuestionKindDto::Question,
-        item: args.item,
-        text: args.text,
-        details_file: args.details_file,
         choices: args.choices,
         many: args.many,
         step: args.step,
-        link: None,
-        piece: None,
         document: args.document,
-        heap: args.heap,
-        shared: args.shared,
+        ..Asking::new(
+            QuestionKindDto::Question,
+            args.item,
+            args.text,
+            args.details_file,
+            args.heap,
+        )
     };
     run(asking, app, out).await
 }
@@ -159,18 +146,15 @@ pub async fn run_ask(args: AskArgs, app: &App, out: &mut Output) -> Result<(), C
 /// Makes a request. Output as for [`run_ask`].
 pub async fn run_request(args: RequestArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let asking = Asking {
-        kind: QuestionKindDto::Request,
-        item: args.item,
-        text: args.text,
-        details_file: args.details_file,
-        choices: Vec::new(),
-        many: false,
         step: args.step,
-        link: None,
-        piece: None,
         document: args.document,
-        heap: args.heap,
-        shared: args.shared,
+        ..Asking::new(
+            QuestionKindDto::Request,
+            args.item,
+            args.text,
+            args.details_file,
+            args.heap,
+        )
     };
     run(asking, app, out).await
 }
@@ -179,38 +163,32 @@ pub async fn run_request(args: RequestArgs, app: &App, out: &mut Output) -> Resu
 /// and `--json` the item.
 pub async fn run_review(args: ReviewArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let asking = Asking {
-        kind: QuestionKindDto::Review,
-        item: args.item,
-        text: args.text,
-        details_file: args.details_file,
-        choices: Vec::new(),
-        many: false,
-        step: None,
         link: Some(args.link),
         piece: args.piece,
         document: args.document,
-        heap: args.heap,
-        shared: args.shared,
+        ..Asking::new(
+            QuestionKindDto::Review,
+            args.item,
+            args.text,
+            args.details_file,
+            args.heap,
+        )
     };
     run(asking, app, out).await
 }
 
 /// Asks for a review of a document's latest version, answered on the document's page. Output as for [`run_review`].
 pub async fn run_doc_review(args: DocReviewArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = DocumentName::parse(&args.document)?;
+    let name = PartName::parse(PartKind::Document, &args.document)?;
     let asking = Asking {
-        kind: QuestionKindDto::DocumentReview,
-        item: name.item_typed.clone(),
-        text: args.text,
-        details_file: args.details_file,
-        choices: Vec::new(),
-        many: false,
-        step: None,
-        link: None,
-        piece: None,
         document: Some(args.document),
-        heap: args.heap,
-        shared: args.shared,
+        ..Asking::new(
+            QuestionKindDto::DocumentReview,
+            name.item_typed.clone(),
+            args.text,
+            args.details_file,
+            args.heap,
+        )
     };
     run(asking, app, out).await
 }
@@ -218,18 +196,14 @@ pub async fn run_doc_review(args: DocReviewArgs, app: &App, out: &mut Output) ->
 /// Proposes closing the task. Human output names the proposal; `--quiet` prints its name and `--json` the item.
 pub async fn run_propose_done(args: ProposeDoneArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let asking = Asking {
-        kind: QuestionKindDto::DoneProposal,
-        item: args.item,
-        text: args.text,
-        details_file: args.details_file,
-        choices: Vec::new(),
-        many: false,
-        step: None,
-        link: None,
-        piece: None,
         document: args.document,
-        heap: args.heap,
-        shared: args.shared,
+        ..Asking::new(
+            QuestionKindDto::DoneProposal,
+            args.item,
+            args.text,
+            args.details_file,
+            args.heap,
+        )
     };
     run(asking, app, out).await
 }
@@ -248,13 +222,32 @@ struct Asking {
     /// The document as typed: a name or a number.
     document: Option<String>,
     heap: HeapArgs,
-    shared: SharedArgs,
+}
+
+impl Asking {
+    /// What every verb gives, with the rest left out.
+    fn new(kind: QuestionKindDto, item: String, text: String, details_file: Option<String>, heap: HeapArgs) -> Self {
+        Self {
+            kind,
+            item,
+            text,
+            details_file,
+            choices: Vec::new(),
+            many: false,
+            step: None,
+            link: None,
+            piece: None,
+            document: None,
+            heap,
+        }
+    }
 }
 
 async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = ItemName::parse(&asking.item)?;
-    let step = asking.step.as_deref().map(StepRef::parse).transpose()?;
-    let document = asking.document.as_deref().map(DocumentRef::parse).transpose()?;
+    let part = |kind, raw: &Option<String>| raw.as_deref().map(|raw| PartRef::parse(kind, raw)).transpose();
+    let step = part(PartKind::Step, &asking.step)?;
+    let document = part(PartKind::Document, &asking.document)?;
     let at = locate_item(&asking.item, name, asking.heap.name.as_deref(), app)?;
     let step = step.map(|step| step.number_in(&asking.item, &at)).transpose()?;
     let document = document
@@ -264,15 +257,7 @@ async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError
         Some(path) => Some(read_text_file(path, "--details-file", app).await?),
         None => None,
     };
-    let server = app.server(&asking.shared)?;
-    let client = app.client(server.clone())?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
+    let (api, key) = at.open(&asking.heap.shared, app).await?;
     let body = AskQuestionDto {
         kind: asking.kind,
         text: asking.text,
@@ -284,43 +269,8 @@ async fn run(asking: Asking, app: &App, out: &mut Output) -> Result<(), CliError
         piece: asking.piece,
         document,
     };
-    let asked = api.post_question(&asking.item, &at.key, &body).await?;
+    let asked = api.post_to_open_item(&asking.item, &key, "questions", &body).await?;
     report(&asked.value, asking.kind, &asked.body, out)
-}
-
-/// A document as `--document` takes it: a bare number, or a name.
-enum DocumentRef {
-    Number(u32),
-    Document { typed: String, name: DocumentName },
-}
-
-impl DocumentRef {
-    fn parse(raw: &str) -> Result<Self, crate::lookup::LookupError> {
-        if raw.bytes().all(|byte| byte.is_ascii_digit()) {
-            return raw
-                .parse::<u32>()
-                .ok()
-                .filter(|number| *number > 0)
-                .map(Self::Number)
-                .ok_or_else(|| crate::lookup::LookupError::MalformedDocument { name: raw.to_owned() });
-        }
-        Ok(Self::Document {
-            typed: raw.to_owned(),
-            name: DocumentName::parse(raw)?,
-        })
-    }
-
-    /// The document's number, once it's known to be a document of the item `item` (as typed), found at `at`.
-    fn number_in(&self, item: &str, at: &ItemLocation<'_>) -> Result<u32, UsageError> {
-        match self {
-            Self::Number(number) => Ok(*number),
-            Self::Document { name, .. } if names_item(&name.item, at) => Ok(name.number),
-            Self::Document { typed, .. } => Err(UsageError::DocumentInOtherItem {
-                document: typed.clone(),
-                item: item.to_owned(),
-            }),
-        }
-    }
 }
 
 /// Says what was asked: human output names the question, `--quiet` prints its name and `--json` the item.

@@ -6,13 +6,12 @@
 use api_types::turns::{ReachDto, SendToAgentDto};
 use clap::Args;
 
-use super::common::locate_item;
+use super::common::{locate_item, open_item};
 use super::show::{held_text, turn_text};
-use super::state::StateArgs;
-use crate::commands::heap_api::{HeapApi, read_text_flag};
-use crate::commands::{HeapArgs, SharedArgs};
+use crate::commands::heap_api::read_text_flag;
+use crate::commands::{HeapArgs, ItemArgs};
 use crate::lookup::ItemName;
-use crate::output::{Mode, Output};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -31,68 +30,50 @@ pub struct SendArgs {
     pub accept_heap: bool,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
+}
+
+/// The turn the flags of `item send` and `item add --send` ask for.
+pub(super) async fn turn_to_send(
+    all_the_way: bool,
+    line: Option<&str>,
+    accept_heap: bool,
+    app: &App,
+) -> Result<SendToAgentDto, CliError> {
+    Ok(SendToAgentDto {
+        reach: if all_the_way {
+            ReachDto::AllTheWay
+        } else {
+            ReachDto::One
+        },
+        goal: None,
+        line: match line {
+            Some(raw) => Some(read_text_flag(raw, "--line", app).await?),
+            None => None,
+        },
+        accept_heap,
+    })
 }
 
 /// Sends the item to an agent, to the item's next stable state.
 pub async fn run_send(args: SendArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let name = ItemName::parse(&args.item)?;
     let at = locate_item(&args.item, name, args.heap.name.as_deref(), app)?;
-    let line = match &args.line {
-        Some(raw) => Some(read_text_flag(raw, "--line", app).await?),
-        None => None,
-    };
-    let body = SendToAgentDto {
-        reach: if args.all_the_way {
-            ReachDto::AllTheWay
-        } else {
-            ReachDto::One
-        },
-        goal: None,
-        line,
-        accept_heap: args.accept_heap,
-    };
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let sent = api.send_item(&args.item, &at.key, &body).await?;
-    match out.mode() {
-        Mode::Json => out.json(&sent.body)?,
-        Mode::Quiet => {}
-        Mode::Human => {
-            let mut line = format!("Sent {}: {}.", sent.value.key, sent.value.title);
-            if let Some(turn) = &sent.value.turn {
-                line = format!("{line} {}{}", turn_text(turn), held_text(&sent.value));
-            }
-            out.line(&line)?;
-        }
+    let body = turn_to_send(args.all_the_way, args.line.as_deref(), args.accept_heap, app).await?;
+    let (api, key) = at.open(&args.heap.shared, app).await?;
+    let sent = api.send_item(&args.item, &key, &body).await?;
+    let mut line = format!("Sent {}: {}.", sent.value.key, sent.value.title);
+    if let Some(turn) = &sent.value.turn {
+        line = format!("{line} {}{}", turn_text(turn), held_text(&sent.value));
     }
+    out.result(&sent.body, None, &line)?;
     Ok(())
 }
 
 /// Takes the item back from the agent that has it. An item no agent has is answered unchanged, so this succeeds too.
-pub async fn run_take_back(args: StateArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = ItemName::parse(&args.item)?;
-    let at = locate_item(&args.item, name, args.heap.name.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let item = api.take_back_item(&args.item, &at.key).await?;
-    match out.mode() {
-        Mode::Json => out.json(&item.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&format!("No agent has {}: {}.", item.value.key, item.value.title))?,
-    }
+pub async fn run_take_back(args: ItemArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
+    let (api, key) = open_item(&args.item, &args.heap, app).await?;
+    let item = api.take_back_item(&args.item, &key).await?;
+    let line = format!("No agent has {}: {}.", item.value.key, item.value.title);
+    out.result(&item.body, None, &line)?;
     Ok(())
 }

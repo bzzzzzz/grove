@@ -4,35 +4,17 @@
 
 use api_types::common::StateDto;
 use api_types::work::WorkQueueDto;
-use clap::Args;
 
-use super::{HeapsArgs, agent_name, journey, missing_agents, resolve_heaps, waiting_text};
-use crate::commands::SharedArgs;
+use super::{QueueArgs, journey, nothing_to_do_text, read_queue};
 use crate::output::{Cell, Mode, Output, Tone};
 use crate::{App, CliError};
-
-#[derive(Args, Debug)]
-pub struct QueueArgs {
-    #[command(flatten)]
-    pub heaps: HeapsArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
-}
 
 /// Prints one row per item of the queue: its place, `k3x9a  Rotate the certs  Work  note → with context`, and why it
 /// is there: `#2 in heap, priority 3, started`, or `#1 in progress, …` for an item the heap's list pins. Nothing to
 /// do prints how many items wait for you. `--quiet` prints the keys in order; `--json` the server's answer. Exit 0
 /// either way.
 pub async fn run(args: QueueArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heaps = resolve_heaps(&args.heaps, app, &client, &token).await?;
-    let mut query = vec![("heaps", heaps.join(","))];
-    query.extend(agent_name(app).map(|name| ("agent", name)));
-    let queue = client
-        .get::<WorkQueueDto>(&["work", "queue"], &query, &token)
-        .await
-        .map_err(|err| missing_agents(err, None))?;
+    let queue = read_queue::<WorkQueueDto>("queue", &args, app).await?;
     match out.mode() {
         Mode::Json => out.json(&queue.body)?,
         Mode::Quiet => {
@@ -40,10 +22,7 @@ pub async fn run(args: QueueArgs, app: &App, out: &mut Output) -> Result<(), Cli
                 out.line(&queued.item.key)?;
             }
         }
-        Mode::Human if queue.value.items.is_empty() => match waiting_text(queue.value.waiting_count) {
-            Some(waiting) => out.line(&format!("Nothing to do. {waiting}"))?,
-            None => out.line("Nothing to do.")?,
-        },
+        Mode::Human if queue.value.items.is_empty() => out.line(&nothing_to_do_text(queue.value.waiting_count))?,
         Mode::Human => {
             let rows: Vec<Vec<Cell>> = queue
                 .value
@@ -79,9 +58,7 @@ pub async fn run(args: QueueArgs, app: &App, out: &mut Output) -> Result<(), Cli
                     ]
                 })
                 .collect();
-            for line in out.render_table(&rows) {
-                out.table_line("", &line)?;
-            }
+            out.table(&rows)?;
         }
     }
     Ok(())

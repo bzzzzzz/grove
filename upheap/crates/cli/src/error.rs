@@ -531,24 +531,7 @@ mod tests {
     use googletest::prelude::*;
 
     use super::*;
-
-    fn problem(status: u16, code: &str) -> ClientError {
-        ClientError::Problem {
-            problem: Box::new(api_types::problem::Problem {
-                code: code.to_owned(),
-                title: "Refused".to_owned(),
-                status,
-                field: None,
-                hint: None,
-                item_key: None,
-                highest: None,
-                merge_reach: None,
-                descendants: None,
-                request_id: None,
-            }),
-            body: String::new(),
-        }
-    }
+    use crate::client::tests::problem;
 
     #[gtest]
     fn a_success_the_cli_cant_read_names_the_path_and_what_doesnt_fit() {

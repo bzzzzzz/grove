@@ -8,14 +8,13 @@ use api_types::turns::{AgentStateDto, GoalDto, ItemTurnDto, ReachDto, TurnDto, T
 use api_types::work::{ItemRunDto, RunReviewDto};
 use clap::Args;
 
-use super::common::locate_item;
+use super::common::open_item;
+use crate::commands::HeapArgs;
 use crate::commands::comment::comment_lines;
 use crate::commands::doc::{AuthorMarks, author_mark, document_rows, publisher};
-use crate::commands::heap_api::{HeapApi, indented_context};
+use crate::commands::heap_api::indented_context;
 use crate::commands::work::end_word;
 use crate::commands::work::run::format_duration;
-use crate::commands::{HeapArgs, SharedArgs};
-use crate::lookup::ItemName;
 use crate::output::{Cell, Mode, Output, Tone, human_text};
 use crate::{App, CliError};
 
@@ -29,23 +28,12 @@ pub struct ShowArgs {
     pub history: bool,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// Prints the item. `--quiet` prints its key, and neither it nor `--json` without `--history` reads the history.
 pub async fn run(args: ShowArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = ItemName::parse(&args.item)?;
-    let at = locate_item(&args.item, name, args.heap.name.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let item = api.get_item(&args.item, &at.key).await?;
+    let (api, key) = open_item(&args.item, &args.heap, app).await?;
+    let item = api.get_item(&args.item, &key).await?;
     let history = if args.history && out.mode() != Mode::Quiet {
         let query = AuditQueryDto {
             entity_id: Some(item.value.id),
@@ -86,9 +74,7 @@ fn render_item(item: &ItemDto, now: jiff::Timestamp, marks: AuthorMarks, out: &m
         Cell::toned(item.key.clone(), Tone::Strong),
         Cell::new(item.title.clone()),
     ]];
-    for line in out.render_table(&head) {
-        out.table_line("", &line)?;
-    }
+    out.table(&head)?;
     let lines = out.render_table(&fields(item, now));
     for line in &lines {
         out.table_line("", line)?;
@@ -735,7 +721,7 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::super::common::tests::held_item;
+    use super::super::common::tests::{held_item, sample_item};
     use super::*;
 
     #[gtest]
@@ -779,19 +765,12 @@ mod tests {
                 "created_by": created_by.map(|id| json!({ "id": id, "display_name": "Ada" })),
             })
         };
-        let item = json!({
-            "id": Uuid::from_u128(50), "key": "k3x9a", "heap_id": Uuid::from_u128(51), "title": "Rotate the certs",
-            "description": null, "kind": "task", "stage": "as_written", "stage_choices": [], "state": "open",
-            "blocked_by": null, "need": "expected", "effort": null, "impact": null, "due": null, "tags": [],
-            "created_at": 0, "created_label": "today", "created_by": null, "closed_at": null,
-            "closed_label": null, "closed_by": null, "closed_group": null, "step_progress": null, "version": 1,
-            "allowed_actions": [], "arrives_at": null,
+        sample_item(json!({
             "steps": [
                 step(1, "Inventory", None, None),
                 step(2, "Run in staging", Some(holder), Some(Uuid::from_u128(9))),
             ],
-        });
-        Ok(serde_json::from_value(item)?)
+        }))
     }
 
     #[gtest]

@@ -26,9 +26,8 @@ pub async fn run(args: UseArgs, app: &App, out: &mut Output) -> Result<(), CliEr
     let name = HeapName::parse(&args.name)?;
     let server = app.server(&args.shared)?;
     let key = server_key(&server);
-    let client = app.client(server)?;
-    let token = app.access_token(&client).await?;
-    let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
+    let client = app.connect_to(server).await?;
+    let me = client.get::<MeDto>(&["me"], NO_QUERY).await?;
     let handle = resolve_heap(name, &me.value)?;
     let (heap, server) = (handle.to_string(), key.clone());
     let new_server = config::update_config(app.config_dir()?, move |file| {

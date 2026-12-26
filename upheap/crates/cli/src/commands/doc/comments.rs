@@ -6,12 +6,9 @@
 use api_types::documents::{DocumentCommentDto, DocumentCommentListDto};
 use clap::Args;
 
+use crate::commands::HeapArgs;
 use crate::commands::comment::entry_lines;
-use crate::commands::doc::AuthorMarks;
-use crate::commands::heap_api::HeapApi;
-use crate::commands::item::common::locate_item;
-use crate::commands::{HeapArgs, SharedArgs};
-use crate::lookup::DocumentName;
+use crate::commands::doc::{AuthorMarks, document_name, open_document};
 use crate::output::{Mode, Output};
 use crate::{App, CliError};
 
@@ -28,8 +25,6 @@ pub struct CommentsArgs {
     pub since_version: Option<u32>,
     #[command(flatten)]
     pub heap: HeapArgs,
-    #[command(flatten)]
-    pub shared: SharedArgs,
 }
 
 /// A thread: its root, then its replies in number order.
@@ -40,22 +35,11 @@ struct Thread<'a> {
 
 /// Prints the threads. `--quiet` prints the roots' numbers, `c3` one per line, and `--json` the server's body, whole.
 pub async fn run(args: CommentsArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let name = DocumentName::parse(&args.document)?;
-    let at = locate_item(&name.item_typed, name.item.clone(), args.heap.name.as_deref(), app)?;
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
-    let heap = at.heap.resolve(&client, &token).await?;
-    let api = HeapApi {
-        client: &client,
-        token: &token,
-        heap: &heap,
-    };
-    let list = api
-        .get_document_comments(&at.key, name.number, args.since_version)
-        .await?;
+    let (name, api, key) = open_document(&args.document, &args.heap, app).await?;
+    let list = api.get_document_comments(&key, name.number, args.since_version).await?;
     let marks = AuthorMarks::for_run(app);
     let threads = threads(&list.value);
-    let document = format!("{}.d{}", at.key, name.number);
+    let document = document_name(&key, name.number, None);
     match out.mode() {
         Mode::Json => out.json(&list.body)?,
         Mode::Quiet => {

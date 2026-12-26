@@ -33,18 +33,17 @@ pub struct ListArgs {
 /// Lists what waits for the user. Human output is a few lines per question; `--quiet` prints the names and `--json`
 /// the server's body.
 pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.shared).await?;
     let only = match &args.heap {
         Some(typed) => {
             let name = HeapName::parse(typed)?;
             // Checked against the caller's heaps even when typed in full: a mistyped heap would list nothing.
-            let me = client.get::<MeDto>(&["me"], NO_QUERY, &token).await?;
+            let me = client.get::<MeDto>(&["me"], NO_QUERY).await?;
             Some(resolve_heap(name, &me.value)?)
         }
         None => None,
     };
-    let waiting = client.get::<WaitingDto>(&["me", "waiting"], NO_QUERY, &token).await?;
+    let waiting = client.get::<WaitingDto>(&["me", "waiting"], NO_QUERY).await?;
     if out.mode() == Mode::Json {
         return Ok(out.json(&waiting.body)?);
     }

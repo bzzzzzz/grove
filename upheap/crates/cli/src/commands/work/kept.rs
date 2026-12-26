@@ -425,38 +425,7 @@ mod tests {
     use googletest::prelude::*;
 
     use super::*;
-    use crate::client::ClientError;
-
-    fn problem(status: u16) -> ClientError {
-        ClientError::Problem {
-            problem: Box::new(api_types::problem::Problem {
-                code: "some_code".to_owned(),
-                title: "Refused".to_owned(),
-                status,
-                field: None,
-                hint: None,
-                item_key: None,
-                highest: None,
-                merge_reach: None,
-                descendants: None,
-                request_id: None,
-            }),
-            body: String::new(),
-        }
-    }
-
-    fn refused(status: u16) -> CliError {
-        CliError::Client(problem(status))
-    }
-
-    fn unreachable_error() -> CliError {
-        // The cheapest `reqwest::Error` to make: a request to an address that isn't one.
-        let source = reqwest::Client::new().get("not a url").build().map(|_| ()).unwrap_err();
-        CliError::Client(ClientError::Unreachable {
-            server: "http://127.0.0.1:1".to_owned(),
-            source,
-        })
-    }
+    use crate::client::tests::{problem, refused, unreachable_error};
 
     #[gtest]
     fn a_directory_is_unused_from_seven_days_on() {
@@ -486,7 +455,7 @@ mod tests {
         let err = CliError::NoSuchItem {
             name: "k3x9a".to_owned(),
             heap: "ada/work".to_owned(),
-            source: problem(404),
+            source: problem(404, "some_code"),
         };
 
         expect_that!(verdict(Err(&err)), eq(&Verdict::Remove(Reason::NotFound)));

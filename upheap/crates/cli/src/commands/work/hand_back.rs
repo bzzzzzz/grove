@@ -3,12 +3,12 @@
 //! It takes no item: the run knows it. The item's stage doesn't change and nothing opens after it; the item is the
 //! person's again, and the run isn't counted as a failure.
 
-use api_types::work::{HandBackRequestDto, RunDto};
+use api_types::work::HandBackRequestDto;
 use clap::Args;
 
-use super::{current_run, missing_agents};
+use super::{current_run, post_to_run};
 use crate::commands::SharedArgs;
-use crate::output::{Mode, Output};
+use crate::output::Output;
 use crate::{App, CliError};
 
 #[derive(Args, Debug)]
@@ -24,17 +24,13 @@ pub struct HandBackArgs {
 /// Needs `UPHEAP_RUN`.
 pub async fn run(args: HandBackArgs, app: &App, out: &mut Output) -> Result<(), CliError> {
     let run = current_run(app, "hand-back")?.to_owned();
-    let client = app.client(app.server(&args.shared)?)?;
-    let token = app.access_token(&client).await?;
+    let client = app.connect(&args.shared).await?;
     let body = HandBackRequestDto { reason: args.reason };
-    let handed = client
-        .post::<RunDto>(&["work", "runs", &run, "hand-back"], &body, &token)
-        .await
-        .map_err(|err| missing_agents(err, Some(&run)))?;
-    match out.mode() {
-        Mode::Json => out.json(&handed.body)?,
-        Mode::Quiet => {}
-        Mode::Human => out.line(&format!("Handed back: {} is yours again.", handed.value.item.key))?,
-    }
+    let handed = post_to_run(&client, &run, &["hand-back"], &body).await?;
+    out.result(
+        &handed.body,
+        None,
+        &format!("Handed back: {} is yours again.", handed.value.item.key),
+    )?;
     Ok(())
 }

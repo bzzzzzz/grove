@@ -31,7 +31,7 @@ pub struct HttpClients {
 
 impl HttpClients {
     /// The client for requests to `server`.
-    fn for_server(&self, server: &Url) -> Result<reqwest::Client, ClientError> {
+    pub fn for_server(&self, server: &Url) -> Result<reqwest::Client, ClientError> {
         let proxied = uses_proxy(server);
         let shared = if proxied { &self.proxied } else { &self.direct };
         if let Some(http) = shared.get() {
@@ -67,13 +67,20 @@ impl Credential {
     }
 }
 
+/// `request` for a row at `version`, which the server wants in `If-Match`, quoted (`"3"`).
+fn at_version(request: RequestBuilder, version: u32) -> RequestBuilder {
+    request.header(reqwest::header::IF_MATCH, format!("\"{version}\""))
+}
+
 /// The query of a request that has none.
 pub const NO_QUERY: &[(&str, &str)] = &[];
 
-/// A client of one server.
+/// A client of one server, as one caller. Cheap to clone.
+#[derive(Clone)]
 pub struct ApiClient {
     http: reqwest::Client,
     server: Url,
+    credential: Credential,
     time_zone: Option<String>,
     /// The run to write in, sent as `Upheap-Run` with every request.
     run: Option<String>,
@@ -122,18 +129,31 @@ pub enum ClientError {
     },
 }
 
+impl ClientError {
+    /// Whether the server answered `404`: the thing isn't there, or the heap isn't the caller's, which it doesn't tell
+    /// apart.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Problem { problem, .. } if problem.status == 404)
+    }
+
+    /// Whether the server refused with one of `codes`.
+    pub fn has_code(&self, codes: &[&str]) -> bool {
+        matches!(self, Self::Problem { problem, .. } if codes.contains(&problem.code.as_str()))
+    }
+}
+
 impl ApiClient {
-    /// A client of `server`, over one of `http`, that sends `time_zone`, an IANA name, with every request, so labels
-    /// and dates come back in the machine's timezone. Without one, the server uses UTC.
-    pub fn new(http: &HttpClients, server: Url, time_zone: Option<String>) -> Result<Self, ClientError> {
-        let http = http.for_server(&server)?;
-        Ok(Self {
+    /// A client of `server`, over `http`, as the holder of `credential`, that sends `time_zone`, an IANA name, with
+    /// every request, so labels and dates come back in the machine's timezone. Without one, the server uses UTC.
+    pub fn new(http: reqwest::Client, server: Url, credential: Credential, time_zone: Option<String>) -> Self {
+        Self {
             http,
             server,
+            credential,
             time_zone,
             run: None,
             review: None,
-        })
+        }
     }
 
     /// This client writing in `run`, a run ID, when there is one: every request then says so, and the server holds it
@@ -157,43 +177,36 @@ impl ApiClient {
         &self.server
     }
 
-    /// `GET /api/v1/<path>` with `query`, as the holder of `credential`.
+    /// `GET /api/v1/<path>` with `query`.
     pub async fn get<T: DeserializeOwned>(
         &self,
         path: &[&str],
         query: &(impl Serialize + ?Sized),
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(self.http.get(self.api_url(path)).query(query));
-        let response = self.send(request).await?;
-        self.read_json(response).await
+        self.fetch(self.http.get(self.api_url(path)).query(query)).await
     }
 
-    /// `POST /api/v1/<path>` with `body` as JSON, as the holder of `credential`.
+    /// `POST /api/v1/<path>` with `body` as JSON.
     pub async fn post<T: DeserializeOwned>(
         &self,
         path: &[&str],
         body: &(impl Serialize + ?Sized),
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        self.post_with_query(path, NO_QUERY, body, credential).await
+        self.post_with_query(path, NO_QUERY, body).await
     }
 
-    /// `POST /api/v1/<path>` with `bytes` as the body, as `application/octet-stream`, as the holder of `credential`.
+    /// `POST /api/v1/<path>` with `bytes` as the body, as `application/octet-stream`.
     pub async fn post_bytes<T: DeserializeOwned>(
         &self,
         path: &[&str],
         bytes: Vec<u8>,
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(
-            self.http
-                .post(self.api_url(path))
-                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-                .body(bytes),
-        );
-        let response = self.send(request).await?;
-        self.read_json(response).await
+        let request = self
+            .http
+            .post(self.api_url(path))
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(bytes);
+        self.fetch(request).await
     }
 
     /// [`ApiClient::post`] with `query` on the URL.
@@ -202,88 +215,59 @@ impl ApiClient {
         path: &[&str],
         query: &(impl Serialize + ?Sized),
         body: &(impl Serialize + ?Sized),
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(self.http.post(self.api_url(path)).query(query).json(body));
-        let response = self.send(request).await?;
-        self.read_json(response).await
+        self.fetch(self.http.post(self.api_url(path)).query(query).json(body))
+            .await
     }
 
-    /// `DELETE /api/v1/<path>`, for an endpoint that answers with a body, as the holder of `credential`.
-    pub async fn delete<T: DeserializeOwned>(
-        &self,
-        path: &[&str],
-        credential: &Credential,
-    ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(self.http.delete(self.api_url(path)));
-        let response = self.send(request).await?;
-        self.read_json(response).await
+    /// `DELETE /api/v1/<path>`, for an endpoint that answers with a body.
+    pub async fn delete<T: DeserializeOwned>(&self, path: &[&str]) -> Result<Fetched<T>, ClientError> {
+        self.delete_with_query(path, NO_QUERY).await
     }
 
-    /// `DELETE /api/v1/<path>?<query>`, for an endpoint that answers with a body, as the holder of `credential`.
+    /// [`ApiClient::delete`] with `query` on the URL.
     pub async fn delete_with_query<T: DeserializeOwned>(
         &self,
         path: &[&str],
         query: &(impl Serialize + ?Sized),
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(self.http.delete(self.api_url(path)).query(query));
-        let response = self.send(request).await?;
-        self.read_json(response).await
+        self.fetch(self.http.delete(self.api_url(path)).query(query)).await
     }
 
-    /// `DELETE /api/v1/<path>` of the resource at `version`, for an endpoint that answers with a body, as the holder
-    /// of `credential`.
+    /// [`ApiClient::delete`] of the resource at `version`.
     pub async fn delete_at_version<T: DeserializeOwned>(
         &self,
         path: &[&str],
         version: u32,
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(
-            self.http
-                .delete(self.api_url(path))
-                .header(reqwest::header::IF_MATCH, format!("\"{version}\"")),
-        );
-        let response = self.send(request).await?;
-        self.read_json(response).await
+        self.fetch(at_version(self.http.delete(self.api_url(path)), version))
+            .await
     }
 
-    /// `POST /api/v1/<path>` with no body, for an endpoint that answers `204`, as the holder of `credential`.
-    pub async fn post_empty(&self, path: &[&str], credential: &Credential) -> Result<(), ClientError> {
-        let request = credential.apply(self.http.post(self.api_url(path)));
-        let response = self.send(request).await?;
-        if !response.status().is_success() {
-            return Err(self.read_failure(response).await);
-        }
-        Ok(())
+    /// `POST /api/v1/<path>` with no body, for an endpoint that answers `204`.
+    pub async fn post_empty(&self, path: &[&str]) -> Result<(), ClientError> {
+        self.send_for_no_content(self.http.post(self.api_url(path))).await
     }
 
-    /// `POST /api/v1/<path>` with `body` as JSON, for an endpoint that answers `204`, as the holder of `credential`.
+    /// `POST /api/v1/<path>` with `body` as JSON, for an endpoint that answers `204`.
     pub async fn post_for_no_content(
         &self,
         path: &[&str],
         body: &(impl Serialize + ?Sized),
-        credential: &Credential,
     ) -> Result<(), ClientError> {
-        let request = credential.apply(self.http.post(self.api_url(path)).json(body));
-        let response = self.send(request).await?;
-        if !response.status().is_success() {
-            return Err(self.read_failure(response).await);
-        }
-        Ok(())
+        self.send_for_no_content(self.http.post(self.api_url(path)).json(body))
+            .await
     }
 
-    /// `PATCH /api/v1/<path>` with `body` as JSON, for the item or other row at `version`. The server wants the
-    /// version in `If-Match`, quoted (`"3"`), and answers `409 version_conflict` if the row has moved on.
+    /// `PATCH /api/v1/<path>` with `body` as JSON, for the item or other row at `version`, which the server answers
+    /// with `409 version_conflict` if the row has moved on.
     pub async fn patch<T: DeserializeOwned>(
         &self,
         path: &[&str],
         body: &(impl Serialize + ?Sized),
         version: u32,
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        self.patch_with_query(path, NO_QUERY, body, version, credential).await
+        self.patch_with_query(path, NO_QUERY, body, version).await
     }
 
     /// [`ApiClient::patch`] with `query` on the URL.
@@ -293,17 +277,9 @@ impl ApiClient {
         query: &(impl Serialize + ?Sized),
         body: &(impl Serialize + ?Sized),
         version: u32,
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(
-            self.http
-                .patch(self.api_url(path))
-                .query(query)
-                .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
-                .json(body),
-        );
-        let response = self.send(request).await?;
-        self.read_json(response).await
+        let request = self.http.patch(self.api_url(path)).query(query);
+        self.fetch(at_version(request, version).json(body)).await
     }
 
     /// `PUT /api/v1/<path>` with `body` as JSON and no `If-Match`, for an endpoint that says what something should end
@@ -312,46 +288,49 @@ impl ApiClient {
         &self,
         path: &[&str],
         body: &(impl Serialize + ?Sized),
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(self.http.put(self.api_url(path)).json(body));
-        let response = self.send(request).await?;
-        self.read_json(response).await
+        self.put_with_query(path, NO_QUERY, body).await
     }
 
-    /// `PUT /api/v1/<path>?<query>` with `body` as JSON and no `If-Match`, as [`ApiClient::put`] does.
+    /// [`ApiClient::put`] with `query` on the URL.
     pub async fn put_with_query<T: DeserializeOwned>(
         &self,
         path: &[&str],
         query: &(impl Serialize + ?Sized),
         body: &(impl Serialize + ?Sized),
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(self.http.put(self.api_url(path)).query(query).json(body));
-        let response = self.send(request).await?;
-        self.read_json(response).await
+        self.fetch(self.http.put(self.api_url(path)).query(query).json(body))
+            .await
     }
 
-    /// `POST /api/v1/<path>` with `body` as JSON, for the item or other row at `version`: the server wants it in
-    /// `If-Match` as [`ApiClient::patch`] sends it.
+    /// `POST /api/v1/<path>` with `body` as JSON, for the item or other row at `version`, as [`ApiClient::patch`].
     pub async fn post_at_version<T: DeserializeOwned>(
         &self,
         path: &[&str],
         body: &(impl Serialize + ?Sized),
         version: u32,
-        credential: &Credential,
     ) -> Result<Fetched<T>, ClientError> {
-        let request = credential.apply(
-            self.http
-                .post(self.api_url(path))
-                .header(reqwest::header::IF_MATCH, format!("\"{version}\""))
-                .json(body),
-        );
+        self.fetch(at_version(self.http.post(self.api_url(path)), version).json(body))
+            .await
+    }
+
+    /// Sends `request` and reads the body of its answer as `T`.
+    async fn fetch<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<Fetched<T>, ClientError> {
         let response = self.send(request).await?;
         self.read_json(response).await
     }
 
+    /// Sends `request` to an endpoint that answers `204`.
+    async fn send_for_no_content(&self, request: RequestBuilder) -> Result<(), ClientError> {
+        let response = self.send(request).await?;
+        if !response.status().is_success() {
+            return Err(self.read_failure(response).await);
+        }
+        Ok(())
+    }
+
     async fn send(&self, request: RequestBuilder) -> Result<Response, ClientError> {
+        let request = self.credential.apply(request);
         let request = match &self.time_zone {
             Some(zone) => request.header("Time-Zone", zone),
             None => request,
@@ -455,10 +434,45 @@ impl ApiClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use googletest::prelude::*;
 
     use super::*;
+    use crate::CliError;
+
+    /// The server's refusal with `status` and `code`.
+    pub(crate) fn problem(status: u16, code: &str) -> ClientError {
+        ClientError::Problem {
+            problem: Box::new(api_types::problem::Problem {
+                code: code.to_owned(),
+                title: "Refused".to_owned(),
+                status,
+                field: None,
+                hint: None,
+                item_key: None,
+                highest: None,
+                merge_reach: None,
+                descendants: None,
+                request_id: None,
+            }),
+            body: String::new(),
+        }
+    }
+
+    /// The failure of a command whose request was refused with `status`.
+    pub(crate) fn refused(status: u16) -> CliError {
+        CliError::Client(problem(status, "some_code"))
+    }
+
+    /// The failure of a command whose server is out of reach.
+    pub(crate) fn unreachable_error() -> CliError {
+        // The cheapest `reqwest::Error` to make: a request to an address that isn't one.
+        let source = reqwest::Client::new().get("not a url").build().map(|_| ()).unwrap_err();
+        CliError::Client(ClientError::Unreachable {
+            server: "http://127.0.0.1:1".to_owned(),
+            source,
+        })
+    }
 
     #[gtest]
     fn a_server_on_this_machine_is_reached_without_a_proxy() -> googletest::Result<()> {
