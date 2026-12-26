@@ -287,7 +287,7 @@ async fn a_turns_failed_runs_are_stored_and_only_an_open_turn_takes_them() -> Re
     expect_that!(found.is_stuck(), eq(true));
     expect_that!(late, eq(false));
     expect_that!(ended.failed_runs, eq(3));
-    expect_that!(ended.is_open(), eq(false));
+    expect_that!(ended.ended, some(anything()));
     expect_that!(in_heap, is_empty());
     Ok(())
 }

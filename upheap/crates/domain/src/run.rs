@@ -87,15 +87,6 @@ impl RunReached {
             Stage::Defined => Some(Self::Defined),
         }
     }
-
-    /// The stage this is, or `None` for became.
-    pub const fn stage(self) -> Option<Stage> {
-        match self {
-            Self::WithContext => Some(Stage::WithContext),
-            Self::Defined => Some(Stage::Defined),
-            Self::Became => None,
-        }
-    }
 }
 
 /// What a run says it reached, or why it handed the turn back: trimmed, 1 to 2,000 characters.
@@ -735,7 +726,9 @@ mod tests {
     use crate::{HeapId, TeamId, Version};
 
     fn at(minutes: i64) -> Timestamp {
-        Timestamp::from_millis(Duration::from_minutes(minutes).as_millis()).expect("in range")
+        Timestamp::EPOCH
+            .checked_add(Duration::from_minutes(minutes))
+            .expect("in range")
     }
 
     #[gtest]

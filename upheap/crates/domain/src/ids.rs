@@ -1,5 +1,5 @@
-//! Typed IDs, so arguments of different kinds can't be swapped, and coded enums, whose values have stable codes.
-//! Generating new IDs is the caller's job.
+//! Typed IDs, so arguments of different kinds can't be swapped, coded enums, whose values have stable codes, and
+//! numbers counted from 1. Generating new IDs is the caller's job.
 
 use std::fmt;
 
@@ -66,6 +66,56 @@ macro_rules! coded_enum {
     };
 }
 pub(crate) use coded_enum;
+
+/// Declares a number that is given when a row is added, never changes or repeats, and starts at 1.
+macro_rules! number_type {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(u32);
+
+        impl $name {
+            pub const FIRST: Self = Self(1);
+
+            /// `None` for zero.
+            pub const fn new(value: u32) -> Option<Self> {
+                if value == 0 { None } else { Some(Self(value)) }
+            }
+
+            /// A positive integer written in digits, as in a path or on a command line. `None` for anything else, a
+            /// sign and a leading zero included.
+            pub fn parse(raw: &str) -> Option<Self> {
+                crate::text::parse_positive(raw).and_then(Self::new)
+            }
+
+            pub const fn get(self) -> u32 {
+                self.0
+            }
+
+            /// The number after the highest of `existing`, or the first when there are none, so numbers are never
+            /// reused. Saturates instead of wrapping, which nothing real reaches.
+            pub fn after(existing: impl IntoIterator<Item = Self>) -> Self {
+                existing
+                    .into_iter()
+                    .max()
+                    .map_or(Self::FIRST, |highest| Self(highest.0.saturating_add(1)))
+            }
+        }
+
+        impl From<std::num::NonZeroU32> for $name {
+            fn from(value: std::num::NonZeroU32) -> Self {
+                Self(value.get())
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    };
+}
+pub(crate) use number_type;
 
 id_type!(UserId);
 id_type!(TeamId);

@@ -3,48 +3,19 @@
 //! Steps are their own rows with their own versions, so ticking one never conflicts with editing the item
 //! (architecture.md, Data model). They are never deleted: a dropped step stays, shown as dropped.
 
-use crate::ids::coded_enum;
+use crate::ids::{coded_enum, number_type};
 use crate::item::{Item, ItemError, Kind, Title};
-use crate::text::{Context, parse_positive};
+use crate::text::Context;
 use crate::{ItemId, RunId, StepId, Timestamp, UserId, Version};
 
 /// The most steps one task has, dropped ones included. This is the size assumption that lets every response that
 /// carries an item carry all of its steps (architecture.md, Data model).
 pub const MAX_STEPS: usize = 100;
 
-/// A step's number within its item: given when the step is added, never changed and never reused. A step is named
-/// by its item's key and this number, as `k3x9a.3`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct StepNumber(u32);
-
-impl StepNumber {
-    pub const FIRST: Self = Self(1);
-
-    /// `None` for zero.
-    pub const fn new(value: u32) -> Option<Self> {
-        if value == 0 { None } else { Some(Self(value)) }
-    }
-
-    /// A positive integer written in digits, as in a path or on a command line. `None` for anything else, a sign
-    /// and a leading zero included.
-    pub fn parse(raw: &str) -> Option<Self> {
-        parse_positive(raw).and_then(Self::new)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// The number after this one. Saturates instead of wrapping, which no real item reaches.
-    const fn next(self) -> Self {
-        Self(self.0.saturating_add(1))
-    }
-}
-
-impl std::fmt::Display for StepNumber {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
+number_type! {
+    /// A step's number within its item: given when the step is added, never changed and never reused. A step is named
+    /// by its item's key and this number, as `k3x9a.3`.
+    StepNumber
 }
 
 coded_enum! {
@@ -195,11 +166,7 @@ pub fn place_step(item: &Item, steps: &[Step], after: Option<StepNumber>) -> Res
             max: MAX_STEPS,
         });
     }
-    let number = steps
-        .iter()
-        .map(|step| step.number)
-        .max()
-        .map_or(StepNumber::FIRST, StepNumber::next);
+    let number = StepNumber::after(steps.iter().map(|step| step.number));
     let position = match after {
         Some(after) => {
             let Some(previous) = steps.iter().find(|step| step.number == after) else {

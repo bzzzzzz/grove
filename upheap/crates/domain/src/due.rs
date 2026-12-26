@@ -215,7 +215,9 @@ mod tests {
 
     fn day(n: i64) -> Timestamp {
         // 2027-01-01T12:00:00Z plus n days.
-        Timestamp::from_millis(1_798_804_800_000 + Duration::from_days(n).as_millis()).expect("in range")
+        Timestamp::from_millis(1_798_804_800_000)
+            .and_then(|start| start.checked_add(Duration::from_days(n)))
+            .expect("in range")
     }
 
     #[gtest]
@@ -245,9 +247,7 @@ mod tests {
     #[gtest]
     fn until_counts_days_in_the_persons_timezone() {
         let berlin = TimeZone::get("Europe/Berlin").expect("bundled");
-        let later = |minutes: i64| {
-            Timestamp::from_millis(day(0).as_millis() + Duration::from_minutes(minutes).as_millis()).expect("in range")
-        };
+        let later = |minutes: i64| day(0).checked_add(Duration::from_minutes(minutes)).expect("in range");
         // Fri 1 Jan, 22:50 UTC is 23:50 in Berlin; 23:30 UTC is still Friday in UTC but 00:30 on Saturday there.
         let as_of = later(10 * 60 + 50);
         expect_that!(describe_until(later(11 * 60), as_of, &berlin), eq("Sat 00:00"));

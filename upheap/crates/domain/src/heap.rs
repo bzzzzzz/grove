@@ -379,20 +379,13 @@ mod tests {
 
     fn heap(id: u128, name: &str, parent: Option<u128>) -> Heap {
         Heap {
-            id: HeapId::from_uuid(uuid::Uuid::from_u128(id)),
-            team_id: TeamId::from_uuid(uuid::Uuid::from_u128(1000)),
-            slug: Handle::parse(&format!("heap-{id}"), crate::validation::Field::Slug).expect("valid"),
-            name: Name::parse(name).expect("valid"),
-            policy: HeapPolicy::default(),
-            tag_order: Vec::new(),
-            context: None,
-            links: Vec::new(),
-            agents_prepare: false,
-            origin_id: None,
-            archived_at: None,
             parent_id: parent.map(|id| HeapId::from_uuid(uuid::Uuid::from_u128(id))),
-            archived_with_id: None,
-            version: Version::INITIAL,
+            ..Heap::new(
+                HeapId::from_uuid(uuid::Uuid::from_u128(id)),
+                TeamId::from_uuid(uuid::Uuid::from_u128(1000)),
+                Handle::parse(&format!("heap-{id}"), crate::validation::Field::Slug).expect("valid"),
+                Name::parse(name).expect("valid"),
+            )
         }
     }
 
@@ -592,6 +585,26 @@ pub struct Heap {
 }
 
 impl Heap {
+    /// A new active heap with the default policy and nothing else set: with no parent, it is its team's root.
+    pub fn new(id: HeapId, team_id: TeamId, slug: Handle, name: Name) -> Self {
+        Self {
+            id,
+            team_id,
+            slug,
+            name,
+            policy: HeapPolicy::default(),
+            tag_order: Vec::new(),
+            context: None,
+            links: Vec::new(),
+            agents_prepare: false,
+            origin_id: None,
+            archived_at: None,
+            parent_id: None,
+            archived_with_id: None,
+            version: Version::INITIAL,
+        }
+    }
+
     /// Whether this is its team's root heap: the only one with no parent.
     pub const fn is_root(&self) -> bool {
         self.parent_id.is_none()

@@ -293,10 +293,6 @@ impl Turn {
         }
     }
 
-    pub const fn is_open(&self) -> bool {
-        self.ended.is_none()
-    }
-
     /// Where the turn ends, as a list filter reads it: its goal, except that a turn sent all the way goes to done.
     pub const fn going_to(&self) -> Goal {
         match self.reach {
@@ -975,11 +971,11 @@ mod tests {
             user,
             Timestamp::EPOCH,
         );
-        expect_that!(turn.is_open(), eq(true));
+        expect_that!(turn.ended, none());
 
         let ended = turn.take_back(user, Timestamp::EPOCH);
 
-        expect_that!(ended.is_open(), eq(false));
+        expect_that!(ended.ended, some(anything()));
         expect_that!(ended.ended.map(|ended| ended.end), some(eq(TurnEnd::TakenBack)));
         expect_that!(ended.goal, eq(Goal::WithContext));
     }
@@ -1021,7 +1017,7 @@ mod tests {
         expect_that!(next.line, some(eq(&line)));
         expect_that!(next.source, eq(TurnSource::GoAhead));
         expect_that!(next.opened_by, some(eq(person)));
-        expect_that!(next.is_open(), eq(true));
+        expect_that!(next.ended, none());
         expect_that!(redone.is_redoable(), eq(false));
         expect_that!(redone.redone.and_then(|r| r.by), some(eq(person)));
     }
@@ -1149,7 +1145,7 @@ mod run_tests {
     fn reaching_the_goal_ends_the_turn() {
         let ended = open_turn().reached(UserId::from_uuid(Uuid::from_u128(10)), Timestamp::EPOCH);
 
-        expect_that!(ended.is_open(), eq(false));
+        expect_that!(ended.ended, some(anything()));
         expect_that!(ended.ended.map(|ended| ended.end), some(eq(TurnEnd::Reached)));
     }
 
@@ -1171,7 +1167,7 @@ mod run_tests {
     fn handing_a_turn_back_ends_it() {
         let ended = open_turn().handed_back(UserId::from_uuid(Uuid::from_u128(10)), Timestamp::EPOCH);
 
-        expect_that!(ended.is_open(), eq(false));
+        expect_that!(ended.ended, some(anything()));
         expect_that!(ended.ended.map(|ended| ended.end), some(eq(TurnEnd::HandedBack)));
     }
 

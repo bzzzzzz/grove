@@ -851,7 +851,9 @@ mod tests {
     use super::*;
 
     fn at(days: i64) -> Timestamp {
-        Timestamp::from_millis(Duration::from_days(days).as_millis()).expect("in range")
+        Timestamp::EPOCH
+            .checked_add(Duration::from_days(days))
+            .expect("in range")
     }
 
     fn sample_new() -> NewItem {

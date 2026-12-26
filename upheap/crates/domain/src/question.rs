@@ -6,11 +6,11 @@
 
 use crate::document::{DocumentNumber, VersionNumber};
 use crate::heap::Heap;
-use crate::ids::coded_enum;
+use crate::ids::{coded_enum, number_type};
 use crate::item::{Item, ItemError, Kind};
 use crate::run::RunLink;
 use crate::step::{Step, StepNumber, StepState};
-use crate::text::{Context, parse_optional, parse_positive, parse_required};
+use crate::text::{Context, parse_optional, parse_required};
 use crate::turn::Goal;
 use crate::validation::Field;
 use crate::{ItemId, QuestionId, RunId, Timestamp, UserId, ValidationError, Version};
@@ -35,39 +35,10 @@ pub const DONE_PROPOSAL_CHOICES: [&str; 2] = ["Close as done", "Not yet"];
 /// a done proposal.
 pub const AGREE_PICK: u32 = 0;
 
-/// A question's number within its item: given when it is asked, never changed and never reused. A question is named
-/// by its item's key and this number, as `k3x9a.q2`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QuestionNumber(u32);
-
-impl QuestionNumber {
-    pub const FIRST: Self = Self(1);
-
-    /// `None` for zero.
-    pub const fn new(value: u32) -> Option<Self> {
-        if value == 0 { None } else { Some(Self(value)) }
-    }
-
-    /// A positive integer written in digits, as in a path. `None` for anything else, a sign and a leading zero
-    /// included.
-    pub fn parse(raw: &str) -> Option<Self> {
-        parse_positive(raw).and_then(Self::new)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// The number after this one. Saturates instead of wrapping, which no real item reaches.
-    const fn next(self) -> Self {
-        Self(self.0.saturating_add(1))
-    }
-}
-
-impl std::fmt::Display for QuestionNumber {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
+number_type! {
+    /// A question's number within its item: given when it is asked, never changed and never reused. A question is named
+    /// by its item's key and this number, as `k3x9a.q2`.
+    QuestionNumber
 }
 
 coded_enum! {
@@ -700,11 +671,7 @@ pub fn number_question(
     {
         return Err(QuestionError::StepNotFound { number: step });
     }
-    Ok(questions
-        .iter()
-        .map(|question| question.number)
-        .max()
-        .map_or(QuestionNumber::FIRST, QuestionNumber::next))
+    Ok(QuestionNumber::after(questions.iter().map(|question| question.number)))
 }
 
 /// The round of a review of `piece` asked now: one more than the answered reviews of that piece. Open and withdrawn

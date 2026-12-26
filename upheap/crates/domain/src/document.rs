@@ -15,59 +15,10 @@ use pulldown_cmark::Tag;
 use sha2::{Digest, Sha256};
 
 use crate::comment::CommentBody;
-use crate::ids::coded_enum;
+use crate::ids::{coded_enum, number_type};
 use crate::item::Title;
-use crate::text::parse_positive;
 use crate::validation::Field;
 use crate::{DocumentCommentId, DocumentId, DocumentVersionId, ItemId, RunId, Timestamp, UserId, ValidationError};
-
-/// Declares a number that is given when a row is added, never changes or repeats, and starts at 1.
-macro_rules! number_type {
-    ($(#[$meta:meta])* $name:ident) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub struct $name(u32);
-
-        impl $name {
-            pub const FIRST: Self = Self(1);
-
-            /// `None` for zero.
-            pub const fn new(value: u32) -> Option<Self> {
-                if value == 0 { None } else { Some(Self(value)) }
-            }
-
-            /// `None` unless `raw` is a positive integer written in digits.
-            pub fn parse(raw: &str) -> Option<Self> {
-                parse_positive(raw).and_then(Self::new)
-            }
-
-            pub const fn get(self) -> u32 {
-                self.0
-            }
-
-            /// The number after the highest of `existing`, or the first when there are none, so numbers are never
-            /// reused. Saturates instead of wrapping, which nothing real reaches.
-            pub fn after(existing: impl IntoIterator<Item = Self>) -> Self {
-                existing
-                    .into_iter()
-                    .max()
-                    .map_or(Self::FIRST, |highest| Self(highest.0.saturating_add(1)))
-            }
-        }
-
-        impl From<std::num::NonZeroU32> for $name {
-            fn from(value: std::num::NonZeroU32) -> Self {
-                Self(value.get())
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                self.0.fmt(f)
-            }
-        }
-    };
-}
 
 number_type!(
     /// A document's number within its item, as in `k3x9a.d1`.

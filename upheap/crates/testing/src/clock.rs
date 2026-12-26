@@ -1,24 +1,30 @@
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use domain::{Duration, Timestamp};
 use service::Clock;
 
 /// A clock that only moves when told to.
 #[derive(Debug)]
-pub struct ManualClock(AtomicI64);
+pub struct ManualClock(Mutex<Timestamp>);
 
 impl ManualClock {
     pub fn new(start: Timestamp) -> Self {
-        Self(AtomicI64::new(start.as_millis()))
+        Self(Mutex::new(start))
     }
 
     pub fn advance(&self, by: Duration) {
-        self.0.fetch_add(by.as_millis(), Ordering::SeqCst);
+        let mut time = self.time();
+        *time = time.checked_add(by).unwrap_or(Timestamp::EPOCH);
+    }
+
+    /// The time it stands at. A test that failed while it held the lock doesn't fail the others.
+    fn time(&self) -> MutexGuard<'_, Timestamp> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Clock for ManualClock {
     fn now(&self) -> Timestamp {
-        Timestamp::from_millis(self.0.load(Ordering::SeqCst)).unwrap_or(Timestamp::EPOCH)
+        *self.time()
     }
 }
