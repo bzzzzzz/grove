@@ -1174,8 +1174,6 @@ pub enum FactorDto {
     Age,
     Deadline,
     Value,
-    /// A custom parameter.
-    Parameter,
     /// The item's highest-ranked tag in the heap's tag order.
     Tags,
     /// Priority taken on from an item this one blocks.
@@ -1195,7 +1193,6 @@ impl From<Contributor> for ContributorDto {
             Factor::Age => FactorDto::Age,
             Factor::Deadline => FactorDto::Deadline,
             Factor::Value => FactorDto::Value,
-            Factor::Parameter => FactorDto::Parameter,
             Factor::Tags => FactorDto::Tags,
             Factor::Blocks => FactorDto::Blocks,
             Factor::Placement => FactorDto::Placement,

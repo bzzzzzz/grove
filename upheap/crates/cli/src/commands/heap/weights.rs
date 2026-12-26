@@ -3,7 +3,7 @@
 use api_types::heaps::{HeapDto, HeapWeightsPatchDto, HeapWeightsResultDto};
 use api_types::tags::TagListDto;
 use clap::Args;
-use domain::parameter::Weight;
+use domain::weight::Weight;
 
 use crate::client::NO_QUERY;
 use crate::commands::SharedArgs;

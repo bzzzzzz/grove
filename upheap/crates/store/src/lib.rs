@@ -15,7 +15,6 @@ mod error;
 pub mod heap_priorities;
 pub mod heaps;
 pub mod items;
-pub mod parameters;
 pub mod personal_tokens;
 pub mod questions;
 pub mod runs;

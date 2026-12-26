@@ -138,8 +138,7 @@ impl Services {
                 .map(|closed_at| ClosedCursor { closed_at, id: last.id })
         });
 
-        // Each heap builds its own rows, with its tags and parameters; then the rows go
-        // back in the order they were read in.
+        // Each heap builds its own rows, with its tags; then the rows go back in the order they were read in.
         let order: Vec<_> = items.iter().map(|item| item.id).collect();
         let mut rows = HashMap::new();
         for viewable in &viewable {
@@ -179,12 +178,9 @@ impl Services {
     /// At most [`MAX_HEAPS_PER_REQUEST`] heaps are ranked: past that the caller's highest heap priorities are kept,
     /// ties by heap order, and the answer says how many were left out. The counts cover the ranked heaps only.
     ///
-    /// `requested_as_of` is honoured as [`list_ranked`](Self::list_ranked) honours it. `view` must sort by priority:
-    /// the list across heaps has no heap to resolve a sort by parameter against. It filters by tags and options
-    /// only with a `team`, which the caller passes; they must be the team's tags and the options of its parameters
-    /// ([`ServiceError::TagNotInTeam`], [`ServiceError::OptionNotInTeam`]). Options of archived team parameters
-    /// don't filter. A heap that doesn't use every other parameter the options name is left out unranked, as none of
-    /// its items can hold a value for it. Filtering picks rows after each heap is ranked, so the merged order is the
+    /// `requested_as_of` is honoured as [`list_ranked`](Self::list_ranked) honours it. `view` must sort by priority. It
+    /// filters by tags only with a `team`, which the caller passes; they must be the team's tags
+    /// ([`ServiceError::TagNotInTeam`]). Filtering picks rows after each heap is ranked, so the merged order is the
     /// unfiltered one with the other rows taken out. Ranking costs one pass over a heap's non-closed items, so heaps
     /// with none are skipped. Read-only; any member may ask, and nobody sees a heap outside their teams.
     pub async fn list_ranked_across_heaps(

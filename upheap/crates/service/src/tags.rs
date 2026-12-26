@@ -359,7 +359,7 @@ impl Services {
     /// Each item that carries one of them, open or closed, gets the team tag in their place, and so do the heaps' tag
     /// orders (the team tag takes the highest position among them). The heap tags are marked merged. The team tag's
     /// entry lists them; each item's entry says its tag change, so the item's history shows who merged and when.
-    /// Parameters, views and orders follow the merge and get no entries.
+    /// Orders follow the merge and get no entries.
     ///
     /// Size assumption: a merge does a handful of queries per item it reaches while holding every heap lock of the
     /// team, so item writes in the team wait for it. That is fine for merges of up to a few hundred items; there is

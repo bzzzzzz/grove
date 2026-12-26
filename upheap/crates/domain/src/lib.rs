@@ -17,7 +17,6 @@ pub mod ids;
 pub mod item;
 pub mod item_move;
 pub mod list_view;
-pub mod parameter;
 pub mod permission;
 pub mod personal_token;
 pub mod question;
@@ -32,10 +31,11 @@ pub mod time;
 pub mod turn;
 pub mod user;
 pub mod validation;
+pub mod weight;
 
 pub use ids::{
-    AgentId, CommentId, DocumentCommentId, DocumentId, DocumentVersionId, HeapId, ItemId, OptionId, ParameterId,
-    PersonalTokenId, QuestionId, RunId, StepId, TagId, TeamId, TurnId, UserId,
+    AgentId, CommentId, DocumentCommentId, DocumentId, DocumentVersionId, HeapId, ItemId, PersonalTokenId, QuestionId,
+    RunId, StepId, TagId, TeamId, TurnId, UserId,
 };
 pub use time::{Duration, Timestamp};
 pub use validation::ValidationError;

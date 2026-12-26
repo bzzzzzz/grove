@@ -97,9 +97,9 @@ pub struct AuditRun {
 /// One changed field of an audit entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuditChange {
-    /// The field as the diff names it: `title`, `tags`, or `parameters.<id>` for one parameter's value.
+    /// The field as the diff names it: `title` or `tags`.
     pub field: String,
-    /// The field in words: "Title", "Tags", or the parameter's name.
+    /// The field in words: "Title" or "Tags".
     pub label: String,
     /// `None` when it had no value, and for values with no short form.
     pub before: Option<String>,
@@ -159,7 +159,7 @@ impl Services {
         Ok(present_page_off_workers(entries, next, names, runs, tz).await)
     }
 
-    /// Adds what entries made in heaps name: the heaps, their tags, parameters and options, and the items. `home` is
+    /// Adds what entries made in heaps name: the heaps, their tags, and the items. `home` is
     /// the heap the history is read for, and its team, whose names are added whatever the entries are; its items are
     /// looked for first.
     async fn insert_heap_entry_names(
@@ -169,8 +169,8 @@ impl Services {
         home: Option<(HeapId, TeamId)>,
     ) -> Result<(), ServiceError> {
         // An item's history follows it between heaps and teams, and so can a blocker, so what the entries name may be
-        // in any heap of any team they come from: the heaps' names, their tags, parameters and options, and the items.
-        // Size assumption: a team holds a handful of heaps, each with tens of tags and parameters, so all of them are
+        // in any heap of any team they come from: the heaps' names, their tags, and the items.
+        // Size assumption: a team holds a handful of heaps, each with tens of tags, so all of them are
         // loaded on every read. If teams grow to many heaps, load only the heaps the page's entries name, including
         // those in `item_moved` diffs.
         let entry_teams: Vec<TeamId> = entries

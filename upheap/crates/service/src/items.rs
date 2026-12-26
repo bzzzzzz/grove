@@ -8,7 +8,6 @@ use domain::handle::ItemKey;
 use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch};
 use domain::item::{BlockerGone, Item, ItemPatch, ItemSummary, Kind, NewItem, NewOrigin, StateKind, Title};
 use domain::list_view::{ChildrenMode, Group, ListView, RemindersMode};
-use domain::parameter::Parameter;
 use domain::permission::{ItemAllowance, OpenTurn, QuestionAction, allowed_question_actions, item_allowance};
 use domain::question::{Question, QuestionState, changed_since, waits_for_you};
 use domain::ranking::{CURRENT_FORMULA, Contributor, HeldBack, ItemForRanking, RankedItem, rank};
@@ -49,7 +48,7 @@ pub const DEFAULT_PREVIEW_LIMIT: usize = 5;
 /// Most items a ranking preview lists.
 pub const MAX_PREVIEW_LIMIT: usize = 20;
 
-/// An item with its tags, its parameter values, its blocker, and what the caller may do with it.
+/// An item with its tags, its blocker, and what the caller may do with it.
 #[derive(Debug)]
 pub struct ItemView {
     pub item: Item,
@@ -357,9 +356,8 @@ impl Services {
     /// Ranks every non-closed item of the heap except its reminders to come, then shows them as `view` says.
     ///
     /// `requested_as_of` freezes the time input so the order stays stable within a session. It's ignored when
-    /// it's in the future or more than [`MAX_AS_OF_AGE`] old, and the current time is used instead. Every tag and
-    /// option in the view's filter, and the parameter it sorts by, must belong to the heap, or it fails with
-    /// [`ServiceError::TagNotInHeap`], [`ServiceError::OptionNotInHeap`] or [`ParameterError::NotInHeap`].
+    /// it's in the future or more than [`MAX_AS_OF_AGE`] old, and the current time is used instead. Every tag in
+    /// the view's filter must belong to the heap, or it fails with [`ServiceError::TagNotInHeap`].
     pub async fn list_ranked(
         &self,
         principal: Principal,
@@ -402,8 +400,7 @@ impl Services {
         self.show_ranking(heap, caller, as_of, now, view, open).await
     }
 
-    /// [`rank_heap_list`](Self::rank_heap_list) without checking that the view's tags, options and sort parameter
-    /// belong to `heap`, for a heap ranked under the view of another.
+    /// [`rank_heap_list`](Self::rank_heap_list) without checking that the view's tags belong to `heap`, for a heap ranked under the view of another.
     pub(crate) async fn rank_heap_list_unchecked(
         &self,
         heap: Heap,
@@ -682,8 +679,7 @@ impl Services {
     /// stored weights changed by `draft`, each with its position under the stored weights. Nothing is saved. Any
     /// member may ask, and an archived heap can be previewed.
     ///
-    /// A parameter in the draft must be one in use of the heap ([`ParameterError::NotInHeap`],
-    /// [`ParameterError::Archived`]) and listed once ([`ValidationError::DuplicateParameter`]). A draft tag order
+    /// A draft tag order
     /// holds only tags of the heap ([`ServiceError::TagNotInHeap`]), each once ([`ValidationError::DuplicateTag`]).
     pub async fn preview_ranking(
         &self,
@@ -694,7 +690,7 @@ impl Services {
     ) -> Result<RankingPreview, ServiceError> {
         let access = authorize_heap(&self.db, principal, heap_id).await?;
         let as_of = self.now();
-        let (items, stored_parameters) = load_ranked_items(&self.db, heap_id, as_of).await?;
+        let items = load_ranked_items(&self.db, heap_id, as_of).await?;
         let heap_tags = store::tags::list_tags(&self.db, heap_id).await?;
         let tag_order = ordered_tags(&access.heap.tag_order, &heap_tags);
         let drafted_tag_order = match &draft.tag_order {
@@ -711,22 +707,8 @@ impl Services {
         let drafted_policy = draft.heap.apply(&access.heap.policy);
 
         let view = ListView::default();
-        let current = ranked_group(
-            &view,
-            &items,
-            &access.heap.policy,
-            &stored_parameters,
-            &tag_order,
-            as_of,
-        );
-        let drafted = ranked_group(
-            &view,
-            &items,
-            &drafted_policy,
-            &stored_parameters,
-            &drafted_tag_order,
-            as_of,
-        );
+        let current = ranked_group(&view, &items, &access.heap.policy, &tag_order, as_of);
+        let drafted = ranked_group(&view, &items, &drafted_policy, &drafted_tag_order, as_of);
         let current_positions: HashMap<ItemId, usize> =
             current.iter().enumerate().map(|(i, id)| (*id, i + 1)).collect();
         let by_id: HashMap<ItemId, &Item> = items.iter().map(|item| (item.id, item)).collect();
@@ -860,8 +842,7 @@ impl Services {
     }
 
     /// Adds an item to the heap: open, or blocked when `fields.blocked_by` names the item it waits for. Every tag must
-    /// belong to the heap, or it fails with [`ServiceError::TagNotInHeap`]. Every value must be an option in use of a
-    /// parameter in use of the heap ([`ParameterError::NotInHeap`], [`ParameterError::OptionNotInParameter`]). The
+    /// belong to the heap, or it fails with [`ServiceError::TagNotInHeap`]. The
     /// blocker is checked as an edit's is ([`ServiceError::BlockerNotInHeap`], [`ServiceError::BlockerClosed`]).
     ///
     /// With `fields.origin` the item is made from another, in a split: the origin must be an open note of this heap
@@ -1609,8 +1590,8 @@ async fn held_with_note_of(
     }))
 }
 
-/// The view of `item`, with its steps, questions and comments, as the caller sees it in `heap` at `now`. It reads the heap's tags
-/// and parameters, the blocker and the users, so it can run inside the transaction that wrote the item.
+/// The view of `item`, with its steps, questions and comments, as the caller sees it in `heap` at `now`. It reads the heap's tags,
+/// the blocker and the users, so it can run inside the transaction that wrote the item.
 pub(crate) async fn build_item_view(
     db: &impl ConnectionTrait,
     heap: &Heap,
@@ -1971,7 +1952,7 @@ pub(crate) async fn build_comment_views(
 }
 
 /// The open items of the heap (open, in progress, blocked) split into those that rank and its reminders to come at
-/// `now`, and its parameters in use. The items come without their descriptions (`list_items_in_states`), so
+/// `now`. The items come without their descriptions (`list_items_in_states`), so
 /// none of them may be written back. This is where reminders to come leave the ranking: every list, the agents'
 /// queue and Waiting for me read the heap's open items through it. The split is at the server's `now`, not at the
 /// time a list ranks at, so a reminder whose date has come is ranked even in a list frozen from before it.
@@ -1979,13 +1960,12 @@ pub(crate) async fn load_open_items(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
     now: Timestamp,
-) -> Result<(Vec<Item>, Vec<Item>, Vec<Parameter>), StoreError> {
+) -> Result<(Vec<Item>, Vec<Item>), StoreError> {
     let (to_come, items) = store::items::list_items_in_states(db, heap_id, &StateKind::OPEN)
         .await?
         .into_iter()
         .partition(|item| item.is_to_come(now));
-    let parameters = store::parameters::list_parameters(db, heap_id).await?;
-    Ok((items, to_come, parameters))
+    Ok((items, to_come))
 }
 
 /// [`load_open_items`] without the reminders to come.
@@ -1993,9 +1973,9 @@ async fn load_ranked_items(
     db: &impl ConnectionTrait,
     heap_id: HeapId,
     now: Timestamp,
-) -> Result<(Vec<Item>, Vec<Parameter>), StoreError> {
-    let (items, _, parameters) = load_open_items(db, heap_id, now).await?;
-    Ok((items, parameters))
+) -> Result<Vec<Item>, StoreError> {
+    let (items, _) = load_open_items(db, heap_id, now).await?;
+    Ok(items)
 }
 
 /// A heap's open items, ranked.
@@ -2010,7 +1990,7 @@ pub(crate) struct OpenRanking {
 }
 
 /// Ranks every open item of the heap that isn't a reminder to come at `now`, at `as_of` and under its stored
-/// weights and tag order, as its list does, and returns the items, parameters and tags with the ranking, and the
+/// weights and tag order, as its list does, and returns the items and tags with the ranking, and the
 /// reminders left out.
 /// Every ranked item is ranked, because a blocker inherits from what it blocks even when that is left out of what a
 /// caller shows. The one place that says how a heap's current order is made, so no list drifts from another.
@@ -2020,13 +2000,12 @@ pub(crate) async fn rank_open_items(
     as_of: Timestamp,
     now: Timestamp,
 ) -> Result<OpenRanking, StoreError> {
-    let (items, to_come, parameters) = load_open_items(db, heap.id, now).await?;
+    let (items, to_come) = load_open_items(db, heap.id, now).await?;
     let inputs: Vec<ItemForRanking<'_>> = items.iter().map(ItemForRanking::from).collect();
     let tags = store::tags::list_tags(db, heap.id).await?;
     let ranking = rank(
         CURRENT_FORMULA,
         &heap.policy,
-        &parameters,
         &ordered_tags(&heap.tag_order, &tags),
         &inputs,
         as_of,
@@ -2073,12 +2052,11 @@ fn ranked_group(
     view: &ListView,
     items: &[Item],
     policy: &HeapPolicy,
-    parameters: &[Parameter],
     tag_order: &[&Tag],
     as_of: Timestamp,
 ) -> Vec<ItemId> {
     let inputs: Vec<ItemForRanking<'_>> = items.iter().map(ItemForRanking::from).collect();
-    let ranking = rank(CURRENT_FORMULA, policy, parameters, tag_order, &inputs, as_of);
+    let ranking = rank(CURRENT_FORMULA, policy, tag_order, &inputs, as_of);
     let by_id: HashMap<ItemId, &Item> = items.iter().map(|item| (item.id, item)).collect();
     let mut group: Vec<&Item> = ranking
         .iter()

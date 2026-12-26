@@ -81,8 +81,6 @@ id_type!(TurnId);
 id_type!(RunId);
 id_type!(AgentId);
 id_type!(TagId);
-id_type!(ParameterId);
-id_type!(OptionId);
 id_type!(
     /// A personal token (`domain::personal_token`).
     PersonalTokenId

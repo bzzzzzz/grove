@@ -94,14 +94,14 @@ pub(crate) async fn find_item_locking_in(
     Ok(item)
 }
 
-/// Begins a write that reaches every heap of a team (its tags, its parameters, or its heap tree): a transaction holding the lock of every heap of the team, in heap
+/// Begins a write that reaches every heap of a team (its tags or its heap tree): a transaction holding the lock of every heap of the team, in heap
 /// ID order, with the caller's membership and the heaps as read under those locks.
 ///
 /// The heap IDs are read before the transaction, so the locks come before every other read in it (on MySQL a
 /// transaction's first plain read fixes its snapshot). Under the locks they are read again: a heap made in between
-/// could already hold a heap tag or parameter of the name this write takes, so if the set changed, the transaction
+/// could already hold a heap tag of the name this write takes, so if the set changed, the transaction
 /// is dropped and the write starts again with the new set. A heap made after that read meets this write on the team's
-/// lowest heap, which a heap tag or parameter write locks shared first (see [`authorize_heap_write_under_team`]). A
+/// lowest heap, which a heap tag write locks shared first (see [`authorize_heap_write_under_team`]). A
 /// team with no heaps has no lowest heap, so there the write locks the team row instead: making a heap checks the team row's key, so it waits for
 /// this write, and with no heaps there is no item write to deadlock with.
 pub(crate) async fn begin_team_write(
@@ -138,7 +138,7 @@ pub(crate) async fn team_heap_ids(db: &impl ConnectionTrait, team_id: TeamId) ->
     Ok(ids)
 }
 
-/// The team's lowest heap ID when it isn't `heap_id` itself, read before a heap tag or parameter write's transaction
+/// The team's lowest heap ID when it isn't `heap_id` itself, read before a heap tag write's transaction
 /// begins (see [`authorize_heap_write_under_team`]). `None` for the lowest heap itself, and for a heap that doesn't
 /// exist. Heaps are never deleted and never change team, and their IDs are UUIDv7, rising with the time they were made, so the lowest one
 /// stays the lowest, as long as the servers' clocks agree to within the age of the team's first heap.
@@ -153,10 +153,10 @@ pub(crate) async fn lower_team_heap(
     Ok(lowest.filter(|lowest| *lowest != heap_id))
 }
 
-/// For a write that reaches every heap of a team (its tags, its parameters, or its heap tree): locks each heap of the team (`heap_ids`, from [`team_heap_ids`]) in
+/// For a write that reaches every heap of a team (its tags or its heap tree): locks each heap of the team (`heap_ids`, from [`team_heap_ids`]) in
 /// heap ID order, then checks the team is the caller's. Returns the heaps as read under their locks.
 ///
-/// A merge writes items, parameters, views and heaps in every heap of the team, so it waits for the item writes in
+/// A merge writes items and heaps in every heap of the team, so it waits for the item writes in
 /// flight and holds the others off, each of which holds its heap row. The locks come before every other read, so
 /// the plain reads after them see what a competing write committed (on MySQL a transaction's first plain read fixes
 /// its snapshot). A team that isn't the caller's gets [`ServiceError::NotFound`], as for a missing team.

@@ -47,20 +47,18 @@ impl Services {
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
         // Locking reads of the item rows after the heap lock, so concurrent placements work from each other's
-        // placements even on MySQL. Tags and values are plain reads: a concurrent edit to them can put the item a place
+        // placements even on MySQL. Tags are plain reads: a concurrent edit to them can put the item a place
         // off, which placing it again fixes.
         let ranked: Vec<Item> = store::items::list_items_in_states_locking(&txn, access.heap.id, &StateKind::OPEN)
             .await?
             .into_iter()
             .filter(|open| !open.is_to_come(now))
             .collect();
-        let parameters = store::parameters::list_parameters_locking(&txn, access.heap.id).await?;
         let tags = store::tags::list_tags(&txn, access.heap.id).await?;
         let inputs: Vec<ItemForRanking<'_>> = ranked.iter().map(ItemForRanking::from).collect();
         let placement = placement_for(
             CURRENT_FORMULA,
             &access.heap.policy,
-            &parameters,
             &ordered_tags(&access.heap.tag_order, &tags),
             &inputs,
             &ItemForRanking::from(&item),

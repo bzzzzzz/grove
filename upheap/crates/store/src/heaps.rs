@@ -2,8 +2,8 @@
 
 use domain::handle::Handle;
 use domain::heap::{Heap, HeapLink, HeapPolicy};
-use domain::parameter::Weight;
 use domain::text::{Context, Name};
+use domain::weight::Weight;
 use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,

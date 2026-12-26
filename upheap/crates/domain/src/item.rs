@@ -1,12 +1,12 @@
 //! Items and their state machine.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::handle::ItemKey;
 use crate::ids::coded_enum;
 use crate::text::{parse_optional, parse_required};
 use crate::validation::{Field, ValidationError};
-use crate::{Duration, HeapId, ItemId, OptionId, ParameterId, RunId, TagId, Timestamp, UserId, Version};
+use crate::{Duration, HeapId, ItemId, RunId, TagId, Timestamp, UserId, Version};
 
 /// The most items that aren't closed a heap may hold, reminders to come counted. A size assumption: a heap's
 /// non-closed items are read and ranked together. A heap already over it keeps working; only adding to it is refused.
@@ -514,10 +514,6 @@ pub struct Item {
     /// joined the list: its date, or the change if that came first, so its age counts from then.
     pub arrives_at: Option<Timestamp>,
     pub tags: BTreeSet<TagId>,
-    /// An option for each custom parameter that is set. Unset parameters are left out, and rank as their
-    /// lowest-priority option. A closed item may keep an option or a parameter that was archived since; reopening it
-    /// brings them up to date (`parameter::current_values`).
-    pub parameters: BTreeMap<ParameterId, OptionId>,
     pub created_at: Timestamp,
     /// Who added it. `None` only for an item added before creators were stored whose `item_created` audit entry
     /// couldn't be found to fill it in.
@@ -596,7 +592,6 @@ impl Item {
             due: fields.due,
             arrives_at: fields.arrives_at,
             tags: fields.tags,
-            parameters: BTreeMap::new(),
             created_at: now,
             created_by: Some(created_by),
             origin_id: fields.origin.map(|origin| origin.item_id),
@@ -788,18 +783,12 @@ impl Item {
         Ok((edited != *self).then_some(edited))
     }
 
-    /// The item as it is after it moves to `heap_id` under `key`, carrying `tags` and `parameters` of that heap (see
+    /// The item as it is after it moves to `heap_id` under `key`, carrying `tags` of that heap (see
     /// [`crate::item_move::carry_over`]). Everything else stays, and so does the version, which the store bumps on
     /// write. Its placement goes, since it was about the list the item left. An item that waits for another item still waits, with nobody picked: its blocker is in the heap it
     /// left. Its reason stays: it is about the world outside the heap.
     /// The items that waited for this one keep it as their blocker, now gone ([`Item::blocker_gone`]).
-    pub fn moved_to(
-        &self,
-        heap_id: HeapId,
-        key: ItemKey,
-        tags: BTreeSet<TagId>,
-        parameters: BTreeMap<ParameterId, OptionId>,
-    ) -> Self {
+    pub fn moved_to(&self, heap_id: HeapId, key: ItemKey, tags: BTreeSet<TagId>) -> Self {
         let state = match &self.state {
             ItemState::Blocked { reason, .. } => ItemState::Blocked {
                 by: None,
@@ -811,7 +800,6 @@ impl Item {
             heap_id,
             key,
             tags,
-            parameters,
             state,
             placement: None,
             ..self.clone()
@@ -1438,7 +1426,6 @@ mod tests {
             HeapId::from_uuid(Uuid::from_u128(9)),
             crate::handle::ItemKey::parse("c8c8c").expect("valid"),
             BTreeSet::new(),
-            BTreeMap::new(),
         );
         expect_that!(moved.placement, none());
     }
@@ -1465,7 +1452,6 @@ mod tests {
             HeapId::from_uuid(Uuid::from_u128(9)),
             crate::handle::ItemKey::parse("c8c8c").expect("valid"),
             BTreeSet::new(),
-            BTreeMap::new(),
         );
         expect_that!(moved.state.kind(), eq(StateKind::Blocked));
         expect_that!(moved.blocked_by(), none());

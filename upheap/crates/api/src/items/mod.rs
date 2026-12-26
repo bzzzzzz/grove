@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use domain::heap::HeapPolicyPatch;
 use domain::item::{ItemPatch, StateKind};
-use domain::parameter::Weight;
+use domain::weight::Weight;
 use domain::{HeapId, ItemId, TagId, Timestamp, ValidationError, Version};
 use service::ServiceError;
 use service::items::{ClosedCursor, WeightsDraft, parse_preview_limit};

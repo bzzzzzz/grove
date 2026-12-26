@@ -39,9 +39,8 @@ impl MoveOutcome {
 impl Services {
     /// Moves the item to `to_heap`, a heap the caller may edit items in, of the item's team or another, if the item is
     /// still at version `expected`. It keeps its context, steps, questions, comments, turn, runs and history. It keeps
-    /// its key unless the target heap has an item with it, and then gets a new one. Its tags and values carry over
-    /// where the target heap has a tag of the same name, or a parameter in use and an option in use of the same names
-    /// ([`domain::item_move::carry_over`]); the rest are dropped. It stays in its state, and a blocked item stays
+    /// its key unless the target heap has an item with it, and then gets a new one. Its tags carry over
+    /// where the target heap has a tag of the same name ([`domain::item_move::carry_over`]); the rest are dropped. It stays in its state, and a blocked item stays
     /// blocked with nobody picked. Items of the heap it leaves that waited for it stay blocked by it, and wait for
     /// the person, as their blocker is gone ([`domain::item::Item::blocker_gone`]); if it comes back, it holds them
     /// again.
@@ -134,15 +133,8 @@ impl Services {
         self.ensure_heap_has_room(&txn, to_heap).await?;
 
         let source_tags = store::tags::list_tags(&txn, from_heap).await?;
-        let source_parameters = store::parameters::list_parameters_locking(&txn, from_heap).await?;
         let target_tags = store::tags::list_tags(&txn, to_heap).await?;
-        let target_parameters = store::parameters::list_parameters_locking(&txn, to_heap).await?;
-        let carried = carry_over(
-            &item.tags,
-            &item.parameters,
-            (&source_tags, &source_parameters),
-            (&target_tags, &target_parameters),
-        );
+        let carried = carry_over(&item.tags, &source_tags, &target_tags);
 
         ensure_tags_in_use(&txn, &carried.tags).await?;
 
@@ -155,7 +147,7 @@ impl Services {
             item.key
         };
 
-        let moved = item.moved_to(to_heap, key, carried.tags, carried.parameters);
+        let moved = item.moved_to(to_heap, key, carried.tags);
         let saved =
             store::items::update_item(&txn, &moved, expected, now)
                 .await?
@@ -198,7 +190,6 @@ impl Services {
             across_teams,
             key_changed = key != item.key,
             tags_dropped = carried.tags_dropped,
-            values_dropped = carried.values_dropped,
             "item moved"
         );
         Ok(MoveOutcome::Moved(view))

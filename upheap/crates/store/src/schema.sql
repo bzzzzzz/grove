@@ -140,41 +140,6 @@ CREATE TABLE item_tags (
 );
 CREATE INDEX idx_item_tags_tag ON item_tags (tag_id);
 
-CREATE TABLE parameter_options (
-    id char(36) NOT NULL PRIMARY KEY,
-    parameter_id char(36) NOT NULL,
-    label varchar(50) NOT NULL,
-    position integer NOT NULL,
-    archived_at integer NULL,
-    replaced_by_option_id char(36) NULL,
-    FOREIGN KEY (parameter_id) REFERENCES parameters (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (replaced_by_option_id) REFERENCES parameter_options (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_parameter_options_parameter ON parameter_options (parameter_id);
-
-CREATE TABLE parameter_tags (
-    parameter_id char(36) NOT NULL,
-    tag_id char(36) NOT NULL,
-    added_at integer NOT NULL,
-    removed_at integer NULL,
-    PRIMARY KEY (parameter_id, tag_id),
-    FOREIGN KEY (parameter_id) REFERENCES parameters (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (tag_id) REFERENCES tags (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_parameter_tags_tag ON parameter_tags (tag_id);
-
-CREATE TABLE item_parameter_values (
-    item_id char(36) NOT NULL,
-    parameter_id char(36) NOT NULL,
-    option_id char(36) NULL,
-    PRIMARY KEY (item_id, parameter_id),
-    FOREIGN KEY (item_id) REFERENCES items (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (parameter_id) REFERENCES parameters (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (option_id) REFERENCES parameter_options (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_item_parameter_values_parameter ON item_parameter_values (parameter_id);
-CREATE INDEX idx_item_parameter_values_option ON item_parameter_values (option_id);
-
 CREATE TABLE item_steps (
     id char(36) NOT NULL PRIMARY KEY,
     item_id char(36) NOT NULL,
@@ -354,44 +319,6 @@ CREATE TABLE item_former_handles (
     FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 );
 CREATE INDEX idx_item_former_handles_handle ON item_former_handles (heap_id, "key");
-
-CREATE TABLE parameters (
-    id char(36) NOT NULL PRIMARY KEY,
-    heap_id char(36) NULL REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    team_id char(36) NULL REFERENCES teams (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    name varchar(50) NOT NULL,
-    weight integer NOT NULL,
-    created_at bigint NOT NULL,
-    archived_at bigint NULL,
-    version integer NOT NULL
-);
-CREATE INDEX idx_parameters_heap ON parameters (heap_id);
-CREATE INDEX idx_parameters_team ON parameters (team_id);
-
-CREATE TABLE heap_parameters (
-    heap_id char(36) NOT NULL,
-    parameter_id char(36) NOT NULL,
-    weight integer NOT NULL,
-    used_at integer NOT NULL,
-    stopped_at integer NULL,
-    PRIMARY KEY (heap_id, parameter_id),
-    FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (parameter_id) REFERENCES parameters (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_heap_parameters_parameter ON heap_parameters (parameter_id);
-
-CREATE TABLE heap_parameter_tags (
-    heap_id char(36) NOT NULL,
-    parameter_id char(36) NOT NULL,
-    tag_id char(36) NOT NULL,
-    added_at integer NOT NULL,
-    removed_at integer NULL,
-    PRIMARY KEY (heap_id, parameter_id, tag_id),
-    FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (parameter_id) REFERENCES parameters (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (tag_id) REFERENCES tags (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_heap_parameter_tags_tag ON heap_parameter_tags (tag_id);
 
 CREATE TABLE agent_heaps (
     user_id char(36) NOT NULL,

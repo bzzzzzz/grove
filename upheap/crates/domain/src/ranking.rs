@@ -8,10 +8,6 @@
 //! item ages. Ideas age slowly, so an old idea doesn't climb past fresh work someone is waiting for; critical items
 //! age fast, because every day they wait costs more.
 //!
-//! **Custom parameters** count like the heap's own factors: each parameter in use adds its weight times where the
-//! item's option sits in the parameter's order, from 1 for the first option to 0 for the last. An unset value
-//! counts as the last option (product.md, Items §4), and an archived option as the option that replaced it.
-//!
 //! **Tags** take part through the heap's tag order: an item's highest-ranked tag among those in the order scores
 //! from 1 for the first tag down to 0 for the last, times the Tags weight. An item with no ranked tag sits at the
 //! middle, 0.5, so tags lift an item above the untagged and a tag low in the order pushes it below. Its other tags
@@ -32,22 +28,20 @@
 //! chains. The blocking edges form a forest because cycles are refused on write; the walk still tolerates a cycle
 //! in stored data by ignoring the edge that closes it.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use crate::due::fuzzy_label;
 use crate::heap::HeapPolicy;
 use crate::item::{Due, Item, Need, Placement, Size};
-use crate::parameter::Parameter;
 use crate::tag::Tag;
-use crate::{ItemId, OptionId, ParameterId, TagId, Timestamp};
+use crate::{ItemId, TagId, Timestamp};
 
 /// A named version of the scoring formula.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormulaVersion {
     /// V3 plus placement; items with no placement rank as V3 did.
     ///
-    /// V3 is V2 plus the Tags factor; with the Tags weight at 0 every score is V2's. V2 is a weighted sum of need, age scaled by need, deadline proximity, value per effort and the custom
-    /// parameters. It replaced `V1`, which had no need: items it ranked all count as expected, so they mostly kept
+    /// V3 is V2 plus the Tags factor; with the Tags weight at 0 every score is V2's. V2 is a weighted sum of need, age scaled by need, deadline proximity and value per effort. It replaced `V1`, which had no need: items it ranked all count as expected, so they mostly kept
     /// their order, except that a blocker, which takes on 1.1 times the score of what it blocks, could move above
     /// an item it was just below.
     V4,
@@ -79,8 +73,6 @@ pub struct ItemForRanking<'a> {
     pub due: Option<Due>,
     /// The item this one waits for. Ignored when that item isn't among the ranked items.
     pub blocked_by: Option<ItemId>,
-    /// The item's option for each custom parameter that is set.
-    pub parameters: &'a BTreeMap<ParameterId, OptionId>,
     /// The item's tags; only those in the heap's tag order count.
     pub tags: &'a BTreeSet<TagId>,
     /// The multiplier a person placed the item with.
@@ -98,7 +90,6 @@ impl<'a> From<&'a Item> for ItemForRanking<'a> {
             impact: item.impact,
             due: item.due,
             blocked_by: item.blocked_by(),
-            parameters: &item.parameters,
             tags: &item.tags,
             placement: item.placement.map(Placement::get),
         }
@@ -112,8 +103,6 @@ pub enum Factor {
     Age,
     Deadline,
     Value,
-    /// A custom parameter.
-    Parameter,
     /// The item's highest-ranked tag in the heap's tag order.
     Tags,
     /// Priority inherited from an item this one blocks.
@@ -168,24 +157,21 @@ pub struct RankedItem {
     pub held_back_by: Vec<HeldBack>,
 }
 
-/// Ranks `items` under `policy` and the heap's `parameters` at `as_of`, highest priority first. Archived
-/// parameters don't count. `tag_order` is the heap's ranked tags, the highest first.
+/// Ranks `items` under `policy` at `as_of`, highest priority first. `tag_order` is the heap's ranked tags, the highest first.
 ///
 /// An item that blocks others ranks at least as high as each of them. Ties go to the item that blocks the longer
 /// chain, then to the older item, then to the lower ID, so the order is fully deterministic.
 pub fn rank(
     formula: FormulaVersion,
     policy: &HeapPolicy,
-    parameters: &[Parameter],
     tag_order: &[&Tag],
     items: &[ItemForRanking<'_>],
     as_of: Timestamp,
 ) -> Vec<RankedItem> {
-    let parameters: Vec<&Parameter> = parameters.iter().filter(|p| !p.is_archived()).collect();
     let boost = blocker_boost(formula);
     let components: Vec<Vec<Component>> = items
         .iter()
-        .map(|item| score_components(formula, policy, &parameters, tag_order, item, as_of))
+        .map(|item| score_components(formula, policy, tag_order, item, as_of))
         .collect();
     let own: Vec<f64> = components.iter().map(|c| c.iter().map(|c| c.value).sum()).collect();
     // Pass 1: the scores the items would have with no placement.
@@ -322,7 +308,6 @@ pub enum PlaceError {
 pub fn placement_for(
     formula: FormulaVersion,
     policy: &HeapPolicy,
-    parameters: &[Parameter],
     tag_order: &[&Tag],
     items: &[ItemForRanking<'_>],
     item: &ItemForRanking<'_>,
@@ -337,7 +322,7 @@ pub fn placement_for(
             ..*other
         })
         .collect();
-    let ranking = rank(formula, policy, parameters, tag_order, &others_placed, as_of);
+    let ranking = rank(formula, policy, tag_order, &others_placed, as_of);
     let others: Vec<&RankedItem> = ranking.iter().filter(|ranked| ranked.item_id != item.id).collect();
     let anchor = others
         .iter()
@@ -352,7 +337,7 @@ pub fn placement_for(
             ..*other
         })
         .collect();
-    let unplaced = rank(formula, policy, parameters, tag_order, &all_cleared, as_of);
+    let unplaced = rank(formula, policy, tag_order, &all_cleared, as_of);
     let unplaced_score_of = |id: ItemId| {
         unplaced
             .iter()
@@ -420,7 +405,7 @@ const BEYOND_ANCHOR: f64 = 1.1;
 /// What keeps `item` from ranking higher: a low need, no due date and unset sizes and a tag low in the order, each only while its factor
 /// counts, since otherwise changing it would move nothing. The need counts through its weight and through the
 /// age factor, which it scales. Unset values count as the lowest (product.md, Items §4), and the item answers
-/// "why isn't this higher?" with them (Priority §6). Custom parameters are not named.
+/// "why isn't this higher?" with them (Priority §6).
 fn find_gaps(
     formula: FormulaVersion,
     policy: &HeapPolicy,
@@ -568,13 +553,12 @@ struct Component {
 fn score_components(
     formula: FormulaVersion,
     policy: &HeapPolicy,
-    parameters: &[&Parameter],
     tag_order: &[&Tag],
     item: &ItemForRanking<'_>,
     as_of: Timestamp,
 ) -> Vec<Component> {
     match formula {
-        FormulaVersion::V4 => v4::components(policy, parameters, tag_order, item, as_of),
+        FormulaVersion::V4 => v4::components(policy, tag_order, item, as_of),
     }
 }
 
@@ -635,7 +619,6 @@ mod v4 {
     use super::{Component, Factor, ItemForRanking, best_tag, fuzzy_label};
     use crate::heap::HeapPolicy;
     use crate::item::{Due, Need, Size};
-    use crate::parameter::Parameter;
     use crate::tag::Tag;
     use crate::{Duration, Timestamp};
 
@@ -658,7 +641,6 @@ mod v4 {
 
     pub(super) fn components(
         policy: &HeapPolicy,
-        parameters: &[&Parameter],
         tag_order: &[&Tag],
         item: &ItemForRanking<'_>,
         as_of: Timestamp,
@@ -671,7 +653,6 @@ mod v4 {
         if let Some(due) = item.due {
             components.push(deadline(policy.deadline_weight.get(), due, as_of));
         }
-        components.extend(parameters.iter().filter_map(|parameter| custom(parameter, item)));
         // Last, so a tie in the contributors goes to the other factor: most items are expected, which says less.
         components.push(need(policy.need_weight.get(), item.need));
         components
@@ -691,26 +672,6 @@ mod v4 {
             value: f64::from(weight) * raw,
             label,
         }
-    }
-
-    /// Where the item's option sits in the parameter's order: 1 for the first, 0 for the last. Unset values add
-    /// nothing, the same as the last option; so a parameter with a single option adds nothing either.
-    fn custom(parameter: &Parameter, item: &ItemForRanking<'_>) -> Option<Component> {
-        let value = item
-            .parameters
-            .get(&parameter.id)
-            .and_then(|option| parameter.resolve(*option))?;
-        let last = parameter.options.len().saturating_sub(1);
-        let raw = if last == 0 {
-            0.0
-        } else {
-            (last - value.rank) as f64 / last as f64
-        };
-        Some(Component {
-            factor: Factor::Parameter,
-            value: f64::from(parameter.weight.get()) * raw,
-            label: format!("{}: {}", parameter.name.as_str(), value.option.label.as_str()),
-        })
     }
 
     /// What skipping the item costs. The steps are set against the deadline factor, so they read in its terms: a
@@ -853,7 +814,7 @@ mod tests {
 
     use super::*;
     use crate::Duration;
-    use crate::parameter::Weight;
+    use crate::weight::Weight;
 
     fn day(n: i64) -> Timestamp {
         Timestamp::from_millis(1_798_804_800_000 + Duration::from_days(n).as_millis()).expect("in range")
@@ -863,7 +824,6 @@ mod tests {
         ItemId::from_uuid(Uuid::from_u128(n))
     }
 
-    static NO_VALUES: BTreeMap<ParameterId, OptionId> = BTreeMap::new();
     static NO_TAGS: BTreeSet<TagId> = BTreeSet::new();
 
     fn item(n: u128, created_day: i64) -> ItemForRanking<'static> {
@@ -876,7 +836,6 @@ mod tests {
             impact: None,
             due: None,
             blocked_by: None,
-            parameters: &NO_VALUES,
             tags: &NO_TAGS,
             placement: None,
         }
@@ -917,7 +876,7 @@ mod tests {
         let policy = HeapPolicy::default();
         let item = *items.iter().find(|i| i.id == moved).expect("in items");
         let placement =
-            placement_for(CURRENT_FORMULA, &policy, &[], &[], items, &item, anchor, side, day(0)).expect("placeable");
+            placement_for(CURRENT_FORMULA, &policy, &[], items, &item, anchor, side, day(0)).expect("placeable");
         let placed: Vec<_> = items
             .iter()
             .map(|i| ItemForRanking {
@@ -925,7 +884,7 @@ mod tests {
                 ..*i
             })
             .collect();
-        let ranked = rank(CURRENT_FORMULA, &policy, &[], &[], &placed, day(0));
+        let ranked = rank(CURRENT_FORMULA, &policy, &[], &placed, day(0));
         (order(&ranked), ranked)
     }
 
@@ -979,7 +938,6 @@ mod tests {
             CURRENT_FORMULA,
             &policy,
             &[],
-            &[],
             &items,
             &items[4],
             id(1),
@@ -999,7 +957,6 @@ mod tests {
             CURRENT_FORMULA,
             &policy,
             &[],
-            &[],
             &items_placed,
             &items_placed[4],
             id(2),
@@ -1014,7 +971,7 @@ mod tests {
                 ..*i
             })
             .collect();
-        let ranked = rank(CURRENT_FORMULA, &policy, &[], &[], &items_again, day(0));
+        let ranked = rank(CURRENT_FORMULA, &policy, &[], &items_again, day(0));
 
         expect_that!(order(&first)[0], eq(id(5)));
         expect_that!(
@@ -1071,7 +1028,6 @@ mod tests {
             CURRENT_FORMULA,
             &policy,
             &[],
-            &[],
             &items,
             &items[4],
             id(1),
@@ -1087,7 +1043,7 @@ mod tests {
             })
             .collect();
 
-        let ranked = rank(CURRENT_FORMULA, &policy, &[], &[], &placed, day(0));
+        let ranked = rank(CURRENT_FORMULA, &policy, &[], &placed, day(0));
         let blocker = ranked.iter().find(|r| r.item_id == id(5)).expect("ranked");
 
         expect_that!(placement.direction(), eq(crate::item::PlacementDirection::Down));
@@ -1103,8 +1059,8 @@ mod tests {
             .iter()
             .map(|i| ItemForRanking { placement: None, ..*i })
             .collect();
-        let after = rank(CURRENT_FORMULA, &policy, &[], &[], &without_blocked, day(0));
-        let before = rank(CURRENT_FORMULA, &policy, &[], &[], &unplaced, day(0));
+        let after = rank(CURRENT_FORMULA, &policy, &[], &without_blocked, day(0));
+        let before = rank(CURRENT_FORMULA, &policy, &[], &unplaced, day(0));
         let score = |ranked: &[RankedItem]| ranked.iter().find(|r| r.item_id == id(5)).expect("ranked").score;
         expect_that!(score(&after), lt(score(&before)));
     }
@@ -1142,7 +1098,6 @@ mod tests {
             CURRENT_FORMULA,
             &HeapPolicy::default(),
             &[],
-            &[],
             items,
             &item,
             anchor,
@@ -1173,7 +1128,7 @@ mod tests {
 
         let items = placed_on(&items, id(10), id(5), PlaceSide::Above);
 
-        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0));
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &items, day(0));
         let order = order(&ranked);
         expect_that!(position_in(&order, id(10)) + 1, eq(position_in(&order, id(5))));
     }
@@ -1201,7 +1156,7 @@ mod tests {
     fn a_placed_down_items_shares_are_not_above_its_unplaced_ones() {
         let items = aged();
         let policy = HeapPolicy::default();
-        let before = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0));
+        let before = rank(CURRENT_FORMULA, &policy, &[], &items, day(0));
         let unplaced = &before.iter().find(|r| r.item_id == id(1)).expect("ranked").contributors;
 
         let (_, ranked) = ranked_after_placing(&items, id(1), id(5), PlaceSide::Below);
@@ -1234,7 +1189,6 @@ mod tests {
                 CURRENT_FORMULA,
                 &policy,
                 &[],
-                &[],
                 &items,
                 &moved_item,
                 id(anchor),
@@ -1248,7 +1202,7 @@ mod tests {
                 .find(|i| i.id == id(moved))
                 .expect("in items")
                 .placement = Some(placement.get());
-            let ranked = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0));
+            let ranked = rank(CURRENT_FORMULA, &policy, &[], &items, day(0));
             expect_that!(order(&ranked)[0], eq(id(moved)), "round {round}");
         }
     }
@@ -1256,12 +1210,11 @@ mod tests {
     #[gtest]
     fn placing_above_an_unplaced_top_item_goes_a_tenth_past_it() {
         let items = [item(1, -10), item(2, -5)];
-        let top_score = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0))[0].score;
+        let top_score = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &items, day(0))[0].score;
 
         let placement = placement_for(
             CURRENT_FORMULA,
             &HeapPolicy::default(),
-            &[],
             &[],
             &items,
             &items[1],
@@ -1271,7 +1224,7 @@ mod tests {
         )
         .expect("placeable");
 
-        let unplaced_score = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0))
+        let unplaced_score = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &items, day(0))
             .iter()
             .find(|r| r.item_id == id(2))
             .expect("ranked")
@@ -1291,7 +1244,6 @@ mod tests {
         let placed = placement_for(
             CURRENT_FORMULA,
             &HeapPolicy::default(),
-            &[],
             &[],
             &items,
             &items[1],
@@ -1313,7 +1265,6 @@ mod tests {
                 CURRENT_FORMULA,
                 &policy,
                 &[],
-                &[],
                 &items,
                 &items[4],
                 anchor,
@@ -1331,7 +1282,6 @@ mod tests {
         let placed = placement_for(
             CURRENT_FORMULA,
             &HeapPolicy::default(),
-            &[],
             &[],
             &items[..4],
             &items[4],
@@ -1351,7 +1301,6 @@ mod tests {
             CURRENT_FORMULA,
             &all_off(),
             &[],
-            &[],
             &items,
             &items[4],
             id(1),
@@ -1370,7 +1319,7 @@ mod tests {
     fn older_items_rank_first_when_otherwise_equal() {
         let items = [item(1, 0), item(2, -10), item(3, -5)];
 
-        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0));
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &items, day(0));
 
         expect_that!(
             order(&ranked),
@@ -1386,7 +1335,7 @@ mod tests {
     fn the_score_is_what_the_order_is_by() {
         let items = [item(1, 0), item(2, -10), item(3, -5)];
 
-        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0));
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &items, day(0));
 
         expect_that!(ranked.windows(2).all(|pair| pair[0].score > pair[1].score), eq(true));
     }
@@ -1404,14 +1353,7 @@ mod tests {
             ..item(2, 0)
         };
 
-        let ranked = rank(
-            CURRENT_FORMULA,
-            &HeapPolicy::default(),
-            &[],
-            &[],
-            &[large, small],
-            day(0),
-        );
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[large, small], day(0));
 
         expect_that!(order(&ranked), elements_are![eq(&small.id), eq(&large.id)]);
     }
@@ -1427,14 +1369,7 @@ mod tests {
             ..item(2, 0)
         };
 
-        let ranked = rank(
-            CURRENT_FORMULA,
-            &HeapPolicy::default(),
-            &[],
-            &[],
-            &[old, overdue],
-            day(0),
-        );
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[old, overdue], day(0));
 
         expect_that!(order(&ranked), elements_are![eq(&overdue.id), eq(&old.id)]);
         expect_that!(ranked[0].contributors[0].label, eq("Overdue by 2 days"));
@@ -1453,8 +1388,8 @@ mod tests {
             ..HeapPolicy::default()
         };
 
-        let by_default = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &[old, soon], day(0));
-        let by_deadline = rank(CURRENT_FORMULA, &heavy, &[], &[], &[old, soon], day(0));
+        let by_default = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[old, soon], day(0));
+        let by_deadline = rank(CURRENT_FORMULA, &heavy, &[], &[old, soon], day(0));
 
         expect_that!(order(&by_default), elements_are![eq(&old.id), eq(&soon.id)]);
         expect_that!(order(&by_deadline), elements_are![eq(&soon.id), eq(&old.id)]);
@@ -1477,14 +1412,7 @@ mod tests {
             ..item(2, 0)
         };
 
-        let ranked = rank(
-            CURRENT_FORMULA,
-            &HeapPolicy::default(),
-            &[],
-            &[],
-            &[loose, firm],
-            day(0),
-        );
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[loose, firm], day(0));
 
         expect_that!(order(&ranked), elements_are![eq(&firm.id), eq(&loose.id)]);
     }
@@ -1498,7 +1426,7 @@ mod tests {
             due: Some(Due { at: day(1), firm: true }),
             ..item(1, -100)
         };
-        let ranked = rank(CURRENT_FORMULA, policy, &[], &[], &[top, second], day(0));
+        let ranked = rank(CURRENT_FORMULA, policy, &[], &[top, second], day(0));
         assert_eq!(ranked[0].item_id, top.id);
         ranked[1].held_back_by.clone()
     }
@@ -1695,7 +1623,6 @@ mod tests {
             CURRENT_FORMULA,
             &HeapPolicy::default(),
             &[],
-            &[],
             &[blocker, blocked],
             day(0),
         );
@@ -1709,7 +1636,7 @@ mod tests {
         let policy = all_off();
         let items = [item(2, 0), item(1, 0)];
 
-        let ranked = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(1));
+        let ranked = rank(CURRENT_FORMULA, &policy, &[], &items, day(1));
 
         expect_that!(order(&ranked), elements_are![eq(&items[1].id), eq(&items[0].id)]);
         expect_that!(ranked[0].contributors, is_empty());
@@ -1732,7 +1659,6 @@ mod tests {
         let ranked = rank(
             CURRENT_FORMULA,
             &HeapPolicy::default(),
-            &[],
             &[],
             &[middle, blocked, blocker],
             day(0),
@@ -1770,7 +1696,6 @@ mod tests {
             CURRENT_FORMULA,
             &HeapPolicy::default(),
             &[],
-            &[],
             &[other, urgent, middle, root],
             day(0),
         );
@@ -1792,7 +1717,7 @@ mod tests {
         };
         let blocker = item(2, 0);
 
-        let ranked = rank(CURRENT_FORMULA, &policy, &[], &[], &[blocked, blocker], day(0));
+        let ranked = rank(CURRENT_FORMULA, &policy, &[], &[blocked, blocker], day(0));
 
         expect_that!(order(&ranked), elements_are![eq(&blocker.id), eq(&blocked.id)]);
     }
@@ -1808,7 +1733,7 @@ mod tests {
             ..item(2, 0)
         };
 
-        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &[a, b], day(0));
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[a, b], day(0));
 
         expect_that!(ranked.len(), eq(2));
     }
@@ -1820,7 +1745,7 @@ mod tests {
             ..item(1, 0)
         };
 
-        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &[blocked], day(0));
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[blocked], day(0));
 
         expect_that!(order(&ranked), elements_are![eq(&blocked.id)]);
         expect_that!(
@@ -1844,14 +1769,7 @@ mod tests {
             ..item(2, -30)
         };
 
-        let ranked = rank(
-            CURRENT_FORMULA,
-            &HeapPolicy::default(),
-            &[],
-            &[],
-            &[win, critical],
-            day(0),
-        );
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[win, critical], day(0));
 
         expect_that!(order(&ranked), elements_are![eq(&critical.id), eq(&win.id)]);
         expect_that!(ranked[0].contributors[0].factor, eq(Factor::Need));
@@ -1866,14 +1784,7 @@ mod tests {
         };
         let expected = item(2, -1);
 
-        let ranked = rank(
-            CURRENT_FORMULA,
-            &HeapPolicy::default(),
-            &[],
-            &[],
-            &[idea, expected],
-            day(0),
-        );
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[idea, expected], day(0));
 
         expect_that!(order(&ranked), elements_are![eq(&expected.id), eq(&idea.id)]);
     }
@@ -1911,7 +1822,7 @@ mod tests {
         let reminder = reminder(-90, -3);
 
         let input = ItemForRanking::from(&reminder);
-        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &[input], day(0));
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[input], day(0));
 
         expect_that!(input.waiting_since, eq(day(-3)));
         let age = ranked[0]
@@ -1934,7 +1845,7 @@ mod tests {
             ..item(need as u128 + 1, -60)
         });
 
-        let ranked = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0));
+        let ranked = rank(CURRENT_FORMULA, &policy, &[], &items, day(0));
 
         expect_that!(
             order(&ranked),
@@ -1957,99 +1868,12 @@ mod tests {
             ..item(1, -10)
         };
 
-        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &[idea], day(0));
+        let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[idea], day(0));
 
         expect_that!(
             ranked[0].contributors.iter().map(|c| c.factor).collect::<Vec<_>>(),
             not(contains(eq(&Factor::Need)))
         );
-    }
-
-    /// A "Customer" parameter with `weight` and one option per label, numbered from 51 in order.
-    fn customer(weight: u16, labels: &[&str]) -> crate::parameter::Parameter {
-        use crate::parameter::{OptionLabel, ParameterOption, Weight};
-        let options = (51..).zip(labels).map(|(n, label)| ParameterOption {
-            id: option_id(n),
-            label: OptionLabel::parse(label).expect("valid"),
-        });
-        crate::parameter::Parameter::sample(
-            ParameterId::from_uuid(Uuid::from_u128(50)),
-            "Customer",
-            Weight::parse(weight.into()).expect("valid"),
-            options.collect(),
-        )
-    }
-
-    fn option_id(n: u128) -> crate::OptionId {
-        crate::OptionId::from_uuid(Uuid::from_u128(n))
-    }
-
-    #[gtest]
-    fn a_parameter_ranks_its_first_option_highest_and_explains_it() {
-        let customer = customer(50, &["Enterprise", "Free"]);
-        let enterprise = BTreeMap::from([(customer.id, option_id(51))]);
-        let free = BTreeMap::from([(customer.id, option_id(52))]);
-        let big = ItemForRanking {
-            parameters: &enterprise,
-            ..item(1, 0)
-        };
-        let small = ItemForRanking {
-            parameters: &free,
-            ..item(2, -20)
-        };
-        let unset = item(3, -20);
-
-        let ranked = rank(
-            CURRENT_FORMULA,
-            &HeapPolicy::default(),
-            std::slice::from_ref(&customer),
-            &[],
-            &[unset, small, big],
-            day(0),
-        );
-        let archived = rank(
-            CURRENT_FORMULA,
-            &HeapPolicy::default(),
-            &[crate::parameter::Parameter {
-                archived_at: Some(day(0)),
-                ..customer
-            }],
-            &[],
-            &[unset, small, big],
-            day(0),
-        );
-
-        expect_that!(ranked[0].item_id, eq(big.id));
-        expect_that!(ranked[0].contributors[0].factor, eq(Factor::Parameter));
-        expect_that!(ranked[0].contributors[0].label, eq("Customer: Enterprise"));
-        expect_that!(archived[0].item_id, not(eq(big.id)));
-    }
-
-    #[gtest]
-    fn a_single_option_or_a_zero_weight_adds_nothing() {
-        let single = customer(50, &["Enterprise"]);
-        let weightless = customer(0, &["Enterprise", "Free"]);
-        let values = BTreeMap::from([(single.id, option_id(51))]);
-        let set = ItemForRanking {
-            parameters: &values,
-            ..item(1, 0)
-        };
-
-        for parameter in [single, weightless] {
-            let ranked = rank(
-                CURRENT_FORMULA,
-                &HeapPolicy::default(),
-                &[parameter],
-                &[],
-                &[set, item(2, 0)],
-                day(0),
-            );
-
-            expect_that!(
-                ranked[0].contributors.iter().map(|c| c.factor).collect::<Vec<_>>(),
-                not(contains(eq(&Factor::Parameter)))
-            );
-        }
     }
 
     fn tag(n: u128, name: &str) -> Tag {
@@ -2090,7 +1914,6 @@ mod tests {
         let ranked = rank(
             CURRENT_FORMULA,
             &with_tags_weight(30),
-            &[],
             &tag_order,
             &[plain, lowered, lifted],
             day(0),
@@ -2136,7 +1959,7 @@ mod tests {
             due: Some(Due { at: day(1), firm: true }),
             ..item(1, -100)
         };
-        let ranked = rank(CURRENT_FORMULA, policy, &[], order, &[top, second], day(0));
+        let ranked = rank(CURRENT_FORMULA, policy, order, &[top, second], day(0));
         ranked
             .into_iter()
             .find(|r| r.item_id == second.id)
@@ -2166,7 +1989,6 @@ mod tests {
         let ranked = rank(
             CURRENT_FORMULA,
             &with_tags_weight(30),
-            &[],
             &tag_order,
             &[both, only_top, unranked, unranked_and_bottom, plain],
             day(0),
@@ -2186,7 +2008,6 @@ mod tests {
         let ranked = rank(
             CURRENT_FORMULA,
             &with_tags_weight(30),
-            &[],
             &[&billing],
             &[item(2, 0), with],
             day(0),
@@ -2205,7 +2026,6 @@ mod tests {
         let ranked = rank(
             CURRENT_FORMULA,
             &with_tags_weight(30),
-            &[],
             &[&a, &b, &c],
             &[middle, plain],
             day(0),
@@ -2240,12 +2060,11 @@ mod tests {
         let with_order = rank(
             CURRENT_FORMULA,
             &HeapPolicy::default(),
-            &[],
             &[&billing, &docs],
             &items,
             day(0),
         );
-        let without = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0));
+        let without = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &items, day(0));
 
         expect_that!(with_order, eq(&without));
     }
@@ -2276,7 +2095,6 @@ mod tests {
                 impact,
                 due: due.map(|(d, firm)| Due { at: day(d), firm }),
                 blocked_by: None,
-                parameters: &NO_VALUES,
                 tags: &NO_TAGS,
                 placement: None,
             })
@@ -2301,9 +2119,9 @@ mod tests {
         #[test]
         fn ranking_ignores_input_order(mut items in prop::collection::vec(arb_item(), 0..40)) {
             let policy = HeapPolicy::default();
-            let first = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0));
+            let first = rank(CURRENT_FORMULA, &policy, &[], &items, day(0));
             items.reverse();
-            let second = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0));
+            let second = rank(CURRENT_FORMULA, &policy, &[], &items, day(0));
             prop_assert_eq!(first, second);
         }
 
@@ -2322,8 +2140,8 @@ mod tests {
                 ranked.into_iter().map(|r| r.item_id).filter(|id| *id != edited_id).collect()
             };
 
-            let before = without(rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0)));
-            let after = without(rank(CURRENT_FORMULA, &policy, &[], &[], &edited, day(0)));
+            let before = without(rank(CURRENT_FORMULA, &policy, &[], &items, day(0)));
+            let after = without(rank(CURRENT_FORMULA, &policy, &[], &edited, day(0)));
 
             prop_assert_eq!(before, after);
         }
@@ -2339,15 +2157,15 @@ mod tests {
             raised[raised_at].need = Need::Critical;
             let id = items[raised_at].id;
 
-            let before = position_of(&rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0)), id);
-            let after = position_of(&rank(CURRENT_FORMULA, &policy, &[], &[], &raised, day(0)), id);
+            let before = position_of(&rank(CURRENT_FORMULA, &policy, &[], &items, day(0)), id);
+            let after = position_of(&rank(CURRENT_FORMULA, &policy, &[], &raised, day(0)), id);
 
             prop_assert!(after <= before);
         }
 
         #[test]
         fn an_item_blocking_another_never_ranks_below_it(items in arb_forest()) {
-            let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &[], &items, day(0));
+            let ranked = rank(CURRENT_FORMULA, &HeapPolicy::default(), &[], &items, day(0));
             for item in &items {
                 if let Some(blocker) = item.blocked_by {
                     prop_assert!(position_of(&ranked, blocker) < position_of(&ranked, item.id));
@@ -2358,9 +2176,9 @@ mod tests {
         #[test]
         fn ranking_with_blockers_ignores_input_order(mut items in arb_forest()) {
             let policy = HeapPolicy::default();
-            let first = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0));
+            let first = rank(CURRENT_FORMULA, &policy, &[], &items, day(0));
             items.reverse();
-            let second = rank(CURRENT_FORMULA, &policy, &[], &[], &items, day(0));
+            let second = rank(CURRENT_FORMULA, &policy, &[], &items, day(0));
             prop_assert_eq!(first, second);
         }
     }

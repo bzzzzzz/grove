@@ -296,7 +296,7 @@ serve` first starts.
 
 ### Computation
 
-Ranking is a pure function in `domain`: the heap's policy, its non-closed items with their parameter values and
+Ranking is a pure function in `domain`: the heap's policy, its non-closed items with their
 blocking edges, and an `as_of` time go in; positions, contributors and held-back entries come out. Nothing about
 scores is stored. The module doc of `domain::ranking` explains the formula.
 

@@ -2400,7 +2400,7 @@ export interface components {
             firm: boolean;
         };
         /** @enum {string} */
-        Factor: "need" | "age" | "deadline" | "value" | "parameter" | "tags" | "blocks" | "placement";
+        Factor: "need" | "age" | "deadline" | "value" | "tags" | "blocks" | "placement";
         /** @description Ends a run that has not ended, and records what it cost. */
         FinishRequest: {
             /**

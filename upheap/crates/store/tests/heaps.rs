@@ -3,10 +3,10 @@
 use anyhow::{Context, Result};
 use domain::handle::Handle;
 use domain::heap::{Heap, HeapPolicy};
-use domain::parameter::Weight;
 use domain::team::Team;
 use domain::text::{Context as HeapContext, Name};
 use domain::validation::Field;
+use domain::weight::Weight;
 use domain::{HeapId, TagId, TeamId, Timestamp, Version};
 use googletest::prelude::*;
 use store::{ConnectionTrait, StoreError};

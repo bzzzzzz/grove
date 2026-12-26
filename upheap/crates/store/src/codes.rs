@@ -1,8 +1,8 @@
 //! Conversions between domain values and their stored form. Stored strings are stable and never renamed.
 
 use domain::handle::{Handle, ItemKey};
-use domain::parameter::Weight;
 use domain::validation::Field;
+use domain::weight::Weight;
 use domain::{Timestamp, Version};
 use uuid::Uuid;
 

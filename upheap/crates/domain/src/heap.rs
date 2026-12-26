@@ -1,15 +1,15 @@
 //! Heaps and their ranking policy.
 
 use crate::handle::Handle;
-use crate::parameter::Weight;
 use crate::run::RunLink;
 use crate::text::{Context, Name, parse_name};
 use crate::validation::{Field, ValidationError};
+use crate::weight::Weight;
 use crate::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The heap's ranking weights. Each weight scales one factor's influence relative to the others; `0` turns the
-/// factor off. The custom parameters' weights count next to these.
+/// factor off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeapPolicy {
     pub need_weight: Weight,
