@@ -15,13 +15,14 @@ use domain::validation::Field;
 use domain::{AgentId, HeapId, ItemId, RunId, Timestamp, TurnId, UserId};
 use sea_orm::{
     ActiveValue::{NotSet, Set},
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter, QueryOrder,
-    QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
+    Select,
 };
 
 use crate::StoreError;
-use crate::codes::{GroupCount, IN_LIST_CHUNK, RowReader, id_to_db};
+use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db, ids_to_db};
 use crate::entities::{item_runs, item_turns, items};
+use crate::queries::{self, count_in, join, read_all, read_in, read_one, write_where};
 
 const TABLE: &str = "item_runs";
 
@@ -35,28 +36,52 @@ pub async fn insert_run(db: &impl ConnectionTrait, run: &Run) -> Result<(), Stor
 
 /// The run `id`.
 pub async fn find_run(db: &impl ConnectionTrait, id: RunId) -> Result<Option<Run>, StoreError> {
-    let row = item_runs::Entity::find_by_id(id_to_db(id.as_uuid())).one(db).await?;
-    row.map(to_run).transpose()
+    read_one(db, item_runs::Entity::find_by_id(id_to_db(id)), to_run).await
 }
 
 /// The first run of the turn `turn_id`, the one that started earliest.
 pub async fn find_earliest_run_for_turn(db: &impl ConnectionTrait, turn_id: TurnId) -> Result<Option<Run>, StoreError> {
     let query = item_runs::Entity::find()
-        .filter(item_runs::Column::TurnId.eq(id_to_db(turn_id.as_uuid())))
+        .filter(item_runs::Column::TurnId.eq(id_to_db(turn_id)))
         .order_by_asc(item_runs::Column::StartedAt)
         .order_by_asc(item_runs::Column::Id);
-    let row = query.one(db).await?;
-    row.map(to_run).transpose()
+    read_one(db, query, to_run).await
 }
 
 /// The runs of the turn `turn_id` that have not ended. A turn has at most one in practice: a claim skips an item with a
 /// live run, and writes a lapsed one before choosing.
 pub async fn list_unended_runs_for_turn(db: &impl ConnectionTrait, turn_id: TurnId) -> Result<Vec<Run>, StoreError> {
     let query = item_runs::Entity::find()
-        .filter(item_runs::Column::TurnId.eq(id_to_db(turn_id.as_uuid())))
+        .filter(item_runs::Column::TurnId.eq(id_to_db(turn_id)))
         .filter(item_runs::Column::EndedAt.is_null())
         .order_by_asc(item_runs::Column::StartedAt);
-    query.all(db).await?.into_iter().map(to_run).collect()
+    read_all(db, query, to_run).await
+}
+
+/// The runs that have not ended, by when they started.
+fn unended() -> Select<item_runs::Entity> {
+    item_runs::Entity::find()
+        .filter(item_runs::Column::EndedAt.is_null())
+        .order_by_asc(item_runs::Column::StartedAt)
+        .order_by_asc(item_runs::Column::Id)
+}
+
+fn on_items(runs: Select<item_runs::Entity>) -> Select<item_runs::Entity> {
+    join(runs, items::Entity, item_runs::Column::ItemId, items::Column::Id)
+}
+
+fn on_turns(runs: Select<item_runs::Entity>) -> Select<item_runs::Entity> {
+    join(
+        runs,
+        item_turns::Entity,
+        item_runs::Column::TurnId,
+        item_turns::Column::Id,
+    )
+}
+
+/// The run `id` alone, for a write. A caller adds what must hold for it to be written.
+fn only(id: RunId) -> Condition {
+    Condition::all().add(item_runs::Column::Id.eq(id_to_db(id)))
 }
 
 /// The runs that have not ended among the turns `turn_ids`, in one query per [`IN_LIST_CHUNK`] turns. Live ones and
@@ -65,19 +90,7 @@ pub async fn list_unended_runs_for_turns(
     db: &impl ConnectionTrait,
     turn_ids: &[TurnId],
 ) -> Result<Vec<Run>, StoreError> {
-    let ids: Vec<String> = turn_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut runs = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let query = item_runs::Entity::find()
-            .filter(item_runs::Column::TurnId.is_in(chunk.iter().map(String::as_str)))
-            .filter(item_runs::Column::EndedAt.is_null())
-            .order_by_asc(item_runs::Column::StartedAt)
-            .order_by_asc(item_runs::Column::Id);
-        for row in query.all(db).await? {
-            runs.push(to_run(row)?);
-        }
-    }
-    Ok(runs)
+    read_in(db, unended(), item_runs::Column::TurnId, turn_ids, to_run).await
 }
 
 /// The runs that have not ended on the items of `heap_ids`, in one query per [`IN_LIST_CHUNK`] heaps. Live ones and
@@ -86,26 +99,7 @@ pub async fn list_unended_runs_in_heaps(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
 ) -> Result<Vec<Run>, StoreError> {
-    let ids: Vec<String> = heap_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut runs = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let query = item_runs::Entity::find()
-            .join(
-                JoinType::InnerJoin,
-                item_runs::Entity::belongs_to(items::Entity)
-                    .from(item_runs::Column::ItemId)
-                    .to(items::Column::Id)
-                    .into(),
-            )
-            .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
-            .filter(item_runs::Column::EndedAt.is_null())
-            .order_by_asc(item_runs::Column::StartedAt)
-            .order_by_asc(item_runs::Column::Id);
-        for row in query.all(db).await? {
-            runs.push(to_run(row)?);
-        }
-    }
-    Ok(runs)
+    read_in(db, on_items(unended()), items::Column::HeapId, heap_ids, to_run).await
 }
 
 /// Writes how `run` ended, if it has not ended in the store. Returns whether it had not: `false` means someone ended
@@ -115,68 +109,52 @@ pub async fn end_run(db: &impl ConnectionTrait, run: &Run) -> Result<bool, Store
         return Ok(false);
     };
     let links = (!ended.links.is_empty()).then(|| links_to_db(&ended.links));
-    let result = item_runs::Entity::update_many()
-        .set(item_runs::ActiveModel {
-            ended_at: Set(Some(ended.at.as_millis())),
-            end_kind: Set(Some(ended.end.code().to_owned())),
-            result: Set(ended.result.as_ref().map(|result| result.as_str().to_owned())),
-            links: Set(links),
-            reached: Set(ended.reached.map(|reached| reached.code().to_owned())),
-            failure: Set(ended.failure.clone()),
-            limit_resets_at: Set(ended.limit_resets_at.map(Timestamp::as_millis)),
-            limit_window: Set(ended.limit_window.clone()),
-            ..Default::default()
-        })
-        .filter(item_runs::Column::Id.eq(id_to_db(run.id.as_uuid())))
-        .filter(item_runs::Column::EndedAt.is_null())
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected == 1)
+    let row = item_runs::ActiveModel {
+        ended_at: Set(Some(ended.at.as_millis())),
+        end_kind: Set(Some(ended.end.code().to_owned())),
+        result: Set(ended.result.as_ref().map(|result| result.as_str().to_owned())),
+        links: Set(links),
+        reached: Set(ended.reached.map(|reached| reached.code().to_owned())),
+        failure: Set(ended.failure.clone()),
+        limit_resets_at: Set(ended.limit_resets_at.map(Timestamp::as_millis)),
+        limit_window: Set(ended.limit_window.clone()),
+        ..Default::default()
+    };
+    write_where(db, row, only(run.id).add(item_runs::Column::EndedAt.is_null())).await
 }
 
 /// Writes that the review of the run `id` started at `at`.
 pub async fn start_review(db: &impl ConnectionTrait, id: RunId, at: Timestamp) -> Result<(), StoreError> {
-    item_runs::Entity::update_many()
-        .set(item_runs::ActiveModel {
-            review_started_at: Set(Some(at.as_millis())),
-            ..Default::default()
-        })
-        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
-        .exec(db)
-        .await?;
+    let row = item_runs::ActiveModel {
+        review_started_at: Set(Some(at.as_millis())),
+        ..Default::default()
+    };
+    write_where(db, row, only(id)).await?;
     Ok(())
 }
 
 /// Writes how the review of the run `id` finished: `review` has its end, cost, model, failure and links.
 pub async fn finish_review(db: &impl ConnectionTrait, id: RunId, review: &RunReview) -> Result<(), StoreError> {
     let links = (!review.links.is_empty()).then(|| links_to_db(&review.links));
-    item_runs::Entity::update_many()
-        .set(item_runs::ActiveModel {
-            review_ended_at: Set(review.ended_at.map(Timestamp::as_millis)),
-            review_cost_micro_usd: Set(review.cost_micro_usd),
-            review_model: Set(review.model.clone()),
-            review_failure: Set(review.failure.clone()),
-            review_links: Set(links),
-            ..Default::default()
-        })
-        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
-        .exec(db)
-        .await?;
+    let row = item_runs::ActiveModel {
+        review_ended_at: Set(review.ended_at.map(Timestamp::as_millis)),
+        review_cost_micro_usd: Set(review.cost_micro_usd),
+        review_model: Set(review.model.clone()),
+        review_failure: Set(review.failure.clone()),
+        review_links: Set(links),
+        ..Default::default()
+    };
+    write_where(db, row, only(id)).await?;
     Ok(())
 }
 
 /// Sets the cost of the run `id`, if it has none. Returns whether it set it: `false` means the cost was already set.
 pub async fn set_run_cost(db: &impl ConnectionTrait, id: RunId, cost_micro_usd: i64) -> Result<bool, StoreError> {
-    let result = item_runs::Entity::update_many()
-        .set(item_runs::ActiveModel {
-            cost_micro_usd: Set(Some(cost_micro_usd)),
-            ..Default::default()
-        })
-        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
-        .filter(item_runs::Column::CostMicroUsd.is_null())
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected == 1)
+    let row = item_runs::ActiveModel {
+        cost_micro_usd: Set(Some(cost_micro_usd)),
+        ..Default::default()
+    };
+    write_where(db, row, only(id).add(item_runs::Column::CostMicroUsd.is_null())).await
 }
 
 /// Sets the agent tool and model of the run `id`, replacing what was there; each only when given, so a call with
@@ -197,11 +175,7 @@ pub async fn set_run_tool_and_model(
     if let Some(model) = model {
         set.agent_model = Set(Some(model.to_owned()));
     }
-    item_runs::Entity::update_many()
-        .set(set)
-        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
-        .exec(db)
-        .await?;
+    write_where(db, set, only(id)).await?;
     Ok(())
 }
 
@@ -214,26 +188,18 @@ pub async fn set_run_tool_times(
     ended: Option<Timestamp>,
 ) -> Result<(), StoreError> {
     if let Some(started) = started {
-        item_runs::Entity::update_many()
-            .set(item_runs::ActiveModel {
-                tool_started_at: Set(Some(started.as_millis())),
-                ..Default::default()
-            })
-            .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
-            .filter(item_runs::Column::ToolStartedAt.is_null())
-            .exec(db)
-            .await?;
+        let row = item_runs::ActiveModel {
+            tool_started_at: Set(Some(started.as_millis())),
+            ..Default::default()
+        };
+        write_where(db, row, only(id).add(item_runs::Column::ToolStartedAt.is_null())).await?;
     }
     if let Some(ended) = ended {
-        item_runs::Entity::update_many()
-            .set(item_runs::ActiveModel {
-                tool_ended_at: Set(Some(ended.as_millis())),
-                ..Default::default()
-            })
-            .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
-            .filter(item_runs::Column::ToolEndedAt.is_null())
-            .exec(db)
-            .await?;
+        let row = item_runs::ActiveModel {
+            tool_ended_at: Set(Some(ended.as_millis())),
+            ..Default::default()
+        };
+        write_where(db, row, only(id).add(item_runs::Column::ToolEndedAt.is_null())).await?;
     }
     Ok(())
 }
@@ -241,7 +207,7 @@ pub async fn set_run_tool_times(
 /// The runs of the item `item_id`, newest first (by start, then id), each with the goal of its turn.
 pub async fn list_runs_for_item(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<(Run, Goal)>, StoreError> {
     let query = item_runs::Entity::find()
-        .filter(item_runs::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(item_runs::Column::ItemId.eq(id_to_db(item_id)))
         .order_by_desc(item_runs::Column::StartedAt)
         .order_by_desc(item_runs::Column::Id);
     let rows = query.all(db).await?;
@@ -250,7 +216,7 @@ pub async fn list_runs_for_item(db: &impl ConnectionTrait, item_id: ItemId) -> R
     }
     // The item's turns are few, and no relation joins them to runs: read their goals and match by id.
     let turns = item_turns::Entity::find()
-        .filter(item_turns::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(item_turns::Column::ItemId.eq(id_to_db(item_id)))
         .all(db)
         .await?;
     let goals: HashMap<&str, &str> = turns
@@ -259,14 +225,11 @@ pub async fn list_runs_for_item(db: &impl ConnectionTrait, item_id: ItemId) -> R
         .collect();
     rows.into_iter()
         .map(|row| {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.id,
-            };
+            let read = RowReader::new(TABLE, &row.id);
             let code = goals
                 .get(row.turn_id.as_str())
                 .ok_or_else(|| read.corrupt("run has no turn".to_owned()))?;
-            let goal = Goal::from_code(code).ok_or_else(|| read.corrupt(format!("unknown goal {code:?}")))?;
+            let goal = read.code("goal", code, Goal::from_code)?;
             Ok((to_run(row)?, goal))
         })
         .collect()
@@ -299,91 +262,60 @@ pub async fn list_reached_runs_in_heaps(
     after: Option<ReachedCursor>,
     limit: u64,
 ) -> Result<Vec<(Run, RunEnded, Goal)>, StoreError> {
-    let ids: Vec<String> = heap_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut found = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let mut query = item_runs::Entity::find()
-            .join(
-                JoinType::InnerJoin,
-                item_runs::Entity::belongs_to(items::Entity)
-                    .from(item_runs::Column::ItemId)
-                    .to(items::Column::Id)
-                    .into(),
-            )
-            .join(
-                JoinType::InnerJoin,
-                item_runs::Entity::belongs_to(item_turns::Entity)
-                    .from(item_runs::Column::TurnId)
-                    .to(item_turns::Column::Id)
-                    .into(),
-            )
-            .column_as(item_turns::Column::Goal, "goal")
-            .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
-            .filter(item_turns::Column::OpenedBy.eq(id_to_db(holder.as_uuid())))
-            .filter(item_runs::Column::EndKind.eq(RunEnd::Reached.code()))
-            .filter(item_runs::Column::EndedAt.gte(since.as_millis()));
-        if let Some(cursor) = after {
-            let ended_at = cursor.ended_at.as_millis();
-            query = query.filter(
-                Condition::any().add(item_runs::Column::EndedAt.lt(ended_at)).add(
-                    Condition::all()
-                        .add(item_runs::Column::EndedAt.eq(ended_at))
-                        .add(item_runs::Column::Id.lt(id_to_db(cursor.id.as_uuid()))),
-                ),
-            );
-        }
-        let rows = query
-            .order_by_desc(item_runs::Column::EndedAt)
-            .order_by_desc(item_runs::Column::Id)
-            .limit(limit)
-            .into_model::<RunWithGoal>()
-            .all(db)
-            .await?;
-        for RunWithGoal { run, goal } in rows {
-            let read = RowReader {
-                table: TABLE,
-                id: &run.id,
-            };
-            let goal = Goal::from_code(&goal).ok_or_else(|| read.corrupt(format!("unknown goal {goal:?}")))?;
-            let run_id = run.id.clone();
-            let run = to_run(run)?;
-            let ended = run
-                .ended
-                .clone()
-                .ok_or_else(|| StoreError::corrupt(TABLE, &run_id, "a run that ended as reached has no end"))?;
-            found.push((run, ended, goal));
-        }
+    let mut query = on_turns(on_items(item_runs::Entity::find()))
+        .column_as(item_turns::Column::Goal, "goal")
+        .filter(item_turns::Column::OpenedBy.eq(id_to_db(holder)))
+        .filter(item_runs::Column::EndKind.eq(RunEnd::Reached.code()))
+        .filter(item_runs::Column::EndedAt.gte(since.as_millis()));
+    if let Some(cursor) = after {
+        let ended_at = cursor.ended_at.as_millis();
+        query = query.filter(queries::after(
+            item_runs::Column::EndedAt,
+            ended_at,
+            item_runs::Column::Id,
+            cursor.id,
+        ));
     }
-    found.sort_by_key(|(run, ended, _)| std::cmp::Reverse((ended.at, *run.id.as_uuid())));
+    let query = query
+        .order_by_desc(item_runs::Column::EndedAt)
+        .order_by_desc(item_runs::Column::Id)
+        .limit(limit);
+    let mut found = read_in(db, query, items::Column::HeapId, heap_ids, |row: RunWithGoal| {
+        let goal = RowReader::new(TABLE, &row.run.id).code("goal", &row.goal, Goal::from_code)?;
+        let run_id = row.run.id.clone();
+        let run = to_run(row.run)?;
+        let ended = run
+            .ended
+            .clone()
+            .ok_or_else(|| StoreError::corrupt(TABLE, &run_id, "a run that ended as reached has no end"))?;
+        Ok((run, ended, goal))
+    })
+    .await?;
+    found.sort_by_key(|(run, ended, _)| std::cmp::Reverse((ended.at, run.id)));
     found.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     Ok(found)
 }
 
 /// Records that the run `id` was heard from at `heard_at`, if it has not ended and not been heard from later.
 pub async fn touch_run(db: &impl ConnectionTrait, id: RunId, heard_at: domain::Timestamp) -> Result<(), StoreError> {
-    item_runs::Entity::update_many()
-        .set(item_runs::ActiveModel {
-            heard_at: Set(heard_at.as_millis()),
-            ..Default::default()
-        })
-        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
-        .filter(item_runs::Column::EndedAt.is_null())
-        .filter(item_runs::Column::HeardAt.lt(heard_at.as_millis()))
-        .exec(db)
-        .await?;
+    let row = item_runs::ActiveModel {
+        heard_at: Set(heard_at.as_millis()),
+        ..Default::default()
+    };
+    let not_later = only(id)
+        .add(item_runs::Column::EndedAt.is_null())
+        .add(item_runs::Column::HeardAt.lt(heard_at.as_millis()));
+    write_where(db, row, not_later).await?;
     Ok(())
 }
 
 /// Sets the highest comment number the run `id` has been shown.
 pub async fn set_run_comments_shown(db: &impl ConnectionTrait, id: RunId, number: u32) -> Result<(), StoreError> {
-    item_runs::Entity::update_many()
-        .set(item_runs::ActiveModel {
-            comments_shown: Set(i32::try_from(number).unwrap_or(i32::MAX)),
-            ..Default::default()
-        })
-        .filter(item_runs::Column::Id.eq(id_to_db(id.as_uuid())))
-        .exec(db)
-        .await?;
+    let row = item_runs::ActiveModel {
+        comments_shown: Set(i32::try_from(number).unwrap_or(i32::MAX)),
+        ..Default::default()
+    };
+    write_where(db, row, only(id)).await?;
     Ok(())
 }
 
@@ -393,59 +325,41 @@ pub async fn count_runs_for_turns(
     db: &impl ConnectionTrait,
     turn_ids: &[TurnId],
 ) -> Result<HashMap<TurnId, u32>, StoreError> {
-    let ids: Vec<String> = turn_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut counts = HashMap::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_runs::Entity::find()
-            .select_only()
-            .column_as(item_runs::Column::TurnId, "group_key")
-            .column_as(item_runs::Column::Id.count(), "count")
-            .filter(item_runs::Column::TurnId.is_in(chunk.iter().map(String::as_str)))
-            .group_by(item_runs::Column::TurnId)
-            .into_model::<GroupCount>()
-            .all(db)
-            .await?;
-        for row in rows {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.group_key,
-            };
-            counts.insert(TurnId::from_uuid(read.uuid(&row.group_key)?), row.count);
-        }
-    }
-    Ok(counts)
+    use item_runs::Column;
+    count_in(
+        db,
+        TABLE,
+        item_runs::Entity::find(),
+        Column::TurnId,
+        Column::Id,
+        turn_ids,
+    )
+    .await
 }
 
 /// Which of `send_ids` have had a run, ended or not, on any turn of that send (`item_turns.send_id`), in one query
 /// per [`IN_LIST_CHUNK`] sends.
 pub async fn sends_with_runs(db: &impl ConnectionTrait, send_ids: &[TurnId]) -> Result<HashSet<TurnId>, StoreError> {
-    let ids: Vec<String> = send_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
     let mut started = HashSet::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_runs::Entity::find()
-            .select_only()
-            .join(
-                JoinType::InnerJoin,
-                item_runs::Entity::belongs_to(item_turns::Entity)
-                    .from(item_runs::Column::TurnId)
-                    .to(item_turns::Column::Id)
-                    .into(),
-            )
+    for chunk in send_ids.chunks(IN_LIST_CHUNK) {
+        let rows = on_turns(item_runs::Entity::find().select_only())
             .column(item_turns::Column::SendId)
             .distinct()
-            .filter(item_turns::Column::SendId.is_in(chunk.iter().map(String::as_str)))
+            .filter(item_turns::Column::SendId.is_in(ids_to_db(chunk)))
             .into_tuple::<String>()
             .all(db)
             .await?;
         for send_id in rows {
-            let read = RowReader {
-                table: "item_turns",
-                id: &send_id,
-            };
-            started.insert(TurnId::from_uuid(read.uuid(&send_id)?));
+            started.insert(RowReader::new("item_turns", &send_id).id(&send_id)?);
         }
     }
     Ok(started)
+}
+
+/// A run's row with the ID of its turn.
+fn with_turn(row: item_runs::Model) -> Result<(TurnId, item_runs::Model), StoreError> {
+    let turn = RowReader::new(TABLE, &row.id).id(&row.turn_id)?;
+    Ok((turn, row))
 }
 
 /// The failure text of the latest failed run of each of `turn_ids` that has one, in one query per [`IN_LIST_CHUNK`]
@@ -454,29 +368,18 @@ pub async fn latest_failure_for_turns(
     db: &impl ConnectionTrait,
     turn_ids: &[TurnId],
 ) -> Result<HashMap<TurnId, String>, StoreError> {
-    let ids: Vec<String> = turn_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
+    let query = item_runs::Entity::find()
+        .filter(item_runs::Column::EndKind.eq(RunEnd::Failed.code()))
+        .order_by_asc(item_runs::Column::EndedAt)
+        .order_by_asc(item_runs::Column::StartedAt)
+        .order_by_asc(item_runs::Column::Id);
     let mut latest = HashMap::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_runs::Entity::find()
-            .filter(item_runs::Column::TurnId.is_in(chunk.iter().map(String::as_str)))
-            .filter(item_runs::Column::EndKind.eq(RunEnd::Failed.code()))
-            .order_by_asc(item_runs::Column::EndedAt)
-            .order_by_asc(item_runs::Column::StartedAt)
-            .order_by_asc(item_runs::Column::Id)
-            .all(db)
-            .await?;
-        // Ascending, so the last run of a turn wins.
-        for row in rows {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.id,
-            };
-            let turn = TurnId::from_uuid(read.uuid(&row.turn_id)?);
-            match row.failure {
-                Some(failure) => latest.insert(turn, failure),
-                None => latest.remove(&turn),
-            };
-        }
+    // Ascending, so the last run of a turn wins.
+    for (turn, run) in read_in(db, query, item_runs::Column::TurnId, turn_ids, with_turn).await? {
+        match run.failure {
+            Some(failure) => latest.insert(turn, failure),
+            None => latest.remove(&turn),
+        };
     }
     Ok(latest)
 }
@@ -484,27 +387,16 @@ pub async fn latest_failure_for_turns(
 /// Which of `turn_ids` have a latest run (by `started_at`, ties by id) that ended `limited`, in one query per
 /// [`IN_LIST_CHUNK`] turns.
 pub async fn turns_last_limited(db: &impl ConnectionTrait, turn_ids: &[TurnId]) -> Result<HashSet<TurnId>, StoreError> {
-    let ids: Vec<String> = turn_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
+    let query = item_runs::Entity::find()
+        .order_by_asc(item_runs::Column::StartedAt)
+        .order_by_asc(item_runs::Column::Id);
     let mut limited = HashSet::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_runs::Entity::find()
-            .filter(item_runs::Column::TurnId.is_in(chunk.iter().map(String::as_str)))
-            .order_by_asc(item_runs::Column::StartedAt)
-            .order_by_asc(item_runs::Column::Id)
-            .all(db)
-            .await?;
-        // Ascending, so the last run of a turn decides.
-        for row in rows {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.id,
-            };
-            let turn = TurnId::from_uuid(read.uuid(&row.turn_id)?);
-            if row.end_kind.as_deref() == Some(RunEnd::Limited.code()) {
-                limited.insert(turn);
-            } else {
-                limited.remove(&turn);
-            }
+    // Ascending, so the last run of a turn decides.
+    for (turn, run) in read_in(db, query, item_runs::Column::TurnId, turn_ids, with_turn).await? {
+        if run.end_kind.as_deref() == Some(RunEnd::Limited.code()) {
+            limited.insert(turn);
+        } else {
+            limited.remove(&turn);
         }
     }
     Ok(limited)
@@ -519,7 +411,7 @@ pub async fn last_limited_runs(
     db: &impl ConnectionTrait,
     agent_ids: &[AgentId],
 ) -> Result<HashMap<AgentId, (Run, RunEnded)>, StoreError> {
-    let ids: Vec<String> = agent_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
+    let ids = ids_to_db(agent_ids);
     let rows = item_runs::Entity::find()
         .filter(item_runs::Column::AgentId.is_in(ids.iter().map(String::as_str)))
         .filter(item_runs::Column::EndKind.eq(RunEnd::Limited.code()))
@@ -559,10 +451,10 @@ fn links_from_db(read: &RowReader<'_>, raw: Option<&str>) -> Result<Vec<RunLink>
 fn to_row(run: &Run) -> item_runs::ActiveModel {
     let ended = run.ended.as_ref();
     item_runs::ActiveModel {
-        id: Set(id_to_db(run.id.as_uuid())),
-        item_id: Set(id_to_db(run.item_id.as_uuid())),
-        turn_id: Set(id_to_db(run.turn_id.as_uuid())),
-        user_id: Set(id_to_db(run.user_id.as_uuid())),
+        id: Set(id_to_db(run.id)),
+        item_id: Set(id_to_db(run.item_id)),
+        turn_id: Set(id_to_db(run.turn_id)),
+        user_id: Set(id_to_db(run.user_id)),
         started_at: Set(run.started_at.as_millis()),
         heard_at: Set(run.heard_at.as_millis()),
         ended_at: Set(ended.map(|ended| ended.at.as_millis())),
@@ -585,7 +477,7 @@ fn to_row(run: &Run) -> item_runs::ActiveModel {
         agent_tool: Set(run.tool.clone()),
         agent_model: Set(run.model.clone()),
         // Left out of the insert when there is none, so a run still goes into a database from before agents.
-        agent_id: run.agent_id.map_or(NotSet, |id| Set(Some(id_to_db(id.as_uuid())))),
+        agent_id: run.agent_id.map_or(NotSet, |id| Set(Some(id_to_db(id)))),
         // Left out of the insert when it is 0, the column's default, for the same reason.
         comments_shown: if run.comments_shown == 0 {
             NotSet
@@ -603,35 +495,29 @@ fn to_row(run: &Run) -> item_runs::ActiveModel {
 }
 
 fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
-    let from_stage =
-        Stage::from_code(&row.from_stage).ok_or_else(|| read.corrupt(format!("unknown stage {:?}", row.from_stage)))?;
+    let read = RowReader::new(TABLE, &row.id);
+    let from_stage = read.code("stage", &row.from_stage, Stage::from_code)?;
     let ended = match (row.ended_at, row.end_kind.as_deref()) {
         (None, None) => None,
         (Some(at), Some(kind)) => {
             let result = match row.result.as_deref() {
-                Some(raw) => Some(RunResult::parse(raw).map_err(|e| read.corrupt(e.to_string()))?),
+                Some(raw) => Some(read.parsed(RunResult::parse(raw))?),
                 None => None,
             };
             let links = links_from_db(&read, row.links.as_deref())?;
             let reached = row
                 .reached
                 .as_deref()
-                .map(|code| {
-                    RunReached::from_code(code).ok_or_else(|| read.corrupt(format!("unknown reached {code:?}")))
-                })
+                .map(|code| read.code("reached", code, RunReached::from_code))
                 .transpose()?;
             Some(RunEnded {
                 reached,
-                end: RunEnd::from_code(kind).ok_or_else(|| read.corrupt(format!("unknown end {kind:?}")))?,
+                end: read.code("end", kind, RunEnd::from_code)?,
                 at: read.timestamp(at)?,
                 result,
                 links,
                 failure: row.failure.clone(),
-                limit_resets_at: row.limit_resets_at.map(|at| read.timestamp(at)).transpose()?,
+                limit_resets_at: read.optional_timestamp(row.limit_resets_at)?,
                 limit_window: row.limit_window.clone(),
             })
         }
@@ -642,7 +528,7 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
         .map(|started_at| {
             Ok::<_, StoreError>(RunReview {
                 started_at: read.timestamp(started_at)?,
-                ended_at: row.review_ended_at.map(|at| read.timestamp(at)).transpose()?,
+                ended_at: read.optional_timestamp(row.review_ended_at)?,
                 cost_micro_usd: row.review_cost_micro_usd,
                 model: row.review_model.clone(),
                 failure: row.review_failure.clone(),
@@ -651,26 +537,21 @@ fn to_run(row: item_runs::Model) -> Result<Run, StoreError> {
         })
         .transpose()?;
     Ok(Run {
-        id: RunId::from_uuid(read.uuid(&row.id)?),
-        item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
-        turn_id: TurnId::from_uuid(read.uuid(&row.turn_id)?),
-        user_id: UserId::from_uuid(read.uuid(&row.user_id)?),
+        id: read.id(&row.id)?,
+        item_id: read.id(&row.item_id)?,
+        turn_id: read.id(&row.turn_id)?,
+        user_id: read.id(&row.user_id)?,
         started_at: read.timestamp(row.started_at)?,
         heard_at: read.timestamp(row.heard_at)?,
         from_stage,
         ended,
         cost_micro_usd: row.cost_micro_usd,
-        tool_started_at: row.tool_started_at.map(|at| read.timestamp(at)).transpose()?,
-        tool_ended_at: row.tool_ended_at.map(|at| read.timestamp(at)).transpose()?,
+        tool_started_at: read.optional_timestamp(row.tool_started_at)?,
+        tool_ended_at: read.optional_timestamp(row.tool_ended_at)?,
         tool: row.agent_tool,
         model: row.agent_model,
-        agent_id: row
-            .agent_id
-            .as_deref()
-            .map(|id| read.uuid(id).map(AgentId::from_uuid))
-            .transpose()?,
-        comments_shown: u32::try_from(row.comments_shown)
-            .map_err(|_| read.corrupt(format!("comments_shown {} is negative", row.comments_shown)))?,
+        agent_id: read.optional_id(row.agent_id.as_deref())?,
+        comments_shown: read.not_negative("comments_shown", row.comments_shown)?,
         review,
     })
 }

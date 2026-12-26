@@ -10,19 +10,18 @@
 use domain::audit::AuditAction;
 use domain::heap::Heap;
 use domain::item::{Item, ItemError, Kind, Stage, StateKind};
-use domain::question::QuestionState;
 use domain::run::{NotReached, RunEnd, RunReached, RunResult, made_heaps_check, split_reached_check};
-use domain::step::{NewStep, Step, StepState, check_steps_editable, place_step};
+use domain::step::{NewStep, Step, check_steps_editable, place_step};
 use domain::team::Team;
 use domain::text::Context;
-use domain::turn::{TakeBackWhy, TurnSource};
+use domain::turn::TurnSource;
 use domain::{HeapId, ItemId, StepId, Timestamp, TurnId, ValidationError};
-use store::{StoreError, TransactionTrait};
 
-use crate::access::authorize_heap_write;
+use crate::access::read_team;
 use crate::agent_heaps::holder_takes_work_from;
-use crate::audit::{GoalMetHow, describe_new_step, describe_new_turn, describe_reached, diff_items};
-use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
+use crate::audit::{GoalMetHow, describe_reached};
+use crate::item_writes::{commit_if_in_run, commit_item_view, count_live_steps, count_open_questions};
+use crate::items::{ItemView, TurnOnClose, read_item_view};
 use crate::work::RunScope;
 use crate::{Principal, ServiceError, Services};
 
@@ -49,20 +48,12 @@ impl Services {
     /// turn's own follow-on.
     pub async fn became_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let became = self.became_item_in_txn(principal, item_id).await;
-        match principal.run {
-            Some(run_id) => self.show_unshown_comments(principal, run_id, became).await,
-            None => became,
-        }
+        self.show_unshown_in_run(principal, became).await
     }
 
     async fn became_item_in_txn(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let note = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = &authorize_heap_write(&txn, principal, note.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, note, heap) = self.begin_item_write_in_run(principal, item_id).await?;
+        let heap = &heap;
         // A run's became writes the tasks of the heaps made from the note.
         let candidates = if principal.run.is_some() {
             store::heaps::list_heaps_made_from(&txn, &[item_id]).await?
@@ -84,8 +75,7 @@ impl Services {
         }
 
         let Some(became) = note.became(principal.user_id, now)? else {
-            let children = ItemChildren::read(&txn, note.id).await?;
-            let view = build_item_view(&txn, heap, principal.user_id, note, children, now).await?;
+            let view = read_item_view(&txn, heap, principal.user_id, note, now).await?;
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
         };
@@ -105,15 +95,10 @@ impl Services {
         let mut turns_ended = 0_usize;
         let mut sent_on: Vec<ItemId> = Vec::new();
         if scope.is_some() {
-            let open_questions = store::questions::list_questions(&txn, note.id)
-                .await?
-                .iter()
-                .filter(|question| question.state() == domain::question::QuestionState::Open)
-                .count();
+            let open_questions = count_open_questions(&txn, note.id).await?;
             let mut checked = Vec::new();
             for task in made.iter().filter(|item| to_define(item, &defining)) {
-                let steps = store::steps::list_steps(&txn, task.id).await?;
-                let live = steps.iter().filter(|step| step.state != StepState::Dropped).count();
+                let live = count_live_steps(&txn, task.id).await?;
                 checked.push((task.clone(), live));
             }
             let in_made_heaps: Vec<(Heap, Vec<Item>)> = made_heaps
@@ -141,22 +126,8 @@ impl Services {
                     stage: Stage::Defined,
                     ..(*task).clone()
                 };
-                let saved = store::items::update_item(&txn, &edited, task.version, now)
-                    .await?
-                    .ok_or(ServiceError::VersionConflict {
-                        expected: task.version,
-                        current: task.version.next(),
-                    })?;
                 let task_heap = made_heaps.iter().find(|made| made.id == task.heap_id).unwrap_or(heap);
-                let entry = self.item_audit_entry(
-                    task_heap,
-                    principal,
-                    AuditAction::ItemUpdated,
-                    &saved,
-                    diff_items(task, &saved),
-                    now,
-                );
-                store::audit::insert_audit_entry(&txn, &entry).await?;
+                let saved = self.write_item(&txn, task_heap, principal, task, &edited, now).await?;
                 let met = open_turn.filter(|turn| turn.goal_met_by(saved.stage));
                 if let Some(turn) = met {
                     if turn.source == TurnSource::GoAhead {
@@ -177,36 +148,16 @@ impl Services {
                 }
             }
         } else {
-            turns_taken_back = self
-                .take_back_open_turn(&txn, heap, principal, note.id, TakeBackWhy::Closed, now)
-                .await?
-                .into();
-            questions_withdrawn = self.withdraw_open_questions(&txn, heap, principal, &note, now).await?;
+            (turns_taken_back, questions_withdrawn) = self
+                .end_work_for_close(&txn, heap, principal, &note, TurnOnClose::TakeBack, now)
+                .await?;
         }
 
-        let saved = store::items::update_item(&txn, &became, note.version, now)
-            .await?
-            .ok_or(ServiceError::VersionConflict {
-                expected: note.version,
-                current: note.version.next(),
-            })?;
-        let entry = self.item_audit_entry(
-            heap,
-            principal,
-            AuditAction::ItemUpdated,
-            &saved,
-            diff_items(&note, &saved),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        let saved = self.write_item(&txn, heap, principal, &note, &became, now).await?;
 
         if let Some(scope) = scope {
             let team = match made_heaps.first() {
-                Some(made_heap) => Some(
-                    store::teams::find_team(&txn, made_heap.team_id)
-                        .await?
-                        .ok_or(ServiceError::NotFound)?,
-                ),
+                Some(made_heap) => Some(read_team(&txn, made_heap.team_id).await?),
                 None => None,
             };
             // Items in a made heap the person archived are theirs: the result names neither the heap nor them, unless
@@ -222,12 +173,8 @@ impl Services {
                 .collect();
             let reported = if reported.is_empty() { &made } else { &reported };
             let result = became_result(reported, &made_heaps, team.as_ref())?;
-            let ended_run = scope
-                .run
-                .ended_as(RunEnd::Reached, now, Some(result), Vec::new(), None)
-                .reaching(RunReached::Became);
-            store::runs::end_run(&txn, &ended_run).await?;
-            self.reach_turn(&txn, heap, principal, &scope, &saved, now).await?;
+            self.reach_became(&txn, heap, principal, &scope, result, &saved, now)
+                .await?;
 
             // All the way §2: sent all the way, the note's turn goes on to the tasks it became, each defined by now.
             // One the person has started or sent on already stays as the person left it, even when became just ended
@@ -251,24 +198,13 @@ impl Services {
                         // A turn of one state passes nothing on, to any task.
                         break;
                     };
-                    store::turns::insert_turn(&txn, &turn).await?;
-                    let entry = self.item_audit_entry(
-                        heap,
-                        principal,
-                        AuditAction::TurnOpened,
-                        &task,
-                        describe_new_turn(&turn),
-                        now,
-                    );
-                    store::audit::insert_audit_entry(&txn, &entry).await?;
+                    self.insert_turn(&txn, heap, principal, &turn, now).await?;
                     turns_opened += 1;
                 }
             }
         }
 
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        let view = commit_item_view(txn, heap, principal, saved, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -306,10 +242,7 @@ impl Services {
         task_id: ItemId,
     ) -> Result<ItemView, ServiceError> {
         let became = self.note_to_step_in_txn(principal, item_id, task_id).await;
-        match principal.run {
-            Some(run_id) => self.show_unshown_comments(principal, run_id, became).await,
-            None => became,
-        }
+        self.show_unshown_in_run(principal, became).await
     }
 
     async fn note_to_step_in_txn(
@@ -318,13 +251,8 @@ impl Services {
         item_id: ItemId,
         task_id: ItemId,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let note = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = &authorize_heap_write(&txn, principal, note.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, note, heap) = self.begin_item_write_in_run(principal, item_id).await?;
+        let heap = &heap;
         let now = self.now();
         let scope = self.check_run_write(&txn, principal, item_id, now).await?;
         if let Some(scope) = &scope {
@@ -344,21 +272,15 @@ impl Services {
         let mut turns_taken_back = 0_usize;
         let mut questions_withdrawn = 0_usize;
         if scope.is_some() {
-            let open_questions = store::questions::list_questions(&txn, note.id)
-                .await?
-                .iter()
-                .any(|question| question.state() == QuestionState::Open);
-            if open_questions {
+            if count_open_questions(&txn, note.id).await? > 0 {
                 // The run is plainly still going, so it was heard from; the check already touched it.
                 commit_if_in_run(txn, principal).await?;
                 return Err(NotReached::OpenQuestion.into());
             }
         } else {
-            turns_taken_back = self
-                .take_back_open_turn(&txn, heap, principal, note.id, TakeBackWhy::Closed, now)
-                .await?
-                .into();
-            questions_withdrawn = self.withdraw_open_questions(&txn, heap, principal, &note, now).await?;
+            (turns_taken_back, questions_withdrawn) = self
+                .end_work_for_close(&txn, heap, principal, &note, TurnOnClose::TakeBack, now)
+                .await?;
         }
 
         let fields = NewStep {
@@ -387,32 +309,9 @@ impl Services {
                 now,
             )
         };
-        store::steps::insert_step(&txn, &step).await?;
-        let entry = self.item_audit_entry(
-            heap,
-            principal,
-            AuditAction::StepAdded,
-            &task,
-            describe_new_step(&step),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        self.insert_step(&txn, heap, principal, &step, now).await?;
 
-        let saved = store::items::update_item(&txn, &became, note.version, now)
-            .await?
-            .ok_or(ServiceError::VersionConflict {
-                expected: note.version,
-                current: note.version.next(),
-            })?;
-        let entry = self.item_audit_entry(
-            heap,
-            principal,
-            AuditAction::ItemUpdated,
-            &saved,
-            diff_items(&note, &saved),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        let saved = self.write_item(&txn, heap, principal, &note, &became, now).await?;
 
         if let Some(scope) = scope {
             let text = format!(
@@ -423,18 +322,12 @@ impl Services {
                 task.key,
                 task.title.as_str()
             );
-            let result = RunResult::parse(&text.chars().take(RunResult::MAX_CHARS).collect::<String>())?;
-            let ended_run = scope
-                .run
-                .ended_as(RunEnd::Reached, now, Some(result), Vec::new(), None)
-                .reaching(RunReached::Became);
-            store::runs::end_run(&txn, &ended_run).await?;
-            self.reach_turn(&txn, heap, principal, &scope, &saved, now).await?;
+            let result = cut_result(&text)?;
+            self.reach_became(&txn, heap, principal, &scope, result, &saved, now)
+                .await?;
         }
 
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        let view = commit_item_view(txn, heap, principal, saved, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -450,27 +343,35 @@ impl Services {
         Ok(view)
     }
 
-    /// Ends the turn of `scope` as reached and records it on `note`, the run's item, which has just closed as became.
-    /// No next turn opens on it.
-    async fn reach_turn(
+    /// Ends the run and the turn of `scope` as reached, with the run's `result`, and records it on `note`, the run's
+    /// item, which has just closed as became. No next turn opens on it.
+    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
+    async fn reach_became(
         &self,
         txn: &store::DatabaseTransaction,
         heap: &Heap,
         principal: Principal,
         scope: &RunScope,
+        result: RunResult,
         note: &Item,
         now: Timestamp,
     ) -> Result<(), ServiceError> {
+        let ended_run = scope
+            .run
+            .ended_as(RunEnd::Reached, now, Some(result), Vec::new(), None)
+            .reaching(RunReached::Became);
+        store::runs::end_run(txn, &ended_run).await?;
         store::turns::end_turn(txn, &scope.turn.reached(principal.user_id, now)).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            txn,
             heap,
             principal,
             AuditAction::TurnReached,
-            note,
+            note.id,
             describe_reached(scope.turn.goal, note.stage, note.stage),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok(())
     }
 }
@@ -485,6 +386,11 @@ fn to_define(item: &Item, heap_ids: &[HeapId]) -> bool {
 /// tasks of a heap made from the note get no turn.
 fn open_task_in(item: &Item, heap_id: HeapId) -> bool {
     item.kind == Kind::Task && !item.is_closed() && item.heap_id == heap_id
+}
+
+/// `text` as a run's result, cut where it is longer than one may be.
+fn cut_result(text: &str) -> Result<RunResult, ValidationError> {
+    RunResult::parse(&text.chars().take(RunResult::MAX_CHARS).collect::<String>())
 }
 
 /// What a run says it reached when its note became: each heap made from it, with how many items are in it, and then
@@ -521,5 +427,5 @@ fn became_result(made: &[Item], made_heaps: &[Heap], team: Option<&Team>) -> Res
         }
         text.push_str(&format!(" {} {}: {}", own.len(), noun(own.len()), items.join(", ")));
     }
-    RunResult::parse(&text.chars().take(RunResult::MAX_CHARS).collect::<String>())
+    cut_result(&text)
 }

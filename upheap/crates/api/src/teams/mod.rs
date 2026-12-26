@@ -110,3 +110,13 @@ async fn create_heap(
         .await?;
     Ok((StatusCode::CREATED, Json(to_heap_dto(view))))
 }
+
+/// The new name and slug of a team or a heap, each only where a request gives one.
+pub(crate) fn to_new_names(
+    name: Option<&str>,
+    slug: Option<&str>,
+) -> Result<(Option<Name>, Option<Handle>), ServiceError> {
+    let name = name.map(Name::parse).transpose()?;
+    let slug = slug.map(|raw| Handle::parse(raw, Field::Slug)).transpose()?;
+    Ok((name, slug))
+}

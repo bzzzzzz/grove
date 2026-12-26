@@ -8,18 +8,19 @@ use std::collections::HashMap;
 use domain::user::{DisplayName, Email, ItemOpening, User};
 use domain::{HeapId, UserId, Version};
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::StoreError;
-use crate::codes::{RowReader, id_to_db, version_to_db};
+use crate::codes::{RowReader, id_to_db, ids_to_db, version_to_db};
 use crate::entities::{teams, users};
+use crate::queries::write_where;
 
 const TABLE: &str = "users";
 
 /// Inserts `user`. Fails with [`StoreError::Duplicate`] when the email is taken. Their username is held by their
 /// personal team, which the caller inserts next ([`crate::teams::insert_team`]).
 pub async fn insert_user(db: &impl ConnectionTrait, user: &User) -> Result<(), StoreError> {
-    let id = id_to_db(user.id.as_uuid());
+    let id = id_to_db(user.id);
     let row = users::ActiveModel {
         version: Set(version_to_db(user.version, TABLE, &id)?),
         id: Set(id),
@@ -34,7 +35,7 @@ pub async fn insert_user(db: &impl ConnectionTrait, user: &User) -> Result<(), S
 }
 
 pub async fn find_user(db: &impl ConnectionTrait, id: UserId) -> Result<Option<User>, StoreError> {
-    let row = users::Entity::find_by_id(id_to_db(id.as_uuid())).one(db).await?;
+    let row = users::Entity::find_by_id(id_to_db(id)).one(db).await?;
     Ok(to_users(db, row.into_iter().collect()).await?.pop())
 }
 
@@ -44,7 +45,7 @@ pub async fn list_users(db: &impl ConnectionTrait, ids: &[UserId]) -> Result<Vec
         return Ok(Vec::new());
     }
     let rows = users::Entity::find()
-        .filter(users::Column::Id.is_in(ids.iter().map(|id| id_to_db(id.as_uuid()))))
+        .filter(users::Column::Id.is_in(ids_to_db(ids)))
         .all(db)
         .await?;
     to_users(db, rows).await
@@ -57,7 +58,7 @@ pub async fn update_user(
     user: &User,
     expected: Version,
 ) -> Result<Option<User>, StoreError> {
-    let id = id_to_db(user.id.as_uuid());
+    let id = id_to_db(user.id);
     let saved = User {
         version: expected.next(),
         ..user.clone()
@@ -67,13 +68,10 @@ pub async fn update_user(
         version: Set(version_to_db(saved.version, TABLE, &id)?),
         ..Default::default()
     };
-    let result = users::Entity::update_many()
-        .set(row)
-        .filter(users::Column::Id.eq(id.as_str()))
-        .filter(users::Column::Version.eq(version_to_db(expected, TABLE, &id)?))
-        .exec(db)
-        .await?;
-    Ok((result.rows_affected == 1).then_some(saved))
+    let unchanged = Condition::all()
+        .add(users::Column::Id.eq(id.as_str()))
+        .add(users::Column::Version.eq(version_to_db(expected, TABLE, &id)?));
+    Ok(write_where(db, row, unchanged).await?.then_some(saved))
 }
 
 /// The first user made, or `None` while there is none: on a server for one person, the owner.
@@ -89,9 +87,9 @@ pub async fn find_first_user(db: &impl ConnectionTrait) -> Result<Option<User>, 
 /// The heap the user marked as their default, as stored: it may be archived, or of a team they have left. A missing
 /// user has none.
 pub async fn find_default_heap(db: &impl ConnectionTrait, user_id: UserId) -> Result<Option<HeapId>, StoreError> {
-    let id = id_to_db(user_id.as_uuid());
+    let id = id_to_db(user_id);
     let row = users::Entity::find_by_id(id.clone()).one(db).await?;
-    let read = RowReader { table: TABLE, id: &id };
+    let read = RowReader::new(TABLE, &id);
     row.and_then(|row| row.default_heap_id)
         .map(|raw| read.uuid(&raw).map(HeapId::from_uuid))
         .transpose()
@@ -104,11 +102,8 @@ pub async fn set_default_heap(
     heap_id: Option<HeapId>,
 ) -> Result<(), StoreError> {
     users::Entity::update_many()
-        .col_expr(
-            users::Column::DefaultHeapId,
-            Expr::value(heap_id.map(|id| id_to_db(id.as_uuid()))),
-        )
-        .filter(users::Column::Id.eq(id_to_db(user_id.as_uuid())))
+        .col_expr(users::Column::DefaultHeapId, Expr::value(heap_id.map(id_to_db)))
+        .filter(users::Column::Id.eq(id_to_db(user_id)))
         .exec(db)
         .await?;
     Ok(())
@@ -116,12 +111,11 @@ pub async fn set_default_heap(
 
 /// How the user opens items from a list. A missing user has the default.
 pub async fn find_item_opening(db: &impl ConnectionTrait, user_id: UserId) -> Result<ItemOpening, StoreError> {
-    let id = id_to_db(user_id.as_uuid());
+    let id = id_to_db(user_id);
     let row = users::Entity::find_by_id(id.clone()).one(db).await?;
-    let read = RowReader { table: TABLE, id: &id };
+    let read = RowReader::new(TABLE, &id);
     row.map_or(Ok(ItemOpening::default()), |row| {
-        ItemOpening::from_code(&row.item_opening)
-            .ok_or_else(|| read.corrupt(format!("unknown item_opening {:?}", row.item_opening)))
+        read.code("item_opening", &row.item_opening, ItemOpening::from_code)
     })
 }
 
@@ -133,7 +127,7 @@ pub async fn set_item_opening(
 ) -> Result<(), StoreError> {
     users::Entity::update_many()
         .col_expr(users::Column::ItemOpening, Expr::value(item_opening.code()))
-        .filter(users::Column::Id.eq(id_to_db(user_id.as_uuid())))
+        .filter(users::Column::Id.eq(id_to_db(user_id)))
         .exec(db)
         .await?;
     Ok(())
@@ -160,16 +154,13 @@ async fn to_users(db: &impl ConnectionTrait, rows: Vec<users::Model>) -> Result<
 }
 
 fn to_user(row: users::Model, username: Option<String>) -> Result<User, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
+    let read = RowReader::new(TABLE, &row.id);
     let username = username.ok_or_else(|| read.corrupt("user has no personal team".to_owned()))?;
     Ok(User {
-        id: UserId::from_uuid(read.uuid(&row.id)?),
+        id: read.id(&row.id)?,
         username: read.handle(&username)?,
-        email: Email::parse(&row.email).map_err(|e| read.corrupt(e.to_string()))?,
-        display_name: DisplayName::parse(&row.display_name).map_err(|e| read.corrupt(e.to_string()))?,
+        email: read.parsed(Email::parse(&row.email))?,
+        display_name: read.parsed(DisplayName::parse(&row.display_name))?,
         created_at: read.timestamp(row.created_at)?,
         version: read.version(row.version)?,
     })

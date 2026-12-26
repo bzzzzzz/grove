@@ -817,7 +817,9 @@ mod tests {
     use crate::weight::Weight;
 
     fn day(n: i64) -> Timestamp {
-        Timestamp::from_millis(1_798_804_800_000 + Duration::from_days(n).as_millis()).expect("in range")
+        Timestamp::from_millis(1_798_804_800_000)
+            .and_then(|start| start.checked_add(Duration::from_days(n)))
+            .expect("in range")
     }
 
     fn id(n: u128) -> ItemId {

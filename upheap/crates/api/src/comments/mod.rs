@@ -9,7 +9,7 @@ use service::ServiceError;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::dto::to_item_dto;
+use crate::dto::item_json;
 use crate::error::Problem;
 use crate::extract::{ApiJson, ClientTimeZone, TimeZoneHeader};
 use crate::paths::{ItemParams, ItemPath};
@@ -39,5 +39,5 @@ async fn add_comment(
 ) -> Result<(StatusCode, Json<ItemDto>), ApiError> {
     let body = body.to_body().map_err(ServiceError::from)?;
     let view = state.services.add_comment(path.principal, path.item_id, body).await?;
-    Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
+    Ok((StatusCode::CREATED, item_json(&state, view, &tz)))
 }

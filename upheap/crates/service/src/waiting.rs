@@ -9,9 +9,9 @@ use domain::permission::{ItemAction, OpenTurn, allowed_item_actions, allowed_que
 use domain::step::StepNumber;
 use domain::team::Team;
 use domain::turn::{Goal, Turn, with_agent};
-use domain::user::User;
-use domain::{HeapId, ItemId, Timestamp, TurnId, UserId};
+use domain::{HeapId, ItemId, TeamId, Timestamp, TurnId};
 
+use crate::access::load_users;
 use crate::across_heaps::heaps_to_rank;
 use crate::items::{GoneBlocker, OpenRanking, QuestionView, TurnView, gone_blockers, rank_open_items, turn_views};
 use crate::{Principal, ServiceError, Services};
@@ -111,6 +111,9 @@ struct Candidate {
     subject: CandidateSubject,
 }
 
+/// Where an item is among what waits in its heap: its score and position, when it arrives if it is to come, and itself.
+type Place<'a> = ((f64, u32), Option<Timestamp>, &'a Item);
+
 impl Candidate {
     /// What the candidate is ordered by among the ranked ones: its score in its own heap times the caller's priority
     /// for that heap.
@@ -130,15 +133,20 @@ impl Candidate {
 
 impl Services {
     /// The active heaps of the caller's teams with the team, in the
-    /// store's heap order (by name, then ID): the tie-break between heaps of the lists that merge several.
-    pub(crate) async fn list_viewable_heaps(&self, principal: Principal) -> Result<Vec<ViewableHeap>, ServiceError> {
+    /// store's heap order (by name, then ID): the tie-break between heaps of the lists that merge several. With `team`,
+    /// only that team's.
+    pub(crate) async fn list_viewable_heaps(
+        &self,
+        principal: Principal,
+        team: Option<TeamId>,
+    ) -> Result<Vec<ViewableHeap>, ServiceError> {
         let teams = store::teams::list_teams_for_user(&self.db, principal.user_id).await?;
         let team_ids: Vec<_> = teams.iter().map(|team| team.id).collect();
         let team_by_id: HashMap<_, &Team> = teams.iter().map(|team| (team.id, team)).collect();
         Ok(store::heaps::list_heaps_for_teams(&self.db, &team_ids)
             .await?
             .into_iter()
-            .filter(|heap| !heap.is_archived())
+            .filter(|heap| !heap.is_archived() && team.is_none_or(|team| heap.team_id == team))
             .filter_map(|heap| {
                 let team = *team_by_id.get(&heap.team_id)?;
                 Some(ViewableHeap {
@@ -161,7 +169,7 @@ impl Services {
     /// heap priorities are kept, ties by heap order, and the rows of the others are left out of the list and the
     /// count. Any member may ask; nobody sees a heap outside their teams.
     pub async fn list_waiting(&self, principal: Principal) -> Result<WaitingView, ServiceError> {
-        let viewable = self.list_viewable_heaps(principal).await?;
+        let viewable = self.list_viewable_heaps(principal, None).await?;
         let heaps: Vec<Heap> = viewable.iter().map(|viewable| viewable.heap.clone()).collect();
         let team_by_id: HashMap<_, &Team> = viewable
             .iter()
@@ -238,85 +246,40 @@ impl Services {
                 .collect();
             let by_id: HashMap<ItemId, &Item> = items.iter().map(|item| (item.id, item)).collect();
             let to_come_by_id: HashMap<ItemId, &Item> = to_come.iter().map(|item| (item.id, item)).collect();
+            // An item closed since the rows were read is gone from the ranking, and doesn't wait.
+            let ranked_place = |id: ItemId| Some((*ranks.get(&id)?, None, *by_id.get(&id)?));
+            // A reminder to come has no rank, but its question or gone blocker waits all the same: it comes after the
+            // ranked ones.
+            let place = |id: ItemId| match to_come_by_id.get(&id) {
+                Some(&item) => Some(((0.0, 0), item.arrives_at, item)),
+                None => ranked_place(id),
+            };
+            let candidate = |((score, position), to_come_until, item): Place<'_>, subject| Candidate {
+                heap_index,
+                score,
+                priority,
+                position,
+                to_come_until,
+                item: item.clone(),
+                subject,
+            };
             for (_, question) in mine {
-                // A reminder to come has no rank, but its question waits all the same: it comes after the ranked ones.
-                if let Some(item) = to_come_by_id.get(&question.item_id) {
-                    candidates.push(Candidate {
-                        heap_index,
-                        score: 0.0,
-                        priority,
-                        position: 0,
-                        to_come_until: item.arrives_at,
-                        item: (*item).clone(),
-                        subject: CandidateSubject::Question(question),
-                    });
-                    continue;
+                if let Some(place) = place(question.item_id) {
+                    candidates.push(candidate(place, CandidateSubject::Question(question)));
                 }
-                // An item closed since the questions were read is gone from the ranking, and doesn't wait.
-                let (Some(item), Some(&(score, position))) =
-                    (by_id.get(&question.item_id), ranks.get(&question.item_id))
-                else {
-                    continue;
-                };
-                candidates.push(Candidate {
-                    heap_index,
-                    score,
-                    priority,
-                    position,
-                    to_come_until: None,
-                    item: (*item).clone(),
-                    subject: CandidateSubject::Question(question),
-                });
             }
             for (_, turn) in mine_stuck {
-                let (Some(item), Some(&(score, position))) = (by_id.get(&turn.item_id), ranks.get(&turn.item_id))
-                else {
-                    continue;
-                };
-                candidates.push(Candidate {
-                    heap_index,
-                    score,
-                    priority,
-                    position,
-                    to_come_until: None,
-                    item: (*item).clone(),
-                    subject: CandidateSubject::Stuck(turn),
-                });
+                if let Some(place) = ranked_place(turn.item_id) {
+                    candidates.push(candidate(place, CandidateSubject::Stuck(turn)));
+                }
             }
             for (blocked, blocker, how) in mine_gone {
                 // An item changed since it was read is taken as the ranking read it, which is later: it waits only if
                 // it is still blocked by the same gone blocker.
-                let still_gone = |item: &Item| item.blocked_by() == blocked.blocked_by();
-                // A reminder to come has no rank, but it waits all the same, after the ranked rows like its questions.
-                if let Some(item) = to_come_by_id.get(&blocked.id) {
-                    if still_gone(item) {
-                        candidates.push(Candidate {
-                            heap_index,
-                            score: 0.0,
-                            priority,
-                            position: 0,
-                            to_come_until: item.arrives_at,
-                            item: (*item).clone(),
-                            subject: CandidateSubject::BlockerGone(blocker, how),
-                        });
-                    }
-                    continue;
+                if let Some(place) = place(blocked.id).filter(|(_, _, item)| item.blocked_by() == blocked.blocked_by())
+                {
+                    candidates.push(candidate(place, CandidateSubject::BlockerGone(blocker, how)));
                 }
-                let (Some(item), Some(&(score, position))) = (by_id.get(&blocked.id), ranks.get(&blocked.id)) else {
-                    continue;
-                };
-                if !still_gone(item) {
-                    continue;
-                }
-                candidates.push(Candidate {
-                    heap_index,
-                    score,
-                    priority,
-                    position,
-                    to_come_until: None,
-                    item: (*item).clone(),
-                    subject: CandidateSubject::BlockerGone(blocker, how),
-                });
             }
         }
 
@@ -336,20 +299,17 @@ impl Services {
         let count = u32::try_from(candidates.len()).unwrap_or(u32::MAX);
         candidates.truncate(MAX_WAITING_ROWS);
 
-        let user_ids: Vec<UserId> = candidates
-            .iter()
-            .filter_map(|candidate| match &candidate.subject {
-                CandidateSubject::Question(question) => question.asked_by,
-                CandidateSubject::Stuck(_) | CandidateSubject::BlockerGone(..) => None,
-            })
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let users: HashMap<UserId, User> = store::users::list_users(&self.db, &user_ids)
-            .await?
-            .into_iter()
-            .map(|user| (user.id, user))
-            .collect();
+        let users = load_users(
+            &self.db,
+            &candidates
+                .iter()
+                .filter_map(|candidate| match &candidate.subject {
+                    CandidateSubject::Question(question) => question.asked_by,
+                    CandidateSubject::Stuck(_) | CandidateSubject::BlockerGone(..) => None,
+                })
+                .collect(),
+        )
+        .await?;
         let step_item_ids: Vec<ItemId> = candidates
             .iter()
             .filter(|candidate| matches!(&candidate.subject, CandidateSubject::Question(q) if q.step.is_some()))

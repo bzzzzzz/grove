@@ -9,11 +9,11 @@ use domain::comment::{Comment, CommentBody, number_comment};
 use domain::heap::Heap;
 use domain::item::Item;
 use domain::{CommentId, ItemId, Timestamp};
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use store::ConnectionTrait;
 
-use crate::access::authorize_heap_write;
 use crate::audit::describe_new_comment;
-use crate::items::{ItemChildren, ItemView, build_item_view, in_run};
+use crate::item_writes::commit_item_view;
+use crate::items::ItemView;
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
@@ -28,19 +28,11 @@ impl Services {
         item_id: ItemId,
         body: CommentBody,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         let now = self.now();
         let comment = self.write_comment(&txn, &heap, principal, &item, body, now).await?;
-        let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        let view = commit_item_view(txn, &heap, principal, item, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -74,15 +66,16 @@ impl Services {
         )
         .written_in(principal.run);
         store::comments::insert_comment(txn, &comment).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            txn,
             heap,
             principal,
             AuditAction::CommentAdded,
-            item,
+            item.id,
             describe_new_comment(&comment),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok(comment)
     }
 }

@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use crate::handle::ItemKey;
 use crate::ids::coded_enum;
-use crate::text::{parse_optional, parse_required};
-use crate::validation::{Field, ValidationError};
+use crate::text::text_type;
+use crate::validation::Field;
 use crate::{Duration, HeapId, ItemId, RunId, TagId, Timestamp, UserId, Version};
 
 /// The most items that aren't closed a heap may hold, reminders to come counted. A size assumption: a heap's
@@ -124,52 +124,14 @@ impl Stage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Title(String);
+text_type!(Title = parse_required(Field::Title, 300));
 
-impl Title {
-    pub const MAX_CHARS: usize = 300;
+text_type!(
+    /// Why an item is blocked, in words: what it waits for outside the heap.
+    BlockReason = parse_required(Field::BlockedReason, 300)
+);
 
-    pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::Title, Self::MAX_CHARS).map(Self)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// Why an item is blocked, in words: what it waits for outside the heap.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlockReason(String);
-
-impl BlockReason {
-    pub const MAX_CHARS: usize = 300;
-
-    pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::BlockedReason, Self::MAX_CHARS).map(Self)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Description(String);
-
-impl Description {
-    pub const MAX_CHARS: usize = 20_000;
-
-    /// Blank input means "no description" and gives `None`. Surrounding whitespace is kept off.
-    pub fn parse(raw: &str) -> Result<Option<Self>, ValidationError> {
-        parse_optional(raw, Field::Description, Self::MAX_CHARS).map(|text| text.map(Self))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+text_type!(Description = parse_optional(Field::Description, 20_000));
 
 /// When an item is due. Dates without a time are stored as the end of that day in the user's timezone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -851,7 +813,9 @@ mod tests {
     use super::*;
 
     fn at(days: i64) -> Timestamp {
-        Timestamp::from_millis(Duration::from_days(days).as_millis()).expect("in range")
+        Timestamp::EPOCH
+            .checked_add(Duration::from_days(days))
+            .expect("in range")
     }
 
     fn sample_new() -> NewItem {

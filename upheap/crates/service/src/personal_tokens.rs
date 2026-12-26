@@ -11,8 +11,7 @@ use domain::personal_token::{
 use domain::{PersonalTokenId, Timestamp, ValidationError};
 
 use crate::auth::{SessionToken, TokenSecret, random_token, sha256_hex};
-use crate::{Principal, ServiceError, Services};
-use store::{StoreError, TransactionTrait};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// One of the user's live personal tokens.
 #[derive(Debug)]
@@ -68,7 +67,7 @@ impl Services {
             .transpose()?;
         let secret = TokenSecret::from_client(format!("{PERSONAL_TOKEN_PREFIX}{}", random_token()));
         let id = PersonalTokenId::from_uuid(self.new_id(now));
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         if store::sessions::find_session_user(&txn, &session.to_hash(), now)
             .await?
             .is_none()
@@ -94,7 +93,7 @@ impl Services {
             },
         )
         .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         tracing::info!(user_id = %principal.user_id, token_id = %id, "personal token made");
         Ok(MadePersonalToken {
             token: PersonalToken {
@@ -173,10 +172,6 @@ impl Services {
         if !fresh {
             store::personal_tokens::touch_personal_token(&self.db, token.id, now).await?;
         }
-        Ok(Principal {
-            user_id: token.user_id,
-            run: None,
-            review: None,
-        })
+        Ok(Principal::outside_run(token.user_id))
     }
 }

@@ -296,20 +296,14 @@ mod tests {
 
     fn heap(archived: bool) -> Heap {
         Heap {
-            id: crate::HeapId::from_uuid(Uuid::from_u128(2)),
-            team_id: TeamId::from_uuid(Uuid::from_u128(1)),
-            slug: Handle::parse("ops", Field::Slug).expect("valid"),
-            name: Name::parse("Ops").expect("valid"),
-            policy: crate::heap::HeapPolicy::default(),
-            context: None,
-            links: Vec::new(),
-            tag_order: Vec::new(),
-            agents_prepare: false,
-            origin_id: None,
             archived_at: archived.then_some(Timestamp::EPOCH),
             parent_id: Some(crate::HeapId::from_uuid(Uuid::from_u128(9))),
-            archived_with_id: None,
-            version: Version::INITIAL,
+            ..Heap::new(
+                crate::HeapId::from_uuid(Uuid::from_u128(2)),
+                TeamId::from_uuid(Uuid::from_u128(1)),
+                Handle::parse("ops", Field::Slug).expect("valid"),
+                Name::parse("Ops").expect("valid"),
+            )
         }
     }
 

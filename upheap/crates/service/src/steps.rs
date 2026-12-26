@@ -9,11 +9,12 @@ use domain::step::{
     NewStep, Step, StepNumber, StepPatch, check_steps_editable, place_step, reorder_steps, step_before,
 };
 use domain::{ItemId, StepId, Version};
-use store::{StoreError, TransactionTrait};
 
-use crate::access::authorize_heap_write;
-use crate::audit::{describe_new_step, diff_steps};
-use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
+use crate::access::{authorize_heap_write, read_item};
+use crate::audit::diff_steps;
+use crate::error::check_version;
+use crate::item_writes::{commit_if_in_run, commit_item_view, in_run};
+use crate::items::{ItemView, read_item_view};
 use crate::work::find_own_run;
 use crate::{Principal, ServiceError, Services};
 
@@ -30,10 +31,8 @@ impl Services {
         item_id: ItemId,
         fields: NewStep,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
         // The step may go on an item the run added in another heap.
         let run_heap = match principal.run {
             Some(run_id) => Some(find_own_run(&txn, principal, run_id).await?.1.id),
@@ -69,19 +68,8 @@ impl Services {
             principal.run,
             now,
         );
-        store::steps::insert_step(&txn, &step).await?;
-        let entry = self.item_audit_entry(
-            &heap,
-            principal,
-            AuditAction::StepAdded,
-            &item,
-            describe_new_step(&step),
-            now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
-        let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        self.insert_step(&txn, &heap, principal, &step, now).await?;
+        let view = commit_item_view(txn, &heap, principal, item, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -111,13 +99,7 @@ impl Services {
         patch: StepPatch,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         let steps = store::steps::list_steps(&txn, item.id).await?;
         let current = steps
@@ -125,12 +107,7 @@ impl Services {
             .find(|step| step.number == number)
             .ok_or(ServiceError::NotFound)?;
         check_steps_editable(&item)?;
-        if current.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: current.version,
-            });
-        }
+        check_version(current.version, expected)?;
 
         let now = self.now();
         // The moved step's own position goes through its write below, which bumps its version; the places of the
@@ -154,24 +131,14 @@ impl Services {
             }
         }
         let Some(edited) = edited else {
-            let children = ItemChildren {
-                steps,
-                questions: store::questions::list_questions(&txn, item.id).await?,
-                comments: store::comments::list_comments(&txn, item.id).await?,
-                runs: store::runs::list_runs_for_item(&txn, item.id).await?,
-                open_turn: store::turns::find_open_turn(&txn, item.id).await?,
-            };
-            let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
+            let view = read_item_view(&txn, &heap, principal.user_id, item, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
         };
         let saved = store::steps::update_step(&txn, &edited, expected)
             .await?
-            .ok_or(ServiceError::VersionConflict {
-                expected,
-                current: expected.next(),
-            })?;
+            .ok_or(ServiceError::written_since(expected))?;
         for (id, position) in reordered.iter().flatten().filter(|(id, _)| *id != current.id) {
             store::steps::set_position(&txn, item.id, *id, *position).await?;
         }
@@ -179,18 +146,17 @@ impl Services {
             Some(after) if reordered.is_some() => (step_before(&steps, number), after.map_or(0, StepNumber::get)),
             _ => (0, 0),
         };
-        let entry = self.item_audit_entry(
+        self.record_item(
+            &txn,
             &heap,
             principal,
             AuditAction::StepUpdated,
-            &item,
+            item.id,
             diff_steps(current, &saved, places),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
-        let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        )
+        .await?;
+        let view = commit_item_view(txn, &heap, principal, item, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,

@@ -16,6 +16,7 @@ use serde_json::Value;
 use store::audit::{AuditEntry, AuditScope};
 use uuid::Uuid;
 
+use crate::access::read_caller;
 use crate::audit_log::{AuditCursor, AuditRequest};
 use crate::{Principal, ServiceError, Services};
 
@@ -89,9 +90,7 @@ impl Services {
         after: Option<AuditCursor>,
         tz: &TimeZone,
     ) -> Result<AccountHistoryPage, ServiceError> {
-        let user = store::users::find_user(&self.db, principal.user_id)
-            .await?
-            .ok_or(ServiceError::Unauthenticated)?;
+        let user = read_caller(&self.db, principal.user_id).await?;
         self.read_account_history(principal, &user, after, tz).await
     }
 

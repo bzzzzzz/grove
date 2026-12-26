@@ -30,14 +30,12 @@ impl AddStepDto {
     /// The new step's fields. Fails on the first invalid field. Step numbers start at 1, so an `after` of zero is
     /// `ValueUnknown`.
     pub fn to_new_step(&self) -> Result<NewStep, ValidationError> {
-        Ok(NewStep {
-            title: Title::parse(&self.title)?,
-            context: self.context.as_deref().map(Context::parse).transpose()?.flatten(),
-            after: self
-                .after
-                .map(|number| StepNumber::new(number).ok_or(ValidationError::ValueUnknown { field: Field::After }))
-                .transpose()?,
-        })
+        let placed_last = new_step(&self.title, self.context.as_deref())?;
+        let after = self
+            .after
+            .map(|number| StepNumber::new(number).ok_or(ValidationError::ValueUnknown { field: Field::After }))
+            .transpose()?;
+        Ok(NewStep { after, ..placed_last })
     }
 }
 
@@ -56,12 +54,17 @@ pub struct NewStepDto {
 impl NewStepDto {
     /// The new step's fields, placed last. Fails on the first invalid field.
     pub fn to_new_step(&self) -> Result<NewStep, ValidationError> {
-        Ok(NewStep {
-            title: Title::parse(&self.title)?,
-            context: self.context.as_deref().map(Context::parse).transpose()?.flatten(),
-            after: None,
-        })
+        new_step(&self.title, self.context.as_deref())
     }
+}
+
+/// A new step that goes at the end.
+fn new_step(title: &str, context: Option<&str>) -> Result<NewStep, ValidationError> {
+    Ok(NewStep {
+        title: Title::parse(title)?,
+        context: context.map(Context::parse).transpose()?.flatten(),
+        after: None,
+    })
 }
 
 /// A partial edit of a step. Leave a field out to keep it; send `null` to clear the context.

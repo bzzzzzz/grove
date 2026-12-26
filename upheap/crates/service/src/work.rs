@@ -16,25 +16,24 @@ use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPriority};
 use domain::item::{Item, Kind, NewItem, Stage, StateKind};
 use domain::list_view::ListView;
-use domain::question::QuestionState;
 use domain::run::{
     LAPSE_FAILURE, MAX_QUEUE_HEAPS, PullRequestLink, Run, RunEnd, RunError, RunForbidden, RunLink, RunReached,
     RunResult, RunReview, STARTED_BOOST, UnshownComments, default_failure, reached_check, reported_goal,
 };
-use domain::step::StepState;
 use domain::team::Team;
 use domain::turn::{TakeBackWhy, Turn, Watch};
 use domain::validation::Field;
 use domain::{HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use store::{ConnectionTrait, DatabaseTransaction};
 
-use crate::access::{authorize_heap, authorize_heap_write, ensure_active};
-use crate::agent_heaps::{holder_takes_work_from, with_made_heaps, working_set};
-use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
+use crate::access::{authorize_heap, authorize_heap_write, ensure_active, load_items, read_heap, read_item, read_team};
+use crate::agent_heaps::{with_made_heaps, working_set};
+use crate::audit::{GoalMetHow, describe_hand_back, describe_reached, describe_watch};
 use crate::auth::TokenSecret;
+use crate::item_writes::{count_live_steps, count_open_questions, move_to_stage};
 use crate::items::{CommentView, OpenRanking, build_comment_views, rank_open_items};
 use crate::waiting::list_gone_blockers;
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// An item an agent may work on, with the heap it is in and the turn it works to.
 #[derive(Debug)]
@@ -234,22 +233,20 @@ impl Services {
         let agent_id = match &agent {
             Some(name) => {
                 let now = self.now();
-                let stamp = self.db.begin().await.map_err(StoreError::from)?;
+                let stamp = self.begin().await?;
                 let id = self
                     .find_or_insert_agent_within_cap(&stamp, principal.user_id, name, now)
                     .await?;
                 store::agents::set_last_claim_at(&stamp, id, now).await?;
-                stamp.commit().await.map_err(StoreError::from)?;
+                commit(stamp).await?;
                 Some(id)
             }
             None => None,
         };
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         // Read again, as the heaps were chosen before the transaction.
         for queue in &mut heaps {
-            queue.heap = store::heaps::find_heap(&txn, queue.heap.id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
+            queue.heap = read_heap(&txn, queue.heap.id).await?;
             ensure_active(&queue.heap)?;
         }
         let outside_heaps = store::heaps::find_heaps(&txn, &outside).await?;
@@ -314,7 +311,7 @@ impl Services {
         }
         let Some(QueuedItem { mut work, .. }) = queue.items.into_iter().next() else {
             // Lapsed runs written above stay written.
-            txn.commit().await.map_err(StoreError::from)?;
+            commit(txn).await?;
             return Ok(ClaimView {
                 run: None,
                 run_token: None,
@@ -338,7 +335,7 @@ impl Services {
             )
         };
         store::runs::insert_run(&txn, &run).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         work.runs += 1;
         work.started = true;
 
@@ -362,12 +359,12 @@ impl Services {
     /// Says the run `run_id` is still going: it was heard from now. Fails with [`RunError::Over`] when the run has
     /// ended or lapsed, or its turn is no longer open, and with [`ServiceError::NotFound`] unless it is the caller's.
     pub async fn heartbeat(&self, principal: Principal, run_id: RunId) -> Result<(), ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let (run, _) = find_own_run(&txn, principal, run_id).await?;
         let now = self.now();
         self.ensure_live(&txn, &run, now).await?;
         store::runs::touch_run(&txn, run.id, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         Ok(())
     }
 
@@ -398,7 +395,7 @@ impl Services {
         links: Vec<RunLink>,
         stage: Option<Stage>,
     ) -> Result<RunView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let (run, heap) = find_own_run(&txn, principal, run_id).await?;
         // A run that already ended as reached, as `item became` ends it, has nothing more to do.
         if run.ended.as_ref().is_some_and(|ended| ended.end == RunEnd::Reached) {
@@ -409,23 +406,13 @@ impl Services {
         let turn = self.ensure_live(&txn, &run, now).await?;
         self.ensure_comments_shown(&txn, &run).await?;
         let goal = reported_goal(turn.goal, stage)?;
-        let item = store::items::find_item(&txn, run.item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let open_questions = store::questions::list_questions(&txn, item.id)
-            .await?
-            .iter()
-            .filter(|question| question.state() == domain::question::QuestionState::Open)
-            .count();
-        let live_steps = store::steps::list_steps(&txn, item.id)
-            .await?
-            .iter()
-            .filter(|step| step.state != StepState::Dropped)
-            .count();
+        let item = read_item(&txn, run.item_id).await?;
+        let open_questions = count_open_questions(&txn, item.id).await?;
+        let live_steps = count_live_steps(&txn, item.id).await?;
         if let Err(missed) = reached_check(&item, goal, open_questions, live_steps) {
             // The run is plainly still going, so it was heard from.
             store::runs::touch_run(&txn, run.id, now).await?;
-            txn.commit().await.map_err(StoreError::from)?;
+            commit(txn).await?;
             return Err(missed.into());
         }
 
@@ -440,54 +427,26 @@ impl Services {
         let ended_turn = turn.reached(principal.user_id, now);
         store::turns::end_turn(&txn, &ended_turn).await?;
         let before = item.stage;
-        let item = if after == before {
-            item
-        } else {
-            let edited = Item {
-                stage: after,
-                ..item.clone()
-            };
-            store::items::update_item(&txn, &edited, item.version, now)
-                .await?
-                .ok_or(ServiceError::VersionConflict {
-                    expected: item.version,
-                    current: item.version.next(),
-                })?
-        };
+        let item = move_to_stage(&txn, item, after, now).await?;
         let in_run = Principal {
             run: Some(run.id),
             ..principal
         };
-        let entry = self.item_audit_entry(
+        self.record_item(
+            &txn,
             &heap,
             in_run,
             AuditAction::TurnReached,
-            &item,
+            item.id,
             describe_reached(turn.goal, before, after),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         // A turn sent all the way goes on: the next one opens in the same transaction, so the item is never the
         // person's in between.
-        let next = if holder_takes_work_from(&txn, turn.opened_by, heap.id).await? {
-            turn.follow_on(TurnId::from_uuid(self.new_id(now)), &item, now)
-        } else {
-            None
-        };
-        if let Some(next) = &next {
-            store::turns::insert_turn(&txn, next).await?;
-            let entry = self.item_audit_entry(
-                &heap,
-                in_run,
-                AuditAction::TurnOpened,
-                &item,
-                describe_new_turn(next),
-                now,
-            );
-            store::audit::insert_audit_entry(&txn, &entry).await?;
-        }
+        let next = self.open_next_turn(&txn, &heap, in_run, &turn, &item, now).await?;
         let view = self.run_view(&txn, ended_run).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -517,17 +476,28 @@ impl Services {
         self.show_unshown_comments(principal, run_id, ended).await
     }
 
+    /// Begins an end write of the caller's live run `run_id`, which must have been shown its item's new comments.
+    async fn begin_run_end(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        now: Timestamp,
+    ) -> Result<(DatabaseTransaction, Heap, RunScope), ServiceError> {
+        let txn = self.begin().await?;
+        let (run, heap) = find_own_run(&txn, principal, run_id).await?;
+        let turn = self.ensure_live(&txn, &run, now).await?;
+        self.ensure_comments_shown(&txn, &run).await?;
+        Ok((txn, heap, RunScope { run, turn }))
+    }
+
     async fn hand_back_in_txn(
         &self,
         principal: Principal,
         run_id: RunId,
         reason: RunResult,
     ) -> Result<RunView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let (run, heap) = find_own_run(&txn, principal, run_id).await?;
         let now = self.now();
-        let turn = self.ensure_live(&txn, &run, now).await?;
-        self.ensure_comments_shown(&txn, &run).await?;
+        let (txn, heap, RunScope { run, turn }) = self.begin_run_end(principal, run_id, now).await?;
 
         let ended_run = run.ended_as(RunEnd::HandedBack, now, Some(reason.clone()), Vec::new(), None);
         store::runs::end_run(&txn, &ended_run).await?;
@@ -536,19 +506,20 @@ impl Services {
             run: Some(run.id),
             ..principal
         };
-        let entry = self.item_audit_entry_for(
+        self.record_item(
+            &txn,
             &heap,
             in_run,
             AuditAction::TurnHandedBack,
             run.item_id,
             describe_hand_back(&turn, reason.as_str()),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         self.release_turn_work(&txn, &heap, in_run, &turn, TakeBackWhy::HandedBack, now)
             .await?;
         let view = self.run_view(&txn, ended_run).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -583,16 +554,9 @@ impl Services {
         run_id: RunId,
         url: PullRequestLink,
     ) -> Result<RunView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let (run, heap) = find_own_run(&txn, principal, run_id).await?;
         let now = self.now();
-        let turn = self.ensure_live(&txn, &run, now).await?;
-        self.ensure_comments_shown(&txn, &run).await?;
-        let asking = store::questions::list_questions(&txn, run.item_id)
-            .await?
-            .iter()
-            .any(|question| question.state() == QuestionState::Open);
-        if asking {
+        let (txn, heap, RunScope { run, turn }) = self.begin_run_end(principal, run_id, now).await?;
+        if count_open_questions(&txn, run.item_id).await? > 0 {
             return Err(RunError::WatchWhileAsking.into());
         }
 
@@ -605,18 +569,19 @@ impl Services {
             run: Some(run.id),
             ..principal
         };
-        let entry = self.item_audit_entry_for(
+        self.record_item(
+            &txn,
             &heap,
             in_run,
             AuditAction::TurnWatching,
             run.item_id,
             describe_watch(&turn, watch.url.as_str()),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         self.release_if_outside_agent_heaps(&txn, &heap, &turn, now).await?;
         let view = self.run_view(&txn, ended_run).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -647,11 +612,7 @@ impl Services {
             .filter_map(|(heap_id, turn)| turn.watch.clone().map(|watch| (heap_id, turn, watch)))
             .collect();
         let item_ids: Vec<ItemId> = watching.iter().map(|(_, turn, _)| turn.item_id).collect();
-        let items: HashMap<ItemId, Item> = store::items::list_items_by_ids(&self.db, &item_ids)
-            .await?
-            .into_iter()
-            .map(|item| (item.id, item))
-            .collect();
+        let items = load_items(&self.db, &item_ids).await?;
         Ok(watching
             .into_iter()
             .filter_map(|(heap_id, turn, watch)| {
@@ -675,13 +636,11 @@ impl Services {
     /// with [`ServiceError::WatchOver`] when the turn has ended or has no watch, writing nothing.
     pub async fn fire_watch(&self, principal: Principal, turn_id: TurnId, what: &str) -> Result<(), ServiceError> {
         let what = CommentBody::parse_as(what, Field::What)?;
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let turn = store::turns::find_turn(&txn, turn_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        let item = store::items::find_item(&txn, turn.item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let item = read_item(&txn, turn.item_id).await?;
         let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         let watch = store::turns::find_open_turn(&txn, item.id)
             .await?
@@ -697,7 +656,7 @@ impl Services {
             what.as_str()
         ))?;
         self.write_comment(&txn, &heap, principal, &item, body, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -738,7 +697,7 @@ impl Services {
         limit_resets_at: Option<Timestamp>,
         limit_window: Option<String>,
     ) -> Result<RunView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let (mut run, heap) = find_own_run(&txn, principal, run_id).await?;
         if cost_micro_usd.is_some() && run.cost_micro_usd.is_some() {
             return Err(RunError::CostRecorded.into());
@@ -781,7 +740,7 @@ impl Services {
         run.tool_ended_at = run.tool_ended_at.or(tool_ended_at);
         store::runs::set_run_tool_and_model(&txn, run.id, tool.as_deref(), model.as_deref()).await?;
         let view = self.run_view(&txn, run).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             run_id = %run_id,
@@ -797,7 +756,7 @@ impl Services {
     /// [`ServiceError::NotFound`] unless the run is the caller's, and with [`RunError::NotEnded`],
     /// [`RunError::ReviewTooLate`] or [`RunError::ReviewStarted`] (see [`Run::check_review_start`]).
     pub async fn start_review(&self, principal: Principal, run_id: RunId) -> Result<RunView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let (mut run, _) = find_own_run(&txn, principal, run_id).await?;
         let now = self.now();
         run.check_review_start(now)?;
@@ -811,7 +770,7 @@ impl Services {
             links: Vec::new(),
         });
         let view = self.run_view(&txn, run).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(run_id = %run_id, user_id = %principal.user_id, "run review started");
         Ok(view)
@@ -830,7 +789,7 @@ impl Services {
         failure: Option<String>,
         links: Vec<RunLink>,
     ) -> Result<RunView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let (mut run, _) = find_own_run(&txn, principal, run_id).await?;
         let started_at = run.open_review()?.started_at;
         let now = self.now();
@@ -846,7 +805,7 @@ impl Services {
         let link_count = review.links.len();
         run.review = Some(review);
         let view = self.run_view(&txn, run).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             run_id = %run_id,
@@ -863,11 +822,9 @@ impl Services {
     /// turn isn't open, gets none and nothing changes. Fails with [`ServiceError::NotFound`] unless the run is the
     /// caller's.
     pub async fn new_comments(&self, principal: Principal, run_id: RunId) -> Result<NewCommentsView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let (run, _) = find_own_run(&txn, principal, run_id).await?;
-        let item = store::items::find_item(&txn, run.item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let item = read_item(&txn, run.item_id).await?;
         let mut shown = Vec::new();
         match self.ensure_live(&txn, &run, self.now()).await {
             Ok(_) => {
@@ -885,7 +842,7 @@ impl Services {
             Err(ServiceError::Run(RunError::Over)) => {}
             Err(other) => return Err(other),
         }
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         Ok(NewCommentsView {
             key: item.key,
             comments: shown,
@@ -902,9 +859,7 @@ impl Services {
     ) -> Result<(), ServiceError> {
         let comments = store::comments::list_comments(txn, run.item_id).await?;
         if comments.iter().any(|comment| is_unshown_by(run, comment)) {
-            let item = store::items::find_item(txn, run.item_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
+            let item = read_item(txn, run.item_id).await?;
             return Err(RunError::UnshownComments(UnshownComments {
                 key: item.key,
                 comments: Vec::new(),
@@ -912,6 +867,18 @@ impl Services {
             .into());
         }
         Ok(())
+    }
+
+    /// [`Self::show_unshown_comments`] for a write that also a person may make, in no run.
+    pub(crate) async fn show_unshown_in_run<T>(
+        &self,
+        principal: Principal,
+        result: Result<T, ServiceError>,
+    ) -> Result<T, ServiceError> {
+        match principal.run {
+            Some(run_id) => self.show_unshown_comments(principal, run_id, result).await,
+            None => result,
+        }
     }
 
     /// Passes `result`, an end write's, on; except when it was refused for unshown comments, which it replaces with
@@ -997,10 +964,7 @@ impl Services {
                 None => false,
             };
         if !allowed {
-            let held = store::items::find_item(txn, run.item_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
-            return Err(RunError::WrongItem { key: held.key }.into());
+            return Err(wrong_item(txn, &run).await?);
         }
         store::runs::touch_run(txn, run.id, now).await?;
         Ok(Some(RunScope { run, turn }))
@@ -1039,9 +1003,7 @@ impl Services {
         if principal.run.is_some() {
             store::runs::touch_run(txn, run.id, now).await?;
         } else {
-            let held = store::items::find_item(txn, run.item_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
+            let held = read_item(txn, run.item_id).await?;
             if fields.need > held.need {
                 return Err(RunError::Forbidden(RunForbidden::NeedAboveRunItem { highest: held.need }).into());
             }
@@ -1075,10 +1037,7 @@ impl Services {
         let (run, _) = find_own_run(txn, principal, run_id).await?;
         self.ensure_live(txn, &run, now).await?;
         if run.item_id != origin {
-            let held = store::items::find_item(txn, run.item_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
-            return Err(RunError::WrongItem { key: held.key }.into());
+            return Err(wrong_item(txn, &run).await?);
         }
         store::runs::touch_run(txn, run.id, now).await?;
         Ok(())
@@ -1169,9 +1128,7 @@ impl Services {
             let team = match teams.get(&heap.team_id) {
                 Some(team) => team.clone(),
                 None => {
-                    let team = store::teams::find_team(&self.db, heap.team_id)
-                        .await?
-                        .ok_or(ServiceError::NotFound)?;
+                    let team = read_team(&self.db, heap.team_id).await?;
                     teams.insert(team.id, team.clone());
                     team
                 }
@@ -1359,15 +1316,9 @@ impl Services {
 
     /// `run` with the item it holds, its heap, team and turn.
     async fn run_view(&self, db: &impl ConnectionTrait, run: Run) -> Result<RunView, ServiceError> {
-        let item = store::items::find_item(db, run.item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = store::heaps::find_heap(db, item.heap_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let team = store::teams::find_team(db, heap.team_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let item = read_item(db, run.item_id).await?;
+        let heap = read_heap(db, item.heap_id).await?;
+        let team = read_team(db, heap.team_id).await?;
         let turn = store::turns::find_turn(db, run.turn_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
@@ -1406,6 +1357,12 @@ pub(crate) async fn split_in_turn(db: &impl ConnectionTrait, item: &Item, run: &
     })
 }
 
+/// The refusal of a write on another item than the one `run` works on, which it names.
+pub(crate) async fn wrong_item(db: &impl ConnectionTrait, run: &Run) -> Result<ServiceError, ServiceError> {
+    let held = read_item(db, run.item_id).await?;
+    Ok(RunError::WrongItem { key: held.key }.into())
+}
+
 /// The run `run_id` as the caller's, with the heap of its item. Fails with [`ServiceError::NotFound`] unless the caller
 /// made the run.
 pub(crate) async fn find_own_run(
@@ -1417,9 +1374,7 @@ pub(crate) async fn find_own_run(
         .await?
         .filter(|run| run.user_id == principal.user_id)
         .ok_or(ServiceError::NotFound)?;
-    let item = store::items::find_item(db, run.item_id)
-        .await?
-        .ok_or(ServiceError::NotFound)?;
+    let item = read_item(db, run.item_id).await?;
     let heap = authorize_heap(db, principal, item.heap_id).await?;
     Ok((run, heap))
 }

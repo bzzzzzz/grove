@@ -7,7 +7,7 @@ use crate::heap::Heap;
 use crate::ids::coded_enum;
 use crate::item::{Item, ItemError, Kind, Stage};
 use crate::run::{PullRequestLink, Run, STUCK_AFTER};
-use crate::text::parse_optional;
+use crate::text::text_type;
 use crate::validation::Field;
 use crate::{ItemId, Timestamp, TurnId, UserId, ValidationError};
 
@@ -147,22 +147,11 @@ impl TakeBackWhy {
     }
 }
 
-/// The optional text the person sends an agent with: trimmed, blank means none, at most 2,000 characters. Line
-/// breaks are allowed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TurnLine(String);
-
-impl TurnLine {
-    pub const MAX_CHARS: usize = 2_000;
-
-    pub fn parse(raw: &str) -> Result<Option<Self>, ValidationError> {
-        parse_optional(raw, Field::Line, Self::MAX_CHARS).map(|text| text.map(Self))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+text_type!(
+    /// The optional text the person sends an agent with: trimmed, blank means none, at most 2,000 characters. Line
+    /// breaks are allowed.
+    TurnLine = parse_optional(Field::Line, 2_000)
+);
 
 /// How and when a turn ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,10 +280,6 @@ impl Turn {
             failed_runs: 0,
             watch: None,
         }
-    }
-
-    pub const fn is_open(&self) -> bool {
-        self.ended.is_none()
     }
 
     /// Where the turn ends, as a list filter reads it: its goal, except that a turn sent all the way goes to done.
@@ -975,11 +960,11 @@ mod tests {
             user,
             Timestamp::EPOCH,
         );
-        expect_that!(turn.is_open(), eq(true));
+        expect_that!(turn.ended, none());
 
         let ended = turn.take_back(user, Timestamp::EPOCH);
 
-        expect_that!(ended.is_open(), eq(false));
+        expect_that!(ended.ended, some(anything()));
         expect_that!(ended.ended.map(|ended| ended.end), some(eq(TurnEnd::TakenBack)));
         expect_that!(ended.goal, eq(Goal::WithContext));
     }
@@ -1021,7 +1006,7 @@ mod tests {
         expect_that!(next.line, some(eq(&line)));
         expect_that!(next.source, eq(TurnSource::GoAhead));
         expect_that!(next.opened_by, some(eq(person)));
-        expect_that!(next.is_open(), eq(true));
+        expect_that!(next.ended, none());
         expect_that!(redone.is_redoable(), eq(false));
         expect_that!(redone.redone.and_then(|r| r.by), some(eq(person)));
     }
@@ -1149,7 +1134,7 @@ mod run_tests {
     fn reaching_the_goal_ends_the_turn() {
         let ended = open_turn().reached(UserId::from_uuid(Uuid::from_u128(10)), Timestamp::EPOCH);
 
-        expect_that!(ended.is_open(), eq(false));
+        expect_that!(ended.ended, some(anything()));
         expect_that!(ended.ended.map(|ended| ended.end), some(eq(TurnEnd::Reached)));
     }
 
@@ -1171,7 +1156,7 @@ mod run_tests {
     fn handing_a_turn_back_ends_it() {
         let ended = open_turn().handed_back(UserId::from_uuid(Uuid::from_u128(10)), Timestamp::EPOCH);
 
-        expect_that!(ended.is_open(), eq(false));
+        expect_that!(ended.ended, some(anything()));
         expect_that!(ended.ended.map(|ended| ended.end), some(eq(TurnEnd::HandedBack)));
     }
 

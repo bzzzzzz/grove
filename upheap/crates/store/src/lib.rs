@@ -16,6 +16,7 @@ pub mod heap_priorities;
 pub mod heaps;
 pub mod items;
 pub mod personal_tokens;
+mod queries;
 pub mod questions;
 pub mod runs;
 pub mod sessions;

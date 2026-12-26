@@ -13,9 +13,8 @@ use domain::user::{DisplayName, Email, User};
 use domain::validation::Field;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
-use store::{StoreError, TransactionTrait};
 
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// A session token as sent to the client. Never log it.
 #[derive(Clone, PartialEq, Eq)]
@@ -94,11 +93,11 @@ impl Services {
         let team_name = Name::parse(display_name.as_str())?;
 
         let now = self.now();
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let made = self
             .insert_personal_user(&txn, email, username, display_name, team_name, now)
             .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(user_id = %made.user.id, team_id = %made.team.id, heap_id = %made.heap.id, "account created");
         Ok(made.user)
@@ -110,11 +109,7 @@ impl Services {
         let user_id = store::sessions::find_session_user(&self.db, &token.to_hash(), self.now())
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
-        Ok(Principal {
-            user_id,
-            run: None,
-            review: None,
-        })
+        Ok(Principal::outside_run(user_id))
     }
 
     /// Starts a web session for `user_id`, who has proved who they are by a one-time link only they could ask for.

@@ -3,13 +3,12 @@
 use domain::audit::AuditAction;
 use domain::item::{Item, ItemError, StateKind};
 use domain::ranking::{CURRENT_FORMULA, ItemForRanking, PlaceSide, placement_for};
-use domain::run::{RunError, RunForbidden};
 use domain::{ItemId, Timestamp, Version};
-use store::{StoreError, TransactionTrait};
 
-use crate::access::authorize_heap_write;
 use crate::audit::diff_placed;
-use crate::items::{ItemChildren, ItemView, build_item_view, ordered_tags};
+use crate::error::check_version;
+use crate::item_writes::{commit_item_view, refuse_run};
+use crate::items::{ItemView, ordered_tags};
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
@@ -33,14 +32,8 @@ impl Services {
         requested_as_of: Option<Timestamp>,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        if principal.run.is_some() {
-            return Err(RunError::Forbidden(RunForbidden::Person).into());
-        }
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        refuse_run(principal)?;
+        let (txn, item, heap) = self.begin_item_write(principal, item_id).await?;
         check_placeable(&item, expected)?;
 
         let now = self.now();
@@ -68,9 +61,7 @@ impl Services {
             ..item.clone()
         };
         let saved = self.save_placement(&txn, &heap, principal, &item, placed, now).await?;
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        let view = commit_item_view(txn, &heap, principal, saved, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -93,14 +84,8 @@ impl Services {
         item_id: ItemId,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        if principal.run.is_some() {
-            return Err(RunError::Forbidden(RunForbidden::Person).into());
-        }
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        refuse_run(principal)?;
+        let (txn, item, heap) = self.begin_item_write(principal, item_id).await?;
         check_placeable(&item, expected)?;
 
         let now = self.now();
@@ -113,9 +98,7 @@ impl Services {
         } else {
             item
         };
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        let view = commit_item_view(txn, &heap, principal, saved, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -137,34 +120,26 @@ impl Services {
         now: Timestamp,
     ) -> Result<Item, ServiceError> {
         let expected = before.version;
-        let saved =
-            store::items::update_item(txn, &after, expected, now)
-                .await?
-                .ok_or(ServiceError::VersionConflict {
-                    expected,
-                    current: expected.next(),
-                })?;
-        let entry = self.item_audit_entry(
+        let saved = store::items::update_item(txn, &after, expected, now)
+            .await?
+            .ok_or(ServiceError::written_since(expected))?;
+        self.record_item(
+            txn,
             heap,
             principal,
             AuditAction::ItemPlaced,
-            &saved,
+            saved.id,
             diff_placed(before.placement, saved.placement),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok(saved)
     }
 }
 
 /// The version check and the closed check both writes of a placement start with.
 fn check_placeable(item: &Item, expected: Version) -> Result<(), ServiceError> {
-    if item.version != expected {
-        return Err(ServiceError::VersionConflict {
-            expected,
-            current: item.version,
-        });
-    }
+    check_version(item.version, expected)?;
     if item.is_closed() {
         return Err(ItemError::Closed { item_id: item.id }.into());
     }

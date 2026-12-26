@@ -1,6 +1,6 @@
 //! Heap use cases: creating, renaming, moving under another heap, archiving and unarchiving. Heaps are never deleted.
 
-use domain::audit::{AuditAction, AuditField, EntityType};
+use domain::audit::{AuditAction, AuditField};
 use domain::handle::Handle;
 use domain::heap::{
     Heap, HeapLink, HeapParentError, HeapPolicy, HeapPolicyPatch, HeapPriority, MAX_TEAM_HEAPS, archived_with,
@@ -14,17 +14,15 @@ use domain::turn::TakeBackWhy;
 use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, ValidationError, Version};
 use serde_json::json;
 use std::collections::BTreeSet;
-use store::audit::NewAuditEntry;
-use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, authorize_heap_write, authorize_team, authorize_team_write};
+use crate::access::{authorize_heap, authorize_heap_write, authorize_team, authorize_team_write, read_item};
 use crate::agent_heaps::heaps_below;
-use crate::audit::diff_policies;
-use crate::error::handle_taken_on_duplicate;
+use crate::audit::{describe_new_named, diff_names, diff_policies};
+use crate::error::{check_version, handle_taken_on_duplicate};
 use crate::handles::free_heap_slug;
 use crate::items::load_heap_tags;
 use crate::teams::{HeapView, count_heap_open_items, load_heap_priority, load_heap_view, to_heap_view, with_origin};
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// A change to a heap's name, slug, context, links, prepare setting and parent. `None` leaves a field as it is;
 /// `Some(None)` clears the context, and `Some` of an empty list clears the links. As a parent it is refused on any heap but the team's root, which has none already.
@@ -40,7 +38,7 @@ pub struct HeapPatch {
     pub parent: Option<Option<HeapId>>,
 }
 
-/// New weights for a heap, saved together. `None` keeps a weight.
+/// New weights for a heap, saved together or tried in a preview. `None` keeps a weight.
 #[derive(Clone, Debug, Default)]
 pub struct WeightsChange {
     pub heap: HeapPolicyPatch,
@@ -80,7 +78,7 @@ impl Services {
         origin: Option<ItemId>,
         parent_id: Option<HeapId>,
     ) -> Result<HeapView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         authorize_team(&txn, principal, team_id).await?;
         let now = self.now();
         self.check_run_make_heap(&txn, principal, origin, context.is_some(), now)
@@ -136,14 +134,15 @@ impl Services {
         store::heaps::insert_heap(&txn, &heap, now)
             .await
             .map_err(handle_taken_on_duplicate)?;
-        let entry = self.heap_audit_entry(
+        self.record_heap(
+            &txn,
             principal,
             &heap,
             AuditAction::HeapCreated,
-            json!({ AuditField::Slug.code(): heap.slug.as_str(), AuditField::Name.code(): heap.name.as_str() }),
+            describe_new_named(&heap.slug, &heap.name),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         // A heap a run makes from its item joins the working set of the run's agent, so it stays in their agent's reach
         // and shows in their set, whatever happens to the note later. A heap made by hand joins nothing.
         if let Some(run_id) = principal.run {
@@ -171,7 +170,7 @@ impl Services {
             },
         )
         .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             %team_id,
@@ -211,19 +210,14 @@ impl Services {
         patch: HeapPatch,
         expected: Version,
     ) -> Result<HeapView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let current = authorize_heap_write(&txn, principal, heap_id).await?;
         let team_heaps = if patch.parent.is_some() {
             authorize_team_write(&txn, principal, current.team_id).await?
         } else {
             Vec::new()
         };
-        if current.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: current.version,
-            });
-        }
+        check_version(current.version, expected)?;
         let name = patch.name.filter(|name| *name != current.name);
         let slug = patch.slug.filter(|slug| *slug != current.slug);
         let context = patch.context.filter(|context| *context != current.context);
@@ -275,19 +269,7 @@ impl Services {
             None => None,
         };
 
-        let mut diff = serde_json::Map::new();
-        if let Some(name) = &name {
-            diff.insert(
-                AuditField::Name.code().into(),
-                json!({ "before": current.name.as_str(), "after": name.as_str() }),
-            );
-        }
-        if let Some(slug) = &slug {
-            diff.insert(
-                AuditField::Slug.code().into(),
-                json!({ "before": current.slug.as_str(), "after": slug.as_str() }),
-            );
-        }
+        let mut diff = diff_names((&current.name, &current.slug), name.as_ref(), slug.as_ref());
         if let Some(after) = agents_prepare {
             diff.insert(
                 AuditField::AgentsPrepare.code().into(),
@@ -339,11 +321,10 @@ impl Services {
             .write_heap(&txn, principal, &edited, expected, action, first, now)
             .await?;
         for (action, diff) in entries {
-            let entry = self.heap_audit_entry(principal, &saved, action, diff, now);
-            store::audit::insert_audit_entry(&txn, &entry).await?;
+            self.record_heap(&txn, principal, &saved, action, diff, now).await?;
         }
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         tracing::info!(%heap_id, user_id = %principal.user_id, "heap updated");
         with_origin(&self.db, to_heap_view(saved, open_count, priority)).await
     }
@@ -362,14 +343,9 @@ impl Services {
         change: WeightsChange,
         expected: Version,
     ) -> Result<HeapView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let heap = authorize_heap_write(&txn, principal, heap_id).await?;
-        if heap.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: heap.version,
-            });
-        }
+        check_version(heap.version, expected)?;
 
         let tag_order = match &change.tag_order {
             Some(order) => {
@@ -403,7 +379,7 @@ impl Services {
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         let heap = with_origin(&txn, to_heap_view(heap, open_count, priority)).await?;
         if heap_changed {
-            txn.commit().await.map_err(StoreError::from)?;
+            commit(txn).await?;
             tracing::info!(%heap_id, user_id = %principal.user_id, "weights updated");
         }
         Ok(heap)
@@ -422,11 +398,8 @@ impl Services {
         heap_id: HeapId,
         priority: HeapPriority,
     ) -> Result<HeapView, ServiceError> {
-        let user = store::users::find_user(&self.db, principal.user_id)
-            .await?
-            .ok_or(ServiceError::Unauthenticated)?;
-        let personal_team = self.load_personal_team(&self.db, &user).await?;
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let personal_team = self.load_own_team(&self.db, principal).await?;
+        let txn = self.begin().await?;
         let heap = authorize_heap(&txn, principal, heap_id).await?;
         let before = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         if before == priority {
@@ -434,22 +407,21 @@ impl Services {
         }
         let now = self.now();
         store::heap_priorities::upsert_heap_priority(&txn, principal.user_id, heap_id, priority, now).await?;
-        let entry = self.team_audit_entry(
+        self.record_user(
+            &txn,
             principal,
             personal_team,
             AuditAction::HeapPriorityChanged,
-            EntityType::User,
-            *principal.user_id.as_uuid(),
             json!({
                 AuditField::HeapId.code(): heap_id.to_string(),
                 AuditField::Name.code(): heap.name.as_str(),
                 AuditField::Priority.code(): { "before": before.get(), "after": priority.get() },
             }),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         let view = load_heap_view(&txn, heap, principal.user_id, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         tracing::info!(%heap_id, user_id = %principal.user_id, priority = priority.get(), "heap priority set");
         Ok(view)
     }
@@ -470,11 +442,8 @@ impl Services {
     /// Makes `heap_id` the caller's default heap (`set`), or clears the default if it is `heap_id`. A change is
     /// recorded in the caller's personal team, as for the priority.
     async fn change_default_heap(&self, principal: Principal, heap_id: HeapId, set: bool) -> Result<(), ServiceError> {
-        let user = store::users::find_user(&self.db, principal.user_id)
-            .await?
-            .ok_or(ServiceError::Unauthenticated)?;
-        let personal_team = self.load_personal_team(&self.db, &user).await?;
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let personal_team = self.load_own_team(&self.db, principal).await?;
+        let txn = self.begin().await?;
         let heap = authorize_heap(&txn, principal, heap_id).await?;
         let before = store::users::find_default_heap(&txn, principal.user_id).await?;
         let after = if set {
@@ -500,12 +469,11 @@ impl Services {
             },
             None => None,
         };
-        let entry = self.team_audit_entry(
+        self.record_user(
+            &txn,
             principal,
             personal_team,
             AuditAction::DefaultHeapChanged,
-            EntityType::User,
-            *principal.user_id.as_uuid(),
             json!({
                 AuditField::HeapId.code(): {
                     "before": before.map(|id| id.to_string()),
@@ -514,9 +482,9 @@ impl Services {
                 AuditField::Name.code(): { "before": before_name, "after": after.map(|_| name) },
             }),
             self.now(),
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        )
+        .await?;
+        commit(txn).await?;
         tracing::info!(user_id = %principal.user_id, ?after, "default heap changed");
         Ok(())
     }
@@ -557,7 +525,7 @@ impl Services {
         archived: bool,
         with_descendants: bool,
     ) -> Result<HeapView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let current = authorize_heap(&txn, principal, heap_id).await?;
         let team_heaps = authorize_team_write(&txn, principal, current.team_id).await?;
         if current.is_archived() == archived {
@@ -619,7 +587,7 @@ impl Services {
             .take_back_turns_outside_agent_heaps(&txn, principal, &below, now)
             .await?;
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         tracing::info!(
             %heap_id,
             user_id = %principal.user_id,
@@ -693,35 +661,9 @@ impl Services {
         let saved = store::heaps::update_heap(txn, heap, expected)
             .await
             .map_err(handle_taken_on_duplicate)?
-            .ok_or(ServiceError::VersionConflict {
-                expected,
-                current: expected.next(),
-            })?;
-        let entry = self.heap_audit_entry(principal, &saved, action, diff, now);
-        store::audit::insert_audit_entry(txn, &entry).await?;
+            .ok_or(ServiceError::written_since(expected))?;
+        self.record_heap(txn, principal, &saved, action, diff, now).await?;
         Ok(saved)
-    }
-
-    pub(crate) fn heap_audit_entry(
-        &self,
-        principal: Principal,
-        heap: &Heap,
-        action: AuditAction,
-        diff: serde_json::Value,
-        now: Timestamp,
-    ) -> NewAuditEntry {
-        NewAuditEntry {
-            id: self.new_id(now),
-            team_id: heap.team_id,
-            heap_id: Some(heap.id),
-            actor: principal.user_id,
-            action,
-            entity_type: EntityType::Heap,
-            entity_id: *heap.id.as_uuid(),
-            diff,
-            run_id: None,
-            created_at: now,
-        }
     }
 }
 
@@ -731,9 +673,7 @@ async fn find_note_in_team(
     team_id: TeamId,
     item_id: ItemId,
 ) -> Result<Item, ServiceError> {
-    let note = store::items::find_item(txn, item_id)
-        .await?
-        .ok_or(ServiceError::NotFound)?;
+    let note = read_item(txn, item_id).await?;
     let in_team = store::heaps::find_heap(txn, note.heap_id)
         .await?
         .is_some_and(|heap| heap.team_id == team_id);

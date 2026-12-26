@@ -15,19 +15,13 @@ const TABLE: &str = "agent_heaps";
 /// Reads them all at once: bounded by the heaps a person can see, tens at most.
 pub async fn list_agent_heaps(db: &impl ConnectionTrait, user_id: UserId) -> Result<Vec<HeapId>, StoreError> {
     let query = agent_heaps::Entity::find()
-        .filter(Column::UserId.eq(id_to_db(user_id.as_uuid())))
+        .filter(Column::UserId.eq(id_to_db(user_id)))
         .filter(Column::RemovedAt.is_null());
     query
         .all(db)
         .await?
         .into_iter()
-        .map(|row| {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.heap_id,
-            };
-            Ok(HeapId::from_uuid(read.uuid(&row.heap_id)?))
-        })
+        .map(|row| RowReader::new(TABLE, &row.heap_id).id(&row.heap_id))
         .collect()
 }
 
@@ -38,7 +32,7 @@ pub async fn add_agent_heap(
     heap_id: HeapId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    let (user, heap) = (id_to_db(user_id.as_uuid()), id_to_db(heap_id.as_uuid()));
+    let (user, heap) = (id_to_db(user_id), id_to_db(heap_id));
     let stored = agent_heaps::Entity::find_by_id((user.clone(), heap.clone()))
         .one(db)
         .await?;
@@ -76,8 +70,8 @@ pub async fn remove_agent_heap(
 ) -> Result<bool, StoreError> {
     let result = agent_heaps::Entity::update_many()
         .col_expr(Column::RemovedAt, now.as_millis().into())
-        .filter(Column::UserId.eq(id_to_db(user_id.as_uuid())))
-        .filter(Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(Column::UserId.eq(id_to_db(user_id)))
+        .filter(Column::HeapId.eq(id_to_db(heap_id)))
         .filter(Column::RemovedAt.is_null())
         .exec(db)
         .await?;

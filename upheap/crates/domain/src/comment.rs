@@ -4,6 +4,7 @@
 //! the item's version, so an agent or a person can add to an item without rewriting its context or conflicting with
 //! an edit (architecture.md, Data model).
 
+use crate::ids::number_type;
 use crate::text::{Context, parse_required};
 use crate::validation::Field;
 use crate::{CommentId, ItemId, RunId, Timestamp, UserId, ValidationError};
@@ -14,33 +15,10 @@ use crate::{CommentId, ItemId, RunId, Timestamp, UserId, ValidationError};
 /// characters each. Raising this means paging comments.
 pub const MAX_COMMENTS: usize = 200;
 
-/// A comment's number within its item: given when it is added, never changed and never reused. A comment is named by
-/// its item's key and this number, as `k3x9a.c3`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CommentNumber(u32);
-
-impl CommentNumber {
-    pub const FIRST: Self = Self(1);
-
-    /// `None` for zero.
-    pub const fn new(value: u32) -> Option<Self> {
-        if value == 0 { None } else { Some(Self(value)) }
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// The number after this one. Saturates instead of wrapping, which no real item reaches.
-    const fn next(self) -> Self {
-        Self(self.0.saturating_add(1))
-    }
-}
-
-impl std::fmt::Display for CommentNumber {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
+number_type! {
+    /// A comment's number within its item: given when it is added, never changed and never reused. A comment is named by
+    /// its item's key and this number, as `k3x9a.c3`.
+    CommentNumber
 }
 
 /// What a comment says: Markdown, trimmed, 1 to 20,000 characters, line breaks kept.
@@ -124,11 +102,7 @@ pub fn number_comment(existing: &[Comment]) -> Result<CommentNumber, CommentErro
     if existing.len() >= MAX_COMMENTS {
         return Err(CommentError::TooMany { max: MAX_COMMENTS });
     }
-    Ok(existing
-        .iter()
-        .map(|comment| comment.number)
-        .max()
-        .map_or(CommentNumber::FIRST, CommentNumber::next))
+    Ok(CommentNumber::after(existing.iter().map(|comment| comment.number)))
 }
 
 #[cfg(test)]

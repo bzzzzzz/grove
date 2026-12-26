@@ -9,10 +9,8 @@ use api_types::work::{AgentHeapChangeDto, HeldItemDto};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use domain::handle::Handle;
 use domain::heap::{HeapPolicyPatch, HeapPriority, parse_links};
-use domain::text::{Context, Name};
-use domain::validation::Field;
+use domain::text::Context;
 use domain::weight::Weight;
 use domain::{HeapId, TagId};
 use service::ServiceError;
@@ -26,6 +24,7 @@ use crate::dto::{IfMatchHeader, to_agent_heap_dtos, to_item_origin_dto};
 use crate::error::Problem;
 use crate::extract::{ApiJson, ApiQuery, IfMatch, agent_name};
 use crate::paths::{HeapParams, HeapPath};
+use crate::teams::to_new_names;
 use crate::{ApiError, AppState};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -62,13 +61,10 @@ pub(crate) fn to_heap_dto(view: HeapView) -> HeapDto {
 }
 
 fn to_heap_patch(body: &HeapPatchDto) -> Result<HeapPatch, ServiceError> {
+    let (name, slug) = to_new_names(body.name.as_deref(), body.slug.as_deref())?;
     Ok(HeapPatch {
-        name: body.name.as_deref().map(Name::parse).transpose()?,
-        slug: body
-            .slug
-            .as_deref()
-            .map(|raw| Handle::parse(raw, Field::Slug))
-            .transpose()?,
+        name,
+        slug,
         context: match &body.context {
             None => None,
             Some(None) => Some(None),
@@ -90,7 +86,8 @@ fn to_heap_patch(body: &HeapPatchDto) -> Result<HeapPatch, ServiceError> {
     })
 }
 
-fn to_weights_change(body: &HeapWeightsPatchDto) -> Result<WeightsChange, ServiceError> {
+/// The weights of a change, or of a draft to preview.
+pub(crate) fn to_weights_change(body: &HeapWeightsPatchDto) -> Result<WeightsChange, ServiceError> {
     let weight = |raw: Option<i64>| raw.map(Weight::parse).transpose();
     Ok(WeightsChange {
         heap: HeapPolicyPatch {

@@ -19,6 +19,7 @@ pub mod documents;
 mod error;
 pub mod handles;
 pub mod heaps;
+mod item_writes;
 pub mod items;
 pub mod me;
 pub mod moves;
@@ -27,6 +28,7 @@ pub mod personal_tokens;
 mod placing;
 pub mod questions;
 mod random;
+mod record;
 mod run_tokens;
 pub mod search;
 mod splitting;
@@ -40,7 +42,7 @@ pub mod work;
 use std::sync::{Arc, Mutex};
 
 use domain::{Duration, RunId, Timestamp, UserId};
-use store::DatabaseConnection;
+use store::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
 pub use clock::{Clock, SystemClock};
@@ -60,6 +62,17 @@ pub struct Principal {
     pub review: Option<RunId>,
 }
 
+impl Principal {
+    /// `user_id` acting themselves, in no run and no review.
+    pub(crate) const fn outside_run(user_id: UserId) -> Self {
+        Self {
+            user_id,
+            run: None,
+            review: None,
+        }
+    }
+}
+
 /// Deployment settings the use cases depend on.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -75,6 +88,9 @@ pub const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 
 /// The rows of a page: of closed items, of a history, or of what the person's agents did.
 pub(crate) const PAGE_SIZE: u64 = 50;
+
+/// The rows a page's query reads: one more than it shows, which tells whether another page follows ([`cut_page`]).
+pub(crate) const PAGE_QUERY: u64 = PAGE_SIZE + 1;
 
 /// Entry point to every use case. Cheap to clone.
 #[derive(Clone)]
@@ -119,6 +135,11 @@ impl Services {
         self.clock.now()
     }
 
+    /// Begins the transaction a use case runs in. Dropped without [`commit`], it writes nothing.
+    async fn begin(&self) -> Result<DatabaseTransaction, ServiceError> {
+        Ok(self.db.begin().await.map_err(StoreError::from)?)
+    }
+
     /// A new UUIDv7 whose time part comes from the injected clock, so IDs sort with `created_at`. IDs made in the
     /// same millisecond by this process sort in the order they were made, so audit entries of one use case, and of
     /// writes in quick succession, read back in order.
@@ -127,4 +148,17 @@ impl Services {
         let ts = uuid::Timestamp::from_unix(&*self.id_context, millis / 1000, ((millis % 1000) * 1_000_000) as u32);
         Uuid::new_v7(ts)
     }
+}
+
+/// Saves what `txn` wrote.
+async fn commit(txn: DatabaseTransaction) -> Result<(), ServiceError> {
+    Ok(txn.commit().await.map_err(StoreError::from)?)
+}
+
+/// Cuts `rows`, read with [`PAGE_QUERY`], to a page. When another follows, says where it starts: the `cursor` of the
+/// last row kept.
+fn cut_page<T, C>(rows: &mut Vec<T>, cursor: impl FnOnce(&T) -> Option<C>) -> Option<C> {
+    let has_more = rows.len() as u64 > PAGE_SIZE;
+    rows.truncate(usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX));
+    rows.last().filter(|_| has_more).and_then(cursor)
 }

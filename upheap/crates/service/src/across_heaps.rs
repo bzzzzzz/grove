@@ -11,7 +11,7 @@ use domain::team::Team;
 use domain::{TeamId, Timestamp};
 
 use crate::items::{ClosedCursor, ItemView, RankedEntry, RankedList, finish_group};
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, cut_page};
 
 /// Most rows [`Services::list_ranked_across_heaps`] returns, in all groups together. A person has tens to a few
 /// hundred open items across their heaps, so one response holds them all and the list needs no paging; this bounds a
@@ -121,20 +121,12 @@ impl Services {
         team: Option<TeamId>,
         after: Option<ClosedCursor>,
     ) -> Result<AcrossHeapsClosedPage, ServiceError> {
-        let mut viewable = self.list_viewable_heaps(principal).await?;
-        if let Some(team) = team {
-            viewable.retain(|viewable| viewable.team.id == team);
-        }
+        let viewable = self.list_viewable_heaps(principal, team).await?;
         let heap_ids: Vec<_> = viewable.iter().map(|viewable| viewable.heap.id).collect();
-        let limit = crate::PAGE_SIZE;
-        // One extra row tells whether another page follows.
-        let mut items = store::items::list_closed_items_of_heaps(&self.db, &heap_ids, after, limit + 1).await?;
-        let has_more = items.len() as u64 > limit;
-        items.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        let next = items.last().filter(|_| has_more).and_then(|last| {
-            last.state
-                .closed_at()
-                .map(|closed_at| ClosedCursor { closed_at, id: last.id })
+        let mut items = store::items::list_closed_items_of_heaps(&self.db, &heap_ids, after, crate::PAGE_QUERY).await?;
+        let next = cut_page(&mut items, |last| {
+            let closed_at = last.state.closed_at()?;
+            Some(ClosedCursor { closed_at, id: last.id })
         });
 
         // Each heap builds its own rows, with its tags; then the rows go back in the order they were read in.
@@ -192,10 +184,7 @@ impl Services {
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
         self.check_team_tags(team, view).await?;
-        let mut viewable = self.list_viewable_heaps(principal).await?;
-        if let Some(team) = team {
-            viewable.retain(|viewable| viewable.team.id == team);
-        }
+        let viewable = self.list_viewable_heaps(principal, team).await?;
         let heap_ids: Vec<_> = viewable.iter().map(|viewable| viewable.heap.id).collect();
         let with_items = store::items::count_items_by_heap(&self.db, &heap_ids, &StateKind::OPEN, now).await?;
 

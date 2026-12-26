@@ -166,6 +166,25 @@ pub enum ServiceError {
     Store(#[from] StoreError),
 }
 
+impl ServiceError {
+    /// The conflict of a write that found its row no longer at version `expected`, read in the same use case.
+    pub(crate) const fn written_since(expected: Version) -> Self {
+        Self::VersionConflict {
+            expected,
+            current: expected.next(),
+        }
+    }
+}
+
+/// Refuses a write by somebody who last saw another version than the `current` one.
+pub(crate) fn check_version(current: Version, expected: Version) -> Result<(), ServiceError> {
+    if current == expected {
+        Ok(())
+    } else {
+        Err(ServiceError::VersionConflict { expected, current })
+    }
+}
+
 /// A duplicate-key failure on a write that sets a handle means another row has it.
 pub(crate) fn handle_taken_on_duplicate(err: StoreError) -> ServiceError {
     match err {

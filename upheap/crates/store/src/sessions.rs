@@ -18,7 +18,7 @@ pub async fn insert_session(
 ) -> Result<(), StoreError> {
     let row = sessions::ActiveModel {
         token_hash: Set(token_hash.to_owned()),
-        user_id: Set(id_to_db(user_id.as_uuid())),
+        user_id: Set(id_to_db(user_id)),
         created_at: Set(created_at.as_millis()),
         expires_at: Set(expires_at.as_millis()),
     };
@@ -40,11 +40,8 @@ pub async fn find_session_user(
         return Ok(None);
     };
     // The token hash is a secret-derived value, so the row is identified by its user instead.
-    let read = RowReader {
-        table: "sessions",
-        id: &row.user_id,
-    };
-    Ok(Some(UserId::from_uuid(read.uuid(&row.user_id)?)))
+    let read = RowReader::new("sessions", &row.user_id);
+    Ok(Some(read.id(&row.user_id)?))
 }
 
 /// Ends a session. Ending a session that doesn't exist succeeds.

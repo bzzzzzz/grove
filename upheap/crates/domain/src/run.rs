@@ -11,7 +11,7 @@ use crate::handle::{Handle, ItemKey};
 use crate::heap::Heap;
 use crate::ids::coded_enum;
 use crate::item::{Item, Kind, Need, Stage};
-use crate::text::parse_required;
+use crate::text::{parse_required, text_type};
 use crate::turn::Goal;
 use crate::validation::Field;
 use crate::{AgentId, Duration, ItemId, RunId, Timestamp, TurnId, UserId, ValidationError};
@@ -87,35 +87,17 @@ impl RunReached {
             Stage::Defined => Some(Self::Defined),
         }
     }
-
-    /// The stage this is, or `None` for became.
-    pub const fn stage(self) -> Option<Stage> {
-        match self {
-            Self::WithContext => Some(Stage::WithContext),
-            Self::Defined => Some(Stage::Defined),
-            Self::Became => None,
-        }
-    }
 }
 
-/// What a run says it reached, or why it handed the turn back: trimmed, 1 to 2,000 characters.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RunResult(String);
+text_type!(
+    /// What a run says it reached, or why it handed the turn back: trimmed, 1 to 2,000 characters.
+    RunResult = parse_required(Field::Result, 2_000)
+);
 
 impl RunResult {
-    pub const MAX_CHARS: usize = 2_000;
-
-    pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_required(raw, Field::Result, Self::MAX_CHARS).map(Self)
-    }
-
     /// Why a run handed the turn back, which is stored as its result: the same text rules, reported as `reason`.
     pub fn parse_reason(raw: &str) -> Result<Self, ValidationError> {
         parse_required(raw, Field::Reason, Self::MAX_CHARS).map(Self)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 
@@ -735,7 +717,9 @@ mod tests {
     use crate::{HeapId, TeamId, Version};
 
     fn at(minutes: i64) -> Timestamp {
-        Timestamp::from_millis(Duration::from_minutes(minutes).as_millis()).expect("in range")
+        Timestamp::EPOCH
+            .checked_add(Duration::from_minutes(minutes))
+            .expect("in range")
     }
 
     #[gtest]

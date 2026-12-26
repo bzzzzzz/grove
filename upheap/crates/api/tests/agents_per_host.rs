@@ -816,7 +816,7 @@ async fn a_limit_whose_reset_is_ahead_holds_the_agent_and_says_until_when() -> R
     let w = world().await?;
     w.send_note("First").await?;
     // The clock starts at 13:00 in Berlin, the tests' timezone; the limit resets at 16:00.
-    let resets_at = common::START + Duration::from_hours(3).as_millis();
+    let resets_at = common::START + 3 * 60 * 60 * 1_000;
     w.limited_run(
         "laptop",
         json!({ "limit_resets_at": resets_at, "limit_window": "five_hour" }),
@@ -857,7 +857,7 @@ async fn a_limit_with_no_reset_time_does_not_hold_the_agent() -> Result<()> {
 async fn a_claim_after_the_limited_run_ends_the_hold_before_the_reset() -> Result<()> {
     let w = world().await?;
     w.send_note("First").await?;
-    let resets_at = common::START + Duration::from_hours(3).as_millis();
+    let resets_at = common::START + 3 * 60 * 60 * 1_000;
     w.limited_run(
         "laptop",
         json!({ "limit_resets_at": resets_at, "limit_window": "five_hour" }),

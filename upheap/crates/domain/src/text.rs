@@ -45,21 +45,49 @@ pub(crate) fn parse_optional(raw: &str, field: Field, max: usize) -> Result<Opti
     }
 }
 
-/// A team or heap name: trimmed, 1 to 100 characters.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Name(String);
+/// Declares a text that is trimmed and has at most so many characters, with its `parse` for the field it comes from.
+///
+/// `parse_required` and `parse_name` refuse a blank text; `parse_optional` makes it `None`.
+macro_rules! text_type {
+    ($(#[$meta:meta])* $name:ident = parse_optional($field:expr, $max:expr)) => {
+        $crate::text::text_type!(@type $(#[$meta])* $name, $max);
 
-impl Name {
-    pub const MAX_CHARS: usize = 100;
+        impl $name {
+            /// A blank text means none and gives `None`. Surrounding whitespace is kept off.
+            pub fn parse(raw: &str) -> Result<Option<Self>, $crate::validation::ValidationError> {
+                $crate::text::parse_optional(raw, $field, Self::MAX_CHARS).map(|text| text.map(Self))
+            }
+        }
+    };
+    ($(#[$meta:meta])* $name:ident = $parse:ident($field:expr, $max:expr)) => {
+        $crate::text::text_type!(@type $(#[$meta])* $name, $max);
 
-    pub fn parse(raw: &str) -> Result<Self, ValidationError> {
-        parse_name(raw, Field::Name, Self::MAX_CHARS).map(Self)
-    }
+        impl $name {
+            pub fn parse(raw: &str) -> Result<Self, $crate::validation::ValidationError> {
+                $crate::text::$parse(raw, $field, Self::MAX_CHARS).map(Self)
+            }
+        }
+    };
+    (@type $(#[$meta:meta])* $name:ident, $max:expr) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub struct $name(String);
 
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+        impl $name {
+            pub const MAX_CHARS: usize = $max;
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+    };
 }
+pub(crate) use text_type;
+
+text_type!(
+    /// A team or heap name: trimmed, 1 to 100 characters.
+    Name = parse_name(Field::Name, 100)
+);
 
 /// Background text for a heap or a step, plain for now: blank means none, at most 20,000 characters.
 #[derive(Clone, Debug, PartialEq, Eq)]

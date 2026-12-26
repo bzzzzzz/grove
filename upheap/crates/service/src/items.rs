@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use domain::audit::{AuditAction, EntityType};
+use domain::audit::AuditAction;
 use domain::comment::Comment;
 use domain::handle::ItemKey;
-use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch};
+use domain::heap::{Heap, HeapPolicy};
 use domain::item::{
     BlockerGone, Item, ItemPatch, ItemSummary, Kind, MAX_HEAP_OPEN_ITEMS, NewItem, NewOrigin, StateKind, Title,
 };
@@ -24,19 +24,19 @@ use domain::turn::{
 use domain::user::User;
 use domain::validation::Field;
 use domain::{Duration, HeapId, ItemId, StepId, TagId, TeamId, Timestamp, TurnId, UserId, ValidationError, Version};
-use store::audit::NewAuditEntry;
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use store::{ConnectionTrait, StoreError};
 
 pub use store::items::ClosedCursor;
 
-use crate::access::{authorize_heap, authorize_heap_write};
+use crate::access::{authorize_heap, authorize_heap_write, load_users, read_heap, read_item, read_team};
 use crate::agent_heaps::takes_work_from;
-use crate::audit::{
-    GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
-};
+use crate::audit::{GoalMetHow, describe_new_item, diff_freed};
 use crate::documents::{DocumentView, build_document_views};
-use crate::work::split_in_turn;
-use crate::{Principal, RandomSource, ServiceError, Services};
+use crate::error::check_version;
+use crate::heaps::WeightsChange;
+use crate::item_writes::{commit_if_in_run, commit_item_view};
+use crate::work::{split_in_turn, wrong_item};
+use crate::{Principal, RandomSource, ServiceError, Services, commit, cut_page};
 
 /// A client may keep ranking at an `as_of` for at most this long. Older values are replaced by the current time.
 pub const MAX_AS_OF_AGE: Duration = Duration::from_hours(24);
@@ -273,15 +273,6 @@ pub struct RankedList {
     pub heaps_left_out: u32,
 }
 
-/// Weights to rank a heap with instead of the stored ones, without saving them. Weights left out keep their stored
-/// value.
-#[derive(Clone, Debug, Default)]
-pub struct WeightsDraft {
-    pub heap: HeapPolicyPatch,
-    /// A tag order to rank with instead of the stored one, the highest first.
-    pub tag_order: Option<Vec<TagId>>,
-}
-
 /// An item near the top of the list, with where the stored weights put it.
 #[derive(Debug)]
 pub struct PreviewEntry {
@@ -474,45 +465,15 @@ impl Services {
 
         // A list item's view, before the counts below are set on it.
         let make_view = |item: Item| {
-            let tags = select_tags(&heap_tags, &item.tags);
             let blocker_gone = gone.get(&item.id).cloned();
             let blocked_by = named_blocker(
                 item.blocked_by().and_then(|id| blockers.get(&id).cloned()),
                 blocker_gone.as_ref(),
             );
-            let created_by = pick_user(&users, item.created_by);
             ItemView {
-                item,
-                tags,
                 blocked_by,
                 blocker_gone,
-                // What an item became is read for one item or the closed list.
-                became: None,
-                became_steps: None,
-                became_heaps: None,
-                created_by,
-                // Listed items aren't closed, so they have no closer.
-                closed_by: None,
-                // Set below, from the open turns read for the filters.
-                allowance: ItemAllowance::default(),
-                // Lists carry the progress only, counted below for the entries that are listed.
-                steps: None,
-                step_progress: None,
-                questions: None,
-                comments: None,
-                documents: None,
-                runs: None,
-                turns: None,
-                // Set below, from one count for the entries that are listed.
-                waits_for_you: false,
-                turn: None,
-                with_agent: false,
-                agent_state: AgentState::None,
-                origin: None,
-                step_origins: HashMap::new(),
-                step_creators: HashMap::new(),
-                step_editors: HashMap::new(),
-                not_sent: None,
+                ..list_item_view(item, &heap_tags, &users)
             }
         };
 
@@ -614,7 +575,7 @@ impl Services {
         &self,
         principal: Principal,
         heap_id: HeapId,
-        draft: WeightsDraft,
+        draft: WeightsChange,
         limit: usize,
     ) -> Result<RankingPreview, ServiceError> {
         let heap = authorize_heap(&self.db, principal, heap_id).await?;
@@ -669,20 +630,11 @@ impl Services {
         after: Option<ClosedCursor>,
     ) -> Result<ClosedPage, ServiceError> {
         let heap = authorize_heap(&self.db, principal, heap_id).await?;
-        let limit = crate::PAGE_SIZE;
-        // One extra row tells whether another page follows.
-        let mut items = store::items::list_closed_items(&self.db, heap_id, after, limit + 1).await?;
-        let has_more = items.len() as u64 > limit;
-        items.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        let next = has_more
-            .then(|| {
-                items.last().and_then(|last| {
-                    last.state
-                        .closed_at()
-                        .map(|closed_at| ClosedCursor { closed_at, id: last.id })
-                })
-            })
-            .flatten();
+        let mut items = store::items::list_closed_items(&self.db, heap_id, after, crate::PAGE_QUERY).await?;
+        let next = cut_page(&mut items, |last| {
+            let closed_at = last.state.closed_at()?;
+            Some(ClosedCursor { closed_at, id: last.id })
+        });
 
         let items = self.closed_item_views(principal, &heap, items).await?;
         Ok(ClosedPage { heap, items, next })
@@ -722,41 +674,17 @@ impl Services {
                 // Closed items have no open turn: closing ends it.
                 let allowance = item_allowance(&item, heap, None, None, now);
                 let step_progress = step_progress.remove(&item.id);
-                let tags = select_tags(&heap_tags, &item.tags);
-                let created_by = pick_user(&users, item.created_by);
-                let closed_by = pick_user(&users, item.state.closed_by());
                 let became = made.remove(&item.id).unwrap_or_default();
                 let became_steps = made_steps.remove(&item.id).unwrap_or_default();
                 let became_heaps = made_heaps.remove(&item.id).unwrap_or_default();
-                // Only blocked items have a blocker, and closed items aren't blocked.
+                // Only blocked items have a blocker, and closed items aren't blocked, never wait, and no agent has them.
                 ItemView {
-                    item,
-                    tags,
-                    blocked_by: None,
-                    blocker_gone: None,
                     became: Some(became),
                     became_steps: Some(became_steps),
                     became_heaps: Some(became_heaps),
-                    created_by,
-                    closed_by,
                     allowance,
-                    steps: None,
                     step_progress,
-                    questions: None,
-                    comments: None,
-                    documents: None,
-                    runs: None,
-                    turns: None,
-                    // Closed items never wait, and no agent has them.
-                    waits_for_you: false,
-                    turn: None,
-                    with_agent: false,
-                    agent_state: AgentState::None,
-                    origin: None,
-                    step_origins: HashMap::new(),
-                    step_creators: HashMap::new(),
-                    step_editors: HashMap::new(),
-                    not_sent: None,
+                    ..list_item_view(item, &heap_tags, &users)
                 }
             })
             .collect();
@@ -796,7 +724,7 @@ impl Services {
         new_steps: Vec<NewStep>,
         send: Option<(Reach, Option<Goal>, Option<TurnLine>, bool)>,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let now = self.now();
         let run = self.check_run_add(&txn, principal, &fields, now).await?;
         if send.is_some() && run.is_some() {
@@ -811,10 +739,7 @@ impl Services {
             // A run splits only its own item, and gives no need above it (Moves §2 and §3).
             if let Some(origin) = &origin_item {
                 if origin.id != run.item_id {
-                    let held = store::items::find_item(&txn, run.item_id)
-                        .await?
-                        .ok_or(ServiceError::NotFound)?;
-                    return Err(RunError::WrongItem { key: held.key }.into());
+                    return Err(wrong_item(&txn, run).await?);
                 }
                 if fields.need > origin.need {
                     return Err(run_forbidden(RunForbidden::NeedAboveOrigin { highest: origin.need }));
@@ -879,26 +804,18 @@ impl Services {
         // Last, so a request that can never succeed hears why before it hears the heap is full.
         self.ensure_heap_has_room(&txn, heap_id).await?;
         store::items::insert_item(&txn, &item).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            &txn,
             &heap,
             recorded,
             AuditAction::ItemCreated,
-            &item,
+            item.id,
             describe_new_item(&item),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         for step in &steps {
-            store::steps::insert_step(&txn, step).await?;
-            let entry = self.item_audit_entry(
-                &heap,
-                recorded,
-                AuditAction::StepAdded,
-                &item,
-                describe_new_step(step),
-                now,
-            );
-            store::audit::insert_audit_entry(&txn, &entry).await?;
+            self.insert_step(&txn, &heap, recorded, step, now).await?;
         }
         // A send asks for the turn that opens: one turn, never two. Without one, a heap set so agents prepare gives
         // every new item a turn of one state, whoever added it (product.md, Working with agents §4). A new task's turn
@@ -922,16 +839,7 @@ impl Services {
                 principal.user_id,
                 now,
             );
-            store::turns::insert_turn(&txn, &turn).await?;
-            let entry = self.item_audit_entry(
-                &heap,
-                principal,
-                AuditAction::TurnOpened,
-                &item,
-                describe_new_turn(&turn),
-                now,
-            );
-            store::audit::insert_audit_entry(&txn, &entry).await?;
+            self.insert_turn(&txn, &heap, principal, &turn, now).await?;
             Some(turn)
         } else {
             None
@@ -939,7 +847,7 @@ impl Services {
         let created_by = store::users::find_user(&txn, principal.user_id).await?;
         let blocked_by = find_blocker(&txn, &item).await?;
         let origin = find_origin(&txn, principal.user_id, &item).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             %heap_id,
@@ -1044,30 +952,9 @@ impl Services {
     }
 
     pub async fn find_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
-        let item = store::items::find_item(&self.db, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let item = read_item(&self.db, item_id).await?;
         let heap = authorize_heap(&self.db, principal, item.heap_id).await?;
-        let steps = store::steps::list_steps(&self.db, item.id).await?;
-        let questions = store::questions::list_questions(&self.db, item.id).await?;
-        let comments = store::comments::list_comments(&self.db, item.id).await?;
-        let runs = store::runs::list_runs_for_item(&self.db, item.id).await?;
-        let open_turn = store::turns::find_open_turn(&self.db, item.id).await?;
-        build_item_view(
-            &self.db,
-            &heap,
-            principal.user_id,
-            item,
-            ItemChildren {
-                steps,
-                questions,
-                comments,
-                runs,
-                open_turn,
-            },
-            self.now(),
-        )
-        .await
+        read_item_view(&self.db, &heap, principal.user_id, item, self.now()).await
     }
 
     /// Applies a partial edit if the item is still at version `expected`. New tags must belong to the item's
@@ -1086,23 +973,12 @@ impl Services {
         patch: ItemPatch,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let current = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = authorize_heap_write(&txn, principal, current.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, current, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         if principal.run.is_some() {
             check_run_patch(&patch)?;
             self.check_run_write(&txn, principal, item_id, self.now()).await?;
         }
-        if current.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: current.version,
-            });
-        }
+        check_version(current.version, expected)?;
 
         if let Some(tags) = &patch.tags {
             load_heap_tags(&txn, current.heap_id, tags).await?;
@@ -1121,8 +997,7 @@ impl Services {
             check_blocker(&txn, &current, blocker).await?;
         }
         let Some(edited) = edited else {
-            let children = ItemChildren::read(&txn, current.id).await?;
-            let view = build_item_view(&txn, &heap, principal.user_id, current, children, now).await?;
+            let view = read_item_view(&txn, &heap, principal.user_id, current, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
@@ -1168,9 +1043,7 @@ impl Services {
                 .await?;
             }
         }
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        let view = commit_item_view(txn, &heap, principal, saved, now).await?;
 
         tracing::info!(heap_id = %view.item.heap_id, item_id = %view.item.id, user_id = %principal.user_id, version = view.item.version.get(), turns_taken_back, questions_withdrawn, freed, "item updated");
         Ok(view)
@@ -1211,66 +1084,13 @@ impl Services {
         edited: &Item,
         now: Timestamp,
     ) -> Result<(Item, usize), ServiceError> {
-        // The caller checked that `current` is at the version the request expected.
-        let expected = current.version;
         let freed = if edited.state.kind() == StateKind::Done && !current.is_closed() {
             self.free_blocked_items(txn, heap, principal, current, now).await?
         } else {
             0
         };
-        let saved =
-            store::items::update_item(txn, edited, expected, now)
-                .await?
-                .ok_or(ServiceError::VersionConflict {
-                    expected,
-                    current: expected.next(),
-                })?;
-        let entry = self.item_audit_entry(
-            heap,
-            principal,
-            AuditAction::ItemUpdated,
-            &saved,
-            diff_items(current, &saved),
-            now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        let saved = self.write_item(txn, heap, principal, current, edited, now).await?;
         Ok((saved, freed))
-    }
-
-    pub(crate) fn item_audit_entry(
-        &self,
-        heap: &Heap,
-        principal: Principal,
-        action: AuditAction,
-        item: &Item,
-        diff: serde_json::Value,
-        now: Timestamp,
-    ) -> NewAuditEntry {
-        self.item_audit_entry_for(heap, principal, action, item.id, diff, now)
-    }
-
-    /// [`Self::item_audit_entry`] for an item known by its ID.
-    pub(crate) fn item_audit_entry_for(
-        &self,
-        heap: &Heap,
-        principal: Principal,
-        action: AuditAction,
-        item_id: ItemId,
-        diff: serde_json::Value,
-        now: Timestamp,
-    ) -> NewAuditEntry {
-        NewAuditEntry {
-            id: self.new_id(now),
-            team_id: heap.team_id,
-            heap_id: Some(heap.id),
-            actor: principal.user_id,
-            action,
-            entity_type: EntityType::Item,
-            entity_id: *item_id.as_uuid(),
-            diff,
-            run_id: principal.run,
-            created_at: now,
-        }
     }
 
     /// Frees every item of `heap` that `blocker`, which is being closed as done, blocks: each goes to open, gets its
@@ -1288,19 +1108,17 @@ impl Services {
         for before in &blocked {
             let after = store::items::update_item(txn, &before.freed(), before.version, now)
                 .await?
-                .ok_or(ServiceError::VersionConflict {
-                    expected: before.version,
-                    current: before.version.next(),
-                })?;
-            let entry = self.item_audit_entry(
+                .ok_or(ServiceError::written_since(before.version))?;
+            self.record_item(
+                txn,
                 heap,
                 principal,
                 AuditAction::ItemUpdated,
-                &after,
+                after.id,
                 diff_freed(before, &after, blocker),
                 now,
-            );
-            store::audit::insert_audit_entry(txn, &entry).await?;
+            )
+            .await?;
             freed += 1;
         }
         Ok(freed)
@@ -1317,27 +1135,46 @@ impl Services {
         now: Timestamp,
     ) -> Result<usize, ServiceError> {
         let questions = store::questions::list_questions(txn, item.id).await?;
-        let mut withdrawn_count = 0;
+        let mut withdrawn = 0;
         for question in questions.iter().filter(|q| q.state() == QuestionState::Open) {
-            let withdrawn = question.withdraw(principal.user_id, now);
-            store::questions::update_question(txn, &withdrawn, question.version)
-                .await?
-                .ok_or(ServiceError::VersionConflict {
-                    expected: question.version,
-                    current: question.version.next(),
-                })?;
-            let entry = self.item_audit_entry(
-                heap,
-                principal,
-                AuditAction::QuestionWithdrawn,
-                item,
-                describe_withdrawal(question, TakeBackWhy::Closed),
-                now,
-            );
-            store::audit::insert_audit_entry(txn, &entry).await?;
-            withdrawn_count += 1;
+            self.withdraw_question(txn, heap, principal, question, TakeBackWhy::Closed, now)
+                .await?;
+            withdrawn += 1;
         }
-        Ok(withdrawn_count)
+        Ok(withdrawn)
+    }
+}
+
+/// `item` as a list shows it before anything else is read for it: what is `None` is read for one item only, or set by
+/// the list on the rows it shows.
+fn list_item_view(item: Item, heap_tags: &[Tag], users: &HashMap<UserId, User>) -> ItemView {
+    ItemView {
+        tags: select_tags(heap_tags, &item.tags),
+        created_by: pick_user(users, item.created_by),
+        closed_by: pick_user(users, item.state.closed_by()),
+        item,
+        blocked_by: None,
+        blocker_gone: None,
+        became: None,
+        became_steps: None,
+        became_heaps: None,
+        allowance: ItemAllowance::default(),
+        steps: None,
+        step_progress: None,
+        questions: None,
+        comments: None,
+        documents: None,
+        runs: None,
+        turns: None,
+        waits_for_you: false,
+        turn: None,
+        with_agent: false,
+        agent_state: AgentState::None,
+        origin: None,
+        step_origins: HashMap::new(),
+        step_creators: HashMap::new(),
+        step_editors: HashMap::new(),
+        not_sent: None,
     }
 }
 
@@ -1403,14 +1240,24 @@ pub(crate) async fn find_viewable_item(
     if !may_view {
         return Ok(None);
     }
-    let team = store::teams::find_team(db, heap.team_id)
-        .await?
-        .ok_or(ServiceError::NotFound)?;
+    let team = read_team(db, heap.team_id).await?;
     Ok(Some(ItemOrigin {
         item: origin,
         heap,
         team,
     }))
+}
+
+/// [`build_item_view`] of `item` with what it has now.
+pub(crate) async fn read_item_view(
+    db: &impl ConnectionTrait,
+    heap: &Heap,
+    viewer: UserId,
+    item: Item,
+    now: Timestamp,
+) -> Result<ItemView, ServiceError> {
+    let children = ItemChildren::read(db, item.id).await?;
+    build_item_view(db, heap, viewer, item, children, now).await
 }
 
 /// The view of `item`, with its steps, questions and comments, as the caller sees it in `heap` at `now`. It reads the heap's tags,
@@ -1503,18 +1350,15 @@ pub(crate) async fn build_item_view(
         }
         step_origins.insert(step.number, ItemOrigin { item: note, heap, team });
     }
-    let author_ids: Vec<UserId> = steps
-        .iter()
-        .flat_map(|step| [step.created_by, step.edited_by])
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let authors: HashMap<UserId, User> = store::users::list_users(db, &author_ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let authors = load_users(
+        db,
+        &steps
+            .iter()
+            .flat_map(|step| [step.created_by, step.edited_by])
+            .flatten()
+            .collect(),
+    )
+    .await?;
     let step_creators = steps
         .iter()
         .filter_map(|step| Some((step.number, pick_user(&authors, step.created_by)?)))
@@ -1587,18 +1431,15 @@ pub(crate) async fn build_item_view(
 /// for the users.
 async fn build_item_turn_views(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<ItemTurnView>, ServiceError> {
     let turns = store::turns::list_turns_for_item(db, item_id).await?;
-    let user_ids: Vec<UserId> = turns
-        .iter()
-        .flat_map(|turn| [turn.opened_by, turn.ended.as_ref().and_then(|ended| ended.by)])
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users: HashMap<UserId, User> = store::users::list_users(db, &user_ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let users = load_users(
+        db,
+        &turns
+            .iter()
+            .flat_map(|turn| [turn.opened_by, turn.ended.as_ref().and_then(|ended| ended.by)])
+            .flatten()
+            .collect(),
+    )
+    .await?;
     Ok(turns
         .into_iter()
         .map(|turn| ItemTurnView {
@@ -1620,17 +1461,7 @@ pub(crate) async fn turn_views(
     now: Timestamp,
 ) -> Result<HashMap<ItemId, TurnView>, ServiceError> {
     let turns: Vec<Turn> = turns.into_iter().collect();
-    let ids: Vec<UserId> = turns
-        .iter()
-        .filter_map(|turn| turn.opened_by)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users: HashMap<UserId, User> = store::users::list_users(db, &ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let users = load_users(db, &turns.iter().filter_map(|turn| turn.opened_by).collect()).await?;
     let turn_ids: Vec<TurnId> = turns.iter().map(|turn| turn.id).collect();
     let unended = store::runs::list_unended_runs_for_turns(db, &turn_ids).await?;
     let lapsed: HashSet<TurnId> = unended
@@ -1686,27 +1517,24 @@ async fn build_question_views(
     questions: Vec<Question>,
     last_ended_run_start: Option<Timestamp>,
 ) -> Result<Vec<QuestionView>, ServiceError> {
-    let ids: Vec<UserId> = questions
-        .iter()
-        .flat_map(|question| {
-            [
-                question.asked_by,
-                question.reply.as_ref().and_then(|reply| reply.replied_by),
-                question
-                    .withdrawal
-                    .as_ref()
-                    .and_then(|withdrawal| withdrawal.withdrawn_by),
-            ]
-        })
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users: HashMap<UserId, User> = store::users::list_users(db, &ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let users = load_users(
+        db,
+        &questions
+            .iter()
+            .flat_map(|question| {
+                [
+                    question.asked_by,
+                    question.reply.as_ref().and_then(|reply| reply.replied_by),
+                    question
+                        .withdrawal
+                        .as_ref()
+                        .and_then(|withdrawal| withdrawal.withdrawn_by),
+                ]
+            })
+            .flatten()
+            .collect(),
+    )
+    .await?;
     Ok(questions
         .into_iter()
         .map(|question| QuestionView {
@@ -1732,17 +1560,7 @@ pub(crate) async fn build_comment_views(
     db: &impl ConnectionTrait,
     comments: Vec<Comment>,
 ) -> Result<Vec<CommentView>, ServiceError> {
-    let ids: Vec<UserId> = comments
-        .iter()
-        .map(|comment| comment.created_by)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users: HashMap<UserId, User> = store::users::list_users(db, &ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user))
-        .collect();
+    let users = load_users(db, &comments.iter().map(|comment| comment.created_by).collect()).await?;
     Ok(comments
         .into_iter()
         .map(|comment| CommentView {
@@ -1997,15 +1815,11 @@ async fn find_item_users(db: &impl ConnectionTrait, item: &Item) -> Result<(Opti
 /// The users who added or closed `items`, by ID. A heap's items are added and closed by its team's members, so
 /// these are few.
 async fn load_item_users(db: &impl ConnectionTrait, items: &[Item]) -> Result<HashMap<UserId, User>, ServiceError> {
-    let ids: Vec<UserId> = items
+    let ids = items
         .iter()
         .flat_map(|item| [item.created_by, item.state.closed_by()])
-        .flatten()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users = store::users::list_users(db, &ids).await?;
-    Ok(users.into_iter().map(|user| (user.id, user)).collect())
+        .flatten();
+    Ok(load_users(db, &ids.collect()).await?)
 }
 
 /// The user `id` names among `users`, from [`load_item_users`].
@@ -2121,13 +1935,7 @@ pub(crate) async fn made_heaps_by_origin(
         }
         let team = match teams.entry(heap.team_id) {
             std::collections::hash_map::Entry::Occupied(found) => found.get().clone(),
-            std::collections::hash_map::Entry::Vacant(slot) => slot
-                .insert(
-                    store::teams::find_team(db, heap.team_id)
-                        .await?
-                        .ok_or(ServiceError::NotFound)?,
-                )
-                .clone(),
+            std::collections::hash_map::Entry::Vacant(slot) => slot.insert(read_team(db, heap.team_id).await?).clone(),
         };
         grouped.entry(origin).or_default().push(MadeHeap { heap, team });
     }
@@ -2143,12 +1951,8 @@ async fn heap_with_team(
     match cache.entry(heap_id) {
         std::collections::hash_map::Entry::Occupied(found) => Ok(found.get().clone()),
         std::collections::hash_map::Entry::Vacant(slot) => {
-            let heap = store::heaps::find_heap(db, heap_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
-            let team = store::teams::find_team(db, heap.team_id)
-                .await?
-                .ok_or(ServiceError::NotFound)?;
+            let heap = read_heap(db, heap_id).await?;
+            let team = read_team(db, heap.team_id).await?;
             Ok(slot.insert((heap, team)).clone())
         }
     }
@@ -2275,26 +2079,6 @@ fn check_run_patch(patch: &ItemPatch) -> Result<(), ServiceError> {
         || blocked_reason.is_some();
     if refused {
         return Err(forbidden());
-    }
-    Ok(())
-}
-
-/// An archived heap read as a run's: its turn was taken back when the heap was archived, so the run is over.
-pub(crate) fn in_run(principal: Principal, error: ServiceError) -> ServiceError {
-    match error {
-        ServiceError::HeapArchived { .. } if principal.run.is_some() => RunError::Over.into(),
-        other => other,
-    }
-}
-
-/// Commits `txn` when the request is made in a run, so what the run's check wrote (that it was heard) is kept by a
-/// write that changed nothing. Other requests that change nothing leave their transaction to roll back.
-pub(crate) async fn commit_if_in_run(
-    txn: store::DatabaseTransaction,
-    principal: Principal,
-) -> Result<(), ServiceError> {
-    if principal.run.is_some() {
-        txn.commit().await.map_err(StoreError::from)?;
     }
     Ok(())
 }

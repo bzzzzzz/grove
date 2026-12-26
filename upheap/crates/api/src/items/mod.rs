@@ -1,6 +1,7 @@
 //! The ranked list, closed items, and adding and editing items.
 
 use api_types::common::{HeapSummaryDto, ItemDto, ItemRefDto};
+use api_types::heaps::HeapWeightsPatchDto;
 use api_types::items::{
     ClosedItemsDto, ClosedQuery, CreateItemDto, ItemMoveDto, ItemNotMovedDto, ItemPatchDto, ItemPlaceDto,
     ItemToStepDto, ItemsMoveDto, ItemsMovedDto, RankedListDto, RankedQuery, RankingPreviewDto, RankingPreviewItemDto,
@@ -11,20 +12,19 @@ use api_types::turns::SendToAgentDto;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use domain::heap::HeapPolicyPatch;
 use domain::item::{ItemPatch, StateKind};
-use domain::weight::Weight;
-use domain::{HeapId, ItemId, TagId, Timestamp, ValidationError, Version};
+use domain::{HeapId, ItemId, Timestamp, ValidationError, Version};
 use service::ServiceError;
-use service::items::{ClosedCursor, WeightsDraft, parse_preview_limit};
+use service::items::{ClosedCursor, parse_preview_limit};
 use service::moves::MoveOutcome;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use uuid::Uuid;
 
-use crate::dto::{IfMatchHeader, to_item_dto, to_ranked_dto};
+use crate::cursor::{format_cursor, parse_cursor};
+use crate::dto::{IfMatchHeader, item_json, parse_timestamp, to_item_dto, to_ranked_dto};
 use crate::error::{Problem, problem_of};
 use crate::extract::{ApiJson, ApiQuery, ClientTimeZone, IfMatch, TimeZoneHeader};
+use crate::heaps::to_weights_change;
 use crate::paths::{HeapParams, HeapPath, ItemParams, ItemPath, TeamParams, TeamPath};
 use crate::{ApiError, AppState};
 
@@ -57,11 +57,7 @@ async fn list_ranked(
     ClientTimeZone(tz): ClientTimeZone,
     ApiQuery(query): ApiQuery<RankedQuery>,
 ) -> Result<Json<RankedListDto>, ApiError> {
-    let as_of = query
-        .as_of
-        .map(|ms| Timestamp::from_millis(ms).ok_or(ValidationError::TimestampOutOfRange))
-        .transpose()
-        .map_err(ServiceError::from)?;
+    let as_of = query.as_of.map(parse_timestamp).transpose()?;
     let view = query.to_view().map_err(ServiceError::from)?;
     let list = state
         .services
@@ -108,7 +104,14 @@ async fn preview_ranking(
     ApiJson(body): ApiJson<RankingPreviewRequestDto>,
 ) -> Result<Json<RankingPreviewDto>, ApiError> {
     let limit = parse_preview_limit(body.limit).map_err(ServiceError::from)?;
-    let draft = to_weights_draft(&body).map_err(ServiceError::from)?;
+    let draft = to_weights_change(&HeapWeightsPatchDto {
+        need: body.need,
+        age: body.age,
+        deadline: body.deadline,
+        value: body.value,
+        tags: body.tags,
+        tag_order: body.tag_order,
+    })?;
     let preview = state
         .services
         .preview_ranking(path.principal, path.heap.heap_id, draft, limit)
@@ -127,23 +130,6 @@ async fn preview_ranking(
     }))
 }
 
-fn to_weights_draft(body: &RankingPreviewRequestDto) -> Result<WeightsDraft, ValidationError> {
-    let weight = |raw: Option<i64>| raw.map(Weight::parse).transpose();
-    Ok(WeightsDraft {
-        heap: HeapPolicyPatch {
-            need: weight(body.need)?,
-            age: weight(body.age)?,
-            deadline: weight(body.deadline)?,
-            value: weight(body.value)?,
-            tags: weight(body.tags)?,
-        },
-        tag_order: body
-            .tag_order
-            .as_ref()
-            .map(|ids| ids.iter().copied().map(TagId::from_uuid).collect()),
-    })
-}
-
 /// Closed items, most recently closed first.
 #[utoipa::path(get, path = "/teams/{team}/heaps/{heap}/items/closed", tag = "items", security(("session" = [])),
     params(HeapParams, ClosedQuery, TimeZoneHeader),
@@ -154,7 +140,7 @@ async fn list_closed(
     ClientTimeZone(tz): ClientTimeZone,
     ApiQuery(query): ApiQuery<ClosedQuery>,
 ) -> Result<Json<ClosedItemsDto>, ApiError> {
-    let cursor = query.cursor.as_deref().map(parse_cursor).transpose()?;
+    let cursor = query.cursor.as_deref().map(parse_closed_cursor).transpose()?;
     let page = state
         .services
         .list_closed(path.principal, path.heap.heap_id, cursor)
@@ -163,7 +149,7 @@ async fn list_closed(
     Ok(Json(ClosedItemsDto {
         heap: HeapSummaryDto::from(&page.heap),
         items: page.items.into_iter().map(|view| to_item_dto(view, now, &tz)).collect(),
-        next_cursor: page.next.map(|c| format!("{}.{}", c.closed_at.as_millis(), c.id)),
+        next_cursor: page.next.map(|c| format_cursor(c.closed_at, c.id)),
     }))
 }
 
@@ -208,7 +194,7 @@ async fn create_item(
             },
             other => other.into(),
         })?;
-    Ok((StatusCode::CREATED, Json(to_item_dto(view, state.services.now(), &tz))))
+    Ok((StatusCode::CREATED, item_json(&state, view, &tz)))
 }
 
 #[utoipa::path(get, path = "/teams/{team}/heaps/{heap}/items/{item}", tag = "items", security(("session" = [])),
@@ -220,7 +206,7 @@ async fn get_item(
     ClientTimeZone(tz): ClientTimeZone,
 ) -> Result<Json<ItemDto>, ApiError> {
     let view = state.services.find_item(path.principal, path.item_id).await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Edits an item. Send the item's `version` in `If-Match`.
@@ -246,7 +232,7 @@ async fn update_item(
         .services
         .update_item(path.principal, path.item_id, patch, expected)
         .await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Reopens a closed item, within a week of closing it.
@@ -271,7 +257,7 @@ async fn reopen_item(
         .services
         .update_item(path.principal, path.item_id, patch, expected)
         .await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Moves an item to another heap, of any team the caller may edit items in, with its context, steps, questions, turn
@@ -306,7 +292,7 @@ async fn move_item(
         .move_item(path.principal, path.item_id, HeapId::from_uuid(body.heap_id), expected)
         .await?
         .into_view();
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Places an item right above or below another item of its heap in the ranked list, without changing any of its
@@ -351,7 +337,7 @@ async fn place_item(
             expected,
         )
         .await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Takes an item's place by hand away, so it ranks by its fields again, and answers with the item. Send the item's
@@ -376,7 +362,7 @@ async fn reset_placement(
         .services
         .reset_placement(path.principal, path.item_id, expected)
         .await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Moves several items to one heap, each on its own: every item is moved as `POST …/items/{item}/move` moves one, in
@@ -462,7 +448,7 @@ async fn became_item(
     ClientTimeZone(tz): ClientTimeZone,
 ) -> Result<Json<ItemDto>, ApiError> {
     let view = state.services.became_item(path.principal, path.item_id).await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
 /// Makes a note a step of an open task in the same heap, at the end of the task's steps, with the note's title and
@@ -492,21 +478,11 @@ async fn note_to_step(
         .services
         .note_to_step(path.principal, path.item_id, ItemId::from_uuid(body.task_id))
         .await?;
-    Ok(Json(to_item_dto(view, state.services.now(), &tz)))
+    Ok(item_json(&state, view, &tz))
 }
 
-pub(crate) fn parse_cursor(raw: &str) -> Result<ClosedCursor, ApiError> {
-    let invalid = || ApiError::BadRequest {
-        code: "invalid_cursor",
-        detail: "cursor is not one this server issued".to_owned(),
-    };
-    let (millis, id) = raw.split_once('.').ok_or_else(invalid)?;
-    let closed_at = millis
-        .parse()
-        .ok()
-        .and_then(Timestamp::from_millis)
-        .ok_or_else(invalid)?;
-    let id = Uuid::parse_str(id).map_err(|_| invalid())?;
+pub(crate) fn parse_closed_cursor(raw: &str) -> Result<ClosedCursor, ApiError> {
+    let (closed_at, id) = parse_cursor(raw)?;
     Ok(ClosedCursor {
         closed_at,
         id: ItemId::from_uuid(id),

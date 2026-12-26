@@ -37,7 +37,7 @@ impl Services {
     /// signed-in user may ask, and nobody sees a heap outside their teams.
     /// How the match folds case and what size it holds for: [`store::items::search_items`].
     pub async fn search_items(&self, principal: Principal, text: &str) -> Result<SearchResults, ServiceError> {
-        let viewable = self.list_viewable_heaps(principal).await?;
+        let viewable = self.list_viewable_heaps(principal, None).await?;
         let heap_ids: Vec<_> = viewable.iter().map(|viewable| viewable.heap.id).collect();
         let owners: HashMap<_, _> = viewable
             .into_iter()

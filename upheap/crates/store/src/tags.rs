@@ -8,11 +8,14 @@
 use domain::tag::{Tag, TagColor, TagDescription, TagName, TagOwner};
 use domain::{HeapId, TagId, TeamId, Version};
 use sea_orm::sea_query::{Expr, ExprTrait};
-use sea_orm::{ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Select,
+};
 
 use crate::StoreError;
-use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db, version_to_db};
+use crate::codes::{RowReader, id_to_db, ids_to_db, version_to_db};
 use crate::entities::{heaps, tags};
+use crate::queries::{read_all, read_in, read_one, write_where};
 
 const TABLE: &str = "tags";
 
@@ -24,11 +27,22 @@ pub async fn insert_tag(db: &impl ConnectionTrait, tag: &Tag) -> Result<(), Stor
 }
 
 pub async fn find_tag(db: &impl ConnectionTrait, id: TagId) -> Result<Option<Tag>, StoreError> {
-    let row = tags::Entity::find_by_id(id_to_db(id.as_uuid()))
-        .filter(tags::Column::MergedInto.is_null())
-        .one(db)
-        .await?;
-    row.map(to_tag).transpose()
+    read_one(
+        db,
+        tags::Entity::find_by_id(id_to_db(id)).filter(tags::Column::MergedInto.is_null()),
+        to_tag,
+    )
+    .await
+}
+
+/// The tags in use: not merged into another.
+fn in_use() -> Select<tags::Entity> {
+    tags::Entity::find().filter(tags::Column::MergedInto.is_null())
+}
+
+async fn list_by_name(db: &impl ConnectionTrait, tags: Select<tags::Entity>) -> Result<Vec<Tag>, StoreError> {
+    let query = tags.order_by_asc(tags::Column::NameKey).order_by_asc(tags::Column::Id);
+    read_all(db, query, to_tag).await
 }
 
 /// The heap's tag called `name`, ignoring case.
@@ -37,18 +51,15 @@ pub async fn find_tag_by_name(
     heap_id: HeapId,
     name: &TagName,
 ) -> Result<Option<Tag>, StoreError> {
-    let row = tags::Entity::find()
-        .filter(tags::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
-        .filter(tags::Column::NameKey.eq(name.to_key()))
-        .filter(tags::Column::MergedInto.is_null())
-        .one(db)
-        .await?;
-    row.map(to_tag).transpose()
+    let query = in_use()
+        .filter(tags::Column::HeapId.eq(id_to_db(heap_id)))
+        .filter(tags::Column::NameKey.eq(name.to_key()));
+    read_one(db, query, to_tag).await
 }
 
 /// The tags a heap's tag list holds: the heap's own and its team's. `None` if the heap doesn't exist.
 async fn of_heap(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<Option<Condition>, StoreError> {
-    let heap = id_to_db(heap_id.as_uuid());
+    let heap = id_to_db(heap_id);
     let Some(row) = heaps::Entity::find_by_id(heap.as_str()).one(db).await? else {
         return Ok(None);
     };
@@ -64,16 +75,7 @@ pub async fn list_tags(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<Vec
     let Some(of_heap) = of_heap(db, heap_id).await? else {
         return Ok(Vec::new());
     };
-    tags::Entity::find()
-        .filter(of_heap)
-        .filter(tags::Column::MergedInto.is_null())
-        .order_by_asc(tags::Column::NameKey)
-        .order_by_asc(tags::Column::Id)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_tag)
-        .collect()
+    list_by_name(db, in_use().filter(of_heap)).await
 }
 
 /// The tags among `ids` that are tags of `heap_id` (its own or its team's), by name. IDs of other heaps' or other
@@ -83,24 +85,18 @@ pub async fn list_tags_in_heap(
     heap_id: HeapId,
     ids: impl IntoIterator<Item = &TagId>,
 ) -> Result<Vec<Tag>, StoreError> {
-    let ids: Vec<String> = ids.into_iter().map(|id| id_to_db(id.as_uuid())).collect();
+    let ids: Vec<TagId> = ids.into_iter().copied().collect();
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let Some(of_heap) = of_heap(db, heap_id).await? else {
         return Ok(Vec::new());
     };
-    tags::Entity::find()
-        .filter(of_heap)
-        .filter(tags::Column::MergedInto.is_null())
-        .filter(tags::Column::Id.is_in(ids))
-        .order_by_asc(tags::Column::NameKey)
-        .order_by_asc(tags::Column::Id)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_tag)
-        .collect()
+    list_by_name(
+        db,
+        in_use().filter(of_heap).filter(tags::Column::Id.is_in(ids_to_db(&ids))),
+    )
+    .await
 }
 
 /// The team's tag called `name`, ignoring case.
@@ -109,25 +105,19 @@ pub async fn find_team_tag_by_name(
     team_id: TeamId,
     name: &TagName,
 ) -> Result<Option<Tag>, StoreError> {
-    let row = tags::Entity::find()
-        .filter(tags::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
-        .filter(tags::Column::NameKey.eq(name.to_key()))
-        .one(db)
-        .await?;
-    row.map(to_tag).transpose()
+    let query = tags::Entity::find()
+        .filter(tags::Column::TeamId.eq(id_to_db(team_id)))
+        .filter(tags::Column::NameKey.eq(name.to_key()));
+    read_one(db, query, to_tag).await
 }
 
 /// Every tag of the team itself (not of its heaps), by name.
 pub async fn list_team_tags(db: &impl ConnectionTrait, team_id: TeamId) -> Result<Vec<Tag>, StoreError> {
-    tags::Entity::find()
-        .filter(tags::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
-        .order_by_asc(tags::Column::NameKey)
-        .order_by_asc(tags::Column::Id)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_tag)
-        .collect()
+    list_by_name(
+        db,
+        tags::Entity::find().filter(tags::Column::TeamId.eq(id_to_db(team_id))),
+    )
+    .await
 }
 
 /// The tags in use of `heap_ids` called `name`, ignoring case: at most one per heap.
@@ -136,19 +126,8 @@ pub async fn list_heap_tags_named(
     heap_ids: &[HeapId],
     name: &TagName,
 ) -> Result<Vec<Tag>, StoreError> {
-    let mut found = Vec::new();
-    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
-        let rows = tags::Entity::find()
-            .filter(tags::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
-            .filter(tags::Column::NameKey.eq(name.to_key()))
-            .filter(tags::Column::MergedInto.is_null())
-            .all(db)
-            .await?;
-        for row in rows {
-            found.push(to_tag(row)?);
-        }
-    }
-    Ok(found)
+    let query = in_use().filter(tags::Column::NameKey.eq(name.to_key()));
+    read_in(db, query, tags::Column::HeapId, heap_ids, to_tag).await
 }
 
 /// Every tag a heap's history may name: the heap's own, merged ones included, and its team's, by name. The only read
@@ -157,15 +136,7 @@ pub async fn list_tags_for_history(db: &impl ConnectionTrait, heap_id: HeapId) -
     let Some(of_heap) = of_heap(db, heap_id).await? else {
         return Ok(Vec::new());
     };
-    tags::Entity::find()
-        .filter(of_heap)
-        .order_by_asc(tags::Column::NameKey)
-        .order_by_asc(tags::Column::Id)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_tag)
-        .collect()
+    list_by_name(db, tags::Entity::find().filter(of_heap)).await
 }
 
 /// Marks the heap tags `ids` as merged into the team tag `into`, and bumps their versions.
@@ -175,9 +146,9 @@ pub async fn list_tags_for_history(db: &impl ConnectionTrait, heap_id: HeapId) -
 /// no real key starts with a space. The name and description stay as they were, for the history.
 pub async fn mark_merged(db: &impl ConnectionTrait, ids: &[TagId], into: TagId) -> Result<(), StoreError> {
     for id in ids {
-        let id = id_to_db(id.as_uuid());
+        let id = id_to_db(*id);
         tags::Entity::update_many()
-            .col_expr(tags::Column::MergedInto, Expr::value(id_to_db(into.as_uuid())))
+            .col_expr(tags::Column::MergedInto, Expr::value(id_to_db(into)))
             .col_expr(tags::Column::NameKey, Expr::value(format!(" {id}")))
             .col_expr(tags::Column::Version, Expr::col(tags::Column::Version).add(1))
             .filter(tags::Column::Id.eq(id.as_str()))
@@ -198,21 +169,18 @@ pub async fn update_tag(db: &impl ConnectionTrait, tag: &Tag, expected: Version)
     };
     let mut row = to_row(&saved)?;
     row.id = sea_orm::ActiveValue::NotSet;
-    let id = id_to_db(tag.id.as_uuid());
-    let result = tags::Entity::update_many()
-        .set(row)
-        .filter(tags::Column::Id.eq(id.as_str()))
-        .filter(tags::Column::Version.eq(version_to_db(expected, TABLE, &id)?))
-        .exec(db)
-        .await?;
-    Ok((result.rows_affected == 1).then_some(saved))
+    let id = id_to_db(tag.id);
+    let unchanged = Condition::all()
+        .add(tags::Column::Id.eq(id.as_str()))
+        .add(tags::Column::Version.eq(version_to_db(expected, TABLE, &id)?));
+    Ok(write_where(db, row, unchanged).await?.then_some(saved))
 }
 
 fn to_row(tag: &Tag) -> Result<tags::ActiveModel, StoreError> {
-    let id = id_to_db(tag.id.as_uuid());
+    let id = id_to_db(tag.id);
     let (heap_id, team_id) = match tag.owner {
-        TagOwner::Heap(heap) => (Some(id_to_db(heap.as_uuid())), None),
-        TagOwner::Team(team) => (None, Some(id_to_db(team.as_uuid()))),
+        TagOwner::Heap(heap) => (Some(id_to_db(heap)), None),
+        TagOwner::Team(team) => (None, Some(id_to_db(team))),
     };
     Ok(tags::ActiveModel {
         version: Set(version_to_db(tag.version, TABLE, &id)?),
@@ -230,23 +198,17 @@ fn to_row(tag: &Tag) -> Result<tags::ActiveModel, StoreError> {
 }
 
 fn to_tag(row: tags::Model) -> Result<Tag, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
-    let description = match row.description.as_deref() {
-        Some(raw) => TagDescription::parse(raw).map_err(|e| read.corrupt(e.to_string()))?,
-        None => None,
-    };
+    let read = RowReader::new(TABLE, &row.id);
+    let description = read.optional_text(row.description.as_deref(), TagDescription::parse)?;
     let owner = match (row.heap_id.as_deref(), row.team_id.as_deref()) {
-        (Some(heap), None) => TagOwner::Heap(HeapId::from_uuid(read.uuid(heap)?)),
-        (None, Some(team)) => TagOwner::Team(TeamId::from_uuid(read.uuid(team)?)),
+        (Some(heap), None) => TagOwner::Heap(read.id(heap)?),
+        (None, Some(team)) => TagOwner::Team(read.id(team)?),
         _ => return Err(read.corrupt("exactly one of heap_id and team_id must be set".to_owned())),
     };
     Ok(Tag {
-        id: TagId::from_uuid(read.uuid(&row.id)?),
+        id: read.id(&row.id)?,
         owner,
-        name: TagName::parse(&row.name).map_err(|e| read.corrupt(e.to_string()))?,
+        name: read.parsed(TagName::parse(&row.name))?,
         description,
         color: TagColor::from_code(&row.color).ok_or_else(|| read.corrupt(format!("unknown color {}", row.color)))?,
         created_at: read.timestamp(row.created_at)?,

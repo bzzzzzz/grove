@@ -29,7 +29,7 @@ use uuid::Uuid;
 use crate::access::{authorize_heap, authorize_team};
 use crate::diff_budget::{DiffBudget, run_off_workers};
 use crate::items::{ItemOrigin, find_viewable_item};
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, cut_page};
 
 /// A page of audit entries, newest first.
 #[derive(Debug)]
@@ -227,10 +227,7 @@ impl Services {
         request: AuditRequest,
         tz: &TimeZone,
     ) -> Result<AcrossHeapsAuditPage, ServiceError> {
-        let mut viewable = self.list_viewable_heaps(principal).await?;
-        if let Some(team) = team {
-            viewable.retain(|viewable| viewable.team.id == team);
-        }
+        let viewable = self.list_viewable_heaps(principal, team).await?;
         let any = AuditAction::ALL;
         let groups: Vec<(Vec<HeapId>, Vec<AuditAction>)> =
             vec![(viewable.iter().map(|heap| heap.heap.id).collect(), any.to_vec())];
@@ -364,21 +361,19 @@ impl Services {
         actions: &[AuditAction],
         request: AuditRequest,
     ) -> Result<(Vec<AuditEntry>, Option<AuditCursor>), ServiceError> {
-        let limit = crate::PAGE_SIZE;
-        // One extra row tells whether another page follows.
         let query = AuditQuery {
             scope,
             entity_id: request.entity_id,
             actions,
             after: request.after,
-            limit: limit + 1,
+            limit: crate::PAGE_QUERY,
         };
         let mut entries = store::audit::list_audit_entries(&self.db, query).await?;
-        let has_more = entries.len() as u64 > limit;
-        entries.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-        let next = entries.last().filter(|_| has_more).map(|last| AuditCursor {
-            created_at: last.created_at,
-            id: last.id,
+        let next = cut_page(&mut entries, |last| {
+            Some(AuditCursor {
+                created_at: last.created_at,
+                id: last.id,
+            })
         });
         Ok((entries, next))
     }

@@ -15,14 +15,13 @@ use domain::heap::Heap;
 use domain::item::Item;
 use domain::user::User;
 use domain::validation::ValidationError;
-use domain::{DocumentCommentId, DocumentVersionId, ItemId, UserId};
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use domain::{DocumentCommentId, DocumentVersionId, ItemId};
+use store::{ConnectionTrait, StoreError};
 
-use crate::access::authorize_heap_write;
+use crate::access::load_users;
 use crate::audit::describe_new_document_comment;
-use crate::documents::{load_users, read_block_texts};
-use crate::items::in_run;
-use crate::{Principal, ServiceError, Services};
+use crate::documents::{read_block_texts, read_document};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// A comment on a document with what a client shows beside it.
 #[derive(Debug)]
@@ -73,9 +72,7 @@ impl Services {
         since: Option<VersionNumber>,
     ) -> Result<Vec<DocumentCommentView>, ServiceError> {
         self.authorize_item_read(principal, item_id).await?;
-        let document = store::documents::find_document(&self.db, item_id, number)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let document = read_document(&self.db, item_id, number).await?;
         let views = build_comment_views(&self.db, &document).await?;
         let Some(since) = since else {
             return Ok(views);
@@ -157,24 +154,16 @@ impl Services {
         body: CommentBody,
         place: impl FnOnce(Vec<DocumentVersion>, &[DocumentComment]) -> Result<Placement, ServiceError>,
     ) -> Result<AddedDocumentComment, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
-        let document = store::documents::find_document(&txn, item.id, number)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let document = read_document(&txn, item.id, number).await?;
         let existing = store::documents::list_document_comments(&txn, document.id).await?;
         let versions = store::documents::list_versions(&txn, document.id).await?;
         let placement = place(versions, &existing)?;
         let comment = self
             .write_document_comment(&txn, &heap, principal, &item, &document, &existing, placement, body)
             .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -232,15 +221,16 @@ impl Services {
             run_id: principal.run,
         };
         store::documents::insert_document_comment(txn, &comment).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            txn,
             heap,
             principal,
             AuditAction::DocumentCommentAdded,
-            item,
+            item.id,
             describe_new_document_comment(document, &comment, version.number),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok(comment)
     }
 }
@@ -263,13 +253,7 @@ async fn build_comment_views(
     let versions = store::documents::list_versions(db, document.id).await?;
     let numbers: HashMap<DocumentVersionId, VersionNumber> =
         versions.iter().map(|version| (version.id, version.number)).collect();
-    let authors: Vec<UserId> = comments
-        .iter()
-        .map(|comment| comment.created_by)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let users = load_users(db, &authors).await?;
+    let users = load_users(db, &comments.iter().map(|comment| comment.created_by).collect()).await?;
     // Once per version the roots on blocks were made on: reading a version's source can be large.
     let wanted: BTreeSet<DocumentVersionId> = comments
         .iter()

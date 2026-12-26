@@ -9,14 +9,15 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::StoreError;
-use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
+use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db, ids_to_db};
 use crate::entities::audit_log;
+use crate::queries::{after, read_all};
 
 const TABLE: &str = "audit_log";
 
-/// One audit entry to record. Insert it in the same transaction as the change it describes.
-#[derive(Clone, Debug)]
-pub struct NewAuditEntry {
+/// One audit entry. Insert it in the same transaction as the change it describes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuditEntry {
     pub id: Uuid,
     pub team_id: TeamId,
     /// `None` for team-level actions.
@@ -33,44 +34,26 @@ pub struct NewAuditEntry {
 }
 
 /// Records `entry`.
-pub async fn insert_audit_entry(db: &impl ConnectionTrait, entry: &NewAuditEntry) -> Result<(), StoreError> {
+pub async fn insert_audit_entry(db: &impl ConnectionTrait, entry: &AuditEntry) -> Result<(), StoreError> {
     audit_log::Entity::insert(to_row(entry))
         .exec_without_returning(db)
         .await?;
     Ok(())
 }
 
-fn to_row(entry: &NewAuditEntry) -> audit_log::ActiveModel {
+fn to_row(entry: &AuditEntry) -> audit_log::ActiveModel {
     audit_log::ActiveModel {
-        id: Set(id_to_db(&entry.id)),
-        team_id: Set(id_to_db(entry.team_id.as_uuid())),
-        heap_id: Set(entry.heap_id.map(|h| id_to_db(h.as_uuid()))),
-        actor_user_id: Set(id_to_db(entry.actor.as_uuid())),
+        id: Set(id_to_db(entry.id)),
+        team_id: Set(id_to_db(entry.team_id)),
+        heap_id: Set(entry.heap_id.map(id_to_db)),
+        actor_user_id: Set(id_to_db(entry.actor)),
         action: Set(entry.action.code().to_owned()),
         entity_type: Set(entry.entity_type.code().to_owned()),
-        entity_id: Set(id_to_db(&entry.entity_id)),
+        entity_id: Set(id_to_db(entry.entity_id)),
         diff: Set(entry.diff.to_string()),
-        run_id: Set(entry.run_id.map(|run| id_to_db(run.as_uuid()))),
+        run_id: Set(entry.run_id.map(id_to_db)),
         created_at: Set(entry.created_at.as_millis()),
     }
-}
-
-/// A recorded audit entry, as read back.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AuditEntry {
-    pub id: Uuid,
-    pub team_id: TeamId,
-    /// `None` for team-level actions.
-    pub heap_id: Option<HeapId>,
-    pub actor: UserId,
-    pub action: AuditAction,
-    pub entity_type: EntityType,
-    pub entity_id: Uuid,
-    /// As written: see [`NewAuditEntry::diff`].
-    pub diff: serde_json::Value,
-    /// The run the change was made in, when an agent made it.
-    pub run_id: Option<RunId>,
-    pub created_at: Timestamp,
 }
 
 /// Which part of a team's log to read.
@@ -129,9 +112,9 @@ pub async fn list_audit_entries(
     }
     let scope = match query.scope {
         AuditScope::Heaps(groups) => return list_heaps_entries(db, &query, groups).await,
-        AuditScope::Heap(heap_id) => Condition::all().add(audit_log::Column::HeapId.eq(id_to_db(heap_id.as_uuid()))),
+        AuditScope::Heap(heap_id) => Condition::all().add(audit_log::Column::HeapId.eq(id_to_db(heap_id))),
         AuditScope::Team(team_id) => Condition::all()
-            .add(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+            .add(audit_log::Column::TeamId.eq(id_to_db(team_id)))
             .add(
                 Condition::any()
                     .add(audit_log::Column::HeapId.is_null())
@@ -139,11 +122,11 @@ pub async fn list_audit_entries(
             ),
         AuditScope::Entity { entity_id, teams } => Condition::all()
             .add(audit_log::Column::HeapId.is_not_null())
-            .add(audit_log::Column::EntityId.eq(id_to_db(&entity_id)))
+            .add(audit_log::Column::EntityId.eq(id_to_db(entity_id)))
             .add(teams.iter().fold(Condition::any(), |any, (team_id, actions)| {
                 any.add(
                     Condition::all()
-                        .add(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+                        .add(audit_log::Column::TeamId.eq(id_to_db(*team_id)))
                         .add(audit_log::Column::Action.is_in(actions.iter().map(|action| action.code()))),
                 )
             })),
@@ -169,7 +152,7 @@ async fn list_heaps_entries(
     for (heaps, actions) in &joined {
         for chunk in heaps.chunks(IN_LIST_CHUNK) {
             let scope = Condition::all()
-                .add(audit_log::Column::HeapId.is_in(chunk.iter().map(|heap| id_to_db(heap.as_uuid()))))
+                .add(audit_log::Column::HeapId.is_in(ids_to_db(chunk)))
                 .add(audit_log::Column::Action.is_in(actions.iter().map(|action| action.code())));
             entries.extend(read_entries(db, query, scope).await?);
         }
@@ -189,27 +172,22 @@ async fn read_entries(
         .filter(audit_log::Column::Action.is_in(query.actions.iter().map(|action| action.code())))
         .filter(scope);
     if let Some(entity_id) = query.entity_id {
-        select = select.filter(audit_log::Column::EntityId.eq(id_to_db(&entity_id)));
+        select = select.filter(audit_log::Column::EntityId.eq(id_to_db(entity_id)));
     }
     if let Some(cursor) = query.after {
         let created_at = cursor.created_at.as_millis();
-        select = select.filter(
-            Condition::any().add(audit_log::Column::CreatedAt.lt(created_at)).add(
-                Condition::all()
-                    .add(audit_log::Column::CreatedAt.eq(created_at))
-                    .add(audit_log::Column::Id.lt(id_to_db(&cursor.id))),
-            ),
-        );
+        select = select.filter(after(
+            audit_log::Column::CreatedAt,
+            created_at,
+            audit_log::Column::Id,
+            cursor.id,
+        ));
     }
-    select
+    let query = select
         .order_by_desc(audit_log::Column::CreatedAt)
         .order_by_desc(audit_log::Column::Id)
-        .limit(query.limit)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_entry)
-        .collect()
+        .limit(query.limit);
+    read_all(db, query, to_entry).await
 }
 
 /// The title each of `item_ids` had when it left `team_id`, from the `item_title` its latest `item_moved` entry in that
@@ -227,9 +205,9 @@ pub async fn list_left_item_titles(
         return Ok(HashMap::new());
     }
     let rows = audit_log::Entity::find()
-        .filter(audit_log::Column::TeamId.eq(id_to_db(team_id.as_uuid())))
+        .filter(audit_log::Column::TeamId.eq(id_to_db(team_id)))
         .filter(audit_log::Column::Action.eq(AuditAction::ItemMoved.code()))
-        .filter(audit_log::Column::EntityId.is_in(item_ids.iter().map(|id| id_to_db(id.as_uuid()))))
+        .filter(audit_log::Column::EntityId.is_in(ids_to_db(item_ids)))
         .order_by_desc(audit_log::Column::CreatedAt)
         .order_by_desc(audit_log::Column::Id)
         .all(db)
@@ -255,33 +233,20 @@ pub async fn list_left_item_titles(
 }
 
 fn to_entry(row: audit_log::Model) -> Result<AuditEntry, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
-    let action =
-        AuditAction::from_code(&row.action).ok_or_else(|| read.corrupt(format!("unknown action {:?}", row.action)))?;
-    let entity_type = EntityType::from_code(&row.entity_type)
-        .ok_or_else(|| read.corrupt(format!("unknown entity type {:?}", row.entity_type)))?;
+    let read = RowReader::new(TABLE, &row.id);
+    let action = read.code("action", &row.action, AuditAction::from_code)?;
+    let entity_type = read.code("entity type", &row.entity_type, EntityType::from_code)?;
     let diff = serde_json::from_str(&row.diff).map_err(|e| read.corrupt(format!("diff is not JSON: {e}")))?;
     Ok(AuditEntry {
         id: read.uuid(&row.id)?,
-        team_id: TeamId::from_uuid(read.uuid(&row.team_id)?),
-        heap_id: row
-            .heap_id
-            .as_deref()
-            .map(|h| read.uuid(h).map(HeapId::from_uuid))
-            .transpose()?,
-        actor: UserId::from_uuid(read.uuid(&row.actor_user_id)?),
+        team_id: read.id(&row.team_id)?,
+        heap_id: read.optional_id(row.heap_id.as_deref())?,
+        actor: read.id(&row.actor_user_id)?,
         action,
         entity_type,
         entity_id: read.uuid(&row.entity_id)?,
         diff,
-        run_id: row
-            .run_id
-            .as_deref()
-            .map(|run| read.uuid(run).map(RunId::from_uuid))
-            .transpose()?,
+        run_id: read.optional_id(row.run_id.as_deref())?,
         created_at: read.timestamp(row.created_at)?,
     })
 }

@@ -1,13 +1,14 @@
 //! An item's comments. Each is its own row, written once and never changed, so adding one never touches the item's
 //! version. Comments are never deleted.
 
+use domain::ItemId;
 use domain::comment::{Comment, CommentBody, CommentNumber};
-use domain::{CommentId, ItemId, RunId, UserId};
 use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::StoreError;
-use crate::codes::{RowReader, id_to_db};
+use crate::codes::{RowReader, id_to_db, number_to_db};
 use crate::entities::item_comments;
+use crate::queries::read_all;
 
 const TABLE: &str = "item_comments";
 
@@ -22,46 +23,35 @@ pub async fn insert_comment(db: &impl ConnectionTrait, comment: &Comment) -> Res
 /// The comments of `item_id` in number order.
 pub async fn list_comments(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Comment>, StoreError> {
     let query = item_comments::Entity::find()
-        .filter(item_comments::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(item_comments::Column::ItemId.eq(id_to_db(item_id)))
         .order_by_asc(item_comments::Column::Number);
-    let rows = query.all(db).await?;
-    rows.into_iter().map(to_comment).collect()
+    read_all(db, query, to_comment).await
 }
 
 fn to_row(comment: &Comment) -> Result<item_comments::ActiveModel, StoreError> {
-    let id = id_to_db(comment.id.as_uuid());
-    let number = i32::try_from(comment.number.get()).map_err(|_| StoreError::corrupt(TABLE, &id, "number overflow"))?;
+    let id = id_to_db(comment.id);
+    let number = number_to_db(comment.number.get(), "number", TABLE, &id)?;
     Ok(item_comments::ActiveModel {
         id: Set(id),
-        item_id: Set(id_to_db(comment.item_id.as_uuid())),
+        item_id: Set(id_to_db(comment.item_id)),
         number: Set(number),
         body: Set(comment.body.as_str().to_owned()),
-        created_by: Set(id_to_db(comment.created_by.as_uuid())),
+        created_by: Set(id_to_db(comment.created_by)),
         created_at: Set(comment.created_at.as_millis()),
-        run_id: Set(comment.run_id.map(|id| id_to_db(id.as_uuid()))),
+        run_id: Set(comment.run_id.map(id_to_db)),
     })
 }
 
 fn to_comment(row: item_comments::Model) -> Result<Comment, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
-    let number = u32::try_from(row.number)
-        .ok()
-        .and_then(CommentNumber::new)
-        .ok_or_else(|| read.corrupt(format!("number {} is not positive", row.number)))?;
+    let read = RowReader::new(TABLE, &row.id);
+    let number = read.positive("number", row.number, CommentNumber::new)?;
     Ok(Comment {
-        id: CommentId::from_uuid(read.uuid(&row.id)?),
-        item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
+        id: read.id(&row.id)?,
+        item_id: read.id(&row.item_id)?,
         number,
         body: CommentBody::from_stored(row.body),
-        created_by: UserId::from_uuid(read.uuid(&row.created_by)?),
+        created_by: read.id(&row.created_by)?,
         created_at: read.timestamp(row.created_at)?,
-        run_id: row
-            .run_id
-            .as_deref()
-            .map(|raw| read.uuid(raw).map(RunId::from_uuid))
-            .transpose()?,
+        run_id: read.optional_id(row.run_id.as_deref())?,
     })
 }

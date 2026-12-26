@@ -95,10 +95,6 @@ impl Duration {
         Self(days * MILLIS_PER_DAY)
     }
 
-    pub const fn as_millis(self) -> i64 {
-        self.0
-    }
-
     /// Whole seconds, rounded up, so a wait given in seconds is never too short.
     pub const fn as_seconds_ceil(self) -> i64 {
         (self.0 + 999).div_euclid(1000)
@@ -151,10 +147,7 @@ mod tests {
         let start = Timestamp::at_start_of_day(date, &tz).expect("in range");
         let end = Timestamp::at_end_of_day(date, &tz).expect("in range");
 
-        expect_that!(
-            end.since(start).as_millis(),
-            eq(Duration::from_hours(23).as_millis() - 1)
-        );
+        expect_that!(end.since(start), eq(Duration::from_millis(23 * MILLIS_PER_HOUR - 1)));
     }
 
     #[gtest]

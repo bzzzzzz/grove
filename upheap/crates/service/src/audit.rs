@@ -4,11 +4,13 @@ use domain::TagId;
 use domain::audit::AuditField;
 use domain::comment::Comment;
 use domain::document::{Document, DocumentComment, DocumentVersion, VersionNumber};
+use domain::handle::Handle;
 use domain::heap::{Heap, HeapPolicy};
 use domain::item::{Due, Item, Kind, Placement, PlacementDirection, Stage};
 use domain::question::Question;
 use domain::step::Step;
 use domain::tag::Tag;
+use domain::text::Name;
 use domain::turn::{Goal, TakeBackWhy, Turn};
 use serde_json::{Map, Value, json};
 
@@ -363,12 +365,34 @@ pub(crate) fn diff_policies(before: &Heap, policy: &HeapPolicy, tag_order: &[Tag
     )
 }
 
+/// What the entry of a new team or heap says: its slug and name.
+pub(crate) fn describe_new_named(slug: &Handle, name: &Name) -> Value {
+    json!({ AuditField::Slug.code(): slug.as_str(), AuditField::Name.code(): name.as_str() })
+}
+
+/// A team's or heap's new name and slug, each when it is given one, against what it was called.
+pub(crate) fn diff_names(before: (&Name, &Handle), name: Option<&Name>, slug: Option<&Handle>) -> Map<String, Value> {
+    let mut fields = Map::new();
+    if let Some(name) = name {
+        fields.insert(AuditField::Name.code().into(), change(before.0.as_str(), name.as_str()));
+    }
+    if let Some(slug) = slug {
+        fields.insert(AuditField::Slug.code().into(), change(before.1.as_str(), slug.as_str()));
+    }
+    fields
+}
+
+/// One changed field.
+pub(crate) fn change(before: impl Into<Value>, after: impl Into<Value>) -> Value {
+    json!({ "before": before.into(), "after": after.into() })
+}
+
 fn diff_fields(before: Map<String, Value>, after: Map<String, Value>) -> Value {
     let changes = after
         .into_iter()
         .filter_map(|(field, new)| {
             let old = before.get(&field).cloned().unwrap_or(Value::Null);
-            (old != new).then(|| (field, json!({ "before": old, "after": new })))
+            (old != new).then(|| (field, change(old, new)))
         })
         .collect::<Map<_, _>>();
     Value::Object(changes)

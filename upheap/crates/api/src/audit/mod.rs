@@ -4,12 +4,11 @@ use api_types::audit::{AuditChangeDto, AuditEntityDto, AuditEntryDto, AuditLogDt
 use api_types::common::UserRefDto;
 use axum::Json;
 use axum::extract::State;
-use domain::Timestamp;
 use service::audit_log::{AuditChange, AuditCursor, AuditEntryView, AuditPage, AuditRequest, AuditRun};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use uuid::Uuid;
 
+use crate::cursor::{format_cursor, parse_cursor};
 use crate::dto::to_item_origin_dto;
 use crate::error::Problem;
 use crate::extract::{ApiQuery, ClientTimeZone, TimeZoneHeader};
@@ -25,7 +24,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
 fn to_audit_request(query: &AuditQueryDto) -> Result<AuditRequest, ApiError> {
     Ok(AuditRequest {
         entity_id: query.entity_id,
-        after: query.cursor.as_deref().map(parse_cursor).transpose()?,
+        after: query.cursor.as_deref().map(from_cursor).transpose()?,
     })
 }
 
@@ -72,7 +71,7 @@ fn to_audit_run_dto(run: AuditRun) -> AuditRunDto {
 fn to_audit_log_dto(page: AuditPage) -> AuditLogDto {
     AuditLogDto {
         entries: page.entries.into_iter().map(to_audit_entry_dto).collect(),
-        next_cursor: page.next.map(format_cursor),
+        next_cursor: page.next.map(to_cursor),
     }
 }
 
@@ -111,22 +110,11 @@ async fn list_team_audit(
     Ok(Json(to_audit_log_dto(page)))
 }
 
-/// The opaque cursor a page hands out, which `parse_cursor` reads back.
-pub(crate) fn format_cursor(cursor: AuditCursor) -> String {
-    format!("{}.{}", cursor.created_at.as_millis(), cursor.id)
+pub(crate) fn to_cursor(cursor: AuditCursor) -> String {
+    format_cursor(cursor.created_at, cursor.id)
 }
 
-pub(crate) fn parse_cursor(raw: &str) -> Result<AuditCursor, ApiError> {
-    let invalid = || ApiError::BadRequest {
-        code: "invalid_cursor",
-        detail: "cursor is not one this server issued".to_owned(),
-    };
-    let (millis, id) = raw.split_once('.').ok_or_else(invalid)?;
-    let created_at = millis
-        .parse()
-        .ok()
-        .and_then(Timestamp::from_millis)
-        .ok_or_else(invalid)?;
-    let id = Uuid::parse_str(id).map_err(|_| invalid())?;
+pub(crate) fn from_cursor(raw: &str) -> Result<AuditCursor, ApiError> {
+    let (created_at, id) = parse_cursor(raw)?;
     Ok(AuditCursor { created_at, id })
 }
