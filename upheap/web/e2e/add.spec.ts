@@ -1,19 +1,21 @@
 // Adding an item (ux.md, Adding an item): where it landed, Add another remembered, the heap chosen in the
 // title, the list's filters as the starting point, None for due, and on a phone the chips and More fields.
 import {
+  type Need,
   addDialog,
+  addHeapOnTeamPage,
   addItem,
   changeState,
   closeItem,
   expect,
   expectSize,
+  filterBy,
   isPhone,
   itemPane,
   openItem,
   pickSize,
   row,
   test,
-  type Need,
 } from "./fixtures";
 import type { Page } from "@playwright/test";
 
@@ -52,13 +54,15 @@ async function chooseHeap(page: Page, name: string) {
   await expect(heaps).toHaveCount(0);
 }
 
-/** Filters the list to `option` of the Filters panel's `group`. */
-async function filterBy(page: Page, group: string, option: string) {
-  await page.getByRole("button", { name: "Filters" }).click();
-  const filters = page.getByRole("dialog", { name: "Filters" });
-  await filters.getByRole("group", { name: group }).getByRole("button", { name: option, exact: true }).click();
-  await filters.getByRole("button", { name: "Close" }).click();
-  await expect(filters).toHaveCount(0);
+/** The address of a heap's items in the API. */
+const ITEMS = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
+
+/** Has the server take its time over each add. */
+async function slowAdds(page: Page) {
+  await page.route(ITEMS, async (route) => {
+    if (route.request().method() === "POST") await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
 }
 
 test("Add says where the item landed, in a toast or in the dialog, and Add another is remembered", async ({ page }) => {
@@ -111,7 +115,7 @@ test("the next item can be typed and added while the list catches up", async ({ 
   await dialog.getByLabel("Add another").check();
 
   // The list takes its time to come back after each add.
-  await page.route(/\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/, async (route) => {
+  await page.route(ITEMS, async (route) => {
     if (route.request().method() === "GET") await new Promise((done) => setTimeout(done, 1500));
     await route.continue();
   });
@@ -125,7 +129,7 @@ test("the next item can be typed and added while the list catches up", async ({ 
   await dialog.getByLabel("Title").press("Enter");
   await expect(dialog.getByLabel("Title")).toHaveValue("");
   await expect(dialog.getByRole("status")).toContainText("“Call Sam”");
-  await page.unroute(/\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/);
+  await page.unroute(ITEMS);
   await page.keyboard.press("Escape");
   await expect(row(page, "Buy milk")).toBeVisible();
   await expect(row(page, "Call Sam")).toBeVisible();
@@ -136,11 +140,10 @@ test("an item added before the list has loaded is on the list once it loads", as
   test.skip(!isPhone(page), "Add is in the list's header, which shows once the list has loaded");
   // The list's first fetch is answered only once the add is saved, as on a slow connection: read before the add, its
   // answer comes after it, without the item.
-  const items = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
   let saved = () => {};
   const isSaved = new Promise<void>((resolve) => (saved = resolve));
   let first = true;
-  await page.route(items, async (route) => {
+  await page.route(ITEMS, async (route) => {
     if (route.request().method() !== "GET" || !first) return route.continue();
     first = false;
     const response = await route.fetch();
@@ -153,7 +156,7 @@ test("an item added before the list has loaded is on the list once it loads", as
   const dialog = addDialog(page);
   await dialog.getByLabel("Title").fill("Buy milk");
   await dialog.getByRole("radiogroup", { name: "Need" }).getByRole("radio", { name: "Expected", exact: true }).click();
-  const added = page.waitForResponse((r) => items.test(r.url()) && r.request().method() === "POST");
+  const added = page.waitForResponse((r) => ITEMS.test(r.url()) && r.request().method() === "POST");
   await dialog.getByLabel("Title").press("Enter");
   expect((await added).status()).toBe(201);
   saved();
@@ -161,12 +164,7 @@ test("an item added before the list has loaded is on the list once it loads", as
 });
 
 test("an add on its way is no draft to discard, and what's changed meanwhile stays", async ({ page }) => {
-  const items = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
-  // The server takes its time to take each item.
-  await page.route(items, async (route) => {
-    if (route.request().method() === "POST") await new Promise((done) => setTimeout(done, 1500));
-    await route.continue();
-  });
+  await slowAdds(page);
   await openAdd(page);
   const dialog = addDialog(page);
   await dialog.getByLabel("Add another").check();
@@ -186,17 +184,13 @@ test("an add on its way is no draft to discard, and what's changed meanwhile sta
   await dialog.getByLabel("Title").press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Added “Call Sam”" })).toBeVisible();
-  await page.unroute(items);
+  await page.unroute(ITEMS);
   await expect(row(page, "Call Sam")).toBeVisible();
   await expect(row(page, "Pay rent")).toBeVisible();
 });
 
 test("an add that lands after its dialog closed leaves the next dialog open", async ({ page }) => {
-  const items = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
-  await page.route(items, async (route) => {
-    if (route.request().method() === "POST") await new Promise((done) => setTimeout(done, 1500));
-    await route.continue();
-  });
+  await slowAdds(page);
   await openAdd(page);
   const dialog = addDialog(page);
   await fillIn(page, "First thing");
@@ -209,12 +203,11 @@ test("an add that lands after its dialog closed leaves the next dialog open", as
   await dialog.getByLabel("Title").fill("Second thing");
   await expect(page.getByRole("status").filter({ hasText: "Added “First thing”" })).toBeVisible();
   await expect(dialog.getByLabel("Title")).toHaveValue("Second thing");
-  await page.unroute(items);
+  await page.unroute(ITEMS);
 });
 
 test("an add that fails after the dialog closed says so in a toast", async ({ page }) => {
-  const items = /\/api\/v1\/teams\/[^/]+\/heaps\/[^/]+\/items(\?|$)/;
-  await page.route(items, async (route) => {
+  await page.route(ITEMS, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     await new Promise((done) => setTimeout(done, 1000));
     await route.fulfill({
@@ -248,9 +241,7 @@ test("an item the list's search hides is added without a position", async ({ pag
 test("the item goes into the heap chosen in the dialog's title", async ({ page, heapPath }) => {
   // A second heap to choose, from the team's page.
   await page.goto(heapPath.replace(/\/heaps\/[^/]+$/, ""));
-  await page.getByRole("button", { name: "+ New heap" }).click();
-  await page.getByLabel("New heap name").fill("Garden");
-  await page.getByRole("button", { name: "Add heap" }).click();
+  await addHeapOnTeamPage(page, "Garden");
   await expect(page.getByRole("region", { name: "Heaps" }).getByText("Garden", { exact: true })).toBeVisible();
   await page.goto(heapPath);
   await expect(page.getByRole("heading", { level: 1 })).toBeAttached();

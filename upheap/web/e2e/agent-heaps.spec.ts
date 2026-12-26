@@ -3,7 +3,7 @@
 // through the API, as a loop would. Server build only.
 import type { Page } from "@playwright/test";
 
-import { addItem, expect, headers, itemPane, openAgents, refOf, row, seed, test } from "./fixtures";
+import { addItem, claimRun, expect, headers, itemPane, openAgents, row, seed, test } from "./fixtures";
 
 /** Takes the test's heap out of the agent's heaps, where the fixture put it. */
 async function takeOut(page: Page, heapPath: string) {
@@ -55,8 +55,7 @@ test("removing a heap where the agent holds items names them, takes them back an
 }) => {
   const queued = await seed(page, heapPath, "Rotate the certs", true);
   const running = await seed(page, heapPath, "Update the footer", true);
-  const claim = await page.request.post("/api/v1/work/runs", { headers, data: { heaps: [refOf(heapPath)] } });
-  expect(claim.status()).toBe(201);
+  await claimRun(page, heapPath);
   await openSection(page);
   await expect(section(page).getByText("2 held")).toBeVisible();
 

@@ -1,14 +1,12 @@
 // The Find palette (ux.md, Keyboard): ⌘K finds items in every heap, goes to a heap, adds an item, and acts on one.
 import type { Page } from "@playwright/test";
 
-import { addDialog, addItem, expect, isPhone, seed, test } from "./fixtures";
+import { addDialog, addHeapOnTeamPage, addItem, expect, isPhone, seed, test } from "./fixtures";
 
 /** Makes a heap named `name` in the account's team from the team's page, and returns to the first heap's list. */
 async function addHeap(page: Page, heapPath: string, name: string) {
   await page.goto(heapPath.replace(/\/heaps\/[^/]+$/, ""));
-  await page.getByRole("button", { name: "+ New heap" }).click();
-  await page.getByLabel("New heap name").fill(name);
-  await page.getByRole("button", { name: "Add heap" }).click();
+  await addHeapOnTeamPage(page, name);
   await expect(page.getByRole("region", { name: "Heaps" }).getByText(name, { exact: true })).toBeVisible();
 }
 

@@ -3,7 +3,7 @@ import { type NavigateOptions } from "@tanstack/react-router";
 import { AnimatePresence } from "motion/react";
 import { useMemo, useState } from "react";
 
-import type { HeapRef } from "../api/client";
+import { heapOf, type HeapRef } from "../api/client";
 import type { AcrossHeapsItem, AcrossHeapsList, RankedList } from "../api/schema";
 import { useAcrossHeapsList, useMe } from "../api/queries/me";
 import { useConfirmAgentStateChange } from "../components/agentConfirm";
@@ -38,7 +38,6 @@ const ALL_ITEMS: NavigateOptions = { to: "/all", search: (prev) => ({ ...prev, i
 /** What Add is for while the person has no heap: it is disabled then, and never opens. */
 const NO_HEAP: HeapRef = { team: "", heap: "" };
 
-const heapOf = (row: AcrossHeapsItem): HeapRef => ({ team: row.heap.team_slug, heap: row.heap.slug });
 const addressOf = (row: AcrossHeapsItem) => itemAddress(heapOf(row), row.entry.item.key);
 
 /**

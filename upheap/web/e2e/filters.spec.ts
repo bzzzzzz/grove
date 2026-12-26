@@ -1,15 +1,6 @@
 // The list's one Filters panel (ux.md, The list §7), at each width: what the list shows and the filters
 // together, with chips for both, and on a phone the sort inside it.
-import { addItem, expect, expectOrder, headers, isPhone, row, test } from "./fixtures";
-import type { Page } from "@playwright/test";
-
-/** Opens the panel: Filters on a tablet or wide screen, Filters & sort on a phone. */
-async function openFilters(page: Page) {
-  await page.getByRole("button", { name: /^Filters/ }).click();
-  const panel = page.getByRole("dialog", { name: isPhone(page) ? "Filters & sort" : "Filters" });
-  await expect(panel).toBeVisible();
-  return panel;
-}
+import { addItem, addNote, create, expect, expectOrder, isPhone, openFilters, row, test } from "./fixtures";
 
 test("one panel sets what the list shows and filters it, with a chip for each change", async ({ page }) => {
   await addItem(page, "Fix the outage", { need: "Critical" });
@@ -124,16 +115,11 @@ test("a tag in a row filters the list, a second tag adds to it, and the same tag
   heapPath,
 }) => {
   const tag = async (name: string) => {
-    const created = await page.request.post(`/api/v1${heapPath}/tags`, { headers, data: { name } });
-    expect(created.status()).toBe(201);
-    return (await created.json()).id as string;
+    const created = await create(page, `/api/v1${heapPath}/tags`, { name });
+    return created.id as string;
   };
   const item = async (title: string, tag_ids: string[]) => {
-    const created = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers,
-      data: { title, need: "expected", tag_ids },
-    });
-    expect(created.status()).toBe(201);
+    await addNote(page, heapPath, title, { tag_ids });
   };
   const infra = await tag("infra");
   const docs = await tag("docs");

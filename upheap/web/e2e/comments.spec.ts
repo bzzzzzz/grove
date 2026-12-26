@@ -1,16 +1,12 @@
 // Comments on an item (ux.md, The item §18): the thread under the context, and the field that adds to it. Added here
 // as a person would, through the item's own field. Server build only.
-import { expect, fillEditor, headers, isPhone, itemPane, openItem, test } from "./fixtures";
+import { addNote, expect, fillEditor, headers, isPhone, itemPane, openItem, test } from "./fixtures";
 
 test("a comment is added from the item's field and reads under Comments with its author", async ({
   page,
   heapPath,
 }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Rotate the certs", need: "expected" },
-  });
-  expect(created.status()).toBe(201);
+  await addNote(page, heapPath, "Rotate the certs");
   await page.goto(heapPath);
   await openItem(page, "Rotate the certs");
 
@@ -60,12 +56,7 @@ test("a comment is added from the item's field and reads under Comments with its
 });
 
 test("a comment renders as Markdown and never runs raw HTML", async ({ page, heapPath }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Rotate the certs", need: "expected" },
-  });
-  expect(created.status()).toBe(201);
-  const { key } = await created.json();
+  const { key } = await addNote(page, heapPath, "Rotate the certs");
   const added = await page.request.post(`/api/v1${heapPath}/items/${key}/comments`, {
     headers,
     data: { body: "Do **both**:\n\n- staging\n- prod\n\nthen tell <b>us</b>\nsoon" },
@@ -81,12 +72,7 @@ test("a comment renders as Markdown and never runs raw HTML", async ({ page, hea
 });
 
 test("an item fetch that read the item before a comment doesn't take the comment away", async ({ page, heapPath }) => {
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Rotate the certs", need: "expected" },
-  });
-  expect(created.status()).toBe(201);
-  const { key } = await created.json();
+  const { key } = await addNote(page, heapPath, "Rotate the certs");
   await page.goto(`${heapPath}/items/${key}`);
   const comments = itemPane(page).getByRole("region", { name: "Comments", exact: true });
   const field = comments.getByLabel("Add a comment");

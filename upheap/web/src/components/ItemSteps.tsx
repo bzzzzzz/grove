@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Check, ChevronRight, CircleMinus, GripVertical, Min
 import { useRef, useState } from "react";
 import { Button, Checkbox } from "react-aria-components";
 
-import type { HeapRef } from "../api/client";
+import { heapOf, type HeapRef } from "../api/client";
 import type { Item, Step, StepPatch } from "../api/schema";
 import { useAddStep, useUpdateStep } from "../api/queries/steps";
 import { compactButtonClass, editorBoxClass, focusClass, textButtonClass, iconButtonClass } from "./buttons";
@@ -386,8 +386,8 @@ function StepRow({
               From:{" "}
               <Link
                 to="/teams/$team/heaps/$heap/items/$item"
-                params={{ team: step.origin.heap.team_slug, heap: step.origin.heap.slug, item: step.origin.key }}
-                {...overList({ team: step.origin.heap.team_slug, heap: step.origin.heap.slug }, step.origin.key)}
+                params={{ ...heapOf(step.origin), item: step.origin.key }}
+                {...overList(heapOf(step.origin), step.origin.key)}
                 className={linkClass}
               >
                 “{step.origin.title}”, a {step.origin.kind}

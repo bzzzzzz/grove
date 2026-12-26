@@ -5,27 +5,26 @@ import type { Locator, Page } from "@playwright/test";
 
 import {
   addItem,
+  agentChip,
   drag,
   expect,
+  expectTouchSize,
   goTo,
   headers,
   isPhone,
   itemPane,
   markDoneFromList,
   moreEntry,
+  openByKey,
   openChildHeap,
   openHistory,
   openMore,
+  patch,
   row,
   seed,
   test,
+  whoHasIt,
 } from "./fixtures";
-
-/** Opens the item with `key` by its address, and waits for it to show. */
-async function open(page: Page, heapPath: string, key: string, title: string) {
-  await page.goto(`${heapPath}/items/${key}`);
-  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue(title);
-}
 
 /** The list row of an item an agent has, whose link a screen reader hears with ", with an agent, ..." after the title. */
 const heldRow = (page: Page, title: string): Locator =>
@@ -34,10 +33,6 @@ const heldRow = (page: Page, title: string): Locator =>
       name: new RegExp(`^${title}\\s*, with an agent, (queued|running now), going to .+$`),
     }),
   });
-
-/** The agent chip in the status line, which opens Who has it. */
-const chip = (page: Page): Locator => itemPane(page).getByRole("button", { name: /^Who has it: / });
-const who = (page: Page): Locator => page.getByRole("dialog", { name: "Who has it", exact: true });
 
 /** The button in the status line that opens the send form, before an agent has the item. */
 const sendButton = (page: Page): Locator =>
@@ -56,31 +51,21 @@ const robot = (page: Page, title: string): Locator =>
 /** Puts an item in `state` through the API. */
 async function setState(page: Page, item: string, state: string) {
   const current = await (await page.request.get(item)).json();
-  const changed = await page.request.patch(item, {
-    headers: { ...headers, "If-Match": `"${current.version}"` },
-    data: { state },
-  });
-  expect(changed.ok()).toBe(true);
+  await patch(page, item, current.version, { state });
 }
 
 /** The form or the question the block opens. */
 const sendForm = (page: Page) => page.getByRole("dialog", { name: "Send to an agent", exact: true });
 const takeBackAsk = (page: Page) => page.getByRole("alertdialog");
 
-/** Expects a control to be at least 44 px tall, rounded: layout can land one a hair short, such as 43.99997. */
-async function expectTouchSize(control: Locator) {
-  const box = await control.boundingBox();
-  expect(Math.round(box?.height ?? 0)).toBeGreaterThanOrEqual(44);
-}
-
 test("sending from the item with a line shows who has it, in the item and in the list, and Undo takes it back", async ({
   page,
   heapPath,
 }) => {
   const { key } = await seed(page, heapPath, "Rotate the certs");
-  await open(page, heapPath, key, "Rotate the certs");
+  await openByKey(page, heapPath, key, "Rotate the certs");
 
-  await expect(chip(page)).toHaveCount(0);
+  await expect(agentChip(page)).toHaveCount(0);
   await openSendForm(page);
   const form = sendForm(page);
   await expect(form.getByRole("radio", { name: "To with context" })).toBeChecked();
@@ -88,16 +73,16 @@ test("sending from the item with a line shows who has it, in the item and in the
   await form.getByLabel("A line for the agent (optional)").fill("Use the new CA.");
   await form.getByRole("button", { name: "Send", exact: true }).click();
 
-  await expect(chip(page)).toHaveText("Agent · to with context");
+  await expect(agentChip(page)).toHaveText("Agent · to with context");
   await expect(sendForm(page)).toHaveCount(0);
   // Focus goes to the chip that appeared.
-  await expect(chip(page)).toBeFocused();
-  await chip(page).click();
-  await expect(who(page)).toContainText("With an agent since");
-  await expect(who(page)).toContainText("going to: with context");
-  await expect(who(page)).not.toContainText("all the way");
-  await expect(who(page)).toContainText("“Use the new CA.”");
-  await who(page).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(agentChip(page)).toBeFocused();
+  await agentChip(page).click();
+  await expect(whoHasIt(page)).toContainText("With an agent since");
+  await expect(whoHasIt(page)).toContainText("going to: with context");
+  await expect(whoHasIt(page)).not.toContainText("all the way");
+  await expect(whoHasIt(page)).toContainText("“Use the new CA.”");
+  await whoHasIt(page).getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Sent to an agent, going to: with context." })).toBeVisible();
   // The row says it too: with a robot mark from a tablet up, and in its name for a screen reader at every width.
   await expect(heldRow(page, "Rotate the certs")).toBeVisible();
@@ -109,7 +94,7 @@ test("sending from the item with a line shows who has it, in the item and in the
     .filter({ hasText: "Sent to an agent" })
     .getByRole("button", { name: "Undo", exact: true })
     .click();
-  await expect(chip(page)).toHaveCount(0);
+  await expect(agentChip(page)).toHaveCount(0);
   await expect(sendButton(page)).toBeVisible();
   // Send cleared the form's draft.
   await openSendForm(page);
@@ -128,7 +113,7 @@ test("closing the send form keeps its line and choice for the next open, and Can
   heapPath,
 }) => {
   const { key } = await seed(page, heapPath, "Rotate the certs");
-  await open(page, heapPath, key, "Rotate the certs");
+  await openByKey(page, heapPath, key, "Rotate the certs");
   const line = () => sendForm(page).getByLabel("A line for the agent (optional)");
   const allTheWay = () => sendForm(page).getByRole("radio", { name: "All the way" });
 
@@ -156,31 +141,27 @@ test("closing the send form keeps its line and choice for the next open, and Can
 
 test("all the way is offered and shown, and a defined task has one way to go", async ({ page, heapPath }) => {
   const { key } = await seed(page, heapPath, "Rotate the certs");
-  await open(page, heapPath, key, "Rotate the certs");
+  await openByKey(page, heapPath, key, "Rotate the certs");
   await openSendForm(page);
   await sendForm(page).locator("label").filter({ hasText: "All the way" }).click();
   await expect(sendForm(page).getByRole("radio", { name: "All the way" })).toBeChecked();
   await sendForm(page).getByRole("button", { name: "Send", exact: true }).click();
   // The chip names the reach: the goal is only the first stop. A note as written sent all the way opens at
   // defined, so one run writes its context and defines it.
-  await expect(chip(page)).toHaveText("Agent · all the way");
-  await chip(page).click();
-  await expect(who(page)).toContainText("going to: defined, all the way");
+  await expect(agentChip(page)).toHaveText("Agent · all the way");
+  await agentChip(page).click();
+  await expect(whoHasIt(page)).toContainText("going to: defined, all the way");
 
   const defined = await seed(page, heapPath, "Ship it");
   const current = await (await page.request.get(defined.item)).json();
-  const made = await page.request.patch(defined.item, {
-    headers: { ...headers, "If-Match": `"${current.version}"` },
-    data: { kind: "task", stage: "defined" },
-  });
-  expect(made.ok()).toBe(true);
-  await open(page, heapPath, defined.key, "Ship it");
+  await patch(page, defined.item, current.version, { kind: "task", stage: "defined" });
+  await openByKey(page, heapPath, defined.key, "Ship it");
   await openSendForm(page);
   await expect(sendForm(page)).toContainText("To done");
   await expect(sendForm(page).getByRole("radio")).toHaveCount(0);
   await sendForm(page).getByRole("button", { name: "Send", exact: true }).click();
-  await chip(page).click();
-  await expect(who(page)).toContainText("going to: done");
+  await agentChip(page).click();
+  await expect(whoHasIt(page)).toContainText("going to: done");
 });
 
 test("a note as written can go straight to defined, and a task as written has two choices", async ({
@@ -188,7 +169,7 @@ test("a note as written can go straight to defined, and a task as written has tw
   heapPath,
 }) => {
   const { key } = await seed(page, heapPath, "Rotate the certs");
-  await open(page, heapPath, key, "Rotate the certs");
+  await openByKey(page, heapPath, key, "Rotate the certs");
   await openSendForm(page);
   const form = sendForm(page);
   await expect(form.locator("label").filter({ has: page.getByRole("radio") })).toHaveText([
@@ -201,20 +182,16 @@ test("a note as written can go straight to defined, and a task as written has tw
   await expect(form.getByRole("radio", { name: "To defined" })).toBeChecked();
   await form.getByRole("button", { name: "Send", exact: true }).click();
 
-  await expect(chip(page)).toHaveText("Agent · to defined");
+  await expect(agentChip(page)).toHaveText("Agent · to defined");
   await expect(page.getByRole("status").filter({ hasText: "Sent to an agent, going to: defined." })).toBeVisible();
-  await chip(page).click();
-  await expect(who(page)).toContainText("going to: defined");
-  await expect(who(page)).not.toContainText("all the way");
+  await agentChip(page).click();
+  await expect(whoHasIt(page)).toContainText("going to: defined");
+  await expect(whoHasIt(page)).not.toContainText("all the way");
 
   const task = await seed(page, heapPath, "Ship it");
   const current = await (await page.request.get(task.item)).json();
-  const made = await page.request.patch(task.item, {
-    headers: { ...headers, "If-Match": `"${current.version}"` },
-    data: { kind: "task" },
-  });
-  expect(made.ok()).toBe(true);
-  await open(page, heapPath, task.key, "Ship it");
+  await patch(page, task.item, current.version, { kind: "task" });
+  await openByKey(page, heapPath, task.key, "Ship it");
   await openSendForm(page);
   await expect(
     sendForm(page)
@@ -229,21 +206,21 @@ test("taking back asks first: Cancel keeps it, Take back removes the chip and fo
   heapPath,
 }) => {
   const { key } = await seed(page, heapPath, "Rotate the certs", true);
-  await open(page, heapPath, key, "Rotate the certs");
-  const takeBack = who(page).getByRole("button", { name: "Take back", exact: true });
+  await openByKey(page, heapPath, key, "Rotate the certs");
+  const takeBack = whoHasIt(page).getByRole("button", { name: "Take back", exact: true });
 
-  await chip(page).click();
+  await agentChip(page).click();
   await takeBack.click();
   await expect(takeBackAsk(page)).toContainText("Take this back from the agent? It stops, and what it changed stays.");
   await takeBackAsk(page).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(takeBackAsk(page)).toHaveCount(0);
-  await expect(who(page)).toContainText("With an agent since");
+  await expect(whoHasIt(page)).toContainText("With an agent since");
   await expect(takeBack).toBeFocused();
 
   await takeBack.click();
   await takeBackAsk(page).getByRole("button", { name: "Take back", exact: true }).click();
-  await expect(chip(page)).toHaveCount(0);
-  await expect(who(page)).toHaveCount(0);
+  await expect(agentChip(page)).toHaveCount(0);
+  await expect(whoHasIt(page)).toHaveCount(0);
   await expect(
     itemPane(page).getByRole("group", { name: "State" }).getByRole("button", { name: "More" }),
   ).toBeFocused();
@@ -253,7 +230,7 @@ test("taking back asks first: Cancel keeps it, Take back removes the chip and fo
 
 test("my item that no run has taken yet says so and since when, with Take back", async ({ page, heapPath }) => {
   const { key } = await seed(page, heapPath, "Rotate the certs", true);
-  await open(page, heapPath, key, "Rotate the certs");
+  await openByKey(page, heapPath, key, "Rotate the certs");
   const banner = itemPane(page).getByRole("region", { name: "Who holds it" });
   await expect(banner).toHaveText(
     /^With your agent, queued since .+\. No run has taken it yet: start one in a terminal with upheap work run\.Take back$/,
@@ -264,7 +241,7 @@ test("my item that no run has taken yet says so and since when, with Take back",
   await expect(ask).toContainText("Take this back from the agent? It stops, and what it changed stays.");
   await ask.getByRole("button", { name: "Take back", exact: true }).click();
   await expect(banner).toHaveCount(0);
-  await expect(chip(page)).toHaveCount(0);
+  await expect(agentChip(page)).toHaveCount(0);
   await expect(sendButton(page)).toBeVisible();
 });
 
@@ -273,7 +250,7 @@ test("an item an agent has asks before Start and Done in the item, and Blocked d
   heapPath,
 }) => {
   const { key } = await seed(page, heapPath, "Rotate the certs", true);
-  await open(page, heapPath, key, "Rotate the certs");
+  await openByKey(page, heapPath, key, "Rotate the certs");
   const state = itemPane(page).getByRole("group", { name: "State", exact: true });
 
   await state.getByRole("button", { name: "Start", exact: true }).click();
@@ -281,13 +258,13 @@ test("an item an agent has asks before Start and Done in the item, and Blocked d
     "An agent has this. Starting it takes it back. Take it back and start it?",
   );
   await takeBackAsk(page).getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(chip(page)).toBeVisible();
+  await expect(agentChip(page)).toBeVisible();
   await expect(state.getByRole("button", { name: "Start", exact: true })).toBeFocused();
 
   await moreEntry(page, await openMore(page), "Block").click();
   await expect(takeBackAsk(page)).toHaveCount(0);
   await expect(itemPane(page).getByRole("group", { name: "Status" })).toContainText("Blocked");
-  await expect(chip(page)).toBeVisible();
+  await expect(agentChip(page)).toBeVisible();
 
   // Blocked, the main button is Unblock and Done is under ⋯.
   await moreEntry(page, await openMore(page), "Done").click();
@@ -322,7 +299,7 @@ test("marking an item an agent has done from its row asks first, and closing tak
   const log = await page.request.get(`/api/v1${heapPath}/audit?entity_id=${id}`);
   const actions = ((await log.json()).entries as { action: string }[]).map((entry) => entry.action);
   expect(actions.slice(0, 3)).toEqual(["item_updated", "turn_taken_back", "turn_opened"]);
-  await open(page, heapPath, key, "Rotate the certs");
+  await openByKey(page, heapPath, key, "Rotate the certs");
   await expect(await openHistory(page)).toContainText("took back a turn");
 });
 
@@ -353,9 +330,9 @@ test("turning on Agents prepare new notes, and a note added from Add shows with 
   await addItem(page, "Fresh note", {}, { listed: false });
   await expect(heldRow(page, "Fresh note")).toBeVisible();
   await heldRow(page, "Fresh note").getByRole("link").click();
-  await chip(page).click();
-  await expect(who(page)).toContainText("Prepared on add");
-  await expect(who(page)).toContainText("going to: with context");
+  await agentChip(page).click();
+  await expect(whoHasIt(page)).toContainText("Prepared on add");
+  await expect(whoHasIt(page)).toContainText("going to: with context");
 });
 
 test("on a phone the row carries the agent mark and the forms open as sheets that a finger can use", async ({
@@ -372,7 +349,7 @@ test("on a phone the row carries the agent mark and the forms open as sheets tha
   await expect(row(page, "Plain note").getByRole("button")).toHaveCount(1);
   await expectTouchSize(row(page, "Plain note").getByRole("button", { name: "Start Plain note" }));
 
-  await open(page, heapPath, plain.key, "Plain note");
+  await openByKey(page, heapPath, plain.key, "Plain note");
   await expectTouchSize(sendButton(page));
   await openSendForm(page);
   const form = sendForm(page);
@@ -388,30 +365,30 @@ test("on a phone the row carries the agent mark and the forms open as sheets tha
   await form.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(sendButton(page)).toBeFocused();
 
-  await open(page, heapPath, sent.key, "Rotate the certs");
-  await expectTouchSize(chip(page));
-  await chip(page).click();
-  const takeBack = who(page).getByRole("button", { name: "Take back", exact: true });
+  await openByKey(page, heapPath, sent.key, "Rotate the certs");
+  await expectTouchSize(agentChip(page));
+  await agentChip(page).click();
+  const takeBack = whoHasIt(page).getByRole("button", { name: "Take back", exact: true });
   await expectTouchSize(takeBack);
   await takeBack.click();
   const ask = takeBackAsk(page);
   await expectTouchSize(ask.getByRole("button", { name: "Take back", exact: true }));
   await expectTouchSize(ask.getByRole("button", { name: "Cancel", exact: true }));
   await ask.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(who(page)).toBeVisible();
+  await expect(whoHasIt(page)).toBeVisible();
 });
 
 test("the item in an archived heap shows no agent chip", async ({ page }) => {
   const heapPath = await openChildHeap(page);
   const { key } = await seed(page, heapPath, "Rotate the certs", true);
-  await open(page, heapPath, key, "Rotate the certs");
-  await expect(chip(page)).toBeVisible();
+  await openByKey(page, heapPath, key, "Rotate the certs");
+  await expect(agentChip(page)).toBeVisible();
 
   const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers });
   expect(archived.ok()).toBe(true);
   await page.reload();
   await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Rotate the certs");
-  await expect(chip(page)).toHaveCount(0);
+  await expect(agentChip(page)).toHaveCount(0);
   await expect(itemPane(page).getByRole("button", { name: /Send to an agent|Take back/ })).toHaveCount(0);
   // Archiving took the turn back.
   const item = await (await page.request.get(`/api/v1${heapPath}/items/${key}`)).json();
@@ -471,12 +448,12 @@ test("a blocked item can be sent, waits until unblocked, and is queued once it's
   );
   if (!isPhone(page)) await expect(robot(page, "Rotate the certs")).toBeVisible();
 
-  await open(page, heapPath, key, "Rotate the certs");
+  await openByKey(page, heapPath, key, "Rotate the certs");
   await expect(itemPane(page).getByRole("group", { name: "Status" })).toContainText("Blocked");
   await openSendForm(page);
   await sendForm(page).getByRole("button", { name: "Send", exact: true }).click();
   // Only the saved turn brings the chip, and it says the turn is held.
-  await expect(chip(page)).toHaveAccessibleName(/waits until unblocked/);
+  await expect(agentChip(page)).toHaveAccessibleName(/waits until unblocked/);
 
   await page.goto(`${heapPath}?blocked=shown`);
   await expect(

@@ -1,10 +1,9 @@
 import { Centred } from "@grove/web-shared/states";
-import { Link } from "@tanstack/react-router";
 import { ChevronDown, Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { Button, Menu, MenuSection, MenuTrigger } from "react-aria-components";
 
-import { requestIdOf, type HeapRef } from "../api/client";
+import { heapOf, requestIdOf, type HeapRef } from "../api/client";
 import type { Agent, AgentHeap, AgentHeapChange, AgentLimit, Me, ResultRow } from "../api/schema";
 import {
   useAddAgentHeap,
@@ -14,7 +13,8 @@ import {
   useRemoveAgentHeap,
 } from "../api/queries/agentHeaps";
 import { useMe, useResults } from "../api/queries/me";
-import { compactButtonClass, textLinkClass, fieldLabelClass, focusClass } from "../components/buttons";
+import { compactButtonClass, fieldLabelClass, focusClass } from "../components/buttons";
+import { ItemLink } from "../components/ItemLink";
 import { PageError } from "../components/ErrorText";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { itemProblem } from "../components/itemProblems";
@@ -26,31 +26,6 @@ import { useToast } from "../components/UndoToast";
 import { useConfirmation } from "../components/useConfirmation";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
 import { pageTitleClass, pageSubtitleClass } from "../components/sectionHeading";
-
-const heapOf = (row: { heap: { team_slug: string; slug: string } }): HeapRef => ({
-  team: row.heap.team_slug,
-  heap: row.heap.slug,
-});
-
-/** "Rotate the certs" link: opens the item over the page, and closing it comes back here. */
-function ItemLink({
-  row,
-}: {
-  row: { heap: { team_slug: string; slug: string }; item: { key: string; title: string } };
-}) {
-  return (
-    <Link
-      to="/teams/$team/heaps/$heap/items/$item"
-      params={{ ...heapOf(row), item: row.item.key }}
-      state={(prev) => ({ ...prev, closesBack: true })}
-      data-row-link={row.item.key}
-      // A finger gets a 44 px target: padding on an inline link grows what it catches without changing the line.
-      className={`font-medium ${textLinkClass} pointer-coarse:py-4`}
-    >
-      {row.item.title}
-    </Link>
-  );
-}
 
 /** The heap's name, with its team's when the person is in more than one team (as Waiting for me names it). */
 function heapName(row: ResultRow, me: Me): string {

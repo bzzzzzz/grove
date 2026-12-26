@@ -2,43 +2,40 @@
 // shows a row that opens the document, and the verdict is given on the document's page after commenting on it. The
 // agent's side goes through the API, as a loop would. Server build only.
 
-import { expect, fillEditor, headers, isPhone, patch, refOf, test } from "./fixtures";
+import {
+  expectTouchSize,
+  addNote,
+  create,
+  defineTask,
+  expect,
+  fillEditor,
+  isPhone,
+  patch,
+  sendAndClaim,
+  test,
+} from "./fixtures";
 
 test("a document review is opened from Waiting for me and answered on the document's page", async ({
   page,
   heapPath,
 }) => {
   // A defined task sent to an agent and claimed by a run.
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Paint the fence", need: "expected", description: "Why and how" },
-  });
-  expect(created.status()).toBe(201);
-  const { key, version } = await created.json();
-  const item = `/api/v1${heapPath}/items/${key}`;
-  await patch(page, item, version, { kind: "task" });
-  const current = await (await page.request.get(item)).json();
-  await patch(page, item, current.version, { stage: "defined" });
-  expect((await page.request.post(`${item}/turn`, { headers, data: { reach: "one" } })).status()).toBe(201);
-  const claimed = await page.request.post("/api/v1/work/runs", { headers, data: { heaps: [refOf(heapPath)] } });
-  expect(claimed.status()).toBe(201);
-  const { run } = await claimed.json();
+  const { key, item } = await addNote(page, heapPath, "Paint the fence", { description: "Why and how" });
+  await defineTask(page, item);
+  const run = await sendAndClaim(page, heapPath, item);
 
   // The document, then the review of it.
-  const published = await page.request.post(`${item}/documents`, {
-    headers,
-    data: { title: "The plan", source: "Block A.\n\nBlock B.\n" },
-  });
-  expect(published.status()).toBe(201);
-  const asked = await page.request.post(`${item}/questions`, {
-    headers: { ...headers, "upheap-run": run.id },
-    data: {
+  await create(page, `${item}/documents`, { title: "The plan", source: "Block A.\n\nBlock B.\n" });
+  await create(
+    page,
+    `${item}/questions`,
+    {
       kind: "document_review",
       text: "Is the plan right?",
       document: 1,
     },
-  });
-  expect(asked.status()).toBe(201);
+    run,
+  );
 
   // Waiting for me: no reply controls, one Open document button.
   await page.goto("/waiting");
@@ -51,7 +48,7 @@ test("a document review is opened from Waiting for me and answered on the docume
   await expect(row.getByRole("textbox")).toHaveCount(0);
   const open = row.getByRole("link", { name: "Open document" });
   if (isPhone(page)) {
-    expect(Math.round((await open.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    await expectTouchSize(open);
   }
   await open.click();
   await expect(page).toHaveURL(new RegExp(`/items/${key}/d1\\?v=1$`));
@@ -69,7 +66,7 @@ test("a document review is opened from Waiting for me and answered on the docume
   await expect(changes).toBeDisabled();
   await expect(panel).toContainText("Add a comment or a note first.");
   if (isPhone(page)) {
-    expect(Math.round((await changes.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    await expectTouchSize(changes);
   }
 
   // A comment on a block lifts it. It also fetches the item again: that fetch is held here until the reply has landed,
@@ -120,30 +117,14 @@ test("the verdict panel links to the changes since the version the person last r
   heapPath,
 }) => {
   // A defined task claimed by a run, its document reviewed once with Request changes on v1.
-  const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers,
-    data: { title: "Paint the fence", need: "expected" },
-  });
-  const { key, version } = await created.json();
-  const item = `/api/v1${heapPath}/items/${key}`;
-  await patch(page, item, version, { kind: "task" });
-  await patch(page, item, (await (await page.request.get(item)).json()).version, { stage: "defined" });
-  expect((await page.request.post(`${item}/turn`, { headers, data: { reach: "one" } })).status()).toBe(201);
-  const claimed = await page.request.post("/api/v1/work/runs", { headers, data: { heaps: [refOf(heapPath)] } });
-  const { run } = await claimed.json();
+  const { key, item } = await addNote(page, heapPath, "Paint the fence");
+  await defineTask(page, item);
+  const run = await sendAndClaim(page, heapPath, item);
   const ask = async () => {
-    const asked = await page.request.post(`${item}/questions`, {
-      headers: { ...headers, "upheap-run": run.id },
-      data: { kind: "document_review", text: "Is the plan right?", document: 1 },
-    });
-    expect(asked.status()).toBe(201);
+    await create(page, `${item}/questions`, { kind: "document_review", text: "Is the plan right?", document: 1 }, run);
   };
   const documents = `${item}/documents`;
-  const published = await page.request.post(documents, {
-    headers,
-    data: { title: "The plan", source: "Paint it red.\n\nBlock B.\n" },
-  });
-  expect(published.status()).toBe(201);
+  await create(page, documents, { title: "The plan", source: "Paint it red.\n\nBlock B.\n" });
   await ask();
   const [first] = (await (await page.request.get(item)).json()).questions;
   await patch(page, `${item}/questions/${first.number}`, first.version, {
@@ -151,11 +132,7 @@ test("the verdict panel links to the changes since the version the person last r
   });
 
   // v2, and a second round on it.
-  const revised = await page.request.post(`${documents}/1/versions`, {
-    headers,
-    data: { title: "The plan", source: "Paint it blue.\n\nBlock B.\n" },
-  });
-  expect(revised.status()).toBe(201);
+  await create(page, `${documents}/1/versions`, { title: "The plan", source: "Paint it blue.\n\nBlock B.\n" });
   await ask();
 
   await page.goto(`${heapPath}/items/${key}/d1`);

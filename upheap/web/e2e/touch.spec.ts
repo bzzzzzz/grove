@@ -1,4 +1,4 @@
-import { addItem, drag, expect, itemPane, openItem, row, test } from "./fixtures";
+import { addItem, drag, expect, itemPane, openFilters, openItem, row, test } from "./fixtures";
 
 // Gestures for a finger (ux.md, Phone details), on the phone and tablet projects, where the pointer is coarse.
 test.beforeEach(({ isMobile }) => {
@@ -36,8 +36,7 @@ test("a short swipe doesn't open the item, and the open item drags away", async 
 });
 
 test("Filters open as a sheet on a phone and a popover on a tablet", async ({ page, viewport }) => {
-  await page.getByRole("button", { name: "Filters" }).click();
-  const filters = page.getByRole("dialog", { name: "Filters" });
+  const filters = await openFilters(page);
   await expect(filters).toBeVisible();
   const box = await filters.boundingBox();
   const height = viewport?.height ?? 0;

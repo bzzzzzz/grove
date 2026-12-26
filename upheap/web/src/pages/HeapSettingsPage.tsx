@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
 import { Fragment, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 
-import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
+import { heapOf, ApiProblem, requestIdOf, type HeapRef } from "../api/client";
 import type { Heap, HeapLink } from "../api/schema";
 import { useDefaultHeap, useHeap, useSetHeapPriority, useUpdateHeap } from "../api/queries/heaps";
 import { useMe } from "../api/queries/me";
@@ -492,7 +492,7 @@ export function HeapContextSettings({ heap: heapRef }: { heap: HeapRef }) {
           From:{" "}
           <Link
             to="/teams/$team/heaps/$heap/items/$item"
-            params={{ team: data.origin.heap.team_slug, heap: data.origin.heap.slug, item: data.origin.key }}
+            params={{ ...heapOf(data.origin), item: data.origin.key }}
             search={true}
             className={linkClass}
           >

@@ -2,7 +2,20 @@
 // out of it. A phone has no button, only the full-height sheet a full link opens.
 import type { Page } from "@playwright/test";
 
-import { addItem, closeItem, expect, goTo, headers, isPhone, itemPane, openItem, row, seed, test } from "./fixtures";
+import {
+  addItem,
+  addNote,
+  closeItem,
+  create,
+  expect,
+  goTo,
+  isPhone,
+  itemPane,
+  openItem,
+  row,
+  seed,
+  test,
+} from "./fixtures";
 
 const fullButton = (page: Page) => itemPane(page).getByRole("button", { name: "Full screen", exact: true });
 const exitButton = (page: Page) => itemPane(page).getByRole("button", { name: "Exit full screen", exact: true });
@@ -102,11 +115,7 @@ test("the list keeps its place through full screen", async ({ page, heapPath }) 
   const title = (i: number) =>
     `Task ${String(i).padStart(2, "0")} ${"with a title long enough to wrap ".repeat(3).trim()}`;
   for (let i = 0; i < 30; i++) {
-    const made = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers,
-      data: { title: title(i), need: "expected" },
-    });
-    expect(made.status()).toBe(201);
+    await addNote(page, heapPath, title(i));
   }
   await page.goto(heapPath);
   await row(page, title(5)).getByRole("link").first().click();
@@ -179,11 +188,7 @@ test("with Open items on Full screen, a heap list, All items and Waiting for me 
   test.skip(isPhone(page), "a phone always shows the item as a sheet");
   await addItem(page, "Plan the launch");
   const asked = await seed(page, heapPath, "Pick the venue");
-  const question = await page.request.post(`${asked.item}/questions`, {
-    headers,
-    data: { kind: "question", text: "Which hall?" },
-  });
-  expect(question.status()).toBe(201);
+  await create(page, `${asked.item}/questions`, { kind: "question", text: "Which hall?" });
   await openItemsFullScreen(page);
 
   await page.goto(heapPath);

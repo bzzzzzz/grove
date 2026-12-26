@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronUp, Link as LinkIcon, Maximize2, Minimize2, 
 import { motion, useDragControls, type PanInfo } from "motion/react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import { isNotFound, type HeapRef } from "../api/client";
+import { heapOf, isNotFound, type HeapRef } from "../api/client";
 import type { Item, ItemPatchRequest, ItemState, RankedItem, RankedList } from "../api/schema";
 import { useItem, useSavingFields, useUpdateItem } from "../api/queries/items";
 import { useMe } from "../api/queries/me";
@@ -700,8 +700,8 @@ function ItemFrom({ item }: { item: Item }) {
       From:{" "}
       <Link
         to="/teams/$team/heaps/$heap/items/$item"
-        params={{ team: origin.heap.team_slug, heap: origin.heap.slug, item: origin.key }}
-        {...overList({ team: origin.heap.team_slug, heap: origin.heap.slug }, origin.key)}
+        params={{ ...heapOf(origin), item: origin.key }}
+        {...overList(heapOf(origin), origin.key)}
         className={linkClass}
       >
         “{origin.title}”, a {origin.kind}

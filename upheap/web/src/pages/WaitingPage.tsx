@@ -1,15 +1,16 @@
 import { Centred } from "@grove/web-shared/states";
 import { Markdown } from "@grove/web-shared/Markdown";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, type ComponentProps } from "react";
 
-import type { HeapRef } from "../api/client";
+import { heapOf, type HeapRef } from "../api/client";
 import type { WaitingRow } from "../api/schema";
 import { useHeap } from "../api/queries/heaps";
 import { useItem } from "../api/queries/items";
 import { useMe, useWaiting } from "../api/queries/me";
 import { BlockerGoneRow, blockerGoneWord, type GoneBlocker } from "../components/BlockerGoneRow";
-import { textLinkClass, fieldLabelClass } from "../components/buttons";
+import { fieldLabelClass } from "../components/buttons";
+import { ItemLink } from "../components/ItemLink";
 import { InlineError, PageError } from "../components/ErrorText";
 import { kindWord, QuestionRow } from "../components/ItemQuestions";
 import { proposalSummary } from "../components/proposalSummary";
@@ -37,7 +38,6 @@ const goneBlockerOf = (row: WaitingRow): GoneBlocker | null =>
     : row.kind === "blocker_left_team" && row.left_team
       ? { item: null, gone: { how: "moved", moved_to: null }, allowed_actions: row.left_team.allowed_actions }
       : null;
-const heapOf = (row: WaitingRow): HeapRef => ({ team: row.heap.team_slug, heap: row.heap.slug });
 
 /**
  * Every open question across the person's heaps, every item whose agent turn is stuck, and every blocked item whose
@@ -222,20 +222,7 @@ function RowLine({ row, team }: { row: WaitingRow; team: string | undefined }) {
     <p className="text-xs break-words text-muted">
       {gone ? blockerGoneWord(gone.gone) : row.kind === "stuck" || !row.question ? "Stuck" : kindWord(row.question)}
       {" · "}
-      <Link
-        to="/teams/$team/heaps/$heap/items/$item"
-        params={{ ...heapOf(row), item: row.item.key }}
-        search={opensFull ? { full: 1 } : undefined}
-        // Closing the item goes back here, not to the heap's list.
-        state={(prev) => ({ ...prev, closesBack: true })}
-        // What closing the item focuses on the way back (`focusRowOf`), as a list row's link is.
-        data-row-link={row.item.key}
-        // A finger gets a 44 px target: padding on an inline link grows what it catches without changing the line, so a
-        // long title still wraps in place.
-        className={`font-medium ${textLinkClass} pointer-coarse:py-4`}
-      >
-        {row.item.title}
-      </Link>
+      <ItemLink row={row} search={opensFull ? { full: 1 } : undefined} />
       {` · ${row.heap.name}`}
       {team && ` · ${team}`}
       {row.step_title && ` · step “${row.step_title}”`}

@@ -1,21 +1,23 @@
 // Team tags (ux.md, Tags): made on the Team page, picked and filtered in every heap of the team, renamed in one
 // place, and listed on a heap's Tags tab.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import {
   addHeaps,
   addItem,
   closeItem,
+  create,
   expect,
   fieldButton,
   goTo,
-  headers,
   heapTagOnNewItem,
   itemPane,
   moreEntry,
+  openFilters,
   openItem,
   openMore,
   row,
+  teamIn,
   test,
 } from "./fixtures";
 
@@ -31,8 +33,7 @@ async function tagWith(page: Page, title: string, typed: string, name: string) {
 
 /** Filters the list by the team tag `name`, and expects `shown` on it and `hidden` not. */
 async function filterByTeamTag(page: Page, name: string, shown: string, hidden: string) {
-  await page.getByRole("button", { name: "Filters" }).click();
-  const filters = page.getByRole("dialog", { name: "Filters" });
+  const filters = await openFilters(page);
   const tag = filters
     .getByRole("group", { name: "Tags (any)" })
     // Chrome puts a space before the hidden ", team tag" it reads after the name.
@@ -45,22 +46,44 @@ async function filterByTeamTag(page: Page, name: string, shown: string, hidden: 
   await expect(row(page, hidden)).toHaveCount(0);
 }
 
+/** Makes the team tag "security" on the Team page, where its row shows once the server has answered, and returns Tags. */
+async function makeSecurityTag(page: Page, team: string, description?: string) {
+  await page.goto(`/teams/${team}`);
+  const tags = page.getByRole("region", { name: "Tags", exact: true });
+  await tags.getByLabel("New team tag name").fill("security");
+  if (description) await tags.getByLabel("New team tag description").fill(description);
+  await tags.getByRole("button", { name: "Add tag" }).click();
+  await expect(tags.getByRole("button", { name: "Edit security" })).toBeVisible();
+  return tags;
+}
+
+/** Renames "security", whose form is open, to "security-review". */
+async function renameSecurityTag(tags: Locator) {
+  await tags.getByLabel("Name of tag security").fill("security-review");
+  await tags.getByRole("button", { name: "Save" }).click();
+  await expect(tags.getByRole("button", { name: "Edit security-review" })).toBeVisible();
+}
+
+/** Asks to make the heap tag "billing" of the heap at `path` a team tag, and returns the question. */
+async function promoteBilling(page: Page, path: string) {
+  await page.goto(path);
+  await goTo(page, "Tags");
+  await page.getByRole("button", { name: "More for billing" }).click();
+  await page.getByRole("menuitem", { name: "Make a team tag" }).click();
+  return page.getByRole("alertdialog", { name: "Make “billing” a team tag?" });
+}
+
 test("a team tag is made on the Team page, used and filtered in two heaps, and renamed for both", async ({
   page,
   heapPath,
 }) => {
   const heapA = heapPath;
-  const team = /\/teams\/([^/]+)\//.exec(heapA)?.[1] ?? "";
+  const team = teamIn(heapA);
   await addHeaps(page, ["Beta"]);
   const heapB = `/teams/${team}/heaps/beta`;
 
   // The team tag is made on the Team page. The row only exists once the server has answered.
-  await page.goto(`/teams/${team}`);
-  const tags = page.getByRole("region", { name: "Tags", exact: true });
-  await tags.getByLabel("New team tag name").fill("security");
-  await tags.getByLabel("New team tag description").fill("Anything about access");
-  await tags.getByRole("button", { name: "Add tag" }).click();
-  await expect(tags.getByRole("button", { name: "Edit security" })).toBeVisible();
+  const tags = await makeSecurityTag(page, team, "Anything about access");
   await expect(tags).toContainText("Anything about access");
 
   // Each heap puts it on an item and filters by it.
@@ -83,9 +106,7 @@ test("a team tag is made on the Team page, used and filtered in two heaps, and r
   await expect(page).toHaveURL(new RegExp(`/teams/${team}#team-tags$`));
   await tags.getByRole("button", { name: "Edit security" }).click();
   await expect(tags.getByText(/^Changes in every heap of /)).toBeVisible();
-  await tags.getByLabel("Name of tag security").fill("security-review");
-  await tags.getByRole("button", { name: "Save" }).click();
-  await expect(tags.getByRole("button", { name: "Edit security-review" })).toBeVisible();
+  await renameSecurityTag(tags);
 
   // Back in Beta through the Team page's link (its name differs on a phone, where the whole row is the link).
   await page.getByRole("link", { name: /^(Open )?Beta\b/ }).click();
@@ -102,17 +123,12 @@ test("a team tag is made on the Team page, used and filtered in two heaps, and r
 });
 
 test("a team tag's History reads its rename on the Team page and on a heap's Tags tab", async ({ page, heapPath }) => {
-  const team = /\/teams\/([^/]+)\//.exec(heapPath)?.[1] ?? "";
+  const team = teamIn(heapPath);
 
   // Made and renamed on the Team page. The renamed row only exists once the server has answered.
-  await page.goto(`/teams/${team}`);
-  const tags = page.getByRole("region", { name: "Tags", exact: true });
-  await tags.getByLabel("New team tag name").fill("security");
-  await tags.getByRole("button", { name: "Add tag" }).click();
+  const tags = await makeSecurityTag(page, team);
   await tags.getByRole("button", { name: "Edit security" }).click();
-  await tags.getByLabel("Name of tag security").fill("security-review");
-  await tags.getByRole("button", { name: "Save" }).click();
-  await expect(tags.getByRole("button", { name: "Edit security-review" })).toBeVisible();
+  await renameSecurityTag(tags);
 
   // An editor finds History in the row's form.
   await tags.getByRole("button", { name: "Edit security-review" }).click();
@@ -132,11 +148,7 @@ test("a team tag's History reads its rename on the Team page and on a heap's Tag
 
 /** Makes the heap tag `name` in the heap at `path` through the API. */
 async function addHeapTag(page: Page, path: string, name: string) {
-  const made = await page.request.post(`/api/v1${path}/tags`, {
-    headers,
-    data: { name },
-  });
-  expect(made.status()).toBe(201);
+  await create(page, `/api/v1${path}/tags`, { name });
 }
 
 test("the team tags path: made once, used in two heaps, renamed, moved, and heap tags promoted for a third", async ({
@@ -145,19 +157,14 @@ test("the team tags path: made once, used in two heaps, renamed, moved, and heap
 }) => {
   // Arrange: heaps A (the personal one), B and C of one team. B has a heap tag infra, as A will.
   const heapA = heapPath;
-  const team = /\/teams\/([^/]+)\//.exec(heapA)?.[1] ?? "";
+  const team = teamIn(heapA);
   await addHeaps(page, ["Beta", "Gamma"]);
   const heapB = `/teams/${team}/heaps/beta`;
   const heapC = `/teams/${team}/heaps/gamma`;
   await addHeapTag(page, heapB, "infra");
 
   // Step 1: the team tag is made on the Team page.
-  await page.goto(`/teams/${team}`);
-  const tags = page.getByRole("region", { name: "Tags", exact: true });
-  await tags.getByLabel("New team tag name").fill("security");
-  await tags.getByLabel("New team tag description").fill("Anything about access");
-  await tags.getByRole("button", { name: "Add tag" }).click();
-  await expect(tags.getByRole("button", { name: "Edit security" })).toBeVisible();
+  const tags = await makeSecurityTag(page, team, "Anything about access");
 
   // Step 2: in A, an item takes the team tag from what "sec" finds, and a heap tag infra made on it.
   await page.goto(heapA);
@@ -184,9 +191,7 @@ test("the team tags path: made once, used in two heaps, renamed, moved, and heap
   // Step 5: renamed once on the Team page, it shows the new name in both heaps.
   await page.goto(`/teams/${team}`);
   await tags.getByRole("button", { name: "Edit security" }).click();
-  await tags.getByLabel("Name of tag security").fill("security-review");
-  await tags.getByRole("button", { name: "Save" }).click();
-  await expect(tags.getByRole("button", { name: "Edit security-review" })).toBeVisible();
+  await renameSecurityTag(tags);
   for (const [path, title] of [
     [heapA, "Rotate the certs"],
     [heapB, "Review the VPN"],
@@ -212,11 +217,7 @@ test("the team tags path: made once, used in two heaps, renamed, moved, and heap
   // it's the one team tag on both items, and C, which had none, can use it.
   await heapTagOnNewItem(page, heapA, "Send the invoices", "billing");
   await heapTagOnNewItem(page, heapB, "Chase the payments", "billing");
-  await page.goto(heapA);
-  await goTo(page, "Tags");
-  await page.getByRole("button", { name: "More for billing" }).click();
-  await page.getByRole("menuitem", { name: "Make a team tag" }).click();
-  const confirm = page.getByRole("alertdialog", { name: "Make “billing” a team tag?" });
+  const confirm = await promoteBilling(page, heapA);
   await expect(confirm).toContainText("2 items in 2 heaps will carry the team tag.");
   await confirm.getByRole("button", { name: "Make team tag" }).click();
   await expect(page.getByRole("status").filter({ hasText: "is a team tag now" })).toBeVisible();
@@ -237,18 +238,14 @@ test("a heap tag is made a team tag after the merge is confirmed, and both heaps
   heapPath,
 }) => {
   const heapA = heapPath;
-  const team = /\/teams\/([^/]+)\//.exec(heapA)?.[1] ?? "";
+  const team = teamIn(heapA);
   await addHeaps(page, ["Beta"]);
   const heapB = `/teams/${team}/heaps/beta`;
   await heapTagOnNewItem(page, heapA, "Alpha invoice", "billing");
   await heapTagOnNewItem(page, heapB, "Beta invoice", "billing");
 
   // The ⋯ on the heap tag opens the confirm, which lists both heaps' tags and marks this heap.
-  await page.goto(heapA);
-  await goTo(page, "Tags");
-  await page.getByRole("button", { name: "More for billing" }).click();
-  await page.getByRole("menuitem", { name: "Make a team tag" }).click();
-  const confirm = page.getByRole("alertdialog", { name: "Make “billing” a team tag?" });
+  const confirm = await promoteBilling(page, heapA);
   const rows = confirm.getByRole("listitem");
   await expect(rows).toHaveCount(2);
   await expect(rows.filter({ hasText: "this heap" })).toHaveCount(1);

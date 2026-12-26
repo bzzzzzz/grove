@@ -1,39 +1,14 @@
 // Heaps under heaps (ux.md, Layout, The list, Heap settings): the Heaps group on a heap's list, the parent path above
 // its pages, the switcher as a tree and the Parent card.
-import type { Page } from "@playwright/test";
 
-import { expect, headers, test } from "./fixtures";
-
-/** Makes a heap in the team of `heapPath`, under `parent` if given, and returns its address in the app. */
-async function makeHeap(page: Page, heapPath: string, name: string, parent?: { id: string }) {
-  const team = /\/teams\/([^/]+)\//.exec(heapPath)?.[1];
-  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, {
-    headers,
-    data: { name, ...(parent && { parent_id: parent.id }) },
-  });
-  expect(created.status()).toBe(201);
-  const heap: { id: string; slug: string } = await created.json();
-  return { id: heap.id, path: `/teams/${team}/heaps/${heap.slug}` };
-}
-
-/** Opens the heap switcher from whichever button the width shows, and returns its panel. */
-async function openSwitcher(page: Page) {
-  await page.getByRole("button", { name: /^Switch heap/ }).click();
-  const heaps = page.getByRole("dialog", { name: "Heaps" });
-  await expect(heaps).toBeVisible();
-  return heaps;
-}
+import { addNote, expect, headers, makeHeap, openSwitcher, teamIn, test } from "./fixtures";
 
 test("a heap's Open list shows the heaps under it on top, and a row opens that heap", async ({ page, heapPath }) => {
-  const kernel = await makeHeap(page, heapPath, "Kernel");
-  const scheduler = await makeHeap(page, heapPath, "Scheduler", kernel);
-  await makeHeap(page, heapPath, "Drivers", kernel);
-  await makeHeap(page, heapPath, "Cache", scheduler);
-  const added = await page.request.post(`/api/v1${scheduler.path}/items`, {
-    headers,
-    data: { title: "Fair queues", need: "expected" },
-  });
-  expect(added.status()).toBe(201);
+  const kernel = await makeHeap(page, teamIn(heapPath), "Kernel");
+  const scheduler = await makeHeap(page, teamIn(heapPath), "Scheduler", { parent_id: kernel.id });
+  await makeHeap(page, teamIn(heapPath), "Drivers", { parent_id: kernel.id });
+  await makeHeap(page, teamIn(heapPath), "Cache", { parent_id: scheduler.id });
+  await addNote(page, scheduler.path, "Fair queues");
   await page.goto(kernel.path);
 
   const heaps = page.getByRole("region", { name: "Heaps", exact: true });
@@ -54,8 +29,8 @@ test("a heap's Open list shows the heaps under it on top, and a row opens that h
 });
 
 test("a heap under others shows its parents as links above the page", async ({ page, heapPath }) => {
-  const infra = await makeHeap(page, heapPath, "Infra");
-  const kernel = await makeHeap(page, heapPath, "Kernel", infra);
+  const infra = await makeHeap(page, teamIn(heapPath), "Infra");
+  const kernel = await makeHeap(page, teamIn(heapPath), "Kernel", { parent_id: infra.id });
 
   // The team's root heap, here the personal heap, is the top parent of every other heap.
   await page.goto(kernel.path);
@@ -73,12 +48,12 @@ test("a heap under others shows its parents as links above the page", async ({ p
 });
 
 test("the switcher shows the heaps as a tree, and search names a child's parent", async ({ page, heapPath }) => {
-  const infra = await makeHeap(page, heapPath, "Infra");
-  const kernel = await makeHeap(page, heapPath, "Kernel", infra);
-  await makeHeap(page, heapPath, "Drivers", kernel);
-  await makeHeap(page, heapPath, "Network", infra);
+  const infra = await makeHeap(page, teamIn(heapPath), "Infra");
+  const kernel = await makeHeap(page, teamIn(heapPath), "Kernel", { parent_id: infra.id });
+  await makeHeap(page, teamIn(heapPath), "Drivers", { parent_id: kernel.id });
+  await makeHeap(page, teamIn(heapPath), "Network", { parent_id: infra.id });
   // Enough heaps for the switcher's search.
-  for (const name of ["Filler 1", "Filler 2", "Filler 3", "Filler 4"]) await makeHeap(page, heapPath, name);
+  for (const name of ["Filler 1", "Filler 2", "Filler 3", "Filler 4"]) await makeHeap(page, teamIn(heapPath), name);
   await page.goto(heapPath);
 
   const heaps = await openSwitcher(page);
@@ -101,9 +76,9 @@ test("the switcher shows the heaps as a tree, and search names a child's parent"
 });
 
 test("an admin sets and clears a heap's parent in Settings, with Undo", async ({ page, heapPath }) => {
-  const infra = await makeHeap(page, heapPath, "Infra");
-  const drivers = await makeHeap(page, heapPath, "Drivers");
-  await makeHeap(page, heapPath, "Cache", drivers);
+  const infra = await makeHeap(page, teamIn(heapPath), "Infra");
+  const drivers = await makeHeap(page, teamIn(heapPath), "Drivers");
+  await makeHeap(page, teamIn(heapPath), "Cache", { parent_id: drivers.id });
   await page.goto(`${drivers.path}/settings`);
 
   const trigger = page.getByRole("button", { name: /^Parent: / });
@@ -139,8 +114,8 @@ test("an admin sets and clears a heap's parent in Settings, with Undo", async ({
 });
 
 test("the Parent card is read-only on an archived heap", async ({ page, heapPath }) => {
-  const kernel = await makeHeap(page, heapPath, "Kernel");
-  const scheduler = await makeHeap(page, heapPath, "Scheduler", kernel);
+  const kernel = await makeHeap(page, teamIn(heapPath), "Kernel");
+  const scheduler = await makeHeap(page, teamIn(heapPath), "Scheduler", { parent_id: kernel.id });
   const archived = await page.request.post(`/api/v1${scheduler.path}/archive`, { headers });
   expect(archived.status()).toBe(200);
 
@@ -156,7 +131,7 @@ test("a long path folds its middle into a menu that opens the heaps in it", asyn
   let parent: { id: string; path: string } | undefined;
   const chain: { id: string; path: string }[] = [];
   for (const name of ["Infra", "Kernel", "Drivers", "Storage", "Nvme"]) {
-    parent = await makeHeap(page, heapPath, name, parent);
+    parent = await makeHeap(page, teamIn(heapPath), name, parent && { parent_id: parent.id });
     chain.push(parent);
   }
   await page.goto((chain.at(-1) as { path: string }).path);
@@ -178,9 +153,9 @@ test("archiving a heap with heaps under it asks first, and unarchiving names the
   page,
   heapPath,
 }) => {
-  const infra = await makeHeap(page, heapPath, "Infra");
-  const kernel = await makeHeap(page, heapPath, "Kernel", infra);
-  const drivers = await makeHeap(page, heapPath, "Drivers", kernel);
+  const infra = await makeHeap(page, teamIn(heapPath), "Infra");
+  const kernel = await makeHeap(page, teamIn(heapPath), "Kernel", { parent_id: infra.id });
+  const drivers = await makeHeap(page, teamIn(heapPath), "Drivers", { parent_id: kernel.id });
 
   await page.goto(`${infra.path}/settings`);
   await page.getByRole("button", { name: "Archive heap" }).click();

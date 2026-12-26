@@ -21,6 +21,12 @@ export type AcrossHeapsQuery = Omit<NonNullable<paths["/api/v1/me/items"]["get"]
  */
 export type HeapRef = { team: string; heap: string };
 
+/** The heap of something the API gives with its heap, such as an item in Waiting for me. */
+export const heapOf = ({ heap }: { heap: { team_slug: string; slug: string } }): HeapRef => ({
+  team: heap.team_slug,
+  heap: heap.slug,
+});
+
 /** A failed API call. Branch on `code`, never on `message`. */
 export class ApiProblem extends Error {
   readonly status: number;
