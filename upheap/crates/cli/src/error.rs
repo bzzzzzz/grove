@@ -203,13 +203,9 @@ impl CliError {
     }
 
     /// What to tell the user: the message, the error's causes, and a hint at the next step when there's an obvious one.
-    pub fn to_message(&self) -> Vec<String> {
-        self.to_message_in(false)
-    }
-
-    /// [`to_message`](Self::to_message) for a command run inside a run or a run's review (`UPHEAP_RUN` or
-    /// `UPHEAP_REVIEW` is set), whose hints are about what an agent does next.
-    pub fn to_message_in(&self, in_run: bool) -> Vec<String> {
+    /// The hints of a command run inside a run or a run's review (`UPHEAP_RUN` or `UPHEAP_REVIEW` is set) are about what
+    /// an agent does next.
+    pub fn to_message(&self, in_run: bool) -> Vec<String> {
         match self {
             Self::Reported { .. } => return Vec::new(),
             Self::WriteRefused { lines, .. } => return lines.clone(),
@@ -565,7 +561,7 @@ mod tests {
         });
 
         expect_that!(
-            error.to_message(),
+            error.to_message(false),
             elements_are![
                 eq(
                     "error: the server answered 200 OK to /api/v1/me with a body the CLI doesn't understand: \
@@ -586,7 +582,7 @@ mod tests {
         });
 
         expect_that!(
-            error.to_message(),
+            error.to_message(false),
             elements_are![eq(
                 "error: the server answered 502 Bad Gateway to /api/v1/me with a body the CLI doesn't understand"
             )]
@@ -605,7 +601,7 @@ mod tests {
         let error = refused(422, "missing_image");
 
         expect_that!(
-            error.to_message().last(),
+            error.to_message(false).last(),
             some(eq(
                 "hint: where the source names the image by its address, put the image's file path back in its place, \
                  so upheap uploads it; then publish again"
@@ -618,7 +614,7 @@ mod tests {
         let error = refused(422, "html_too_large");
 
         expect_that!(
-            error.to_message().last(),
+            error.to_message(false).last(),
             some(eq(
                 "hint: split it into smaller html blocks, or make its data: images smaller"
             ))
@@ -634,7 +630,7 @@ mod tests {
         let error = CliError::Client(ClientError::Problem { problem, body });
 
         expect_that!(
-            error.to_message(),
+            error.to_message(false),
             elements_are![
                 eq("error: chart 1 is wrong"),
                 eq("error: chart 2 is wrong (invalid_document)")
@@ -650,15 +646,15 @@ mod tests {
 
         expect_that!(stale.exit_code(), eq(3));
         expect_that!(
-            stale.to_message(),
+            stale.to_message(false),
             contains(eq(
                 "hint: someone else changed it since it was read; look with `upheap item show k3x9a` and try again"
             ))
         );
-        expect_that!(other.to_message().len(), eq(1));
+        expect_that!(other.to_message(false).len(), eq(1));
         expect_that!(closed.exit_code(), eq(3));
         expect_that!(
-            closed.to_message(),
+            closed.to_message(false),
             contains(eq("hint: reopen it first with `upheap item reopen k3x9a`"))
         );
     }
@@ -673,7 +669,7 @@ mod tests {
 
         expect_that!(error.exit_code(), eq(6));
         expect_that!(
-            error.to_message(),
+            error.to_message(false),
             elements_are![
                 ends_with("claude is version 2.1.300, and work run needs 2.1.326 or newer"),
                 eq("hint: update it with `claude update`"),
@@ -691,7 +687,7 @@ mod tests {
 
         expect_that!(error.exit_code(), eq(6));
         expect_that!(
-            error.to_message(),
+            error.to_message(false),
             elements_are![
                 ends_with("couldn't read copilot's version: `/usr/local/bin/copilot --version` printed \"a wrapper\""),
                 eq(
@@ -706,7 +702,7 @@ mod tests {
         let stale = refused(409, "version_conflict");
 
         expect_that!(
-            stale.to_message_in(true),
+            stale.to_message(true),
             contains(eq("hint: Read it again: upheap item show k3x9a"))
         );
     }
@@ -765,45 +761,48 @@ mod tests {
             expect_that!(err.exit_code(), eq(3));
         }
         expect_that!(
-            done.to_message(),
+            done.to_message(false),
             contains(eq(
                 "hint: Propose closing: upheap question propose-done <key> \"<what was done>\""
             ))
         );
         // Their messages say it all: a hint would only contradict them.
-        expect_that!(recorded.to_message(), not(contains(starts_with("hint:"))));
-        expect_that!(over.to_message(), contains(eq("hint: This run is over. Stop.")));
+        expect_that!(recorded.to_message(false), not(contains(starts_with("hint:"))));
+        expect_that!(over.to_message(false), contains(eq("hint: This run is over. Stop.")));
         expect_that!(
-            wrong.to_message(),
+            wrong.to_message(false),
             contains(eq(
                 "hint: This run holds k3x9a. Besides adding items, and steps to the items it added, write to k3x9a only."
             ))
         );
-        expect_that!(forbidden.to_message(), contains(eq("hint: Only the person does that.")));
         expect_that!(
-            reminder.to_message(),
+            forbidden.to_message(false),
+            contains(eq("hint: Only the person does that."))
+        );
+        expect_that!(
+            reminder.to_message(false),
             contains(eq("hint: Add it as a task or a note; leave the date in its context."))
         );
         expect_that!(
-            no_context.to_message(),
+            no_context.to_message(false),
             contains(eq(
                 "hint: Add it again with --context-file - and say what it is and why it came up."
             ))
         );
         expect_that!(
-            sent.to_message(),
+            sent.to_message(false),
             contains(eq("hint: Add it again without --send; the person sends it on."))
         );
         expect_that!(
-            too_high.to_message(),
+            too_high.to_message(false),
             contains(eq("hint: Give --need expected or lower."))
         );
         expect_that!(
-            not_made.to_message(),
+            not_made.to_message(false),
             contains(eq("hint: Block only on a task you made from this item in this turn."))
         );
         expect_that!(
-            missed.to_message(),
+            missed.to_message(false),
             contains(eq("hint: Fix what's missing, then run the same command again."))
         );
     }
@@ -812,7 +811,7 @@ mod tests {
     fn a_server_without_agent_heaps_is_exit_4() {
         expect_that!(CliError::NoAgentHeaps.exit_code(), eq(4));
         expect_that!(
-            CliError::NoAgentHeaps.to_message(),
+            CliError::NoAgentHeaps.to_message(false),
             elements_are![eq(
                 "error: This server doesn't keep agent heaps yet: it needs upgrading."
             )]
@@ -823,7 +822,7 @@ mod tests {
     fn a_server_without_agents_is_exit_4() {
         expect_that!(CliError::NoAgents.exit_code(), eq(4));
         expect_that!(
-            CliError::NoAgents.to_message(),
+            CliError::NoAgents.to_message(false),
             elements_are![eq("error: This server doesn't run agents.")]
         );
     }
@@ -838,7 +837,7 @@ mod tests {
 
         expect_that!(missing.exit_code(), eq(4));
         expect_that!(
-            missing.to_message(),
+            missing.to_message(false),
             contains(eq("hint: `upheap item list` lists the heap's items"))
         );
     }

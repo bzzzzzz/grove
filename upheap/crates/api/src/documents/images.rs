@@ -7,6 +7,7 @@ use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
+use service::IMAGE_MAX_BYTES;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -38,9 +39,8 @@ async fn upload_image(
     path: ItemPath,
     body: Body,
 ) -> Result<(StatusCode, Json<DocumentImageDto>), ApiError> {
-    let limit = usize::try_from(state.services.document_limits().image_max_bytes).unwrap_or(usize::MAX);
     // One byte more than the limit, so a body over it is seen as over without reading the rest.
-    let bytes = Limited::new(body, limit.saturating_add(1))
+    let bytes = Limited::new(body, IMAGE_MAX_BYTES + 1)
         .collect()
         .await
         .map_err(|error| match error.downcast_ref::<LengthLimitError>() {
@@ -51,7 +51,7 @@ async fn upload_image(
             },
         })?
         .to_bytes();
-    if bytes.len() > limit {
+    if bytes.len() > IMAGE_MAX_BYTES {
         return Err(ApiError::ImageTooLarge);
     }
     let address = state

@@ -164,7 +164,7 @@ async fn a_block_that_would_close_a_cycle_is_refused() -> Result<()> {
 #[tokio::test]
 async fn a_long_chain_of_blockers_is_checked_correctly() -> Result<()> {
     // Arrange: each item waits for the one before it, 1,100 links long.
-    let app = TestApp::start_with_max_open_items(2_000).await?;
+    let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     let first = titled(&app, &session, &heap, "Item 0").await?;
     let mut last = first.clone();

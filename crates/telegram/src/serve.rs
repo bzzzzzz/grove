@@ -20,17 +20,15 @@ use std::time::{Duration, Instant};
 /// The longest wait before asking Telegram again after it couldn't be reached.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
-pub fn serve() -> Result<(), Failure> {
+/// Answers the bot of the service at `telegram`.
+pub fn serve(telegram: &str) -> Result<(), Failure> {
     let home = home();
     let path = config_path(&home);
     let bot = config::read_bot(&read(&path)?, &path, &home)?;
     let grove = &command::grove("`grove telegram`")?;
-    let token = match std::env::var("GROVE_TELEGRAM_TOKEN") {
-        Ok(token) => token,
-        Err(_) => secret::read(grove, "the token")?
-            .ok_or_else(|| Failure::Said("there is no token in the Keychain. Run grove telegram setup.".to_owned()))?,
-    };
-    let api = &Api::new(token);
+    let token = secret::read(grove, "the token")?
+        .ok_or_else(|| Failure::Said("there is no token in the Keychain. Run grove telegram setup.".to_owned()))?;
+    let api = &Api::new(telegram, token);
     // The follower asks about captures beside the poll, which waits for Telegram. It ends when the poll does.
     let (follow_tx, follow_rx) = mpsc::channel();
     // The buttons the follower puts under its notices are pressed in the poll.

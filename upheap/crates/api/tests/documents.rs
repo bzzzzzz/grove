@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse, note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-use service::{DocumentLimits, Settings};
+use service::IMAGE_MAX_BYTES;
 
 const FIRST: &str = "# Plan\n\nFirst paragraph.\n\n- one\n- two\n\n```mermaid\ngraph TD; A-->B\n```\n";
 
@@ -817,19 +817,13 @@ async fn an_svg_or_an_empty_body_is_not_an_image() -> Result<()> {
 async fn an_image_over_the_limit_is_too_large() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let app = app.with_settings(Settings {
-        documents: DocumentLimits {
-            image_max_bytes: PNG.len() as u64,
-            max_images: 20,
-            ..DocumentLimits::default()
-        },
-        ..Settings::default()
-    });
-    let mut over = PNG.to_vec();
+    let mut most = PNG.to_vec();
+    most.resize(IMAGE_MAX_BYTES, 0);
+    let mut over = most.clone();
     over.push(0);
 
     // Act
-    let at_limit = upload(&app, &session, &heap, &key, PNG).await?;
+    let at_limit = upload(&app, &session, &heap, &key, &most).await?;
     let too_large = upload(&app, &session, &heap, &key, &over).await?;
 
     // Assert
@@ -919,30 +913,23 @@ async fn an_image_of_one_item_is_not_found_on_another() -> Result<()> {
 async fn a_version_may_name_images_up_to_the_limit_and_a_source_up_to_a_megabyte() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let app = app.with_settings(Settings {
-        documents: DocumentLimits {
-            image_max_bytes: 1024,
-            max_images: 2,
-            ..DocumentLimits::default()
-        },
-        ..Settings::default()
-    });
     let path = documents_path(&app, &heap, &key).await?;
     let mut addresses = Vec::new();
-    for n in 1..=3 {
+    for n in 0..=20 {
         let uploaded = upload(&app, &session, &heap, &key, &png_with(n)).await?;
         addresses.push(format!(
             "![a]({})",
             uploaded.body["address"].as_str().context("no address")?
         ));
     }
-    let two = format!("{}\n\n{}\n\n{}\n", addresses[0], addresses[1], addresses[0]);
-    let three = format!("{two}\n{}\n", addresses[2]);
+    // Twenty, one of them twice.
+    let most = format!("{}\n\n{}\n", addresses[..20].join("\n\n"), addresses[0]);
+    let more = addresses.join("\n\n");
     let huge = "a".repeat(1_048_577);
 
     // Act
-    let within = publish(&app, &session, &path, "Plan", &two).await?;
-    let over = publish(&app, &session, &path, "Plan", &three).await?;
+    let within = publish(&app, &session, &path, "Plan", &most).await?;
+    let over = publish(&app, &session, &path, "Plan", &more).await?;
     let too_long = publish(&app, &session, &path, "Plan", &huge).await?;
 
     // Assert
@@ -1234,25 +1221,21 @@ fn png_with(n: u8) -> Vec<u8> {
 async fn an_item_takes_no_new_image_past_its_count_but_takes_one_it_has() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let app = app.with_settings(Settings {
-        documents: DocumentLimits {
-            item_max_images: 2,
-            ..DocumentLimits::default()
-        },
-        ..Settings::default()
-    });
 
     // Act
     let first = upload(&app, &session, &heap, &key, &png_with(1)).await?;
-    let second = upload(&app, &session, &heap, &key, &png_with(2)).await?;
-    let third = upload(&app, &session, &heap, &key, &png_with(3)).await?;
+    for n in 2..100 {
+        upload(&app, &session, &heap, &key, &png_with(n)).await?;
+    }
+    let last = upload(&app, &session, &heap, &key, &png_with(100)).await?;
+    let over = upload(&app, &session, &heap, &key, &png_with(101)).await?;
     let again = upload(&app, &session, &heap, &key, &png_with(1)).await?;
 
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));
-    expect_that!(second.status, eq(StatusCode::CREATED));
-    expect_that!(third.status, eq(StatusCode::CONFLICT));
-    expect_that!(third.body["code"], eq(&json!("too_many_item_images")));
+    expect_that!(last.status, eq(StatusCode::CREATED));
+    expect_that!(over.status, eq(StatusCode::CONFLICT));
+    expect_that!(over.body["code"], eq(&json!("too_many_item_images")));
     expect_that!(again.status, eq(StatusCode::CREATED));
     expect_that!(again.body, eq(&first.body));
     Ok(())
@@ -1263,16 +1246,10 @@ async fn an_item_takes_no_new_image_past_its_count_but_takes_one_it_has() -> Res
 async fn an_item_takes_no_new_image_past_its_bytes_but_takes_one_it_has() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let app = app.with_settings(Settings {
-        documents: DocumentLimits {
-            item_images_max_bytes: png_with(1).len() as u64 + 5,
-            ..DocumentLimits::default()
-        },
-        ..Settings::default()
-    });
 
     // Act
     let first = upload(&app, &session, &heap, &key, &png_with(1)).await?;
+    app.grow_an_image(100 * 1024 * 1024 - 10).await?;
     let second = upload(&app, &session, &heap, &key, &png_with(2)).await?;
     let again = upload(&app, &session, &heap, &key, &png_with(1)).await?;
 

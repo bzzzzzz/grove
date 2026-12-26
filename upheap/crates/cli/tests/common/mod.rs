@@ -17,14 +17,15 @@ mod round_trip;
 use anyhow::{Context, Result};
 use api::AppState;
 use cli::{
-    AgentTools, Deps, Environment, HttpClients, Interrupt, MemoryTokenStore, PullRequestError, PullRequests, Tool,
-    ToolError, ToolReport, ToolStart, WorkDeps,
+    AgentTools, Deps, Environment, HttpClients, Interrupt, PullRequestError, PullRequests, TokenStore, TokenStoreError,
+    Tool, ToolError, ToolReport, ToolStart, WorkDeps,
 };
 use domain::{Duration, Timestamp};
 use serde_json::{Value, json};
 use service::auth::NewAccount;
-use service::{ManualClock, RandomSource, Services, Settings, SystemRandom};
+use service::{RandomSource, Services, Settings, SystemRandom};
 use tokio::sync::mpsc::UnboundedReceiver;
+use upheap_testing::{ManualClock, ScriptedKeys};
 
 /// 2027-01-01T12:00:00Z, the server's clock.
 pub const START: i64 = 1_798_804_800_000;
@@ -211,39 +212,31 @@ async fn count_heard_heartbeats(
 
 impl TestServer {
     pub async fn start() -> Result<Self> {
-        Self::start_with_random(Arc::new(SystemRandom)).await
+        Self::start_drawing(Arc::new(SystemRandom)).await
     }
 
-    /// [`TestServer::start`], with item keys drawn from `random`.
-    pub async fn start_with_random(random: Arc<dyn RandomSource>) -> Result<Self> {
-        let start = Timestamp::from_millis(START).context("start in range")?;
-        Self::start_configured(random, start, |_| {}, |router| router).await
+    /// [`TestServer::start`], where new items draw their keys from `keys`.
+    pub async fn start_with_keys(keys: Arc<ScriptedKeys>) -> Result<Self> {
+        Self::start_drawing(keys).await
     }
 
-    /// The server as [`TestServer::start`] makes it, with its clock at `start`, `settings` changed by `configure`, and
-    /// the router wrapped by `front`, as a proxy in front of it would be.
-    pub async fn start_configured(
-        random: Arc<dyn RandomSource>,
-        start: Timestamp,
-        configure: impl FnOnce(&mut Settings),
-        front: impl FnOnce(axum::Router) -> axum::Router,
-    ) -> Result<Self> {
+    async fn start_drawing(random: Arc<dyn RandomSource>) -> Result<Self> {
         init_tracing();
         let db = store::open().await?;
-        let clock = Arc::new(ManualClock::new(start));
-        let mut settings = Settings {
+        let clock = Arc::new(ManualClock::new(
+            Timestamp::from_millis(START).context("start in range")?,
+        ));
+        let settings = Settings {
             session_ttl: Duration::from_days(30),
             base_url: "http://localhost".to_owned(),
-            documents: service::DocumentLimits::default(),
         };
-        configure(&mut settings);
-        let services = Services::new(db.clone(), clock.clone(), settings).with_random(random);
+        let services = Services::new(db.clone(), clock.clone(), random, settings);
         let router = api::router(AppState {
             services: services.clone(),
         });
         let heard = Arc::new(AtomicUsize::new(0));
         let counted = heard.clone();
-        let router = front(router).layer(axum::middleware::from_fn(move |request, next| {
+        let router = router.layer(axum::middleware::from_fn(move |request, next| {
             count_heard_heartbeats(counted.clone(), request, next)
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -464,6 +457,27 @@ pub struct Outcome {
 impl Outcome {
     pub fn exited(&self, code: u8) -> bool {
         self.code == ExitCode::from(code)
+    }
+}
+
+/// The local token in memory.
+#[derive(Default)]
+pub struct MemoryTokenStore {
+    local: Option<String>,
+}
+
+impl MemoryTokenStore {
+    /// A store that holds `token` as the owner's token for the local server.
+    fn with_local_token(token: impl Into<String>) -> Self {
+        Self {
+            local: Some(token.into()),
+        }
+    }
+}
+
+impl TokenStore for MemoryTokenStore {
+    fn local_token(&self) -> Result<Option<String>, TokenStoreError> {
+        Ok(self.local.clone())
     }
 }
 

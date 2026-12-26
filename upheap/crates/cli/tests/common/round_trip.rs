@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use graph::{Grove, import, read, rows, write};
 use sea_orm::sqlx::sqlite::SqlitePoolOptions;
 use sea_orm::{DatabaseConnection, SqlxSqliteConnector};
+use upheap_testing::{ensure_no_problems, new_graph};
 
 /// A connection to the same in-memory database as `db`, through a pool of its own. `db`'s pool belongs to the test's
 /// runtime, which is waiting for this check, and a connection it gave back last is only returned to it by a task that
@@ -21,8 +22,8 @@ async fn reconnect(db: &DatabaseConnection) -> Result<DatabaseConnection> {
 /// Runs the check for `db`.
 pub async fn check(db: &DatabaseConnection) -> Result<()> {
     let db = &reconnect(db).await?;
-    let folder = tempfile::tempdir()?;
-    let grove = Grove::init(grove_testing::program("grove"), folder.path())?;
+    let folder = new_graph()?;
+    let grove = Grove::new(grove_testing::program("grove"), folder.path());
     write(&grove, db, &read(&grove)?)
         .await
         .context("writing the database to a graph")?;
@@ -43,11 +44,7 @@ pub async fn check(db: &DatabaseConnection) -> Result<()> {
         );
     }
 
-    let problems = grove.check()?["problems"].clone();
-    ensure!(
-        problems.as_array().is_some_and(Vec::is_empty),
-        "grove check finds problems in the graph: {problems}"
-    );
+    ensure_no_problems(folder.path())?;
     let again = write(&grove, db, &read(&grove)?).await?;
     ensure!(again == 0, "writing the same database again made {again} edits");
     Ok(())

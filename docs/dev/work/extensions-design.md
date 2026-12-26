@@ -369,7 +369,7 @@ one, and `/g/<graph>/<record>` opens it at a record, with or without the file's 
 - **Trying again** can take minutes, longer than a web view waits. So the request only starts it, and the list says of
   a record that it is being asked about, why nothing came of it, or where it went. The page reads the list every two
   seconds meanwhile. This is kept in memory: what came of it is on the record too.
-- **What a browser can't draw** gets the thumbnail that `/usr/bin/qlmanage` makes, of a copy that is deleted after, in
+- **What a browser can't draw** gets the thumbnail that macOS's `qlmanage` makes, of a copy that is deleted after, in
   `~/.local/state/typed-graph/classify-pictures/`, which the server empties when it starts and stops: a file is up to 256 MB, two are made at once, and each has ten seconds. A picture is sent as it is up to
   64 MB, a text is shown up to 1 MB. Anything else shows its name and size.
 - **The secret** that `url` shows the server is its own `token`, made at the first start, once the port is taken, so of

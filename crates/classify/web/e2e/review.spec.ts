@@ -77,7 +77,7 @@ test("a picture, a thumbnail and a text are shown as what they are", async ({ pa
 });
 
 test("a file that nothing draws shows its name and size", async ({ page, site }) => {
-  site.write("qlmanage", "#!/bin/sh\nexit 0\n", 0o755);
+  site.standIn("qlmanage", "#!/bin/sh\nexit 0\n");
   await page.goto(site.link("/g/Life/Crafts/Drawing%20of%20a%20clasp"));
   await expect(record(page, "Drawing of a clasp")).toContainText("Drawing of a clasp.pdf 9 B");
 });

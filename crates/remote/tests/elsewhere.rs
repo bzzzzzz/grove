@@ -3,7 +3,7 @@
 
 use googletest::prelude::*;
 use grove_remote::api;
-use grove_testing::{Answer, Running, free_port_below, make_executable, run_with, wait_for};
+use grove_testing::{Answer, Running, free_port_below, keep_secrets_in, make_executable, run_with, wait_for};
 use serde_json::{Value, json};
 use std::fs::{self};
 use std::io::{Read, Write};
@@ -66,7 +66,6 @@ impl Home {
         command
             .args(args)
             .current_dir(self.0.path())
-            .env("HOME", self.0.path())
             .env(
                 "PATH",
                 format!(
@@ -75,10 +74,9 @@ impl Home {
                     std::env::var("PATH").unwrap_or_default()
                 ),
             )
-            // Never the person's own Keychain.
-            .env("GROVE_SECURITY", "files")
             .env_remove("GROVE_EXTENSION")
             .stdin(Stdio::null());
+        keep_secrets_in(self.0.path(), &mut command);
         command
     }
 

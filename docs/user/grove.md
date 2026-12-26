@@ -251,6 +251,8 @@ that Ollama runs on its own servers is refused. The model reads text, Word docum
 of a PDF, and judges other files by their name. It makes more mistakes than a large hosted one, so look over what it
 files. `qwen3.5:9b` needs about 11 GB of memory while it works.
 
+Where Ollama listens on another port of this computer than 11434, set `GROVE_OLLAMA_PORT` to it.
+
 macOS asks before a program reads `Documents`, `Desktop` or `Downloads`. For a graph in one of those, allow `grove` when
 asked, or under Privacy & Security in System Settings.
 

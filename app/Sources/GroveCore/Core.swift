@@ -19,7 +19,6 @@ public final class Core {
     private let folder: URL
     private let now: () -> Date
     private var standings: [String: Result<Standing, ToolError>] = [:]
-    private var deliveries: [Task<Void, Never>] = []
 
     public init(tools: Tools, folder: URL, now: @escaping () -> Date = Date.init) {
         self.tools = tools
@@ -363,32 +362,23 @@ public final class Core {
         }
     }
 
-    /// Waits for the captures being sent.
-    public func settled() async {
-        for delivery in deliveries {
-            await delivery.value
-        }
-        deliveries = []
-    }
-
     private func deliver(_ capture: Capture) {
-        deliveries.append(
-            Task {
-                let failure: String?
-                do {
-                    if let item = capture.item {
-                        let note = capture.text.isEmpty ? nil : capture.text
-                        try await tools.captureFile(
-                            root: capture.graphRoot, path: folder.appendingPathComponent(item).path, note: note)
-                    } else {
-                        try await tools.capture(root: capture.graphRoot, text: capture.text)
-                    }
-                    failure = nil
-                } catch {
-                    failure = why(error)
+        Task {
+            let failure: String?
+            do {
+                if let item = capture.item {
+                    let note = capture.text.isEmpty ? nil : capture.text
+                    try await tools.captureFile(
+                        root: capture.graphRoot, path: folder.appendingPathComponent(item).path, note: note)
+                } else {
+                    try await tools.capture(root: capture.graphRoot, text: capture.text)
                 }
-                finish(capture.id, failure: failure)
-            })
+                failure = nil
+            } catch {
+                failure = why(error)
+            }
+            finish(capture.id, failure: failure)
+        }
     }
 
     private func finish(_ id: UUID, failure: String?) {

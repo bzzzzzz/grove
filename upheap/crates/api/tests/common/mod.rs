@@ -17,9 +17,10 @@ use domain::{Duration, TeamId, Timestamp, UserId};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use service::auth::NewAccount;
-use service::{Clock, ManualClock, RandomSource, Services, Settings};
+use service::{Clock, RandomSource, Services, Settings, SystemRandom};
 use store::{ConnectionTrait, DatabaseConnection, Statement};
 use tower::ServiceExt;
+use upheap_testing::{ManualClock, ScriptedKeys};
 #[allow(unused_imports)] // Not every test file uses it.
 pub use world::{World, world};
 
@@ -59,47 +60,27 @@ pub struct TestResponse {
     pub raw: Vec<u8>,
 }
 
-/// The settings every test server shares.
-fn test_settings() -> Settings {
-    Settings {
-        session_ttl: Duration::from_days(30),
-        base_url: "https://upheap.example".to_owned(),
-        documents: service::DocumentLimits::default(),
-    }
-}
-
 impl TestApp {
     pub async fn start() -> Result<Self> {
-        Self::start_with(|services| services).await
+        Self::start_drawing(Arc::new(SystemRandom)).await
     }
 
-    /// [`TestApp::start`], with item keys drawn from `random`.
-    pub async fn start_with_random(random: Arc<dyn RandomSource>) -> Result<Self> {
-        Self::start_with(|services| services.with_random(random)).await
+    /// [`TestApp::start`], where new items draw their keys from `keys`.
+    pub async fn start_with_keys(keys: Arc<ScriptedKeys>) -> Result<Self> {
+        Self::start_drawing(keys).await
     }
 
-    /// [`TestApp::start`], with a heap capped at `max_open_items` non-closed items.
-    pub async fn start_with_max_open_items(max_open_items: usize) -> Result<Self> {
-        Self::start_with(|services| services.with_max_open_items(max_open_items)).await
-    }
-
-    /// [`TestApp::start`], with a request ranking at most `max_heaps_per_request` heaps.
-    pub async fn start_with_max_heaps_per_request(max_heaps_per_request: usize) -> Result<Self> {
-        Self::start_with(|services| services.with_max_heaps_per_request(max_heaps_per_request)).await
-    }
-
-    /// [`TestApp::start`], with pages of `page_size` rows.
-    pub async fn start_with_page_size(page_size: u64) -> Result<Self> {
-        Self::start_with(|services| services.with_page_size(page_size)).await
-    }
-
-    async fn start_with(configure: impl FnOnce(Services) -> Services) -> Result<Self> {
+    async fn start_drawing(random: Arc<dyn RandomSource>) -> Result<Self> {
         init_tracing();
         let db = store::open().await?;
         let clock = Arc::new(ManualClock::new(
             Timestamp::from_millis(START).context("start in range")?,
         ));
-        let services = configure(Services::new(db.clone(), clock.clone(), test_settings()));
+        let settings = Settings {
+            session_ttl: Duration::from_days(30),
+            base_url: "https://upheap.example".to_owned(),
+        };
+        let services = Services::new(db.clone(), clock.clone(), random, settings);
         Ok(Self {
             router: api::router(AppState {
                 services: services.clone(),
@@ -110,75 +91,49 @@ impl TestApp {
         })
     }
 
-    pub fn with_settings(&self, settings: Settings) -> TestApp {
-        let services = Services::new(self.db.clone(), self.clock.clone(), settings);
-        TestApp {
-            router: api::router(AppState {
-                services: services.clone(),
-            }),
-            services,
-            clock: self.clock.clone(),
-            db: self.db.clone(),
-        }
-    }
-
-    /// How many questions wait for the user with `user_id`, and how many rows the list holds when it is capped at
-    /// `max_rows`, which the cap's real size makes too many questions to make in a test.
-    pub async fn waiting_capped(&self, user_id: &str, max_rows: usize) -> Result<(u32, usize)> {
-        let principal = service::Principal {
-            user_id: UserId::from_uuid(user_id.parse()?),
-            run: None,
-            review: None,
+    /// Adds `count` copies of an item to its heap, straight to the database, to come near a limit that would take too
+    /// many requests. They differ in their IDs and keys only.
+    pub async fn copy_item(&self, item: &Value, count: usize) -> Result<()> {
+        let item_id = item["id"].as_str().context("no id")?;
+        let backend = self.db.get_database_backend();
+        let column = async |sql: String, name: &str| -> Result<Vec<String>> {
+            let rows = self.db.query_all_raw(Statement::from_string(backend, sql)).await?;
+            Ok(rows.iter().map(|row| row.try_get("", name)).collect::<Result<_, _>>()?)
         };
-        let waiting = self.services.list_waiting_capped(principal, max_rows).await?;
-        Ok((waiting.count, waiting.rows.len()))
-    }
-
-    /// How many items the list across all heaps counts for the user with `user_id` (default view), and how many rows
-    /// it holds when it is capped at `max_rows`, which the cap's real size makes too many items to make in a test.
-    pub async fn across_heaps_capped(&self, user_id: &str, max_rows: usize) -> Result<(u32, usize)> {
-        let principal = service::Principal {
-            user_id: UserId::from_uuid(user_id.parse()?),
-            run: None,
-            review: None,
-        };
-        let list = self
-            .services
-            .list_ranked_across_heaps_capped(principal, None, &domain::list_view::ListView::default(), None, max_rows)
+        let taken = column("SELECT \"key\" FROM items".to_owned(), "key").await?;
+        let made: Vec<String> = (0..=u16::MAX)
+            .map(|n| format!("{n:05x}"))
+            .filter(|key| !taken.contains(key))
+            .take(count)
+            .map(|key| format!("('{}', '{key}')", uuid::Uuid::now_v7()))
+            .collect();
+        anyhow::ensure!(made.len() == count, "too few keys for {count} copies");
+        let columns = column("SELECT name FROM pragma_table_info('items')".to_owned(), "name").await?;
+        let same: Vec<String> = columns
+            .iter()
+            .filter(|name| !["id", "key"].contains(&name.as_str()))
+            .map(|name| format!("\"{name}\""))
+            .collect();
+        let same = same.join(", ");
+        self.db
+            .execute_unprepared(&format!(
+                "WITH made (new_id, new_key) AS (VALUES {}) INSERT INTO items (id, \"key\", {same}) \
+                 SELECT new_id, new_key, {same} FROM made, items WHERE id = '{item_id}'",
+                made.join(", ")
+            ))
             .await?;
-        Ok((list.count, list.pinned.len() + list.ranked.len() + list.blocked.len()))
+        Ok(())
     }
 
-    /// How many rows a search for `text` holds for the user with `user_id` when it is capped at `max_rows`, and
-    /// whether it says more matched, which the cap's real size makes too many items to make in a test.
-    pub async fn search_capped(&self, user_id: &str, text: &str, max_rows: usize) -> Result<(usize, bool)> {
-        let principal = service::Principal {
-            user_id: UserId::from_uuid(user_id.parse()?),
-            run: None,
-            review: None,
-        };
-        let found = self.services.search_items_capped(principal, text, max_rows).await?;
-        Ok((found.rows.len(), found.truncated))
-    }
-
-    /// The runs of the user's history, newest first, read `page_size` at a time: the run IDs of each page.
-    pub async fn results_in_pages(&self, user_id: &str, page_size: u64) -> Result<Vec<Vec<String>>> {
-        let principal = service::Principal {
-            user_id: UserId::from_uuid(user_id.parse()?),
-            run: None,
-            review: None,
-        };
-        let services = self.services.clone().with_page_size(page_size);
-        let mut pages = Vec::new();
-        let mut after = None;
-        loop {
-            let page = services.list_results(principal, after).await?;
-            pages.push(page.rows.iter().map(|row| row.run.id.to_string()).collect());
-            after = page.next;
-            if after.is_none() {
-                return Ok(pages);
-            }
-        }
+    /// Makes the images of an item take `bytes` more, straight to the database.
+    pub async fn grow_an_image(&self, bytes: u64) -> Result<()> {
+        self.db
+            .execute_unprepared(&format!(
+                "UPDATE document_images SET bytes = CAST(bytes || zeroblob({bytes}) AS BLOB) \
+                 WHERE id = (SELECT MIN(id) FROM document_images)"
+            ))
+            .await?;
+        Ok(())
     }
 
     /// What the run `run_id` reached, as stored.

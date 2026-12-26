@@ -25,6 +25,7 @@ grove-testing.workspace = true
 store.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+upheap-testing.workspace = true
 
 [lints]
 workspace = true

@@ -117,12 +117,13 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
 #[tokio::test]
 async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     // Arrange
-    let app = TestApp::start_with_page_size(2).await?;
+    let app = TestApp::start().await?;
     let (session, personal) = app.register("ada@example.test").await?;
     let (_, shared) = app.shared_heap(&session).await?;
-    for (heap, title) in [(&personal, "One"), (&shared, "Two"), (&personal, "Three")] {
-        closed_item(&app, &session, heap, title).await?;
-    }
+    closed_item(&app, &session, &personal, "One").await?;
+    let two = closed_item(&app, &session, &shared, "Two").await?;
+    app.copy_item(&two, 48).await?;
+    closed_item(&app, &session, &personal, "Three").await?;
 
     // Act
     let first = get(&app, &session, "/api/v1/me/items/closed").await?;
@@ -134,7 +135,9 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
 
     // Assert
     let titles = |page: &Value| -> Vec<String> { closed_rows(page).into_iter().map(|(_, title)| title).collect() };
-    expect_that!(titles(&first), elements_are![eq("Three"), eq("Two")]);
+    expect_that!(titles(&first).len(), eq(50));
+    expect_that!(titles(&first)[0].as_str(), eq("Three"));
+    expect_that!(titles(&first)[1..], each(eq("Two")));
     expect_that!(titles(&second), elements_are![eq("One")]);
     expect_that!(second["next_cursor"], eq(&Value::Null));
     expect_that!(bad.status, eq(StatusCode::BAD_REQUEST));
@@ -197,9 +200,13 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start_with_page_size(4).await?;
+    let app = TestApp::start().await?;
     let (session, personal) = app.register("ada@example.test").await?;
     let (_, shared) = app.shared_heap(&session).await?;
+    for n in 0..50 {
+        app.new_item(&session, &personal, json!({ "title": format!("Earlier {n}") }))
+            .await?;
+    }
     app.clock.advance(domain::Duration::from_minutes(1));
     app.new_item(&session, &personal, json!({ "title": "Rotate the certs" }))
         .await?;
@@ -215,7 +222,7 @@ async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> 
     // Assert
     let entry = |heap: &str, action: &str, label: &str| (heap.to_owned(), action.to_owned(), label.to_owned());
     let first_page = history_rows(&all);
-    expect_that!(first_page.len(), eq(4));
+    expect_that!(first_page.len(), eq(50));
     expect_that!(first_page[0], eq(&entry("Shared", "item_updated", "Plan the launch")));
     expect_that!(first_page[1], eq(&entry("Shared", "item_created", "Plan the launch")));
     expect_that!(first_page[2].2.as_str(), eq("Rotate the certs"));

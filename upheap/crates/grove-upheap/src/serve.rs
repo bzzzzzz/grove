@@ -28,7 +28,7 @@ use domain::Duration as DomainDuration;
 use graph::{GraphError, Grove, Records};
 use grove_local::server::{listen, start_log, stopped};
 use service::auth::{NewAccount, TokenSecret};
-use service::{Services, Settings, SystemClock};
+use service::{Services, Settings, SystemClock, SystemRandom};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
@@ -83,7 +83,12 @@ pub async fn serve() -> Result<(), Failure> {
 
     let db = store::open().await?;
     let base_url = format!("http://127.0.0.1:{}", served.port);
-    let services = Services::new(db.clone(), Arc::new(SystemClock), settings(&base_url));
+    let services = Services::new(
+        db.clone(),
+        Arc::new(SystemClock),
+        Arc::new(SystemRandom),
+        settings(&base_url),
+    );
     let server = Arc::new(Server {
         db: db.clone(),
         grove,
@@ -157,7 +162,6 @@ fn settings(base_url: &str) -> Settings {
     Settings {
         session_ttl: DomainDuration::from_days(i64::from(SESSION_DAYS)),
         base_url: base_url.to_owned(),
-        documents: service::DocumentLimits::default(),
     }
 }
 

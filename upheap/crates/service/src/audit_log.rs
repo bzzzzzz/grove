@@ -364,7 +364,7 @@ impl Services {
         actions: &[AuditAction],
         request: AuditRequest,
     ) -> Result<(Vec<AuditEntry>, Option<AuditCursor>), ServiceError> {
-        let limit = self.page_size;
+        let limit = crate::PAGE_SIZE;
         // One extra row tells whether another page follows.
         let query = AuditQuery {
             scope,

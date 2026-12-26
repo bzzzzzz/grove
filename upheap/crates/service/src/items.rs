@@ -6,7 +6,9 @@ use domain::audit::{AuditAction, EntityType};
 use domain::comment::Comment;
 use domain::handle::ItemKey;
 use domain::heap::{Heap, HeapPolicy, HeapPolicyPatch};
-use domain::item::{BlockerGone, Item, ItemPatch, ItemSummary, Kind, NewItem, NewOrigin, StateKind, Title};
+use domain::item::{
+    BlockerGone, Item, ItemPatch, ItemSummary, Kind, MAX_HEAP_OPEN_ITEMS, NewItem, NewOrigin, StateKind, Title,
+};
 use domain::list_view::{ChildrenMode, Group, ListView, RemindersMode};
 use domain::permission::{ItemAllowance, OpenTurn, QuestionAction, allowed_question_actions, item_allowance};
 use domain::question::{Question, QuestionState, changed_since, waits_for_you};
@@ -330,7 +332,7 @@ impl Services {
         heap_id: HeapId,
     ) -> Result<(), ServiceError> {
         let held = store::items::count_non_closed_items(db, heap_id).await?;
-        if usize::try_from(held).unwrap_or(usize::MAX) >= self.max_open_items {
+        if usize::try_from(held).unwrap_or(usize::MAX) >= MAX_HEAP_OPEN_ITEMS {
             return Err(ServiceError::HeapFull);
         }
         Ok(())
@@ -667,7 +669,7 @@ impl Services {
         after: Option<ClosedCursor>,
     ) -> Result<ClosedPage, ServiceError> {
         let heap = authorize_heap(&self.db, principal, heap_id).await?;
-        let limit = self.page_size;
+        let limit = crate::PAGE_SIZE;
         // One extra row tells whether another page follows.
         let mut items = store::items::list_closed_items(&self.db, heap_id, after, limit + 1).await?;
         let has_more = items.len() as u64 > limit;

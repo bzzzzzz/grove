@@ -29,7 +29,7 @@ pub use crate::agent::{
     Access, AgentTools, Interrupt, ListenForInterrupts, PullRequestError, PullRequests, SystemTools, Tool, ToolError,
     ToolReport, ToolStart, UsageLimit, WorkDeps,
 };
-pub use crate::auth::{KeychainStore, MemoryTokenStore, TokenStore, TokenStoreError};
+pub use crate::auth::{KeychainStore, TokenStore, TokenStoreError};
 pub use crate::client::HttpClients;
 use crate::client::{ApiClient, ClientError, Credential};
 use crate::commands::{SharedArgs, UsageError};
@@ -720,7 +720,7 @@ fn report(err: &CliError, out: &mut Output, in_run: bool) {
         let _ = out.json_note(body);
         return;
     }
-    for line in err.to_message_in(in_run) {
+    for line in err.to_message(in_run) {
         // Nowhere left to report a failure to write to stderr.
         let _ = out.note(&line);
     }

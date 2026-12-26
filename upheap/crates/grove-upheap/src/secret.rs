@@ -3,7 +3,7 @@
 use grove_person::{Fault, command, secret};
 use std::path::{Path, PathBuf};
 
-/// What stands in for the token kept, for tests only.
+/// A token in place of the one kept, for a server on a throwaway graph (`upheap/README.md`, Develop).
 const FROM_ENVIRONMENT: &str = "GROVE_UPHEAP_TOKEN";
 
 /// What a failure to keep it or read it is one of.

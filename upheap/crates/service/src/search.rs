@@ -37,17 +37,6 @@ impl Services {
     /// signed-in user may ask, and nobody sees a heap outside their teams.
     /// How the match folds case and what size it holds for: [`store::items::search_items`].
     pub async fn search_items(&self, principal: Principal, text: &str) -> Result<SearchResults, ServiceError> {
-        self.search_items_capped(principal, text, MAX_SEARCH_ROWS).await
-    }
-
-    /// [`search_items`](Self::search_items) with at most `max_rows` rows in place of [`MAX_SEARCH_ROWS`], so the cap
-    /// can be tested without a row for each of its rows.
-    pub async fn search_items_capped(
-        &self,
-        principal: Principal,
-        text: &str,
-        max_rows: usize,
-    ) -> Result<SearchResults, ServiceError> {
         let viewable = self.list_viewable_heaps(principal).await?;
         let heap_ids: Vec<_> = viewable.iter().map(|viewable| viewable.heap.id).collect();
         let owners: HashMap<_, _> = viewable
@@ -55,10 +44,10 @@ impl Services {
             .map(|viewable| (viewable.heap.id, (viewable.heap, viewable.team)))
             .collect();
         let key = ItemKey::parse(&text.to_lowercase()).ok();
-        let limit = u64::try_from(max_rows.saturating_add(1)).unwrap_or(u64::MAX);
+        let limit = u64::try_from(MAX_SEARCH_ROWS + 1).unwrap_or(u64::MAX);
         let mut items = store::items::search_items(&self.db, &heap_ids, key, text, limit).await?;
-        let truncated = items.len() > max_rows;
-        items.truncate(max_rows);
+        let truncated = items.len() > MAX_SEARCH_ROWS;
+        items.truncate(MAX_SEARCH_ROWS);
         let rows: Vec<_> = items
             .iter()
             .filter_map(|item| {

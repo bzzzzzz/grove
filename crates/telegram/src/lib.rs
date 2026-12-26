@@ -66,9 +66,13 @@ pub fn run() -> u8 {
     if command::is_described(describe) {
         return 0;
     }
-    let done = match Cli::parse().command {
-        Command::Setup => setup::setup(),
-        Command::Serve => serve::serve(),
-    };
-    command::end("grove telegram", done)
+    match Cli::parse().command {
+        Command::Setup => command::end("grove telegram", setup::setup()),
+        Command::Serve => serve(api::BASE),
+    }
+}
+
+/// Runs the bot of the service at the address `telegram` until it is stopped, and returns the exit code.
+pub fn serve(telegram: &str) -> u8 {
+    command::end("grove telegram", serve::serve(telegram))
 }

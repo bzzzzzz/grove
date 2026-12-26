@@ -3,7 +3,7 @@
 //! browser, or a page on another site, would.
 
 use googletest::prelude::*;
-use grove_testing::{Killed, free_port};
+use grove_testing::{Killed, free_port, keep_secrets_in};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
@@ -82,11 +82,8 @@ impl Home {
         let log = self.dir.path().join("log");
         let out = fs::File::create(&log).expect("a log");
         // By `grove`, as the service runs it, which finds the reader beside itself.
-        let child = Command::new(grove())
+        let child = keep_secrets_in(self.dir.path(), &mut Command::new(grove()))
             .args(["browse", "serve"])
-            .env("HOME", self.dir.path())
-            // Not the real Keychain.
-            .env("GROVE_SECURITY", "files")
             .env_remove("GROVE_EXTENSION")
             .stdin(Stdio::null())
             .stdout(out.try_clone().expect("a log"))
@@ -737,11 +734,9 @@ fn a_graph_that_does_not_allow_the_reader_is_not_there() {
 
 /// Runs `grove browse url` with `args` in `home`.
 fn url(home: &Home, args: &[&str]) -> std::process::Output {
-    Command::new(grove())
+    keep_secrets_in(home.dir.path(), &mut Command::new(grove()))
         .args(["browse", "url"])
         .args(args)
-        .env("HOME", home.dir.path())
-        .env("GROVE_SECURITY", "files")
         .env_remove("GROVE_EXTENSION")
         .output()
         .expect("grove runs")

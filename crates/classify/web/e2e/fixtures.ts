@@ -6,14 +6,6 @@ import { join } from "node:path";
 import { test as base } from "../../../../web/shared/e2e/csp";
 import { freePorts, PNG, Site } from "../../../../web/shared/e2e/site";
 
-/** As `security`, with an item in a file: its name is `<service>.<account>`. */
-const SECURITY = `#!/bin/sh
-if [ "$1" = -i ]; then read -r command; set -- $command
-  printf %s "$8" | perl -ne 'print pack(q(H*), $_)' > "$HOME/$4.$6"; exit; fi
-[ -e "$HOME/$3.$5" ] || exit 44
-[ "$6" = -w ] && cat "$HOME/$3.$5" && echo; exit 0
-`;
-
 /** As `qlmanage -t -s <size> -o <folder> <file>`, which draws every file as a dot. */
 const QLMANAGE = `#!/bin/sh
 cp "$HOME/dot.png" "$5/file.png"
@@ -77,11 +69,6 @@ const CAPTURES: Record<string, string | Buffer> = {
 class Review extends Site<"classify"> {
   readonly graph = join(this.home, "Life");
 
-  protected override get env() {
-    const scripts = { GROVE_SECURITY: join(this.home, "security"), GROVE_QLMANAGE: join(this.home, "qlmanage") };
-    return { ...super.env, ...scripts };
-  }
-
   /** Changes the graph, as the person does elsewhere. */
   apply(...edits: object[]) {
     this.grove(["--graph", this.graph, "apply", "--as", "person"], JSON.stringify(edits));
@@ -100,8 +87,7 @@ class Review extends Site<"classify"> {
   /** The graph, set up and with its captures classified. */
   protected prepare() {
     this.write("dot.png", PNG);
-    this.write("security", SECURITY, 0o755);
-    this.write("qlmanage", QLMANAGE, 0o755);
+    this.standIn("qlmanage", QLMANAGE);
     this.write("Life/graph.toml", 'format = "0.1"\n');
     this.write(
       "Life/Crafts/.tree.toml",

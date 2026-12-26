@@ -8,16 +8,7 @@ use anyhow::Result;
 use common::{HEAP, TestServer, TestUser, ada_with_items, cli_in_heap, key};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-use service::ScriptedRandom;
-
-/// The random bytes that spell `key`, one per character of Crockford's base32.
-fn bytes_of(key: &str) -> Vec<u8> {
-    const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
-    key.bytes()
-        .filter_map(|c| ALPHABET.iter().position(|a| *a == c))
-        .filter_map(|i| u8::try_from(i).ok())
-        .collect()
-}
+use upheap_testing::ScriptedKeys;
 
 /// Makes the heap `slug` in Ada's personal team.
 async fn add_heap(server: &TestServer, ada: &TestUser, name: &str) -> Result<()> {
@@ -81,13 +72,11 @@ async fn an_item_already_in_the_heap_is_left_alone() -> Result<()> {
 async fn a_key_the_heap_already_has_is_replaced_and_quiet_prints_the_key_it_has_now() -> Result<()> {
     // Arrange: both heaps have an item keyed k3x9a and one keyed m4n5p, and the items that move then draw q7r8s and
     // t2v3w.
-    let random = Arc::new(ScriptedRandom::default());
-    let server = TestServer::start_with_random(random.clone()).await?;
+    let keys = Arc::new(ScriptedKeys::default());
+    let server = TestServer::start_with_keys(keys.clone()).await?;
     let ada = server.register("ada", "Ada").await?;
     add_heap(&server, &ada, "Other").await?;
-    for key in ["k3x9a", "m4n5p", "k3x9a", "m4n5p", "q7r8s", "t2v3w"] {
-        random.push(bytes_of(key));
-    }
+    keys.push(&["k3x9a", "m4n5p", "k3x9a", "m4n5p", "q7r8s", "t2v3w"]);
     let first = server.add_item(&ada, HEAP, json!({ "title": "Mine" })).await?;
     let second = server.add_item(&ada, HEAP, json!({ "title": "Also mine" })).await?;
     server.add_item(&ada, "ada/other", json!({ "title": "Theirs" })).await?;

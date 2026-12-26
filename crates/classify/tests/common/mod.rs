@@ -3,7 +3,7 @@
 // Each test file uses a part of it.
 #![allow(dead_code)]
 
-use grove_testing::{make_executable, write_file};
+use grove_testing::{keep_secrets_in, make_executable, write_file};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,13 +21,6 @@ pub struct Output {
     pub out: String,
     pub err: String,
 }
-
-/// As `security`, the Keychain's program, with an item in a file: its name is `<service>.<account>`.
-const SECURITY: &str = r#"#!/bin/sh
-if [ "$1" = -i ]; then read -r command; set -- $command
-  printf %s "$8" | perl -ne 'print pack(q(H*), $_)' > "$HOME/$4.$6"; exit; fi
-[ -e "$HOME/$3.$5" ] || exit 44
-[ "$6" = -w ] && cat "$HOME/$3.$5" && echo; exit 0"#;
 
 impl Setup {
     /// `agent` is the body of the script, run by `sh` in the capture's folder.
@@ -47,7 +40,6 @@ impl Setup {
         setup.write("graph/Inbox/scan0042.txt", "Bag handle v4, 3 mm leather");
         setup.write("graph/Inbox/another.txt", "not for the agent");
         setup.program("agent.sh", &format!("#!/bin/sh\n{agent}\n"));
-        setup.program("security", SECURITY);
         let script = setup.path("agent.sh");
         setup.configure(&format!("[classify]\nagent = [{script:?}, \"{{schema}}\"]\n"));
         setup
@@ -93,12 +85,11 @@ impl Setup {
     /// The same, with more in the environment.
     pub fn classify_in(&self, args: &[&str], typed: &str, environment: &[(&str, &str)]) -> Output {
         self.write("typed", typed);
-        let output = Command::new(grove_testing::program("grove-classify"))
+        let program = grove_testing::program("grove-classify");
+        let output = keep_secrets_in(&self.path("home"), &mut Command::new(program))
             .args(args)
-            .env("HOME", self.path("home"))
             .env("GROVE_ROOT", self.path("graph"))
             .env("GROVE_BIN", grove())
-            .env("GROVE_SECURITY", self.path("security"))
             .envs(environment.iter().copied())
             .env("SEEN", self.dir.path())
             .env_remove("VISUAL")

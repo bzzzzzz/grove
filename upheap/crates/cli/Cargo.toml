@@ -51,6 +51,7 @@ sea-orm.workspace = true
 service.workspace = true
 store.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+upheap-testing.workspace = true
 
 [lints]
 workspace = true

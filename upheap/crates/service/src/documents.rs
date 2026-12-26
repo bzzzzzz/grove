@@ -26,6 +26,15 @@ use crate::diff_budget::DiffBudget;
 use crate::items::in_run;
 use crate::{Principal, ServiceError, Services};
 
+/// The most distinct images one version of a document may reference.
+const MAX_IMAGES: usize = 20;
+
+/// The most images one item may store, whether a version names them or not.
+const ITEM_MAX_IMAGES: u32 = 100;
+
+/// The most bytes the images of one item may take together.
+const ITEM_IMAGES_MAX_BYTES: u64 = 100 * 1024 * 1024;
+
 /// A document with a summary of each of its versions, oldest first. Who made the document and when is its first
 /// version's.
 #[derive(Debug)]
@@ -105,14 +114,13 @@ impl Services {
         existing: Option<DocumentNumber>,
         new: NewDocumentVersion,
     ) -> Result<DocumentVersionView, ServiceError> {
-        let max_images = self.document_limits().max_images as usize;
         let images: BTreeSet<String> = image_destinations(&new.source)
             .into_iter()
             .map(|image| image.destination)
             .filter(|destination| destination.starts_with("image:"))
             .collect();
-        if images.len() > max_images {
-            return Err(ValidationError::TooManyImages { max: max_images }.into());
+        if images.len() > MAX_IMAGES {
+            return Err(ValidationError::TooManyImages { max: MAX_IMAGES }.into());
         }
         let txn = self.db.begin().await.map_err(StoreError::from)?;
         let item = store::items::find_item(&txn, item_id)
@@ -285,7 +293,7 @@ impl Services {
     /// already. The caller checks the size. [`ValidationError::UnsupportedImage`] unless the bytes are a PNG, JPEG, GIF
     /// or WebP image. For an image the item doesn't have yet, fails with [`ServiceError::TooManyItemImages`] when the
     /// item stores the most images it may, and with [`ServiceError::ItemImagesTooLarge`] when this one would take its
-    /// images past the most bytes they may take together ([`DocumentLimits`](crate::DocumentLimits)).
+    /// images past the most bytes they may take together.
     pub async fn upload_document_image(
         &self,
         principal: Principal,
@@ -303,16 +311,13 @@ impl Services {
             .map_err(|error| in_run(principal, error))?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         if !store::documents::has_image(&txn, item_id, address.sha()).await? {
-            let limits = self.document_limits();
             let (count, stored_bytes) = store::documents::measure_item_images(&txn, item_id).await?;
-            if count >= u64::from(limits.item_max_images) {
-                return Err(ServiceError::TooManyItemImages {
-                    max: limits.item_max_images,
-                });
+            if count >= u64::from(ITEM_MAX_IMAGES) {
+                return Err(ServiceError::TooManyItemImages { max: ITEM_MAX_IMAGES });
             }
-            if stored_bytes.saturating_add(bytes.len() as u64) > limits.item_images_max_bytes {
+            if stored_bytes.saturating_add(bytes.len() as u64) > ITEM_IMAGES_MAX_BYTES {
                 return Err(ServiceError::ItemImagesTooLarge {
-                    max_bytes: limits.item_images_max_bytes,
+                    max_bytes: ITEM_IMAGES_MAX_BYTES,
                 });
             }
         }

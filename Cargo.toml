@@ -2,7 +2,7 @@
 # features and their versions from here and from Cargo.lock, so a dependency is still added here, with `cargo add`. Cargo
 # itself is for that and for editors: it doesn't know the web apps that some programs embed, nor what a test needs.
 [workspace]
-members = ["crates/ask", "crates/browse", "crates/classify", "crates/contents", "crates/core", "crates/elsewhere", "crates/files", "crates/grove", "crates/home", "crates/local", "crates/pages", "crates/person", "crates/remote", "crates/telegram", "crates/testing", "upheap/crates/api", "upheap/crates/api-types", "upheap/crates/cli", "upheap/crates/domain", "upheap/crates/graph", "upheap/crates/grove-upheap", "upheap/crates/service", "upheap/crates/store"]
+members = ["crates/ask", "crates/browse", "crates/classify", "crates/contents", "crates/core", "crates/elsewhere", "crates/files", "crates/grove", "crates/home", "crates/local", "crates/pages", "crates/person", "crates/remote", "crates/telegram", "crates/testing", "upheap/crates/api", "upheap/crates/api-types", "upheap/crates/cli", "upheap/crates/domain", "upheap/crates/graph", "upheap/crates/grove-upheap", "upheap/crates/service", "upheap/crates/store", "upheap/crates/testing"]
 resolver = "3"
 
 [workspace.package]
@@ -74,6 +74,7 @@ api = { path = "upheap/crates/api" }
 api-types = { path = "upheap/crates/api-types" }
 graph = { path = "upheap/crates/graph" }
 cli = { path = "upheap/crates/cli" }
+upheap-testing = { path = "upheap/crates/testing" }
 anyhow = "1"
 # The CLI's config and data directories.
 dirs = "6"

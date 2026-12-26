@@ -9,8 +9,8 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-/// Where the Bot API is. Only the tests change it.
-const BASE: &str = "https://api.telegram.org";
+/// Where the Bot API is.
+pub const BASE: &str = "https://api.telegram.org";
 
 /// How long Telegram holds a poll that has nothing, in seconds.
 pub const POLL: u64 = 50;
@@ -134,7 +134,7 @@ pub struct Api {
 }
 
 impl Api {
-    pub fn new(token: String) -> Api {
+    pub fn new(base: &str, token: String) -> Api {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(POLL + 15)))
@@ -143,11 +143,10 @@ impl Api {
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(10 * 60)))
             .build();
-        let base = std::env::var("GROVE_TELEGRAM_API").unwrap_or_else(|_| BASE.to_owned());
         Api {
             agent: config.into(),
             downloader: downloads.into(),
-            base,
+            base: base.to_owned(),
             token,
         }
     }
@@ -275,7 +274,7 @@ mod tests {
     fn the_log_gets_neither_telegrams_words_nor_what_an_answer_held() {
         let refused = ApiError::Refused("can't parse \"a secret\"".to_owned());
         let wrong = serde_json::from_str::<u8>("\"a secret\"").expect_err("not a number");
-        let network = Api::new("token".to_owned()).network(&ureq::Error::Json(wrong));
+        let network = Api::new(BASE, "token".to_owned()).network(&ureq::Error::Json(wrong));
 
         for error in [refused, network] {
             expect_that!(error.loggable(), not(contains_substring("secret")));

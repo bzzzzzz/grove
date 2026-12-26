@@ -111,6 +111,7 @@ crates/api        axum routes, OpenAPI, sessions, problem+json
 crates/cli        the upheap command-line client
 crates/graph      the database mirrored to a typed graph (files read by `grove`), and rebuilt from it
 crates/grove-upheap the `grove upheap` extension: the server on a graph for one person, with the web app embedded
+crates/testing    what the tests share: a clock and item keys that a test chooses, and a new graph
 web/              React app (TypeScript), generated API types only
 ../plugins/upheap the plugin for Claude Code and Copilot CLI: a hook with rules, and skills, through the CLI
 ```

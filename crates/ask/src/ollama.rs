@@ -170,7 +170,7 @@ impl Http {
             .timeout_global(Some(patience))
             .http_status_as_error(false)
             .build();
-        // For tests, and an Ollama told to listen elsewhere on this computer.
+        // An Ollama told to listen elsewhere on this computer.
         let port = std::env::var("GROVE_OLLAMA_PORT")
             .ok()
             .and_then(|port| port.parse().ok());

@@ -1,20 +1,14 @@
 //! A small database written to a graph, read back as files, and rebuilt from it.
 
-use std::path::PathBuf;
-
 use anyhow::{Context, Result};
 use googletest::prelude::*;
 use graph::{Grove, export, import, is_old_layout, plan, read, rows, write};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
-
-fn grove_binary() -> PathBuf {
-    grove_testing::program("grove").into()
-}
+use upheap_testing::ensure_no_problems;
 
 fn new_graph() -> Result<(tempfile::TempDir, Grove)> {
-    let binary = grove_binary();
-    let folder = tempfile::tempdir()?;
-    let grove = Grove::init(binary, folder.path())?;
+    let folder = upheap_testing::new_graph()?;
+    let grove = Grove::new(grove_testing::program("grove"), folder.path());
     Ok((folder, grove))
 }
 
@@ -90,7 +84,7 @@ async fn a_database_written_to_a_graph_is_rebuilt_from_it() -> Result<()> {
     // Assert
     expect_that!(applied, gt(0));
     expect_that!(rows(&rebuilt).await?, eq(&rows(&db).await?));
-    expect_that!(grove.check()?["problems"].as_array().map(Vec::len), some(eq(0)));
+    ensure_no_problems(folder.path())?;
     expect_that!(write_now(&grove, &db).await?, eq(0));
     drop(folder);
     Ok(())
@@ -144,7 +138,7 @@ async fn an_item_with_an_image_is_written_read_back_and_compared_bytes_included(
     );
     expect_that!(rows(&rebuilt).await?, eq(&rows(&db).await?));
     expect_that!(count(&rebuilt, "document_images").await?, eq(2));
-    expect_that!(grove.check()?["problems"].as_array().map(Vec::len), some(eq(0)));
+    ensure_no_problems(folder.path())?;
     // An image is written once: the next write finds it there and has nothing to do.
     expect_that!(write_now(&grove, &db).await?, eq(0));
     // The records carry no bytes: they stay in the files, and the rebuilt rows above held them.

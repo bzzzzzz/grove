@@ -123,8 +123,12 @@ mod tests {
         let db = store::open().await?;
         let services = Services::new(
             db,
-            Arc::new(crate::ManualClock::new(domain::Timestamp::EPOCH)),
-            crate::Settings::default(),
+            Arc::new(crate::SystemClock),
+            Arc::new(crate::SystemRandom),
+            crate::Settings {
+                session_ttl: domain::Duration::from_days(30),
+                base_url: "http://localhost".to_owned(),
+            },
         );
         tokio::time::pause();
         Ok(services)

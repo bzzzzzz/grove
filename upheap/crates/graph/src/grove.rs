@@ -23,13 +23,6 @@ impl Grove {
         }
     }
 
-    /// Makes a graph of the existing, empty folder `root`.
-    pub fn init(binary: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Result<Self, GraphError> {
-        let grove = Self::new(binary, root);
-        grove.run(&["init".as_ref(), grove.root.as_os_str()], false, &[])?;
-        Ok(grove)
-    }
-
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -42,11 +35,6 @@ impl Grove {
     /// The record at `path`, as `grove get` prints it.
     pub fn get(&self, path: &str) -> Result<Value, GraphError> {
         self.json(&["get".as_ref(), path.as_ref()], &[])
-    }
-
-    /// What `grove check ""` finds wrong with the graph.
-    pub fn check(&self) -> Result<Value, GraphError> {
-        self.json(&["check".as_ref(), "".as_ref()], &[])
     }
 
     /// Applies `edits`, all or none.

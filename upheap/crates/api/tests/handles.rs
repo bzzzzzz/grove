@@ -13,9 +13,9 @@ use domain::user::User;
 use domain::validation::Field;
 use googletest::prelude::*;
 use serde_json::{Value, json};
-use service::ScriptedRandom;
 use service::ServiceError;
 use service::auth::NewAccount;
+use upheap_testing::ScriptedKeys;
 
 /// Makes an account named `username`, as a new user's first start does, whatever the outcome.
 async fn create(app: &TestApp, email: &str, username: &str) -> Result<User, ServiceError> {
@@ -290,30 +290,16 @@ async fn a_new_slug_moves_the_team_or_heap_to_a_new_path() -> Result<()> {
     Ok(())
 }
 
-/// The random bytes that spell `key`, one per character of Crockford's base32.
-fn bytes_of(key: &str) -> Vec<u8> {
-    const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
-    key.bytes()
-        .map(|c| {
-            let i = ALPHABET.iter().position(|a| *a == c);
-            #[allow(clippy::expect_used)]
-            u8::try_from(i.expect("a key character")).expect("under 32")
-        })
-        .collect()
-}
-
 #[gtest]
 #[tokio::test]
 async fn a_new_item_skips_keys_without_a_digit_and_keys_its_heap_has_taken() -> Result<()> {
     // Arrange: the first draw goes to Ada's first item. Her second item draws a key with no digit, then the key she
     // already has, then a free one. Grace's heap doesn't have that first key yet, so she gets it too.
-    let random = Arc::new(ScriptedRandom::default());
-    let app = TestApp::start_with_random(random.clone()).await?;
+    let keys = Arc::new(ScriptedKeys::default());
+    let app = TestApp::start_with_keys(keys.clone()).await?;
     let (ada, ada_heap) = app.register_as("ada@example.test", "Ada").await?;
     let (grace, grace_heap) = app.register_as("grace@example.test", "Grace").await?;
-    for key in ["k3x9a", "abcde", "k3x9a", "m4n5p", "k3x9a"] {
-        random.push(bytes_of(key));
-    }
+    keys.push(&["k3x9a", "abcde", "k3x9a", "m4n5p", "k3x9a"]);
 
     // Act
     let first = app.new_item(&ada, &ada_heap, json!({ "title": "First" })).await?;

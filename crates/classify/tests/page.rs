@@ -1,11 +1,11 @@
 //! `grove classify serve`: the review as a page. Run by `grove`, as the service runs it, over a graph whose agent is a
-//! script, with a script in place of the Keychain's `security` and of `qlmanage`.
+//! script, with a script in place of macOS's `security` and of `qlmanage`.
 
 mod common;
 
 use common::{Setup, answer, files, grove, with};
 use googletest::prelude::*;
-use grove_testing::{Killed, free_port};
+use grove_testing::{Killed, free_port, keep_secrets_in, token_file};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -53,7 +53,7 @@ impl Site {
             port: free_port(),
         };
         // No picture, as of a kind of file that nothing draws.
-        site.program("qlmanage", "exit 0");
+        site.program("home/stand-ins/qlmanage", "exit 0");
         site.configure("");
         site
     }
@@ -81,12 +81,10 @@ impl Site {
         command
             .args(args)
             .current_dir(self.setup.dir.path())
-            .env("HOME", self.setup.path("home"))
             .env("SEEN", self.setup.dir.path())
-            .env("GROVE_SECURITY", self.setup.path("security"))
-            .env("GROVE_QLMANAGE", self.setup.path("qlmanage"))
             .env_remove("GROVE_EXTENSION")
             .stdin(Stdio::null());
+        keep_secrets_in(&self.setup.path("home"), &mut command);
         command
     }
 
@@ -252,7 +250,7 @@ fn a_link_signs_in_once_and_lands_on_its_page() {
     );
     expect_eq!((again.status, again.header("set-cookie")), (403, ""));
     // The one secret is made by the first start, and kept.
-    let kept = || fs::read_to_string(site.setup.path("home/grove-classify.token")).unwrap_or_default();
+    let kept = || fs::read_to_string(token_file(&site.setup.path("home"), "classify")).unwrap_or_default();
     let secret = kept();
     expect_eq!(secret.len(), 64);
     drop(server);
@@ -283,7 +281,7 @@ fn no_code_is_given_without_the_secret() {
         let got = site.request("POST", "/api/sign-in-codes", headers, Some(&json!({"path": path})));
         (got.status, got.json()["code"].is_string())
     };
-    let secret = fs::read_to_string(site.setup.path("home/grove-classify.token")).expect("a secret");
+    let secret = fs::read_to_string(token_file(&site.setup.path("home"), "classify")).expect("a secret");
 
     expect_eq!(ask(&[], "/"), (401, false));
     for wrong in ["Bearer ", "Bearer x", &format!("Bearer {}", "0".repeat(64)), &secret] {
@@ -562,7 +560,7 @@ fn a_file_no_browser_draws_gets_its_picture_from_a_copy_that_is_gone_afterwards(
 
     // Called as `qlmanage -t -s 1024 -o <folder> <file>`.
     site.program(
-        "qlmanage",
+        "home/stand-ins/qlmanage",
         "echo \"$1 $2 $3 $4\" > \"$SEEN/called\"; echo \"$6\" > \"$SEEN/copy\"\n\
          ls -ld \"$(dirname \"$6\")/..\" > \"$SEEN/mode\"\n\
          printf '\\211PNG\\r\\n\\032\\n' > \"$5/file.pdf.png\"; cat \"$6\" >> \"$5/file.pdf.png\"",
@@ -578,9 +576,9 @@ fn a_file_no_browser_draws_gets_its_picture_from_a_copy_that_is_gone_afterwards(
     expect_eq!(std::path::Path::new(copy.trim()).exists(), false);
 
     // What it leaves is sent only when it is a picture, and it may not take for ever.
-    site.program("qlmanage", "echo '<script>' > \"$5/file.pdf.png\"");
+    site.program("home/stand-ins/qlmanage", "echo '<script>' > \"$5/file.pdf.png\"");
     expect_eq!(thumbnail().status, 404);
-    site.program("qlmanage", "exec sleep 60");
+    site.program("home/stand-ins/qlmanage", "exec sleep 60");
     let start = Instant::now();
     expect_eq!(thumbnail().status, 404);
     expect_that!(start.elapsed(), lt(Duration::from_secs(30)));
@@ -595,7 +593,7 @@ fn two_pictures_are_made_at_once_also_for_pages_that_have_gone_on() {
     let session = site.sign_in();
     // It ends with the test's folder too, or one that is started as the test ends would never end.
     site.program(
-        "qlmanage",
+        "home/stand-ins/qlmanage",
         "echo x >> \"$SEEN/started\"; while [ -d \"$SEEN\" ] && [ ! -e \"$SEEN/go\" ]; do sleep 0.05; done",
     );
 
@@ -623,7 +621,7 @@ fn no_copy_of_a_file_stays_when_the_server_was_killed_or_is_stopped() {
     let mode = fs::metadata(&copies).expect("a folder").permissions().mode();
     expect_eq!(mode & 0o777, 0o700);
 
-    site.program("qlmanage", "touch \"$SEEN/started\"; exec sleep 5");
+    site.program("home/stand-ins/qlmanage", "touch \"$SEEN/started\"; exec sleep 5");
     let _page = site.sign_in().ask_for_a_picture();
     let start = Instant::now();
     while !site.setup.path("started").exists() && start.elapsed() < Duration::from_secs(20) {

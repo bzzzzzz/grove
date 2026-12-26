@@ -40,24 +40,3 @@ impl TokenStore for KeychainStore {
         Ok(None)
     }
 }
-
-/// The local token in memory, for tests and for programs that embed the CLI.
-#[derive(Default)]
-pub struct MemoryTokenStore {
-    local: Option<String>,
-}
-
-impl MemoryTokenStore {
-    /// A store that holds `token` as the owner's token for the local server.
-    pub fn with_local_token(token: impl Into<String>) -> Self {
-        Self {
-            local: Some(token.into()),
-        }
-    }
-}
-
-impl TokenStore for MemoryTokenStore {
-    fn local_token(&self) -> Result<Option<String>, TokenStoreError> {
-        Ok(self.local.clone())
-    }
-}

@@ -215,7 +215,7 @@ async fn move_several(args: &MoveArgs, app: &App, out: &mut Output) -> Result<()
             // Told on stderr in every mode but JSON, whose body on stdout already holds it, as a single move's
             // refusal is told.
             if out.mode() != Mode::Json {
-                let mut message = err.to_message_in(in_run).into_iter();
+                let mut message = err.to_message(in_run).into_iter();
                 if let Some(first) = message.next() {
                     let first = first.strip_prefix("error: ").unwrap_or(&first);
                     out.note(&format!("Not moved {}: {first}", before.key))?;

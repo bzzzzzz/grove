@@ -7,6 +7,7 @@
 
 mod http;
 mod process;
+mod secrets;
 mod texts;
 
 pub use http::{Request, answer, read_request};
@@ -14,6 +15,7 @@ pub use process::{
     Answer, Killed, Running, describe, free_port, free_port_below, make_executable, run_with, wait_for, wait_until,
 };
 
+pub use secrets::{keep_secrets_in, stand_in_security, token_file};
 pub use texts::{random_words, reordered_pair};
 
 use std::env;

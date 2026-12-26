@@ -47,7 +47,7 @@ impl Services {
         principal: Principal,
         after: Option<ReachedCursor>,
     ) -> Result<ResultsPage, ServiceError> {
-        let page_size = self.page_size;
+        let page_size = crate::PAGE_SIZE;
         let viewable = self.list_viewable_heaps(principal).await?;
         let heap_ids: Vec<HeapId> = viewable.iter().map(|viewable| viewable.heap.id).collect();
         let since = self

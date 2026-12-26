@@ -339,64 +339,25 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// The tools of this machine: processes started from the programs on `PATH`.
 pub struct SystemTools {
-    /// The program to start for [`Tool::Claude`] in place of the one on `PATH`. For tests.
-    claude: Option<PathBuf>,
-    /// The program to start for [`Tool::Copilot`] in place of the one on `PATH`. For tests.
-    copilot: Option<PathBuf>,
+    /// Where the programs are looked for, as `PATH` lists folders.
+    path: Option<OsString>,
     /// The tools stopped and not yet ended.
     stops: process::StopTracker,
-    /// How long a tool may print nothing before it is stopped and its run failed. 30 minutes in the binary.
+    /// How long a tool may print nothing before it is stopped and its run failed.
     silence_limit: Duration,
 }
 
 impl SystemTools {
     pub fn new() -> Self {
         Self {
-            claude: None,
-            copilot: None,
+            path: std::env::var_os("PATH"),
             stops: process::StopTracker::new(),
             silence_limit: SILENCE_LIMIT,
-        }
-    }
-
-    /// Tools whose `claude` is the program at `path`, wherever `PATH` points.
-    pub fn with_claude(path: PathBuf) -> Self {
-        Self {
-            claude: Some(path),
-            copilot: None,
-            stops: process::StopTracker::new(),
-            silence_limit: SILENCE_LIMIT,
-        }
-    }
-
-    /// Tools whose `copilot` is the program at `path`, wherever `PATH` points.
-    pub fn with_copilot(path: PathBuf) -> Self {
-        Self {
-            claude: None,
-            copilot: Some(path),
-            stops: process::StopTracker::new(),
-            silence_limit: SILENCE_LIMIT,
-        }
-    }
-
-    /// These tools, stopping a tool after `limit` without output. For tests.
-    pub fn with_silence_limit(self, limit: Duration) -> Self {
-        Self {
-            silence_limit: limit,
-            ..self
         }
     }
 
     fn program(&self, tool: Tool) -> Result<PathBuf, ToolError> {
-        let overridden = match tool {
-            Tool::Claude => &self.claude,
-            Tool::Copilot => &self.copilot,
-        };
-        match overridden {
-            Some(path) if is_runnable(path) => Ok(path.clone()),
-            Some(_) => Err(ToolError::NotInstalled { tool }),
-            None => find_on_path(tool.name(), std::env::var_os("PATH")).ok_or(ToolError::NotInstalled { tool }),
-        }
+        find_on_path(tool.name(), self.path.clone()).ok_or(ToolError::NotInstalled { tool })
     }
 }
 

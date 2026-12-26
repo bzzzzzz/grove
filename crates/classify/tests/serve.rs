@@ -4,7 +4,7 @@ mod common;
 
 use common::{Setup, grove};
 use googletest::prelude::*;
-use grove_testing::free_port;
+use grove_testing::{free_port, keep_secrets_in};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -31,12 +31,11 @@ fn an_agent_that_is_down_is_asked_once_for_a_drop() {
         said.matches("ended with").count()
     };
 
-    let mut service = Command::new(grove())
+    let mut command = Command::new(grove());
+    command.env("PATH", format!("{}:{path}", programs.display()));
+    let mut service = keep_secrets_in(&setup.path("home"), &mut command)
         .arg("serve")
-        .env("HOME", setup.path("home"))
         .env("SEEN", setup.dir.path())
-        .env("GROVE_SECURITY", setup.path("security"))
-        .env("PATH", format!("{}:{path}", programs.display()))
         .stdout(out)
         .spawn()
         .expect("grove runs");

@@ -7,6 +7,7 @@ use axum::http::{Method, StatusCode};
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
+use service::across_heaps::MAX_ACROSS_HEAPS_ROWS;
 
 /// Makes an item of `need` in `heap` and returns the whole item.
 async fn item(app: &TestApp, session: &str, heap: &str, title: &str, need: &str) -> Result<Value> {
@@ -348,18 +349,15 @@ async fn the_count_says_how_many_are_listed_when_the_cap_holds_back_rows() -> Re
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
-    let user_id = me.body["user"]["id"].as_str().context("no id")?.to_owned();
-    for title in ["First", "Second", "Third"] {
-        item(&app, &session, &heap, title, "expected").await?;
-    }
+    let one = item(&app, &session, &heap, "One of many", "expected").await?;
+    app.copy_item(&one, MAX_ACROSS_HEAPS_ROWS).await?;
 
     // Act
-    let (count, rows) = app.across_heaps_capped(&user_id, 2).await?;
+    let list = across(&app, &session, "").await?;
 
     // Assert
-    expect_that!(count, eq(3));
-    expect_that!(rows, eq(2));
+    expect_that!(list["count"], eq(&json!(MAX_ACROSS_HEAPS_ROWS + 1)));
+    expect_that!(list["ranked"].as_array().map(Vec::len), some(eq(MAX_ACROSS_HEAPS_ROWS)));
     Ok(())
 }
 

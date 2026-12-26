@@ -144,11 +144,8 @@ pub fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
 /// What `grove` read of what the extension says of itself, in a home with nothing in it.
 pub fn describe(extension: &str) -> Value {
     let home = tempfile::tempdir().expect("a folder");
-    let output = Command::new(crate::program("grove"))
+    let output = crate::keep_secrets_in(home.path(), &mut Command::new(crate::program("grove")))
         .arg("extensions")
-        .env("HOME", home.path())
-        // Not the real Keychain.
-        .env("GROVE_SECURITY", "/usr/bin/false")
         .output()
         .expect("grove runs");
     let listed: Vec<Value> = serde_json::from_slice(&output.stdout).expect("JSON");

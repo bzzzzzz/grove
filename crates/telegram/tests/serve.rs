@@ -1,7 +1,7 @@
 //! `grove telegram serve` against a Telegram that is a thread on localhost, and a graph made by `grove init`.
 
 use googletest::prelude::*;
-use grove_testing::{Request, make_executable, read_request, wait_until};
+use grove_testing::{Request, keep_secrets_in, make_executable, read_request, token_file, wait_until, write_file};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
@@ -144,13 +144,25 @@ fn serve(home: &Path, telegram: &Telegram) -> Child {
     serve_with(home, telegram, &grove())
 }
 
+/// What tells this test program to be the bot, by the address of the service it asks.
+const BE_THE_BOT: &str = "TEST_TELEGRAM";
+
+/// Not a test: the bot itself, in a process of its own that [`serve_with`] starts.
+#[gtest]
+fn the_bot() {
+    if let Ok(telegram) = std::env::var(BE_THE_BOT) {
+        std::process::exit(grove_telegram::serve(&telegram).into());
+    }
+}
+
 fn serve_with(home: &Path, telegram: &Telegram, grove: &Path) -> Child {
-    Command::new(grove_testing::program("grove-telegram"))
-        .arg("serve")
-        .env("HOME", home)
+    write_file(&token_file(home, "telegram"), "123:secret");
+    let program = std::env::current_exe().expect("this program");
+    keep_secrets_in(home, &mut Command::new(program))
+        .args(["--exact", "the_bot", "--nocapture"])
+        .env(BE_THE_BOT, &telegram.url)
         .env("GROVE_BIN", grove)
-        .env("GROVE_TELEGRAM_API", &telegram.url)
-        .env("GROVE_TELEGRAM_TOKEN", "123:secret")
+        .env("GROVE_EXTENSION", "telegram")
         .stdout(Stdio::piped())
         .spawn()
         .expect("the bot runs")

@@ -161,16 +161,6 @@ impl Services {
     /// heap priorities are kept, ties by heap order, and the rows of the others are left out of the list and the
     /// count. Any member may ask; nobody sees a heap outside their teams.
     pub async fn list_waiting(&self, principal: Principal) -> Result<WaitingView, ServiceError> {
-        self.list_waiting_capped(principal, MAX_WAITING_ROWS).await
-    }
-
-    /// [`list_waiting`](Self::list_waiting) with at most `max_rows` rows in place of [`MAX_WAITING_ROWS`], so the cap
-    /// can be tested without a question for each of its rows.
-    pub async fn list_waiting_capped(
-        &self,
-        principal: Principal,
-        max_rows: usize,
-    ) -> Result<WaitingView, ServiceError> {
         let viewable = self.list_viewable_heaps(principal).await?;
         let heaps: Vec<Heap> = viewable.iter().map(|viewable| viewable.heap.clone()).collect();
         let team_by_id: HashMap<_, &Team> = viewable
@@ -220,7 +210,7 @@ impl Services {
                 )
             })
             .collect();
-        let (kept, heaps_left_out) = heaps_to_rank(&ranked_candidates, self.max_heaps_per_request);
+        let (kept, heaps_left_out) = heaps_to_rank(&ranked_candidates, crate::across_heaps::MAX_HEAPS_PER_REQUEST);
         let mut candidates = Vec::with_capacity(waiting.len());
         for (heap_index, heap) in heaps.iter().enumerate() {
             if !kept.contains(&heap_index) {
@@ -344,7 +334,7 @@ impl Services {
                 .then_with(|| a.order_in_item().cmp(&b.order_in_item()))
         });
         let count = u32::try_from(candidates.len()).unwrap_or(u32::MAX);
-        candidates.truncate(max_rows);
+        candidates.truncate(MAX_WAITING_ROWS);
 
         let user_ids: Vec<UserId> = candidates
             .iter()

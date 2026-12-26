@@ -11,16 +11,7 @@ use common::{CSRF, TestApp, TestResponse, history_actions};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
-use service::ScriptedRandom;
-
-/// The random bytes that spell `key`, one per character of Crockford's base32.
-fn bytes_of(key: &str) -> Vec<u8> {
-    const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
-    key.bytes()
-        .filter_map(|c| ALPHABET.iter().position(|a| *a == c))
-        .filter_map(|i| u8::try_from(i).ok())
-        .collect()
-}
+use upheap_testing::ScriptedKeys;
 
 fn id(body: &Value) -> String {
     body["id"].as_str().unwrap_or_default().to_owned()
@@ -465,13 +456,11 @@ async fn the_plain_heap_logs_name_what_moved_between_the_heaps() -> Result<()> {
 #[tokio::test]
 async fn a_key_the_target_heap_has_is_replaced_by_a_new_one() -> Result<()> {
     // Arrange: both items draw k3x9a, one in each heap. The moved item then draws m4n5p.
-    let random = Arc::new(ScriptedRandom::default());
-    let app = TestApp::start_with_random(random.clone()).await?;
+    let keys = Arc::new(ScriptedKeys::default());
+    let app = TestApp::start_with_keys(keys.clone()).await?;
     let (session, from) = app.register("ada@example.test").await?;
     let to = new_heap(&app, &session, &from, "Agent work").await?;
-    for key in ["k3x9a", "k3x9a", "m4n5p"] {
-        random.push(bytes_of(key));
-    }
+    keys.push(&["k3x9a", "k3x9a", "m4n5p"]);
     let item = app.new_item(&session, &from, json!({ "title": "Mine" })).await?;
     let squatter = app.new_item(&session, &to, json!({ "title": "Theirs" })).await?;
     let url = app.item_url(id(&item)).await?;
@@ -941,13 +930,11 @@ impl Across {
 #[tokio::test]
 async fn the_old_path_of_a_replaced_key_leads_to_the_moved_item() -> Result<()> {
     // Arrange: as above, the moved item takes m4n5p in the target heap.
-    let random = Arc::new(ScriptedRandom::default());
-    let app = TestApp::start_with_random(random.clone()).await?;
+    let keys = Arc::new(ScriptedKeys::default());
+    let app = TestApp::start_with_keys(keys.clone()).await?;
     let (session, from) = app.register("ada@example.test").await?;
     let to = new_heap(&app, &session, &from, "Agent work").await?;
-    for key in ["k3x9a", "k3x9a", "m4n5p"] {
-        random.push(bytes_of(key));
-    }
+    keys.push(&["k3x9a", "k3x9a", "m4n5p"]);
     let item = app.new_item(&session, &from, json!({ "title": "Mine" })).await?;
     app.new_item(&session, &to, json!({ "title": "Theirs" })).await?;
     let url = app.item_url(id(&item)).await?;
@@ -1215,13 +1202,11 @@ async fn a_task_made_from_a_note_that_moved_away_shows_only_to_readers_of_its_te
 #[tokio::test]
 async fn a_key_a_new_item_draws_later_leads_to_the_new_item() -> Result<()> {
     // Arrange: the moved item had k3x9a in the source heap, and a new item draws it there.
-    let random = Arc::new(ScriptedRandom::default());
-    let app = TestApp::start_with_random(random.clone()).await?;
+    let keys = Arc::new(ScriptedKeys::default());
+    let app = TestApp::start_with_keys(keys.clone()).await?;
     let (session, from) = app.register("ada@example.test").await?;
     let to = new_heap(&app, &session, &from, "Agent work").await?;
-    for key in ["k3x9a", "k3x9a"] {
-        random.push(bytes_of(key));
-    }
+    keys.push(&["k3x9a", "k3x9a"]);
     let item = app.new_item(&session, &from, json!({ "title": "Mine" })).await?;
     let url = app.item_url(id(&item)).await?;
     move_item(&app, &session, &url, &item["version"], &to).await?;

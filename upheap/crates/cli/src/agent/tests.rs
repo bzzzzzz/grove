@@ -2,6 +2,20 @@ use googletest::prelude::*;
 
 use super::*;
 
+impl SystemTools {
+    /// Tools found only in the folder of `program`.
+    fn beside(program: PathBuf) -> Self {
+        Self {
+            path: program.parent().map(|folder| folder.into()),
+            ..Self::new()
+        }
+    }
+
+    fn with_silence_limit(self, silence_limit: Duration) -> Self {
+        Self { silence_limit, ..self }
+    }
+}
+
 #[gtest]
 fn a_program_is_found_on_the_path_only_when_it_is_runnable() -> googletest::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -23,7 +37,7 @@ fn a_program_is_found_on_the_path_only_when_it_is_runnable() -> googletest::Resu
 #[gtest]
 #[tokio::test]
 async fn a_tool_that_is_not_there_is_not_installed() {
-    let tools = SystemTools::with_claude(PathBuf::from("/definitely/not/here/claude"));
+    let tools = SystemTools::beside(PathBuf::from("/definitely/not/here/claude"));
 
     expect_that!(
         tools.check(Tool::Claude).await,
@@ -34,7 +48,7 @@ async fn a_tool_that_is_not_there_is_not_installed() {
 #[gtest]
 #[tokio::test]
 async fn copilot_that_is_not_there_is_not_installed() {
-    let tools = SystemTools::with_copilot(PathBuf::from("/definitely/not/here/copilot"));
+    let tools = SystemTools::beside(PathBuf::from("/definitely/not/here/copilot"));
 
     expect_that!(
         tools.check(Tool::Copilot).await,
@@ -128,7 +142,7 @@ mod processes {
              printf '%s' '{{\"type\":\"result\",\"is_error\":false,\"total_cost_usd\":0.25,\"result\":\"fine\"}}'",
             seen = seen.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?);
+        let tools = SystemTools::beside(script(dir.path(), &body)?);
 
         // Act
         let report = tools.run(start(Access::Prepare)).await;
@@ -157,7 +171,7 @@ mod processes {
     #[tokio::test]
     async fn a_script_that_exits_with_an_error_fails_with_the_last_line_of_stderr() -> googletest::Result<()> {
         let dir = tempfile::tempdir()?;
-        let tools = SystemTools::with_claude(script(dir.path(), "echo 'bad flag' >&2\nexit 2")?);
+        let tools = SystemTools::beside(script(dir.path(), "echo 'bad flag' >&2\nexit 2")?);
 
         let report = tools.run(start(Access::Do)).await?;
 
@@ -173,7 +187,7 @@ mod processes {
         let dir = tempfile::tempdir().expect("a temporary directory");
         // Runnable when checked, gone when started.
         let path = script(dir.path(), "exit 0").expect("a script");
-        let tools = SystemTools::with_claude(path.clone());
+        let tools = SystemTools::beside(path.clone());
         // The link goes first: written through, the shared launcher would change.
         std::fs::remove_file(&path).expect("remove the link");
         std::fs::write(&path, "#!/no/such/interpreter\n").expect("rewrite");
@@ -196,7 +210,7 @@ mod processes {
             seen.display(),
             args.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?);
+        let tools = SystemTools::beside(script(dir.path(), &body)?);
         let run_dir = dir.path().join("root").join("ada").join("work").join("k3x9a");
 
         // Act
@@ -235,7 +249,7 @@ mod processes {
             "printf '%s\\n' \"$@\" > '{}'\nprintf '%s' '{{\"type\":\"result\",\"is_error\":false}}'",
             args.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?);
+        let tools = SystemTools::beside(script(dir.path(), &body)?);
 
         // Act
         let report = tools
@@ -261,7 +275,7 @@ mod processes {
         // Arrange: an earlier run left a file and its own instructions.
         let dir = tempfile::tempdir()?;
         let seen = dir.path().join("seen");
-        let tools = SystemTools::with_claude(script(
+        let tools = SystemTools::beside(script(
             dir.path(),
             &format!(
                 "pwd -P > '{}'\nprintf '%s' '{{\"type\":\"result\",\"is_error\":false}}'",
@@ -304,7 +318,7 @@ mod processes {
         // Arrange
         let dir = tempfile::tempdir()?;
         let started = dir.path().join("started");
-        let tools = SystemTools::with_claude(script(dir.path(), &format!("echo > '{}'", started.display()))?);
+        let tools = SystemTools::beside(script(dir.path(), &format!("echo > '{}'", started.display()))?);
         let in_the_way = dir.path().join("taken");
         std::fs::write(&in_the_way, "a file")?;
 
@@ -337,7 +351,7 @@ mod processes {
             finished.display(),
             pids = pids.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?);
+        let tools = SystemTools::beside(script(dir.path(), &body)?);
         let mut running = tools.run(start(Access::Do));
 
         // Act: poll it until the script has started, then drop it, and wait for both processes to be gone.
@@ -378,7 +392,7 @@ mod processes {
             cleaned.display(),
             started.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?);
+        let tools = SystemTools::beside(script(dir.path(), &body)?);
         let mut running = tools.run(start(Access::Do));
 
         // Act: poll it until the script has started, then drop it. The drop returns at once; the script ends soon
@@ -420,7 +434,7 @@ mod processes {
                 "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
                 dir.path().join("pid").display()
             );
-            let tools = SystemTools::with_claude(script(dir.path(), &body)?);
+            let tools = SystemTools::beside(script(dir.path(), &body)?);
             runs.push(Box::pin(tools.run(start(Access::Do))));
             dirs.push(dir);
         }
@@ -474,7 +488,7 @@ mod processes {
             "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
             pid_file.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?);
+        let tools = SystemTools::beside(script(dir.path(), &body)?);
         let mut running = Box::pin(tools.run(start(Access::Do)));
         let started = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::select! {
@@ -542,7 +556,7 @@ mod processes {
             "echo '{}'\necho '{}'\nprintf '%s' '{}'",
             events[0], events[1], events[2]
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?);
+        let tools = SystemTools::beside(script(dir.path(), &body)?);
         let log = dir.path().join("config").join("runs").join("the-run.jsonl");
 
         // Act
@@ -570,7 +584,7 @@ mod processes {
             "echo '{{\"type\":\"system\"}}'\necho $$ > '{pids}'\nsleep 30 &\necho $! >> '{pids}'\nwait",
             pids = pids.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
 
         // Act
         let before = std::time::Instant::now();
@@ -608,7 +622,7 @@ mod processes {
             pids = pids.display(),
             asked = asked.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
 
         // Act: drop the run during the grace, which is what a second Ctrl-C does: once the script has been asked to
         // end, a whole grace before it would be killed.
@@ -648,7 +662,7 @@ mod processes {
             "trap '' TERM\necho $$ > '{}'\nwhile true; do sleep 0.05; done",
             pid_file.display()
         );
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
 
         // Act
         let before = std::time::Instant::now();
@@ -669,7 +683,7 @@ mod processes {
     async fn a_script_that_printed_its_result_and_then_hangs_is_stopped_and_reported_as_having_ended()
     -> googletest::Result<()> {
         let dir = tempfile::tempdir()?;
-        let tools = SystemTools::with_claude(script(dir.path(), &format!("echo '{RESULT}'\nsleep 30"))?)
+        let tools = SystemTools::beside(script(dir.path(), &format!("echo '{RESULT}'\nsleep 30"))?)
             .with_silence_limit(Duration::from_secs(3));
 
         let report = tools.run(start(Access::Do)).await?;
@@ -686,7 +700,7 @@ mod processes {
         let dir = tempfile::tempdir()?;
         let body =
             format!("for i in 1 2 3 4 5 6 7 8; do echo '{{\"type\":\"assistant\"}}'; sleep 0.5; done\necho '{RESULT}'");
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
 
         // Act
         let report = tools.run(start(Access::Do)).await?;
@@ -701,7 +715,7 @@ mod processes {
     async fn a_script_that_only_writes_to_stderr_is_not_silent() -> googletest::Result<()> {
         let dir = tempfile::tempdir()?;
         let body = format!("for i in 1 2 3 4 5 6 7 8; do echo working >&2; sleep 0.5; done\necho '{RESULT}'");
-        let tools = SystemTools::with_claude(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
+        let tools = SystemTools::beside(script(dir.path(), &body)?).with_silence_limit(Duration::from_secs(3));
 
         let report = tools.run(start(Access::Do)).await?;
 
@@ -716,7 +730,7 @@ mod processes {
         let dir = tempfile::tempdir()?;
         let in_the_way = dir.path().join("file");
         std::fs::write(&in_the_way, "a file")?;
-        let tools = SystemTools::with_claude(script(dir.path(), &format!("echo '{RESULT}'"))?);
+        let tools = SystemTools::beside(script(dir.path(), &format!("echo '{RESULT}'"))?);
 
         // Act
         let report = tools
@@ -748,10 +762,7 @@ mod processes {
             tool.name(),
             &format!("[ \"$1\" = --version ] || exit 9\nprintf '%s\\n' '{printed}'"),
         )?;
-        Ok(match tool {
-            Tool::Claude => SystemTools::with_claude(path),
-            Tool::Copilot => SystemTools::with_copilot(path),
-        })
+        Ok(SystemTools::beside(path))
     }
 
     #[gtest]
@@ -822,7 +833,7 @@ mod processes {
             "copilot",
             "printf '%s\\n' '{\"type\":\"session.usage_checkpoint\",\"data\":{\"totalNanoAiu\":273068000}}'",
         )?;
-        let tools = SystemTools::with_copilot(program);
+        let tools = SystemTools::beside(program);
         let run_dir = dir.path().join("root").join("k3x9a");
 
         // Act

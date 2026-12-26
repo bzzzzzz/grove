@@ -318,14 +318,14 @@ async fn results_hold_reached_runs_newest_first_with_what_they_reached() -> Resu
 #[gtest]
 #[tokio::test]
 async fn results_page_by_cursor_and_stop_at_thirty_days() -> Result<()> {
-    // Arrange: a run that ended just over 30 days ago, one just under, and three this week.
+    // Arrange: a run that ended just over 30 days ago, one just under, and a page of them since.
     let w = world().await?;
     let (_, old) = w.reached_note("Old note").await?;
     let (_, edge) = w.reached_note("Edge note").await?;
     let mut runs = vec![edge.clone()];
-    for title in ["A", "B", "C"] {
+    for n in 0..50 {
         w.app.clock.advance(Duration::from_minutes(1));
-        runs.push(w.reached_note(title).await?.1);
+        runs.push(w.reached_note(&format!("Note {n}")).await?.1);
     }
 
     let now = w.app.clock.now();
@@ -342,20 +342,21 @@ async fn results_page_by_cursor_and_stop_at_thirty_days() -> Result<()> {
         )
         .await?;
     // Act
-    let pages = w.app.results_in_pages(&w.app.user_id(&w.session).await?, 2).await?;
     let first = w.results("").await?;
+    let cursor = first.body["next_cursor"].as_str().context("no cursor")?;
+    let second = w.results(&format!("?cursor={cursor}")).await?;
     let bad = w.results("?cursor=nonsense").await?;
 
     // Assert
-    expect_that!(
-        pages,
-        eq(&vec![
-            vec![runs[3].clone(), runs[2].clone()],
-            vec![runs[1].clone(), runs[0].clone()]
-        ])
-    );
-    expect_that!(first.body["rows"].as_array().map(Vec::len), some(eq(4)));
-    expect_that!(first.body["rows"].to_string().contains(&old), eq(false));
+    let run_ids = |page: &TestResponse| -> Vec<String> {
+        let rows = page.body["rows"].as_array().into_iter().flatten();
+        rows.map(|row| row["run_id"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    runs.reverse();
+    expect_that!(run_ids(&first), eq(&runs[..50]));
+    expect_that!(run_ids(&second), elements_are![eq(&edge)]);
+    expect_that!(second.body["next_cursor"], eq(&Value::Null));
     expect_that!(bad.status, eq(StatusCode::BAD_REQUEST));
     let signed_out = w.app.send(Method::GET, "/api/v1/me/results", None, None).await?;
     expect_that!(signed_out.status, eq(StatusCode::UNAUTHORIZED));

@@ -1,8 +1,6 @@
-use std::sync::atomic::{AtomicI64, Ordering};
+use domain::Timestamp;
 
-use domain::{Duration, Timestamp};
-
-/// Source of the current time. Injected so tests can control it.
+/// Source of the current time, which the caller gives.
 pub trait Clock: Send + Sync {
     fn now(&self) -> Timestamp;
 }
@@ -18,25 +16,5 @@ impl Clock for SystemClock {
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
         // The system clock is always well inside the supported range; the epoch is a safe floor if it isn't.
         Timestamp::from_millis(millis).unwrap_or(Timestamp::EPOCH)
-    }
-}
-
-/// A clock that only moves when told to. For tests.
-#[derive(Debug)]
-pub struct ManualClock(AtomicI64);
-
-impl ManualClock {
-    pub fn new(start: Timestamp) -> Self {
-        Self(AtomicI64::new(start.as_millis()))
-    }
-
-    pub fn advance(&self, by: Duration) {
-        self.0.fetch_add(by.as_millis(), Ordering::SeqCst);
-    }
-}
-
-impl Clock for ManualClock {
-    fn now(&self) -> Timestamp {
-        Timestamp::from_millis(self.0.load(Ordering::SeqCst)).unwrap_or(Timestamp::EPOCH)
     }
 }

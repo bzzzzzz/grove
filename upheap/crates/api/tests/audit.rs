@@ -93,9 +93,9 @@ async fn an_items_history_reads_newest_first_with_names_for_ids() -> Result<()> 
 #[tokio::test]
 async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
     // Arrange
-    let app = TestApp::start_with_page_size(2).await?;
+    let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
-    for n in 0..4 {
+    for n in 0..110 {
         app.new_item(&session, &heap, json!({ "title": format!("Item {n}") }))
             .await?;
     }
@@ -135,10 +135,9 @@ async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
 
     // Assert
     expect_that!(pages, eq(3));
-    expect_that!(
-        labels,
-        elements_are![eq("Item 3"), eq("Item 2"), eq("Item 1"), eq("Item 0"), eq("Personal")]
-    );
+    let mut expected: Vec<String> = (0..110).rev().map(|n| format!("Item {n}")).collect();
+    expected.push("Personal".to_owned());
+    expect_that!(labels, eq(&expected));
     expect_that!(invalid.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(invalid.body["code"], eq(&json!("invalid_cursor")));
     Ok(())
@@ -197,9 +196,9 @@ async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
 #[tokio::test]
 async fn pages_follow_on_across_different_times() -> Result<()> {
     // Arrange
-    let app = TestApp::start_with_page_size(2).await?;
+    let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
-    for n in 0..3 {
+    for n in 0..51 {
         app.clock.advance(domain::Duration::from_hours(1));
         app.new_item(&session, &heap, json!({ "title": format!("Item {n}") }))
             .await?;
@@ -227,7 +226,8 @@ async fn pages_follow_on_across_different_times() -> Result<()> {
             })
             .unwrap_or_default()
     };
-    expect_that!(labels(&first), elements_are![eq("Item 2"), eq("Item 1")]);
+    let expected: Vec<String> = (1..51).rev().map(|n| format!("Item {n}")).collect();
+    expect_that!(labels(&first), eq(&expected));
     expect_that!(labels(&second), elements_are![eq("Item 0"), eq("Personal")]);
     expect_that!(second["next_cursor"], eq(&Value::Null));
     Ok(())

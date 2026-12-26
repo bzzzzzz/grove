@@ -1,11 +1,9 @@
 //! `grove extensions`, `grove secret`, and which extensions may use a graph.
 
 use googletest::prelude::*;
-use grove_testing::{Answer, Running, make_executable, run_with, write_file};
+use grove_testing::{Answer, Running, keep_secrets_in, make_executable, run_with, token_file, write_file};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
@@ -28,16 +26,6 @@ impl Home {
         fs::copy(grove_testing::program("grove"), home.path("bin/grove")).expect("a copy of grove");
         make_executable(&home.path("bin/grove"));
         home.configure(config);
-        // As `security`, with an item in a file: its name is `<service>.<account>`.
-        home.program(
-            "security",
-            r#"if [ "$1" = -i ]; then read -r command; set -- $command
-  [ "$1 $2 $3 $5 $7" = "add-generic-password -U -s -a -X" ] || exit 2
-  printf %s "$8" | perl -ne 'print pack(q(H*), $_)' > "$HOME/$4.$6"; exit; fi
-echo "$@" >> "$HOME/security-calls"
-[ -e "$HOME/$3.$5" ] || exit 44
-[ "$6" = -w ] && cat "$HOME/$3.$5" && echo; exit 0"#,
-        );
         home
     }
 
@@ -79,11 +67,10 @@ echo "$@" >> "$HOME/security-calls"
         command
             .args(args)
             .current_dir(self.0.path())
-            .env("HOME", self.0.path())
             .env("PATH", format!("{}:/usr/bin:/bin", self.path("path").display()))
-            .env("GROVE_SECURITY", self.path("security"))
             .env_remove("GROVE_EXTENSION")
             .stdin(Stdio::null());
+        keep_secrets_in(self.0.path(), &mut command);
         if let Some(chain) = chain {
             command.env("GROVE_EXTENSION", chain);
         }
@@ -463,7 +450,7 @@ fn turning_one_on_needs_what_it_needs_and_the_service_follows() {
 
     let refused = home.run(&["extensions", "enable", "bot"]);
     let config_then = home.config();
-    home.write("grove-bot.token", "s");
+    write_file(&token_file(&home.path(""), "bot"), "s");
     let _service = home.serve();
     home.wait_for_state("reader", "running");
     let on = home.run(&["extensions", "enable", "bot"]);
@@ -556,41 +543,6 @@ fn muting_is_kept_in_the_configuration() {
 }
 
 #[gtest]
-fn without_a_keychain_a_secret_is_a_file_that_only_the_person_reads() {
-    let home = Home::new("");
-    let secret = |step: &str, input: &str| {
-        let mut child = home
-            .command(&["secret", step, "token"], Some("bot"))
-            .env("GROVE_SECURITY", "files")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("grove runs");
-        let _ = child.stdin.take().expect("piped").write_all(input.as_bytes());
-        let output = child.wait_with_output().expect("grove ends");
-        (
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-        )
-    };
-    let folder = ".config/typed-graph/secrets";
-    let mode = |path: &str| fs::metadata(home.path(path)).expect("there").permissions().mode() & 0o777;
-
-    expect_eq!(secret("has", "").0, Some(4));
-    expect_eq!(secret("set", "one\n").0, Some(0));
-    expect_eq!(secret("set", "two\n").0, Some(0));
-    expect_eq!(secret("get", ""), (Some(0), "two\n".to_owned()));
-    expect_eq!(
-        (mode(folder), mode(&format!("{folder}/grove-bot.token"))),
-        (0o700, 0o600)
-    );
-    expect_eq!(secret("delete", "").0, Some(0));
-    expect_eq!(secret("delete", "").0, Some(0));
-    expect_eq!(secret("get", "").0, Some(4));
-}
-
-#[gtest]
 fn a_secret_is_the_last_extensions_and_is_given_back_as_it_was() {
     let home = Home::new("");
     let secret = |step: &str, chain, input: &str| home.run_as(&["secret", step, "token"], chain, input);
@@ -600,17 +552,13 @@ fn a_secret_is_the_last_extensions_and_is_given_back_as_it_was() {
     let has_none = secret("has", Some("bot"), "");
     let set = secret("set", Some("other,bot"), &format!("{value}\n"));
     let got = secret("get", Some("bot"), "");
-    fs::remove_file(home.path("security-calls")).expect("it was called");
     let has = secret("has", Some("bot"), "");
-    let has_calls = home.read("security-calls");
 
     expect_eq!(none.refusal(), (Some(4), "not_found".to_owned()));
     expect_eq!(has_none.code, Some(4));
     expect_eq!((set.code, set.out.as_str(), set.err.as_str()), (Some(0), "", ""));
     expect_eq!(got.out, format!("{value}\n"));
     expect_eq!((has.code, has.out.as_str()), (Some(0), ""));
-    // Without -w, which reads it and may ask the person.
-    expect_eq!(has_calls, "find-generic-password -s grove-bot -a token\n");
     expect_eq!(secret("get", Some("bot,other"), "").code, Some(4));
     expect_eq!(
         secret("get", None, "").refusal(),

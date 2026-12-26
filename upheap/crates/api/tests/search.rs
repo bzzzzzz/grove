@@ -8,6 +8,7 @@ use common::TestApp;
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
+use service::search::MAX_SEARCH_ROWS;
 
 /// Makes a task called `title` in `heap`.
 async fn item(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<Value> {
@@ -194,18 +195,18 @@ async fn the_cap_holds_rows_back_and_says_so() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
-    let user_id = me.body["user"]["id"].as_str().context("no id")?.to_owned();
-    for title in ["Cert one", "Cert two", "Cert three"] {
-        item(&app, &session, &heap, title).await?;
-    }
+    let first = item(&app, &session, &heap, "Cert one").await?;
+    app.copy_item(&first, MAX_SEARCH_ROWS - 1).await?;
 
     // Act
-    let capped = app.search_capped(&user_id, "cert", 2).await?;
-    let fits = app.search_capped(&user_id, "cert", 3).await?;
+    let fits = search(&app, &session, "cert").await?;
+    item(&app, &session, &heap, "Cert more").await?;
+    let capped = search(&app, &session, "cert").await?;
 
     // Assert
-    expect_that!(capped, eq((2, true)));
-    expect_that!(fits, eq((3, false)));
+    expect_that!(fits["rows"].as_array().map(Vec::len), some(eq(MAX_SEARCH_ROWS)));
+    expect_that!(fits["truncated"], eq(&json!(false)));
+    expect_that!(capped["rows"].as_array().map(Vec::len), some(eq(MAX_SEARCH_ROWS)));
+    expect_that!(capped["truncated"], eq(&json!(true)));
     Ok(())
 }

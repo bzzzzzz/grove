@@ -83,14 +83,14 @@ async fn another_users_events_are_not_listed() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn pages_continue_with_the_cursor_without_repeats() -> Result<()> {
-    // Arrange: three events at different times.
-    let app = TestApp::start_with_page_size(1).await?;
+    // Arrange: events at different times, for two whole pages and one more.
+    let app = TestApp::start().await?;
     let (session, _) = app.register(EMAIL).await?;
-    put_item_opening(&app, &session, "full_screen").await?;
-    app.clock.advance(Duration::from_minutes(1));
-    put_item_opening(&app, &session, "pane").await?;
-    app.clock.advance(Duration::from_minutes(1));
-    put_item_opening(&app, &session, "full_screen").await?;
+    for n in 0..101 {
+        app.clock.advance(Duration::from_minutes(1));
+        let opening = if n % 2 == 0 { "full_screen" } else { "pane" };
+        put_item_opening(&app, &session, opening).await?;
+    }
 
     // Act
     let first = history(&app, &session, "").await?;
@@ -110,13 +110,14 @@ async fn pages_continue_with_the_cursor_without_repeats() -> Result<()> {
     let bad = history(&app, &session, "?cursor=garbage").await?;
 
     // Assert
-    for page in [&first, &second, &third] {
-        expect_that!(field(entries(page), "kind"), elements_are![eq(&"item_opening_changed")]);
-    }
-    expect_that!(cursor(&first), some(anything()));
-    let ids = [&first, &second, &third].map(|page| field(entries(page), "id").join(""));
-    expect_that!(ids[0], not(eq(&ids[1])));
-    expect_that!(ids[1], not(eq(&ids[2])));
+    let sizes = [&first, &second, &third].map(|page| entries(page).len());
+    expect_that!(sizes, eq([50, 50, 1]));
+    let ids: std::collections::BTreeSet<String> = [&first, &second, &third]
+        .into_iter()
+        .flat_map(|page| field(entries(page), "id"))
+        .map(str::to_owned)
+        .collect();
+    expect_that!(ids.len(), eq(101));
     expect_that!(third.body["next_cursor"], eq(&Value::Null));
     expect_that!(bad.status, eq(StatusCode::BAD_REQUEST));
     expect_that!(bad.body["code"], eq(&json!("invalid_cursor")));

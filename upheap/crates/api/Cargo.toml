@@ -32,6 +32,7 @@ googletest.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
 store.workspace = true
 tracing-subscriber.workspace = true
+upheap-testing.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "upheap-testing"
+description = "What the tests of Upheap's crates share: a clock and item keys that a test chooses, and a new graph."
+version = "0.16.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+domain.workspace = true
+grove-testing.workspace = true
+serde_json.workspace = true
+service.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,15 +1,14 @@
 //! A heap holds a bounded number of items that aren't closed, reminders to come counted: adding, reopening and
-//! moving an item into a full heap is refused with `heap_full`. The tests cap a heap at 3.
+//! moving an item into a full heap is refused with `heap_full`.
 
 mod common;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use common::{CSRF, TestApp, TestResponse, code};
+use domain::item::MAX_HEAP_OPEN_ITEMS;
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-const CAP: usize = 3;
 
 struct World {
     app: TestApp,
@@ -18,7 +17,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let app = TestApp::start_with_max_open_items(CAP).await?;
+    let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     app.accept_heap(&session, &heap).await?;
     Ok(World { app, session, heap })
@@ -35,14 +34,11 @@ impl World {
             .await
     }
 
-    /// Fills `heap` to the cap: two notes and a reminder that hasn't arrived. Returns the first note.
+    /// Fills `heap` to the cap with notes and a reminder that hasn't arrived. Returns the first note.
     async fn fill(&self, heap: &str) -> Result<Value> {
         let first = self
             .app
             .new_item(&self.session, heap, json!({ "title": "One" }))
-            .await?;
-        self.app
-            .new_item(&self.session, heap, json!({ "title": "Two" }))
             .await?;
         self.app
             .new_item(
@@ -51,6 +47,7 @@ impl World {
                 json!({ "title": "Later", "kind": "reminder", "due": { "date": "2999-01-01", "firm": false } }),
             )
             .await?;
+        self.app.copy_item(&first, MAX_HEAP_OPEN_ITEMS - 2).await?;
         Ok(first)
     }
 

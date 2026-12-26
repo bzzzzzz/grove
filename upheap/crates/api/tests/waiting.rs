@@ -7,6 +7,7 @@ use axum::http::{Method, StatusCode};
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
+use service::waiting::MAX_WAITING_ROWS;
 
 /// Makes an item of `need` in `heap` and returns its key.
 async fn item(app: &TestApp, session: &str, heap: &str, title: &str, need: &str) -> Result<String> {
@@ -338,22 +339,17 @@ async fn the_count_says_how_many_wait_when_the_cap_holds_back_rows() -> Result<(
     // Arrange
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
-    let user_id = me.body["user"]["id"].as_str().context("no id")?.to_owned();
-    for title in ["First", "Second", "Third"] {
-        let key = item(&app, &session, &heap, title, "expected").await?;
+    for n in 0..=MAX_WAITING_ROWS {
+        let key = item(&app, &session, &heap, &format!("Item {n}"), "expected").await?;
         ask_text(&app, &session, &heap, &key, "Which?").await?;
     }
 
     // Act
-    let (count, rows) = app.waiting_capped(&user_id, 2).await?;
-    let uncapped = waiting(&app, &session).await?;
+    let listed = waiting(&app, &session).await?;
 
     // Assert
-    expect_that!(count, eq(3));
-    expect_that!(rows, eq(2));
-    expect_that!(uncapped["count"], eq(&json!(3)));
-    expect_that!(uncapped["rows"].as_array().map(Vec::len), some(eq(3)));
+    expect_that!(listed["count"], eq(&json!(MAX_WAITING_ROWS + 1)));
+    expect_that!(listed["rows"].as_array().map(Vec::len), some(eq(MAX_WAITING_ROWS)));
     Ok(())
 }
 

@@ -3,6 +3,15 @@ import Testing
 
 @testable import GroveCore
 
+extension Core {
+    /// Waits for the captures being sent.
+    fileprivate func settled() async {
+        while captures.contains(where: { $0.state == .sending }) {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+}
+
 final class FakeTools: Tools, @unchecked Sendable {
     private let lock = NSLock()
     private var _graphs: [Graph] = []

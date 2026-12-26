@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, ensure};
 use googletest::prelude::*;
-use grove_testing::{Killed, free_port, make_executable};
+use grove_testing::{Killed, free_port, keep_secrets_in, make_executable, token_file};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -689,25 +689,26 @@ async fn a_write_interrupted_after_its_journal_is_unsure_until_the_graph_can_be_
     Ok(())
 }
 
-/// Runs `grove-upheap setup` in `home` as `grove` would, with a Keychain that is a file in the home.
+/// Runs `grove-upheap setup` in `home` as `grove` would, with a `grove` that adds a table to the configuration while it
+/// keeps the token.
 fn set_up(home: &std::path::Path) -> Result<std::process::Output> {
-    let security = home.join("security");
+    let grove = home.join("grove");
     fs::write(
-        &security,
-        "#!/bin/sh\nitem=\"$HOME/item\"\n\
-         if [ \"$1\" = -i ]; then read -r command; set -- $command; printf %s \"$8\" | perl -ne 'print pack(q(H*), $_)' > \"$item\"\n\
-         echo '[browse]' >> \"$HOME/.config/typed-graph/config.toml\"; exit; fi\n\
-         [ \"$3 $5\" = 'grove-upheap token' ] && [ -e \"$item\" ] || exit 44\ncat \"$item\"\n",
+        &grove,
+        format!(
+            "#!/bin/sh\nif [ \"$1 $2\" = 'secret set' ]; then echo '[browse]' >> \"$HOME/.config/typed-graph/config.toml\"; fi\n\
+             exec '{}' \"$@\"\n",
+            grove_binary().display()
+        ),
     )?;
-    make_executable(&security);
-    Ok(Command::new(grove_testing::program("grove-upheap"))
+    make_executable(&grove);
+    let program = grove_testing::program("grove-upheap");
+    Ok(keep_secrets_in(home, &mut Command::new(program))
         .args(["setup", "--graph", "~/New"])
-        .env("HOME", home)
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("GROVE_UPHEAP_TOKEN")
-        .env("GROVE_BIN", grove_binary())
+        .env("GROVE_BIN", &grove)
         .env("GROVE_EXTENSION", "upheap")
-        .env("GROVE_SECURITY", &security)
         .stdin(Stdio::null())
         .output()?)
 }
@@ -721,7 +722,7 @@ fn setup_keeps_one_token_and_names_the_graph_in_the_configuration_as_it_is_then(
     std::os::unix::fs::symlink(&real, home.path().join(".config/typed-graph/config.toml"))?;
 
     let first = set_up(home.path())?;
-    let token = fs::read_to_string(home.path().join("item"))?;
+    let token = fs::read_to_string(token_file(home.path(), "upheap"))?;
     let again = set_up(home.path())?;
 
     expect_that!(
@@ -732,11 +733,11 @@ fn setup_keeps_one_token_and_names_the_graph_in_the_configuration_as_it_is_then(
     );
     expect_that!(again.status.success(), eq(true));
     expect_that!(token, starts_with("uph_"));
-    expect_that!(fs::read_to_string(home.path().join("item"))?, eq(&token));
+    expect_that!(fs::read_to_string(token_file(home.path(), "upheap"))?, eq(&token));
     expect_that!(home.path().join("New/graph.toml").is_file(), eq(true));
     expect_that!(
         fs::read_to_string(&real)?,
-        // The Keychain here adds the first table while setup waits for it.
+        // `grove` here adds the first table while setup waits for it.
         eq("[browse]\n\n[upheap]\ngraph = \"~/New\"\nfolder = \"Tasks\"\nport = 4870\n")
     );
     expect_that!(
@@ -766,7 +767,7 @@ fn setup_refuses_a_folder_that_holds_something_else() -> Result<()> {
         String::from_utf8_lossy(&refused.stderr).into_owned(),
         contains_substring("--folder")
     );
-    expect_that!(home.path().join("item").exists(), eq(false));
+    expect_that!(token_file(home.path(), "upheap").exists(), eq(false));
     expect_that!(home.path().join(".config/typed-graph/config.toml").exists(), eq(false));
     Ok(())
 }
@@ -809,13 +810,9 @@ fn grove_reads_what_it_says_of_itself() -> Result<()> {
     fs::create_dir_all(config.parent().context("a folder")?)?;
     fs::write(&config, "[upheap]\n")?;
 
-    let output = Command::new(grove_binary())
-        .arg("extensions")
-        .env("HOME", home.path())
-        .env("PATH", folder)
-        // Not the real Keychain: here it can't be read.
-        .env("GROVE_SECURITY", "/usr/bin/false")
-        .output()?;
+    let mut command = Command::new(grove_binary());
+    command.env("PATH", format!("{}:/usr/bin:/bin", folder.display()));
+    let output = keep_secrets_in(home.path(), &mut command).arg("extensions").output()?;
     let listed: Vec<Value> = serde_json::from_slice(&output.stdout)?;
     let own = listed.iter().find(|one| one["name"] == "upheap").context("listed")?;
 

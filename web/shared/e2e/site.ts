@@ -30,19 +30,37 @@ export async function freePorts<Name extends string>(...names: Name[]): Promise<
   return Object.fromEntries(ports) as Record<Name, number>;
 }
 
+/**
+ * As macOS's `security`, which keeps the secrets, with a file for each in the test's home. `grove` finds it there first,
+ * so the person's own Keychain is left alone.
+ */
+const SECURITY = `#!/bin/sh
+if [ "$1" = -i ]; then read -r command; set -- $command
+  printf %s "$8" | perl -ne 'print pack(q(H*), $_)' > "$HOME/$4.$6"; exit; fi
+[ -e "$HOME/$3.$5" ] || exit 44
+[ "$6" = -w ] && cat "$HOME/$3.$5" && echo; exit 0
+`;
+
 /** `Name` is the extensions it serves. */
 export abstract class Site<Name extends string> {
   readonly home = mkdtempSync(join(tmpdir(), "grove-e2e-"));
   private running = new Map<Name, ChildProcess>();
 
-  constructor(readonly ports: Record<Name, number>) {}
+  constructor(readonly ports: Record<Name, number>) {
+    this.standIn("security", SECURITY);
+  }
 
   /** Writes the graphs, and the configuration with the ports. */
   protected abstract prepare(): void;
 
-  /** What the programs run with. The tests leave the Keychain alone. */
+  /** What the programs run with. */
   protected get env(): NodeJS.ProcessEnv {
-    return { ...process.env, HOME: this.home, GROVE_SECURITY: "files" };
+    return { ...process.env, HOME: this.home, PATH: `${join(this.home, "stand-ins")}:${process.env.PATH ?? ""}` };
+  }
+
+  /** Has the programs run this in place of the system's program called `name`. */
+  standIn(name: string, script: string) {
+    this.write(`stand-ins/${name}`, script, 0o755);
   }
 
   write(path: string, content: string | Buffer, mode = 0o644) {

@@ -1,6 +1,6 @@
 //! `grove telegram setup`: keeps the token and claims the owner.
 
-use crate::api::{Api, ApiError};
+use crate::api::{Api, ApiError, BASE};
 use crate::decide::is_start;
 use crate::{Failure, config};
 use grove_person::config::{expand, path as config_path, read, write};
@@ -86,7 +86,7 @@ fn start_service(grove: &Path) -> Result<String, Failure> {
 /// Keeps the token and claims the owner: what is done with the service stopped.
 fn claim(grove: &Path, path: &Path, graph_name: &str, chosen: Option<&str>) -> Result<(), Failure> {
     let token = rpassword::prompt_password("Token from @BotFather: ").map_err(Failure::Input)?;
-    let api = Api::new(token.trim().to_owned());
+    let api = Api::new(BASE, token.trim().to_owned());
     let bot = api.get_me().map_err(|error| match error {
         ApiError::Unauthorized => {
             Failure::Said("Telegram doesn't know this token. Copy it again from @BotFather.".to_owned())

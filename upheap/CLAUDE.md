@@ -19,6 +19,8 @@ the web app on a graph, for one person.
 - `crates/grove-upheap`: the `grove-upheap` binary, Grove's extension `grove upheap`: the server on a graph for one
   person (`serve`), its setup (`setup`), the web app's one-time link (`url`, `open`), how much waits (`status`), and the
   `openapi` subcommand. Embeds the web app. Depends on `api`, `service`, `store` and `graph`.
+- `crates/testing`: what the tests share: a clock and item keys that a test chooses, and a new graph. Only tests depend on
+  it.
 - `../crates/local`: what the local servers of Grove's extensions share. `api` serves HTML
   blocks with it, and `grove-upheap` the web app and the one-time codes.
 - `../crates/pages`: plain text work with no IO, with which `domain` finds a document's blocks.

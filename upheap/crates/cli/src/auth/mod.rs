@@ -7,7 +7,7 @@ pub mod store;
 
 use std::sync::Arc;
 
-pub use store::{KeychainStore, MemoryTokenStore, TokenStore};
+pub use store::{KeychainStore, TokenStore};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TokenStoreError {

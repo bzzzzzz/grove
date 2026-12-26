@@ -126,7 +126,7 @@ impl Services {
             viewable.retain(|viewable| viewable.team.id == team);
         }
         let heap_ids: Vec<_> = viewable.iter().map(|viewable| viewable.heap.id).collect();
-        let limit = self.page_size;
+        let limit = crate::PAGE_SIZE;
         // One extra row tells whether another page follows.
         let mut items = store::items::list_closed_items_of_heaps(&self.db, &heap_ids, after, limit + 1).await?;
         let has_more = items.len() as u64 > limit;
@@ -189,20 +189,6 @@ impl Services {
         view: &ListView,
         team: Option<TeamId>,
     ) -> Result<AcrossHeapsList, ServiceError> {
-        self.list_ranked_across_heaps_capped(principal, requested_as_of, view, team, MAX_ACROSS_HEAPS_ROWS)
-            .await
-    }
-
-    /// [`list_ranked_across_heaps`](Self::list_ranked_across_heaps) with at most `max_rows` rows in place of
-    /// [`MAX_ACROSS_HEAPS_ROWS`], so the cap can be tested without a row for each of its rows.
-    pub async fn list_ranked_across_heaps_capped(
-        &self,
-        principal: Principal,
-        requested_as_of: Option<Timestamp>,
-        view: &ListView,
-        team: Option<TeamId>,
-        max_rows: usize,
-    ) -> Result<AcrossHeapsList, ServiceError> {
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
         self.check_team_tags(team, view).await?;
@@ -226,7 +212,7 @@ impl Services {
                 (heap_index, priority)
             })
             .collect();
-        let (kept, heaps_left_out) = heaps_to_rank(&candidates, self.max_heaps_per_request);
+        let (kept, heaps_left_out) = heaps_to_rank(&candidates, MAX_HEAPS_PER_REQUEST);
         let (mut pinned, mut ranked, mut blocked) = (Vec::new(), Vec::new(), Vec::new());
         let (mut hidden_count, mut in_progress_count) = (0_u32, 0_u32);
         for (heap_index, viewable) in viewable.iter().enumerate() {
@@ -264,7 +250,7 @@ impl Services {
             .iter()
             .map(|group| group.len())
             .sum::<usize>();
-        let mut room = max_rows;
+        let mut room = MAX_ACROSS_HEAPS_ROWS;
         let mut merge = |mut group: Vec<Candidate>| {
             group.sort_by(Candidate::merge_order);
             group.truncate(room);
@@ -368,7 +354,7 @@ impl Services {
                 )
             })
             .collect();
-        let (kept, heaps_left_out) = heaps_to_rank(&children, self.max_heaps_per_request.saturating_sub(1));
+        let (kept, heaps_left_out) = heaps_to_rank(&children, MAX_HEAPS_PER_REQUEST.saturating_sub(1));
         let heaps: Vec<Heap> = heaps
             .into_iter()
             .enumerate()

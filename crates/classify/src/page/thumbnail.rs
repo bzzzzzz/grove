@@ -1,6 +1,5 @@
 //! The picture macOS makes of a file that a browser can't draw: a PDF, a 3D model, a document of an app.
 
-use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -8,9 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
-
-/// What stands in for the program that makes them, for tests only.
-const PROGRAM_VARIABLE: &str = "GROVE_QLMANAGE";
 
 /// How long one may take.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -70,8 +66,7 @@ pub fn make(copies: &Path, file: &Path, extension: &str) -> Result<Vec<u8>, Unma
     let made = folder.path().join("made");
     fs::create_dir(&made).map_err(failed)?;
 
-    let program = std::env::var_os(PROGRAM_VARIABLE).unwrap_or_else(|| OsString::from("/usr/bin/qlmanage"));
-    let mut child = Command::new(program)
+    let mut child = Command::new("qlmanage")
         .args(["-t", "-s", SIDE, "-o"])
         .args([&made, &copy])
         .stdin(Stdio::null())
