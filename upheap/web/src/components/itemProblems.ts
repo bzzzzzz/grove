@@ -1,4 +1,4 @@
-import { ApiProblem } from "../api/client";
+import { ApiProblem, requestIdOf } from "../api/client";
 import { NETWORK_EDIT_MESSAGES } from "./ProblemText";
 
 /** Messages for the errors a change to an item can bring back, by code. */
@@ -32,3 +32,10 @@ const PROBLEM_MESSAGES: Record<string, string> = {
 /** What to tell the user about a failed change to an item. */
 export const itemProblem = (error: Error) =>
   (error instanceof ApiProblem && PROBLEM_MESSAGES[error.code]) || error.message;
+
+/** The toast that says a change failed: why, as `message` has it, and the request to name to whoever runs the server. */
+export const failedToast = (error: Error, message = itemProblem(error)) => ({
+  message,
+  error: true,
+  requestId: requestIdOf(error),
+});

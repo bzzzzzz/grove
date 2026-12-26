@@ -7,6 +7,28 @@ const pickClass = `group flex min-h-9 items-center gap-2 ${focusClass} pointer-c
 const boxClass =
   "flex size-5 shrink-0 items-center justify-center border border-line-strong bg-surface group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-accent group-data-[selected]:border-ink group-data-[selected]:bg-ink";
 
+/** The words of a choice after its box, which has a mark in it once it is picked. */
+function Picked({
+  isSelected,
+  box,
+  mark,
+  children,
+}: {
+  isSelected: boolean;
+  box: string;
+  mark: string;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <span aria-hidden="true" className={`${boxClass} ${box}`}>
+        {isSelected && <span className={`size-2 ${mark} bg-surface`} />}
+      </span>
+      {children}
+    </>
+  );
+}
+
 /** One choice of a radio group: a round box, filled once it is picked, and the words. */
 export function PickRadio({
   value,
@@ -20,12 +42,9 @@ export function PickRadio({
   return (
     <Radio value={value} className={`${pickClass} ${size}`}>
       {({ isSelected }) => (
-        <>
-          <span aria-hidden="true" className={`${boxClass} rounded-full`}>
-            {isSelected && <span className="size-2 rounded-full bg-surface" />}
-          </span>
+        <Picked isSelected={isSelected} box="rounded-full" mark="rounded-full">
           {children}
-        </>
+        </Picked>
       )}
     </Radio>
   );
@@ -36,12 +55,9 @@ export function PickCheckbox({ value, children }: { value: string; children: Rea
   return (
     <Checkbox value={value} className={`${pickClass} text-base`}>
       {({ isSelected }) => (
-        <>
-          <span aria-hidden="true" className={`${boxClass} rounded-md`}>
-            {isSelected && <span className="size-2 rounded-sm bg-surface" />}
-          </span>
+        <Picked isSelected={isSelected} box="rounded-md" mark="rounded-sm">
           {children}
-        </>
+        </Picked>
       )}
     </Checkbox>
   );

@@ -530,8 +530,14 @@ function ReplyControls({
   const trimmed = comment.trim();
   const note = trimmed === "" ? null : comment;
 
-  const commentField = (label: string) => (
-    <TextField value={comment} onChange={setComment} aria-describedby={describedBy} className="flex flex-col gap-1">
+  const commentField = (label: string, isRequired = false) => (
+    <TextField
+      value={comment}
+      onChange={setComment}
+      isRequired={isRequired}
+      aria-describedby={describedBy}
+      className="flex flex-col gap-1"
+    >
       <Label className={fieldLabelClass}>{label}</Label>
       <TextArea rows={2} className={`${textAreaClass} min-h-14`} />
     </TextField>
@@ -564,16 +570,7 @@ function ReplyControls({
   if (question.choices.length === 0) {
     return (
       <div className="flex flex-col gap-2">
-        <TextField
-          value={comment}
-          onChange={setComment}
-          isRequired
-          aria-describedby={describedBy}
-          className="flex flex-col gap-1"
-        >
-          <Label className={fieldLabelClass}>Answer</Label>
-          <TextArea rows={2} className={`${textAreaClass} min-h-14`} />
-        </TextField>
+        {commentField("Answer", true)}
         <Button
           aria-describedby={describedBy}
           isPending={pending !== null}

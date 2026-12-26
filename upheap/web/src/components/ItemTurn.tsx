@@ -2,17 +2,16 @@ import { Bot } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { Button } from "react-aria-components";
 
-import { ApiProblem, requestIdOf, type HeapRef } from "../api/client";
+import { ApiProblem, type HeapRef } from "../api/client";
 import type { Goal, Item, Reach, Turn } from "../api/schema";
 import { useMe } from "../api/queries/me";
 import { useRedoTurn, useSendToAgent, useTakeBack } from "../api/queries/turns";
-import { TAKE_BACK_QUESTION } from "./agentConfirm";
+import { TAKE_BACK_QUESTION, TakeBackConfirm } from "./agentConfirm";
 import { AgentForm, HowFar } from "./AgentForm";
 import { chipClass, compactButtonClass, focusClass, textLinkClass } from "./buttons";
 import { ConfirmSheet } from "./ConfirmDialog";
 import { InlineError } from "./ErrorText";
-import { InlineConfirm } from "./InlineConfirm";
-import { itemProblem } from "./itemProblems";
+import { failedToast } from "./itemProblems";
 import { GOAL_LABELS, STAGE_LABELS } from "./labels";
 import { PHONE, useMedia } from "./media";
 import { PopoverSheet } from "./PopoverSheet";
@@ -100,14 +99,7 @@ export function AgentChip({ heapRef, item, onTakenBack }: { heapRef: HeapRef; it
         <TurnText item={item} turn={turn} />
         {canTakeBack &&
           (confirmingTakeBack && !phone ? (
-            <InlineConfirm
-              question={TAKE_BACK_QUESTION}
-              confirmLabel="Take back"
-              pending={takeBack.isPending}
-              error={takeBack.error}
-              onConfirm={() => void takeBackNow()}
-              onCancel={cancel}
-            />
+            <TakeBackConfirm takeBack={takeBack} onConfirm={() => void takeBackNow()} onCancel={cancel} />
           ) : (
             <Button
               ref={takeBackButton}
@@ -187,11 +179,8 @@ export function QueuedBanner({
       </div>
       {canTakeBack && confirming && (
         <div className="border-t border-agent/30 pt-2.5">
-          <InlineConfirm
-            question={TAKE_BACK_QUESTION}
-            confirmLabel="Take back"
-            pending={takeBack.isPending}
-            error={takeBack.error}
+          <TakeBackConfirm
+            takeBack={takeBack}
             onConfirm={() => void takeBack.mutateAsync(item).then(onTakenBack, () => undefined)}
             onCancel={cancel}
           />
@@ -236,11 +225,7 @@ export function useSendWithUndo(heapRef: HeapRef, toastErrors = true) {
           setToast({
             message: saved.turn ? `Sent to an agent, going to: ${GOAL_LABELS[saved.turn.goal]}.` : "Sent to an agent.",
             undo: () =>
-              void takeBack
-                .mutateAsync(saved)
-                .then(undefined, (error: Error) =>
-                  setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) }),
-                ),
+              void takeBack.mutateAsync(saved).then(undefined, (error: Error) => setToast(failedToast(error))),
           });
           return saved;
         },
@@ -255,7 +240,7 @@ export function useSendWithUndo(heapRef: HeapRef, toastErrors = true) {
                 run: () => void sendWithUndo(item, reach, line, goal, true),
               },
             });
-          } else setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+          } else setToast(failedToast(error));
           return undefined;
         },
       );
@@ -528,7 +513,7 @@ export function ChangesAskedButton({ heapRef, item, onSent }: { heapRef: HeapRef
         if (error instanceof ApiProblem && error.code === "nothing_to_redo") {
           setLine("");
           setOpen(false);
-          setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+          setToast(failedToast(error));
           focusAfterRender(() => document.querySelector<HTMLElement>("[data-item-pane]"));
           onSent();
         }

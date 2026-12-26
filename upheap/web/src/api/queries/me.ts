@@ -9,7 +9,7 @@ import {
 import { useRef } from "react";
 import { api, ifMatch, ensureOk, unwrap, type AcrossHeapsQuery } from "../client";
 import type { ItemOpening, Me, User } from "../schema";
-import { apiKey, waitingKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
+import { byCursor, apiKey, waitingKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
 
 export const meQuery = queryOptions({
   queryKey: meKey,
@@ -66,10 +66,9 @@ const resultsKey = apiKey("/api/v1/me/results");
 export function useResults() {
   return useInfiniteQuery({
     queryKey: resultsKey,
-    initialPageParam: undefined as string | undefined,
+    ...byCursor,
     queryFn: async ({ pageParam }) =>
       unwrap(await api.GET("/api/v1/me/results", { params: { query: { cursor: pageParam } } })),
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
     staleTime: POLL_INTERVAL,
     refetchInterval: POLL_INTERVAL,
   });

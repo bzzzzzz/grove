@@ -5,7 +5,7 @@ import { ChevronRight, Layers } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { Fragment, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
-import { ApiProblem, isNotFound, requestIdOf, type HeapRef } from "../api/client";
+import { ApiProblem, isNotFound, type HeapRef } from "../api/client";
 import type { HeapSummary, Item, ItemPatchRequest, RankedItem, RankedList } from "../api/schema";
 import { useUpdateItem } from "../api/queries/items";
 import { useRankedList } from "../api/queries/lists";
@@ -20,7 +20,7 @@ import { ComingRow, ItemRow, useRefocusStartedRow, type ChangeState, type RowFil
 import { STATE_LABELS } from "../components/labels";
 import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { useListSearch } from "../components/listSearch";
-import { itemProblem } from "../components/itemProblems";
+import { failedToast } from "../components/itemProblems";
 import { FilterChips, ListControls, type Panel } from "../components/ListControls";
 import { usePlaceRows } from "../components/placeRows";
 import { SelectionBars } from "../components/SelectionBar";
@@ -211,8 +211,7 @@ export function HeapPage({
 export function useChangeState(heapRef: HeapRef, list: RankedList | undefined) {
   const update = useUpdateItem(heapRef);
   const setToast = useToast();
-  const failed = (error: Error) =>
-    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+  const failed = (error: Error) => setToast(failedToast(error));
 
   const run: ChangeState = (item, state, onError) => {
     const next = state === "done" && list ? nextToStart(list, item) : undefined;

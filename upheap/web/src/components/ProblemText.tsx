@@ -1,5 +1,5 @@
 import { ApiProblem } from "../api/client";
-import { RequestId } from "./RequestId";
+import { ErrorLine } from "./RequestId";
 
 /** What to tell the user when an edit didn't reach the server, by `code`. Shared with the item messages. */
 export const NETWORK_EDIT_MESSAGES: Record<string, string> = {
@@ -47,13 +47,5 @@ export function ProblemText({
   error: Error | null;
   className?: string;
 }) {
-  if (!error) return null;
-  return (
-    <>
-      <p role="alert" className={`basis-full text-sm ${className}`}>
-        {problemMessage(error)}
-      </p>
-      <RequestId error={error} />
-    </>
-  );
+  return error && <ErrorLine error={error} message={problemMessage(error)} className={`basis-full ${className}`} />;
 }

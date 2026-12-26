@@ -17,12 +17,12 @@ export function KindIcon({ kind }: { kind: Kind }) {
 }
 
 /** The icon of a stage that says something: with context or defined. As written has none. */
-export function StageIcon({ stage }: { stage: Stage | null | undefined }) {
+export function StageIcon({ stage, className = ICON_CLASS }: { stage: Stage | null | undefined; className?: string }) {
   switch (stage) {
     case "with_context":
-      return <FileText aria-hidden="true" className={ICON_CLASS} />;
+      return <FileText aria-hidden="true" className={className} />;
     case "defined":
-      return <ClipboardCheck aria-hidden="true" className={ICON_CLASS} />;
+      return <ClipboardCheck aria-hidden="true" className={className} />;
     case "as_written":
     case null:
     case undefined:
@@ -32,12 +32,9 @@ export function StageIcon({ stage }: { stage: Stage | null | undefined }) {
 
 /** The icon of where a turn goes: the stage icons for with context and defined, a check for done. */
 export function TargetIcon({ goal, className }: { goal: Goal; className: string }) {
-  switch (goal) {
-    case "with_context":
-      return <FileText aria-hidden="true" className={className} />;
-    case "defined":
-      return <ClipboardCheck aria-hidden="true" className={className} />;
-    case "done":
-      return <CircleCheck aria-hidden="true" className={className} />;
-  }
+  return goal === "done" ? (
+    <CircleCheck aria-hidden="true" className={className} />
+  ) : (
+    <StageIcon stage={goal} className={className} />
+  );
 }

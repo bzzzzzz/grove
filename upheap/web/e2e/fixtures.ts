@@ -435,12 +435,6 @@ async function openTabsMore(page: Page) {
   await page.getByRole("navigation", { name: "Heap views" }).getByRole("button", { name: "More" }).click();
 }
 
-/** Signs out from the Account page, reached through the navigation at any width. */
-export async function signOut(page: Page) {
-  await goTo(page, "Account");
-  await page.getByRole("main").getByRole("button", { name: "Sign out", exact: true }).click();
-}
-
 /** The calendar day `days` from today, in the browser's timezone (UTC, as the config sets it). */
 export const dayFromToday = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 

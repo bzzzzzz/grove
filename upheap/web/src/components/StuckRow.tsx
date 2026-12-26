@@ -4,11 +4,10 @@ import { Button } from "react-aria-components";
 import { ApiProblem, type HeapRef } from "../api/client";
 import type { WaitingStuck } from "../api/schema";
 import { useRetryTurn, useTakeBack } from "../api/queries/turns";
-import { TAKE_BACK_QUESTION } from "./agentConfirm";
+import { TakeBackConfirm } from "./agentConfirm";
 import { buttonPairClass, compactButtonClass, focusClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { FoldButton } from "./FoldButton";
-import { InlineConfirm } from "./InlineConfirm";
 import { useConfirmation } from "./useConfirmation";
 import { Saving } from "./Saving";
 import { waitRowClass } from "./waitNotes";
@@ -57,14 +56,7 @@ export function StuckRow({
       {line}
       <Reason failedRuns={stuck.failed_runs} reason={stuck.reason ?? null} />
       {confirming ? (
-        <InlineConfirm
-          question={TAKE_BACK_QUESTION}
-          confirmLabel="Take back"
-          pending={takeBack.isPending}
-          error={takeBack.error}
-          onConfirm={() => void takeBackNow()}
-          onCancel={cancel}
-        />
+        <TakeBackConfirm takeBack={takeBack} onConfirm={() => void takeBackNow()} onCancel={cancel} />
       ) : (
         (canRetry || canTakeBack) && (
           <div className={buttonPairClass}>

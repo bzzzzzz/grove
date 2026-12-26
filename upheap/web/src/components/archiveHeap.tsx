@@ -1,13 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { ApiProblem, requestIdOf } from "../api/client";
+import { ApiProblem } from "../api/client";
 import type { Heap, HeapSummary, Me } from "../api/schema";
 import { useSetHeapArchived } from "../api/queries/heaps";
 import { meQuery } from "../api/queries/me";
 import { meKey } from "../api/queries/keys";
 import { ArchiveConfirm } from "./ArchiveConfirm";
 import { heapsUnder, treeOrder } from "./heapTree";
+import { failedToast } from "./itemProblems";
 import { problemMessage } from "./ProblemText";
 import { useToast } from "./UndoToast";
 import { listOf, plural } from "./words";
@@ -74,7 +75,7 @@ export function useArchiveHeap(team: string) {
         mutation.mutateAsync({ heap: done, archived: false }).then(undefined, (error: Error) => {
           // Said once, in the toast: not again under the button the archive came from.
           mutation.reset();
-          setToast({ message: problemMessage(error), error: true, requestId: requestIdOf(error) });
+          setToast(failedToast(error, problemMessage(error)));
         }),
     });
 

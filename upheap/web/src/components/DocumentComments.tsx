@@ -1,14 +1,12 @@
 import { htmlTitle } from "@grove/web-shared/fence";
-import { Markdown } from "@grove/web-shared/Markdown";
 import { useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 
 import type { HeapRef } from "../api/client";
 import type { DocumentBlock, DocumentComment, DocumentCommentAdded } from "../api/schema";
 import { useAddDocumentComment, useAddDocumentReply } from "../api/queries/documents";
-import { useMe } from "../api/queries/me";
-import { AgentMark } from "./AuditHistory";
 import { compactButtonClass, editorBoxClass, focusClass } from "./buttons";
+import { CommentCard } from "./CommentCard";
 import { commentCount, type PlacedThreads, type Thread } from "./documentThreads";
 import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
@@ -60,38 +58,9 @@ export function useCommentsUi(args: {
 /** The element a thread is, which the margin's count button and a new thread take focus to. */
 const threadId = (number: number) => `thread-${number}`;
 
-/** A comment: its author (an agent's tinted and named as on an item), when, the version when it isn't the shown one, and its text. */
-function CommentCard({
-  comment,
-  ui,
-  hideVersion = false,
-  reply = false,
-}: {
-  comment: DocumentComment;
-  ui: CommentsUi;
-  hideVersion?: boolean;
-  reply?: boolean;
-}) {
-  const { data: me } = useMe();
-  const name = comment.created_by?.display_name ?? "Someone";
-  const own = comment.created_by != null && comment.created_by.id === me?.user.id;
-  return (
-    <li
-      className={`flex flex-col gap-1 rounded-lg border px-3 py-2 ${reply ? "ml-4" : ""} ${comment.run_id ? "border-agent/30 bg-agent-soft/50" : "border-line bg-sunken"}`}
-    >
-      <p className="text-xs text-muted">
-        {comment.run_id ? (
-          <AgentMark runId={comment.run_id} at={null} who={own ? "Your agent" : `${name}'s agent`} />
-        ) : (
-          <span className="font-semibold text-ink">{name}</span>
-        )}{" "}
-        · {comment.created_label}
-        {!hideVersion && comment.version !== ui.version && ` · v${comment.version}`}
-      </p>
-      <Markdown text={comment.body} />
-    </li>
-  );
-}
+/** The version `comment` was made on, when it isn't the one shown. */
+const otherVersion = (comment: DocumentComment, ui: CommentsUi) =>
+  comment.version !== ui.version && ` · v${comment.version}`;
 
 /** The form for a comment or a reply: the editor, a primary button and Cancel, with the server's refusal under it. */
 function CommentForm({
@@ -259,9 +228,15 @@ function ThreadView({
     >
       {above}
       <ul className="flex flex-col gap-2">
-        <CommentCard comment={root} ui={ui} hideVersion={hideRootVersion} />
+        <CommentCard comment={root} runAt={null} note={!hideRootVersion && otherVersion(root, ui)} />
         {thread.replies.map((reply) => (
-          <CommentCard key={reply.number} comment={reply} ui={ui} reply />
+          <CommentCard
+            key={reply.number}
+            comment={reply}
+            runAt={null}
+            note={otherVersion(reply, ui)}
+            className="ml-4"
+          />
         ))}
       </ul>
       {ui.canComment && (

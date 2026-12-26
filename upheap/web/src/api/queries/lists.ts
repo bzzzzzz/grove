@@ -2,7 +2,15 @@ import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@t
 import { useRef } from "react";
 import { api, unwrap, type HeapRef, type ListViewQuery } from "../client";
 import type { RankedList } from "../schema";
-import { apiKey, rankedViewKey, blockerCandidatesKey, closedKey, EVERY_NON_CLOSED_ITEM, POLL_INTERVAL } from "./keys";
+import {
+  byCursor,
+  apiKey,
+  rankedViewKey,
+  blockerCandidatesKey,
+  closedKey,
+  EVERY_NON_CLOSED_ITEM,
+  POLL_INTERVAL,
+} from "./keys";
 
 /**
  * The ranked list in one view, kept stable within a session: the first response's `as_of` is sent back on every
@@ -46,14 +54,13 @@ export function useBlockerCandidates(heap: HeapRef, enabled = true) {
 export function useClosedItems(heap: HeapRef) {
   return useInfiniteQuery({
     queryKey: closedKey(heap),
-    initialPageParam: undefined as string | undefined,
+    ...byCursor,
     queryFn: async ({ pageParam }) =>
       unwrap(
         await api.GET("/api/v1/teams/{team}/heaps/{heap}/items/closed", {
           params: { path: heap, query: { cursor: pageParam } },
         }),
       ),
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
 }
 
@@ -62,10 +69,9 @@ export function useClosedAcrossHeaps(team: string | undefined) {
   const query = team === undefined ? {} : { team };
   return useInfiniteQuery({
     queryKey: apiKey("/api/v1/me/items/closed", { query }),
-    initialPageParam: undefined as string | undefined,
+    ...byCursor,
     queryFn: async ({ pageParam }) =>
       unwrap(await api.GET("/api/v1/me/items/closed", { params: { query: { ...query, cursor: pageParam } } })),
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
 }
 

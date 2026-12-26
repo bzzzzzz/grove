@@ -231,6 +231,12 @@ export async function writeListedItem(queryClient: QueryClient, heap: HeapRef, s
   replaceListedItem(queryClient, saved);
 }
 
+/** For a list that comes a page at a time, each naming where the next one starts. */
+export const byCursor = {
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (page: { next_cursor?: string | null }) => page.next_cursor ?? undefined,
+};
+
 /** The newest version of `item` known: the one given, or the cached one if a save has landed since. */
 export const newestVersion = (queryClient: QueryClient, heap: HeapRef, item: Pick<Item, "key" | "version">) =>
   Math.max(item.version, queryClient.getQueryData<Item>(itemKey(heap, item.key))?.version ?? 0);

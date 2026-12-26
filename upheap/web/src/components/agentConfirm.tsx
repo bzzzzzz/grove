@@ -2,12 +2,35 @@ import { useState, type ReactNode } from "react";
 
 import type { Item, ItemState } from "../api/schema";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { InlineConfirm } from "./InlineConfirm";
 import { isClosed } from "./labels";
 import { rowOf, type ChangeState } from "./ItemRow";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 
 /** What Take back asks before it takes an item back from an agent, on the item and on a stuck row. */
 export const TAKE_BACK_QUESTION = "Take this back from the agent? It stops, and what it changed stays.";
+
+/** The question in place of the button that asked it. */
+export function TakeBackConfirm({
+  takeBack,
+  onConfirm,
+  onCancel,
+}: {
+  takeBack: { isPending: boolean; error: Error | null };
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <InlineConfirm
+      question={TAKE_BACK_QUESTION}
+      confirmLabel="Take back"
+      pending={takeBack.isPending}
+      error={takeBack.error}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  );
+}
 
 /**
  * Whether moving `item` to `state` takes it back from the agent that has it: starting it, or closing it. The server does the take back with the change; this tells the client to ask

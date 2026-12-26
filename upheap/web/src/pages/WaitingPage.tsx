@@ -117,6 +117,10 @@ export function WaitingPage() {
               const leaves = () => {
                 repliedTo.current = { key: rowKey(row), index: rows.indexOf(row) };
               };
+              const leftElsewhere = () => {
+                leaves();
+                notes.changedElsewhere();
+              };
               if (gone) {
                 return (
                   <BlockerGoneRow
@@ -128,10 +132,7 @@ export function WaitingPage() {
                       leaves();
                       notes.unblocked(title);
                     }}
-                    onElsewhere={() => {
-                      leaves();
-                      notes.changedElsewhere();
-                    }}
+                    onElsewhere={leftElsewhere}
                   />
                 );
               }
@@ -149,10 +150,7 @@ export function WaitingPage() {
                       leaves();
                       notes.tookBack(title);
                     }}
-                    onElsewhere={() => {
-                      leaves();
-                      notes.changedElsewhere();
-                    }}
+                    onElsewhere={leftElsewhere}
                   />
                 );
               }

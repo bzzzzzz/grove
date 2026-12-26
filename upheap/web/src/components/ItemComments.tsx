@@ -1,13 +1,11 @@
-import { Markdown } from "@grove/web-shared/Markdown";
 import { useRef, useState } from "react";
 import { Button } from "react-aria-components";
 
 import type { HeapRef } from "../api/client";
 import type { Item } from "../api/schema";
 import { useAddComment } from "../api/queries/comments";
-import { useMe } from "../api/queries/me";
-import { AgentMark } from "./AuditHistory";
 import { compactButtonClass, editorBoxClass, focusClass } from "./buttons";
+import { CommentCard } from "./CommentCard";
 import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import type { MarkdownEditorHandle } from "@grove/web-shared/MarkdownEditor";
@@ -28,7 +26,6 @@ import { sectionHeadingClass, sectionClass } from "./sectionHeading";
  */
 export function ItemComments({ heapRef, item }: { heapRef: HeapRef; item: Item }) {
   const add = useAddComment(heapRef, item.key);
-  const { data: me } = useMe();
   const [draft, setDraft] = useState("");
   const [message, setMessage] = useState("");
   const fieldRef = useRef<MarkdownEditorHandle>(null);
@@ -60,33 +57,13 @@ export function ItemComments({ heapRef, item }: { heapRef: HeapRef; item: Item }
       <h3 className={sectionHeadingClass}>{comments.length > 0 ? `Comments ${comments.length}` : "Comments"}</h3>
       {comments.length > 0 && (
         <ul className="flex flex-col gap-2">
-          {comments.map((comment) => {
-            const name = comment.created_by?.display_name ?? "Someone";
-            const own = comment.created_by != null && comment.created_by.id === me?.user.id;
-            return (
-              // Each comment is its own card, so where one ends and the next starts shows without reading. An agent's
-              // is tinted with the agents' colour and names the agent, as its entry in the history does, with a link
-              // to the run when the item lists it.
-              <li
-                key={comment.number}
-                className={`flex flex-col gap-1 rounded-lg border px-3 py-2 ${comment.run_id ? "border-agent/30 bg-agent-soft/50" : "border-line bg-sunken"}`}
-              >
-                <p className="text-xs text-muted">
-                  {comment.run_id ? (
-                    <AgentMark
-                      runId={comment.run_id}
-                      at={item.runs?.some((run) => run.id === comment.run_id) ? { ...heapRef, item: item.key } : null}
-                      who={own ? "Your agent" : `${name}'s agent`}
-                    />
-                  ) : (
-                    <span className="font-semibold text-ink">{name}</span>
-                  )}{" "}
-                  · {comment.created_label}
-                </p>
-                <Markdown text={comment.body} />
-              </li>
-            );
-          })}
+          {comments.map((comment) => (
+            <CommentCard
+              key={comment.number}
+              comment={comment}
+              runAt={item.runs?.some((run) => run.id === comment.run_id) ? { ...heapRef, item: item.key } : null}
+            />
+          ))}
         </ul>
       )}
       <span role="status" className="sr-only">

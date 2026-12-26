@@ -1,11 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { requestIdOf, type HeapRef } from "../api/client";
+import { type HeapRef } from "../api/client";
 import { usePlaceItem, useResetPlacement } from "../api/queries/placing";
 import type { Item, RankedItem, RankedList } from "../api/schema";
 import { chipClass, compactButtonClass, fieldLabelClass } from "./buttons";
-import { itemProblem } from "./itemProblems";
+import { failedToast } from "./itemProblems";
 import { AgentChip, ChangesAskedButton, SendToAgentButton } from "./ItemTurn";
 import { KindIcon, StageIcon } from "./kindIcons";
 import { isClosed, KIND_LABELS, STAGE_LABELS, STATE_LABELS } from "./labels";
@@ -162,8 +162,7 @@ function PlacedLine({
   const reset = useResetPlacement(heapRef);
   const place = usePlaceItem(heapRef);
   const setToast = useToast();
-  const failed = (error: Error) =>
-    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+  const failed = (error: Error) => setToast(failedToast(error));
   const onReset = () => {
     const at = list?.ranked.findIndex((e) => e.item.id === item.id) ?? -1;
     const back = list && at >= 0 ? placementTarget(list.ranked, item.id, at) : undefined;

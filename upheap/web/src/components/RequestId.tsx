@@ -30,3 +30,15 @@ export function RequestId({ error, className = "" }: { error: Error | null; clas
   if (!(error instanceof ApiProblem) || error.requestId === undefined) return null;
   return <RequestIdLine id={error.requestId} label="Request ID:" className={`text-muted ${className}`} />;
 }
+
+/** `message`, said at once, with the request of `error` to name to whoever runs the server. */
+export function ErrorLine({ error, message, className }: { error: Error; message: string; className: string }) {
+  return (
+    <>
+      <p role="alert" className={`text-sm ${className}`}>
+        {message}
+      </p>
+      <RequestId error={error} />
+    </>
+  );
+}

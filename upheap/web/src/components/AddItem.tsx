@@ -13,7 +13,7 @@ import {
 } from "react";
 import { Dialog, Modal, ModalOverlay, ToggleButton, ToggleButtonGroup } from "react-aria-components";
 
-import { requestIdOf, type HeapRef } from "../api/client";
+import { type HeapRef } from "../api/client";
 import type { DueInput, Goal, Item, ItemTag, Me, Need, Size } from "../api/schema";
 import { useHeap } from "../api/queries/heaps";
 import { useCreateItem } from "../api/queries/items";
@@ -26,7 +26,7 @@ import { ChoiceButtons, FieldFrame, FieldLabel, choiceButtonClass, chipRowClass 
 import { DateField } from "./DateField";
 import { DuePicker } from "./DuePicker";
 import { RequestId } from "./RequestId";
-import { itemProblem } from "./itemProblems";
+import { failedToast, itemProblem } from "./itemProblems";
 import { GOAL_LABELS, SIZE_LABELS, SIZES } from "./labels";
 import { itemAddress, listQueryFor, matchesSearch, placeOf, splitList, type ListSearch } from "./listView";
 import { PHONE, useMedia } from "./media";
@@ -481,7 +481,7 @@ export function AddItemDialog({
         showToast({
           message: saved.turn ? `Sent to an agent, going to: ${GOAL_LABELS[saved.turn.goal]}.` : "Sent to an agent.",
         }),
-      (error: Error) => showToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) }),
+      (error: Error) => showToast(failedToast(error)),
     );
 
   /**
@@ -490,11 +490,7 @@ export function AddItemDialog({
    */
   const onFailed = (error: Error, add: SentAdd) => {
     if (!open.current) {
-      showToast({
-        message: `“${add.title}” wasn't added: ${itemProblem(error)}`,
-        error: true,
-        requestId: requestIdOf(error),
-      });
+      showToast(failedToast(error, `“${add.title}” wasn't added: ${itemProblem(error)}`));
       return;
     }
     setSent(null);

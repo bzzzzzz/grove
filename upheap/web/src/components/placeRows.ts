@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 
-import { requestIdOf, type HeapRef } from "../api/client";
+import { type HeapRef } from "../api/client";
 import { usePlaceItem, useResetPlacement } from "../api/queries/placing";
 import type { PlaceSide, RankedItem, RankedList } from "../api/schema";
-import { itemProblem } from "./itemProblems";
+import { failedToast } from "./itemProblems";
 import { rowOf } from "./ItemRow";
 import { useToast } from "./UndoToast";
 import { useDragToReorder, type GripProps } from "./useDragToReorder";
@@ -66,8 +66,7 @@ export function usePlaceRows(heapRef: HeapRef, list: Pick<RankedList, "ranked" |
     if (document.activeElement === document.body) rowOf(key)?.focus();
   }, [order]);
 
-  const failed = (error: Error) =>
-    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+  const failed = (error: Error) => setToast(failedToast(error));
 
   // Puts the item at `index` of the group without it. A move to where it is asks for nothing.
   const move = (id: string, index: number) => {

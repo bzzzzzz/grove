@@ -1,7 +1,7 @@
 import { Centred } from "@grove/web-shared/states";
 
 import { itemProblem } from "./itemProblems";
-import { RequestId } from "./RequestId";
+import { ErrorLine, RequestId } from "./RequestId";
 
 /** Why something couldn't be loaded, in its place. `className` is the text colour and the space around it. */
 export function PageError({
@@ -38,13 +38,9 @@ export function InlineError({
   message?: string | null | undefined;
   className?: string;
 }) {
-  if (!error) return null;
   return (
-    <>
-      <p role="alert" className={`text-sm text-overdue-ink ${className}`}>
-        {message ?? itemProblem(error)}
-      </p>
-      <RequestId error={error} />
-    </>
+    error && (
+      <ErrorLine error={error} message={message ?? itemProblem(error)} className={`text-overdue-ink ${className}`} />
+    )
   );
 }

@@ -3,7 +3,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { Button, Menu, MenuSection, MenuTrigger } from "react-aria-components";
 
-import { heapOf, requestIdOf, type HeapRef } from "../api/client";
+import { heapOf, type HeapRef } from "../api/client";
 import type { Agent, AgentHeap, AgentHeapChange, AgentLimit, Me, ResultRow } from "../api/schema";
 import {
   useAddAgentHeap,
@@ -17,7 +17,7 @@ import { compactButtonClass, fieldLabelClass, focusClass } from "../components/b
 import { ItemLink } from "../components/ItemLink";
 import { PageError } from "../components/ErrorText";
 import { InlineConfirm } from "../components/InlineConfirm";
-import { itemProblem } from "../components/itemProblems";
+import { failedToast } from "../components/itemProblems";
 import { MenuEntry, MenuHeading, MenuPopover } from "../components/Menu";
 import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
@@ -279,8 +279,7 @@ function HeapSetSection({
   const heading = headingRef ?? ownRef;
   const set = agent ? agent.heaps : defaults.data?.heaps;
   const Heading = level === 2 ? "h2" : "h3";
-  const failed = (error: Error) =>
-    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+  const failed = (error: Error) => setToast(failedToast(error));
 
   const put = (heap: HeapRef) => add.mutateAsync({ heap, agent: agent?.name }).then(undefined, failed);
   const name = agent?.name ?? "Default heaps";
@@ -464,8 +463,7 @@ function AgentHeapRow({
   const team = me.teams.length > 1 ? titleTeam(me, heap) : undefined;
   const label = team ? `${agentHeap.name} · ${team}` : agentHeap.name;
   const setName = agent ? `${agent}'s heaps` : "Default heaps";
-  const failed = (error: Error) =>
-    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+  const failed = (error: Error) => setToast(failedToast(error));
   const out = (undo?: () => void) => {
     setToast({
       message:
@@ -526,8 +524,7 @@ function RemoveAgent({ agent, onRemoved }: { agent: Agent; onRemoved: () => void
   const setToast = useToast();
   const { confirming, ask, cancel, buttonRef } = useConfirmation();
   const [preview, setPreview] = useState<AgentHeapChange | null>(null);
-  const failed = (error: Error) =>
-    setToast({ message: itemProblem(error), error: true, requestId: requestIdOf(error) });
+  const failed = (error: Error) => setToast(failedToast(error));
 
   const question = `Remove ${agent.name}? Its own heaps go with it.${preview ? heldGroups(preview) : ""} If a loop on ${agent.name} claims again, ${agent.name} comes back with no heaps of its own.`;
   const confirm = () =>

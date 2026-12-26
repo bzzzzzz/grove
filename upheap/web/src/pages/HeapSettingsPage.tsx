@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
 import { Fragment, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 
-import { heapOf, ApiProblem, requestIdOf, type HeapRef } from "../api/client";
+import { heapOf, ApiProblem, type HeapRef } from "../api/client";
 import type { Heap, HeapLink } from "../api/schema";
 import { useDefaultHeap, useHeap, useSetHeapPriority, useUpdateHeap } from "../api/queries/heaps";
 import { useMe } from "../api/queries/me";
@@ -18,6 +18,7 @@ import { heapsUnder, treeOrder } from "../components/heapTree";
 import { NameForm } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";
 import { PopoverSheet } from "../components/PopoverSheet";
+import { failedToast } from "../components/itemProblems";
 import { ProblemText, problemMessage } from "../components/ProblemText";
 import { cardClass, cardTitleClass, inputClass, nameFormClasses, settingLabelClass } from "./settingsForm";
 import { Saving, SavingButton } from "../components/Saving";
@@ -250,7 +251,7 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
             update.mutateAsync({ heap: saved, patch: { parent_id: previous } }).then(undefined, (error: Error) => {
               // Said once, in the toast: not again under the card.
               update.reset();
-              setToast({ message: problemMessage(error), error: true, requestId: requestIdOf(error) });
+              setToast(failedToast(error, problemMessage(error)));
             }),
         });
       },
