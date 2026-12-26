@@ -52,3 +52,4 @@ webbrowser = { workspace = true, optional = true }
 
 [dev-dependencies]
 googletest = { workspace = true }
+grove-testing = { workspace = true }

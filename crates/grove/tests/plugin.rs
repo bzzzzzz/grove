@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
-const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/grove");
+fn plugin() -> PathBuf {
+    grove_testing::repository("plugins/grove").into()
+}
 
 /// A home folder with these graphs, each with a folder `Books`, and what more its entry says.
 fn home_with(graphs: &[(&str, &str)]) -> TempDir {
@@ -32,13 +34,14 @@ fn home_with(graphs: &[(&str, &str)]) -> TempDir {
 
 /// What the hook prints, with `grove` on the PATH or without, and with this variable set.
 fn start(home: &TempDir, has_grove: bool, variable: Option<&str>) -> String {
-    let bin = Path::new(env!("CARGO_BIN_EXE_grove")).parent().expect("its folder");
+    let program = grove_testing::program("grove");
+    let bin = Path::new(&program).parent().expect("its folder");
     let path = if has_grove {
         format!("{}:/usr/bin:/bin", bin.display())
     } else {
         "/usr/bin:/bin".to_owned()
     };
-    let mut command = Command::new(PathBuf::from(PLUGIN).join("hooks/session-start.sh"));
+    let mut command = Command::new(plugin().join("hooks/session-start.sh"));
     command
         .env_clear()
         .env("HOME", home.path())
@@ -86,7 +89,7 @@ fn a_session_is_told_nothing_where_there_is_nothing_to_read() {
 
 #[gtest]
 fn the_edits_the_setup_skill_shows_make_a_graph_without_problems() {
-    let skill = fs::read_to_string(PathBuf::from(PLUGIN).join("skills/setup/SKILL.md")).expect("the skill");
+    let skill = fs::read_to_string(plugin().join("skills/setup/SKILL.md")).expect("the skill");
     let edits = skill
         .split("```json")
         .nth(1)
@@ -94,7 +97,7 @@ fn the_edits_the_setup_skill_shows_make_a_graph_without_problems() {
         .expect("the edits");
     let home = home_with(&[]);
     let grove = |args: &[&str], input: &str| -> Value {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_grove"))
+        let mut child = Command::new(grove_testing::program("grove"))
             .args(args)
             .env("HOME", home.path())
             .current_dir(home.path())

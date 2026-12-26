@@ -40,7 +40,7 @@ pub struct Address {
 pub fn app(sources: &str) -> WebApp {
     WebApp::new(
         |path| WebAssets::get(path).map(|file| file.data),
-        "The web app wasn't built into this binary. Run `npm run build` in crates/home/web and rebuild.",
+        "The web app wasn't built into this binary. Build it with bazelisk, or run `pnpm run build` in crates/home/web and rebuild.",
     )
     .framing(sources)
 }

@@ -101,7 +101,7 @@ fn reply(stream: &TcpStream, status: u16, body: &Value) -> (String, Value) {
 }
 
 fn copy(setup: &Setup, file: &str) {
-    let from = format!("{}/tests/files/{file}", env!("CARGO_MANIFEST_DIR"));
+    let from = grove_testing::repository(&format!("crates/classify/tests/files/{file}"));
     fs::copy(from, setup.path("graph/Inbox").join(file)).expect("a copy");
 }
 

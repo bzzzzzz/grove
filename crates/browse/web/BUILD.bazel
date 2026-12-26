@@ -1,0 +1,9 @@
+load("//tools/bazel:web.bzl", "web_app")
+
+web_app(
+    programs = [
+        "//crates/browse:grove-browse",
+        "//crates/grove:grove_bin",
+    ],
+    server = "grove-browse",
+)

@@ -1,0 +1,30 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("//tools/bazel:web.bzl", "web_checks")
+
+npm_link_all_packages(name = "node_modules")
+
+js_library(
+    name = "sources",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "BUILD.bazel",
+            "node_modules/**",
+        ],
+    ),
+    visibility = ["//visibility:public"],
+    deps = [":node_modules"],
+)
+
+# The package that the apps name in their package.json.
+alias(
+    name = "pkg",
+    actual = ":sources",
+    visibility = ["//visibility:public"],
+)
+
+web_checks(
+    "shared",
+    [":sources"],
+)

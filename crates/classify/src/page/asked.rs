@@ -50,6 +50,15 @@ impl Asked {
         }
     }
 
+    /// The paths in the graph that the agent is being asked about.
+    pub fn open(&self, root: &Path) -> Vec<String> {
+        let questions = self.questions();
+        let open = questions
+            .iter()
+            .filter(|((at, _), question)| at == root && question.end.is_none());
+        open.map(|((_, path), _)| path.clone()).collect()
+    }
+
     /// Says on each item of the list whether the agent is being asked about it, and why nothing came of the last time
     /// while the record is as it was then. Returns where the captures went that were filed, as `{from, to}`.
     pub fn tell(&self, root: &Path, items: &mut [Value]) -> Vec<Value> {

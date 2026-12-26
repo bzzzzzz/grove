@@ -125,7 +125,7 @@ end at a stable state rather than failing or stuck, with its baseline taken on t
 
 ## How it's built
 
-Rust and TypeScript, in this repository. Upheap's code comes in as a workspace of its own, `upheap/`, beside this
+Rust and TypeScript, in this repository. Upheap's code came in as a workspace of its own, `upheap/`, beside this
 one's: its crates keep their own versions of the libraries they share with `grove`, and nothing in it links `grove`'s
 crates. It is then cut down to one person. The server becomes an extension, `grove-upheap`, which the service keeps
 running and which serves the API and the web app on localhost. The command stays `upheap`, since agents and the skills

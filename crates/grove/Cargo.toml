@@ -28,3 +28,4 @@ ulid = { workspace = true }
 
 [dev-dependencies]
 googletest = { workspace = true }
+grove-testing = { workspace = true }

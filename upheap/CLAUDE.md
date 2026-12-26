@@ -19,12 +19,11 @@ the web app on a graph, for one person.
 - `crates/grove-upheap`: the `grove-upheap` binary, Grove's extension `grove upheap`: the server on a graph for one
   person (`serve`), its setup (`setup`), the web app's one-time link (`url`, `open`), how much waits (`status`), and the
   `openapi` subcommand. Embeds the web app. Depends on `api`, `service`, `store` and `graph`.
-- `../crates/local`: in the root workspace, what the local servers of Grove's extensions share. `domain` finds a
+- `../crates/local`: what the local servers of Grove's extensions share. `domain` finds a
   document's blocks with it (without its feature `http`, so no IO), `api` serves HTML blocks with it, and `grove-upheap`
   the web app and the one-time codes.
 - `web/`: React + TanStack Query client, with types generated from `openapi.json`. What renders a document (Markdown,
   diagrams, HTML blocks) and the theme's tokens are in the root's `web/shared/`, shared with the other web apps.
-  Packages install with `npm ci` at the repository's root, an npm workspace.
 
 Build, run and check commands are in [README.md](README.md).
 

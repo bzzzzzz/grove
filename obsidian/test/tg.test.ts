@@ -1,15 +1,16 @@
-// What is asked of the real `grove`, the one `cargo build` makes, on a graph in a temporary folder.
+// What is asked of the real `grove`, the one Bazel built, or `cargo build`, on a graph in a temporary folder.
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { findFile } from "../src/place.ts";
 import { describeField, listTypes } from "../src/types.ts";
 import { readValue } from "../src/value.ts";
 
-process.env.PATH = [join(import.meta.dirname, "../../target/debug"), process.env.PATH].join(delimiter);
+const programs = resolve(process.env.GROVE_TEST_PROGRAMS ?? join(import.meta.dirname, "../../target/debug"));
+process.env.PATH = [programs, process.env.PATH].join(delimiter);
 // Read after the PATH is set, as it is when the app starts.
 const { describe, findRoot, get, query } = await import("../src/tg.ts");
 

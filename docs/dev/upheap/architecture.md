@@ -35,7 +35,7 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 | Auth          | An own session table with hashed random tokens for the web app, started by a one-time link `grove upheap open` makes; personal tokens for the CLI and for machines with no browser |
 | Web app       | React, Vite, TanStack Query and Router, Tailwind, React Aria Components, Motion; embedded in the binary with rust-embed                                                            |
 | Observability | `tracing` with JSON logs, request IDs, `/healthz` and `/readyz`                                                                                                                    |
-| Testing       | `cargo test` with googletest matchers, proptest for ranking invariants, MySQL and Postgres containers in CI, Playwright end to end                                                 |
+| Testing       | Rust tests with googletest matchers, proptest for ranking invariants, Playwright end to end, all run by Bazel                                                                      |
 | Packaging     | `grove-upheap`, an extension of Grove with the web app embedded in it; the CLI is a static binary of its own                                                                       |
 
 ## Workspace

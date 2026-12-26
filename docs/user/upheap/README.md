@@ -16,8 +16,8 @@ cargo install --path upheap/crates/grove-upheap
 cargo install --path upheap/crates/cli
 ```
 
-A `grove-upheap` built this way has no web app in it unless `upheap/web` was built first (`npm ci` at the
-repository's root, then `npm run build` there); the API and the command line work either way.
+A `grove-upheap` built this way has no web app in it unless `upheap/web` was built first (`pnpm install`, then
+`pnpm run build` there); the API and the command line work either way.
 
 ## 2. Sign in
 

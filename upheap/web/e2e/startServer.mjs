@@ -3,17 +3,16 @@
 // stops it, then removes the home.
 //
 // `E2E_SERVER_BINARY` is the `grove-upheap` binary, and `GROVE_BIN` the `grove` it reads and writes the graph with; both
-// default to the debug builds in the workspaces' `target` directories.
+// default to what globalSetup.ts builds.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const upheap = fileURLToPath(new URL("../..", import.meta.url));
-const server =
-  process.env.E2E_SERVER_BINARY ?? resolve(upheap, process.env.CARGO_TARGET_DIR ?? "target", "debug", "grove-upheap");
-const grove = process.env.GROVE_BIN ?? resolve(upheap, "..", "target", "debug", "grove");
+const programs = fileURLToPath(new URL("../../../bazel-bin/upheap/web/e2e_programs", import.meta.url));
+const server = process.env.E2E_SERVER_BINARY ?? resolve(programs, "grove-upheap");
+const grove = process.env.GROVE_BIN ?? resolve(programs, "grove");
 const port = process.env.E2E_PORT ?? "8139";
 const token = process.env.GROVE_UPHEAP_TOKEN;
 if (!token) throw new Error("GROVE_UPHEAP_TOKEN is not set: playwright.config.ts gives it");
@@ -24,7 +23,7 @@ mkdirSync(graph);
 const made = spawnSync(grove, ["init", graph], { stdio: "inherit" });
 if (made.status !== 0) {
   rmSync(home, { recursive: true, force: true });
-  throw new Error(`${grove} init failed: build it with cargo build -p grove at the repository root`);
+  throw new Error(`${grove} init failed: build it with bazelisk build //upheap/web:e2e_programs`);
 }
 mkdirSync(join(home, ".config/typed-graph"), { recursive: true });
 writeFileSync(

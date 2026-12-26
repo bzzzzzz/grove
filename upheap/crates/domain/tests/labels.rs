@@ -20,7 +20,7 @@ fn labels() -> Vec<&'static str> {
 #[gtest]
 fn no_other_crate_writes_a_domain_label_as_a_literal() -> io::Result<()> {
     // Arrange
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let crates = PathBuf::from(grove_testing::repository("upheap/crates"));
     let quoted: Vec<String> = labels().into_iter().map(|label| format!("\"{label}\"")).collect();
     let mut files = Vec::new();
     for entry in fs::read_dir(&crates)? {
@@ -29,6 +29,9 @@ fn no_other_crate_writes_a_domain_label_as_a_literal() -> io::Result<()> {
             collect_sources(&dir.join("src"), &mut files)?;
         }
     }
+
+    // Else a run without the sources would pass.
+    assert_that!(files.len(), gt(100));
 
     // Act
     let mut copies = Vec::new();

@@ -1,0 +1,39 @@
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+load("//tools/bazel:programs.bzl", "programs_folder")
+
+# The one list of the programs that a release and Grove.app carry.
+PROGRAMS = [
+    "//crates/browse:grove-browse",
+    "//crates/classify:grove-classify",
+    "//crates/grove:grove_bin",
+    "//crates/home:grove-home",
+    "//crates/remote:grove-remote",
+    "//crates/remote:grove-share",
+    "//crates/telegram:grove-telegram",
+    "//upheap/crates/cli:upheap",
+    "//upheap/crates/grove-upheap:grove-upheap_bin",
+]
+
+programs_folder(
+    name = "programs",
+    programs = PROGRAMS,
+    visibility = ["//app:__pkg__"],
+)
+
+pkg_files(
+    name = "program_files",
+    srcs = PROGRAMS,
+    attributes = pkg_attributes(mode = "0755"),
+)
+
+# With the licences and the README beside the programs and no enclosing folder: `grove` finds its extensions in its own
+# folder, so they stay together.
+pkg_tar(
+    name = "grove",
+    srcs = [
+        ":program_files",
+        "//:documents",
+    ],
+    extension = "tar.gz",
+)

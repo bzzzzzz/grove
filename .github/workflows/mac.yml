@@ -1,5 +1,6 @@
-# The Mac app and the programs it carries. Apart from ci.yml, and only when one of them may have changed: GitHub is short
-# of Macs now and then and cancels a job that found none, which says nothing about the code.
+# The Mac app: its Swift, its tests and its bundle, which need a Mac with Xcode. Nothing else runs here, and only when
+# the app may have changed: GitHub is short of Macs now and then and cancels a job that found none, which says nothing
+# about the code. The programs that the app carries are tested on Linux (ci.yml), and release.yml puts them in it.
 name: mac
 
 on:
@@ -7,16 +8,11 @@ on:
   pull_request:
     paths: &paths
       - app/**
-      - crates/**
-      - upheap/**
-      - web/**
-      - Cargo.toml
-      - Cargo.lock
-      - package.json
-      - package-lock.json
-      - rust-toolchain.toml
-      - scripts/release/build-programs.sh
-      - scripts/release/version.sh
+      - .bazelrc
+      - .bazelversion
+      - MODULE.bazel
+      - MODULE.bazel.lock
+      - .github/actions/bazel/**
       - .github/workflows/mac.yml
       - "!**/*.md"
   push:
@@ -34,9 +30,10 @@ concurrency:
 jobs:
   mac:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - working-directory: app
-        run: swift build && swift test && bash build-app.sh
+      - uses: ./.github/actions/bazel
+        with:
+          name: app
+      - run: bazelisk test --config=ci //app:core_test //app:bundle

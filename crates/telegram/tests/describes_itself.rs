@@ -2,14 +2,12 @@
 
 use googletest::prelude::*;
 use serde_json::Value;
-use std::path::Path;
 use std::process::Command;
 
 #[gtest]
 fn grove_reads_what_it_says_of_itself() {
     let home = tempfile::tempdir().expect("a folder");
-    let grove = Path::new(env!("CARGO_BIN_EXE_grove-telegram")).with_file_name("grove");
-    assert!(grove.exists(), "build grove first: cargo build -p grove");
+    let grove = grove_testing::program("grove");
 
     let output = Command::new(grove)
         .arg("extensions")

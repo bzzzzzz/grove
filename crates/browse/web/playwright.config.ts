@@ -1,6 +1,6 @@
 // The reader's golden paths in a browser, against `grove browse serve` with the built web app embedded, over graphs
 // made fresh for each worker (`e2e/fixtures.ts`). CI runs the desktop project; the phone one runs with
-// `npx playwright test` on a developer's machine.
+// `pnpm exec playwright test` on a developer's machine.
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({

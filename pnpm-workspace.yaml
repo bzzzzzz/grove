@@ -1,0 +1,51 @@
+# Every JavaScript package of the repository, with one lock file. Bazel reads the versions from it.
+packages:
+  - web/shared
+  - upheap/web
+  - crates/browse/web
+  - crates/classify/web
+  - crates/home/web
+  - obsidian
+# Bazel's rules lay packages out like this, so that a package which isn't declared fails here too.
+hoist: false
+# No package runs a script when it is installed.
+allowBuilds:
+  esbuild: false
+# Their types use React's, which they don't say. Without it, what they export is `any` to the compiler.
+packageExtensions:
+  "@react-types/shared":
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
+  "@tanstack/react-router":
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
+  "framer-motion":
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
+  "react-aria":
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
+  "react-aria-components":
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
+  "react-stately":
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true

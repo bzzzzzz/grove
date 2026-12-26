@@ -14,11 +14,8 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// `grove`, beside `grove-browse`, where `cargo build` of the workspace puts it.
 fn grove() -> PathBuf {
-    let grove = Path::new(env!("CARGO_BIN_EXE_grove-browse")).with_file_name("grove");
-    assert!(grove.exists(), "build grove first: cargo build -p grove");
-    grove
+    grove_testing::program("grove").into()
 }
 
 /// A home with two graphs, Notes and Other, a third named that doesn't exist, and the reader's port.
@@ -121,6 +118,8 @@ impl Home {
                 panic!("the server ended with {status}: {}", running.log());
             }
             if TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
+                // It has its port before the secret that `url` needs, and answers once it has both.
+                self.get("/");
                 return running;
             }
             std::thread::sleep(Duration::from_millis(50));

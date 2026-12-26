@@ -58,14 +58,15 @@ impl Home {
         }
         home.write("bin/x", "");
         home.write("path/x", "");
-        fs::copy(env!("CARGO_BIN_EXE_grove"), home.path("bin/grove")).expect("a copy of grove");
+        fs::copy(grove_testing::program("grove"), home.path("bin/grove")).expect("a copy of grove");
+        make_executable(&home.path("bin/grove"));
         home.configure(config);
         // As `security`, with an item in a file: its name is `<service>.<account>`.
         home.program(
             "security",
             r#"if [ "$1" = -i ]; then read -r command; set -- $command
   [ "$1 $2 $3 $5 $7" = "add-generic-password -U -s -a -X" ] || exit 2
-  printf %s "$8" | xxd -r -p > "$HOME/$4.$6"; exit; fi
+  printf %s "$8" | perl -ne 'print pack(q(H*), $_)' > "$HOME/$4.$6"; exit; fi
 echo "$@" >> "$HOME/security-calls"
 [ -e "$HOME/$3.$5" ] || exit 44
 [ "$6" = -w ] && cat "$HOME/$3.$5" && echo; exit 0"#,

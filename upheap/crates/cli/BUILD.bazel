@@ -1,0 +1,17 @@
+load("@crates//cli:data.bzl", "all_crate_deps", "crate_data")
+load("//tools/bazel:cargo.bzl", "cargo_crate")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//upheap/crates:__pkg__"],
+)
+
+cargo_crate(
+    compile_data = ["//plugins/upheap"],
+    crate = crate_data(),
+    programs = ["//crates/grove:grove_bin"],
+    shards = {"work_run": 4},
+    test_data = ["//plugins/upheap"],
+    deps = all_crate_deps,
+)

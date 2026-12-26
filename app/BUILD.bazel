@@ -1,0 +1,103 @@
+load("@cargo_packages//:packages.bzl", "PACKAGES")
+load("@rules_apple//apple:macos.bzl", "macos_application", "macos_unit_test")
+load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
+load("@rules_swift//swift:swift_library.bzl", "swift_library")
+load(":app.bzl", "grove_app")
+
+# Everything here needs a Mac with Xcode, so `//...` leaves it out elsewhere.
+MACOS = ["@platforms//os:macos"]
+
+# As `platforms` in Package.swift, and in the cask.
+MINIMUM_MACOS = "14.0"
+
+[
+    swift_library(
+        name = module,
+        testonly = module.endswith("Tests"),
+        srcs = glob(["%s/%s/**/*.swift" % (folder, module)]),
+        copts = [
+            "-swift-version",
+            "6",
+        ],
+        module_name = module,
+        tags = ["manual"],
+        target_compatible_with = MACOS,
+        deps = deps,
+    )
+    for folder, module, deps in [
+        ("Sources", "GroveCore", []),
+        (
+            "Sources",
+            "GroveTools",
+            [":GroveCore"],
+        ),
+        (
+            "Sources",
+            "Grove",
+            [
+                ":GroveCore",
+                ":GroveTools",
+            ],
+        ),
+        (
+            "Tests",
+            "GroveCoreTests",
+            [
+                ":GroveCore",
+                ":GroveTools",
+            ],
+        ),
+    ]
+]
+
+macos_unit_test(
+    name = "core_test",
+    size = "medium",
+    minimum_os_version = MINIMUM_MACOS,
+    target_compatible_with = MACOS,
+    deps = [":GroveCoreTests"],
+)
+
+apple_bundle_version(
+    name = "version",
+    build_version = PACKAGES["crates/grove"]["version"],
+    tags = ["manual"],
+)
+
+# `:app` builds it. By itself `//...` leaves it out, as off a Mac Bazel would look for its tools before skipping it.
+macos_application(
+    name = "bundle",
+    bundle_id = "org.typed-graph.grove",
+    bundle_name = "Grove",
+    infoplists = ["Info.plist"],
+    minimum_os_version = MINIMUM_MACOS,
+    resources = glob(["Resources/*"]),
+    tags = ["manual"],
+    target_compatible_with = MACOS,
+    version = ":version",
+    deps = [":Grove"],
+)
+
+# Grove.app with the programs it runs, signed ad hoc, as a zip archive.
+grove_app(
+    name = "app",
+    bundle = ":bundle",
+    programs = "//packaging:programs",
+    target_compatible_with = MACOS,
+)
+
+# Swift needs Apple's own compiler for C, and the Rust programs are built with LLVM's, which is the same everywhere. Only
+# the rules for Apple's bundles set the oldest macOS, which tells the two apart.
+config_setting(
+    name = "for_a_bundle",
+    values = {"macos_minimum_os": MINIMUM_MACOS},
+)
+
+toolchain(
+    name = "apple_cc_toolchain",
+    exec_compatible_with = MACOS,
+    target_compatible_with = MACOS + ["@platforms//cpu:arm64"],
+    target_settings = [":for_a_bundle"],
+    toolchain = "@apple_support//toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)

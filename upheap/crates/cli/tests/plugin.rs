@@ -9,21 +9,19 @@ use common::TestServer;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-const HOOK: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../plugins/upheap/hooks/session-start.sh"
-);
+const HOOK: &str = "plugins/upheap/hooks/session-start.sh";
 
 /// What the hook prints, with `upheap` on the PATH or without, and with these variables set.
 async fn start(has_upheap: bool, variables: &[(&str, &str)]) -> Result<String> {
     let home = tempfile::tempdir()?;
-    let bin = Path::new(env!("CARGO_BIN_EXE_upheap")).parent().context("its folder")?;
+    let program = grove_testing::program("upheap");
+    let bin = Path::new(&program).parent().context("its folder")?;
     let path = if has_upheap {
         format!("{}:/usr/bin:/bin", bin.display())
     } else {
         "/usr/bin:/bin".to_owned()
     };
-    let output = tokio::process::Command::new(HOOK)
+    let output = tokio::process::Command::new(grove_testing::repository(HOOK))
         .env_clear()
         .env("HOME", home.path())
         .env("PATH", path)

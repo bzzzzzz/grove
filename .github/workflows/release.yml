@@ -15,15 +15,17 @@ on:
       - .github/workflows/release.yml
       - scripts/release/**
       - packaging/**
-      - app/build-app.sh
+      - app/assemble.sh
+      - app/BUILD.bazel
       # A new dependency can break the static Linux build.
       - Cargo.toml
       - Cargo.lock
-      - crates/*/Cargo.toml
+      - "**/Cargo.toml"
       - rust-toolchain.toml
-      - upheap/Cargo.toml
-      - upheap/Cargo.lock
-      - upheap/crates/*/Cargo.toml
+      - .bazelrc
+      - .bazelversion
+      - MODULE.bazel
+      - tools/bazel/**
   workflow_dispatch:
 
 permissions:
@@ -32,9 +34,6 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  CARGO_TERM_COLOR: always
 
 jobs:
   version:
@@ -62,9 +61,35 @@ jobs:
             exit 1
           fi
 
-  build:
-    name: build ${{ matrix.target }}
+  # The programs of every platform are built on Linux, by one compiler for all of them: Macs are few and slow to get.
+  programs:
+    name: programs ${{ matrix.target }}
     needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the programs
+        run: |
+          bazelisk build --config=ci --config=release --remote_download_outputs=toplevel --disk_cache= \
+            --platforms="@rules_rs//rs/platforms:$TARGET" //packaging:grove
+          mkdir dist
+          cp bazel-bin/packaging/grove.tar.gz "dist/grove-$TARGET.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  try:
+    name: try ${{ matrix.target }}
+    needs: [version, programs]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -76,35 +101,16 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.version.outputs.version }}
-      # For the C in dependencies, such as SQLite.
-      CC_x86_64_unknown_linux_musl: musl-gcc
-      CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          node-version: 24
-      - name: Install Rust
-        run: |
-          rustup toolchain install
-          rustup target add "$TARGET"
-
-      - name: Build the programs and Grove.app
-        if: runner.os == 'macOS'
-        run: |
-          bash app/build-app.sh
-          mkdir -p dist
-          ditto -c -k --keepParent app/.build/Grove.app "dist/Grove.app-$TARGET.zip"
-          cp -R app/.build/Grove.app/Contents/Helpers programs
-
-      - name: Build the programs
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
-          scripts/release/build-programs.sh programs "$TARGET"
-
+          name: build-${{ matrix.target }}
+          path: dist
       - name: Try the programs
         run: |
+          mkdir programs && tar -xzf "dist/grove-$TARGET.tar.gz" -C programs
+          rm programs/{README.md,LICENSE-MIT,LICENSE-APACHE}
           for program in programs/*; do "$program" --version; done
           [ "$(programs/grove --version)" = "grove $VERSION" ]
           mkdir graph && echo "A good one on joints." > graph/Woodwork.md
@@ -123,16 +129,24 @@ jobs:
             fi
           done
 
-      - run: scripts/release/package.sh "$TARGET" programs dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Build Grove.app
+        if: runner.os == 'macOS'
+        run: |
+          command -v bazelisk || brew install bazelisk
+          options=(--config=ci --config=release --remote_download_outputs=toplevel --disk_cache=)
+          bazelisk build "${options[@]}" //app:bundle
+          # Not in bazel-bin: the rules for Apple's bundles have a folder of their own.
+          app/assemble.sh "$(bazelisk cquery "${options[@]}" --output=files //app:bundle)" programs "$PWD/Grove.app-$TARGET.zip"
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-${{ matrix.target }}
-          path: dist/
+          name: build-app
+          path: Grove.app-*.zip
           if-no-files-found: error
 
   # On every run, so a pull request installs the cask too, from the archive it built.
   cask:
-    needs: [version, build]
+    needs: [version, try]
     runs-on: macos-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}

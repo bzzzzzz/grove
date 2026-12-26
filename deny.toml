@@ -1,4 +1,4 @@
-# cargo-deny, for the scheduled advisories check (.github/workflows/advisories.yml):
+# cargo-deny, by hand:
 #
 #     cargo deny check advisories sources
 #

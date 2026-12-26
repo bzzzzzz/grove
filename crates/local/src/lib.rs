@@ -1,5 +1,5 @@
 //! What the local web servers of Grove's extensions share: `grove browse`, `grove classify` and
-//! `grove upheap`, which is a workspace of its own and uses this crate by path. Each server keeps its own routes, errors and log.
+//! `grove upheap`, whose crates are in `upheap/`. Each server keeps its own routes, errors and log.
 //!
 //! - [`fences`]: the `mermaid` and `html` blocks of a Markdown text.
 //! - [`record_file`], [`blocks`]: a record's own file, and the parts of its text.

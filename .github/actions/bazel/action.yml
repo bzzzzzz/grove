@@ -1,0 +1,37 @@
+name: Bazel with a cache
+description: Installs Bazelisk where it is missing, and keeps what Bazel built, tested and downloaded between runs.
+
+inputs:
+  name:
+    description: Of the job. Each has a cache of its own, as they build different things.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: command -v bazelisk || brew install bazelisk
+    # GitHub drops the oldest caches over 10 GB, and one that a pull request saves helps only itself. So only main saves,
+    # which the first of these does when the job has passed.
+    - if: github.ref == 'refs/heads/main'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/grove-bazel
+          ~/.cache/grove-bazel-downloads
+        key: bazel-${{ runner.os }}-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: bazel-${{ runner.os }}-${{ inputs.name }}-
+    - if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cache/grove-bazel
+          ~/.cache/grove-bazel-downloads
+        key: bazel-${{ runner.os }}-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: bazel-${{ runner.os }}-${{ inputs.name }}-
+    # Many tests at once watch folders, and Linux gives a person 128 watchers.
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: sudo sysctl -w fs.inotify.max_user_instances=1024
+    - shell: bash
+      run: touch "$RUNNER_TEMP/bazel-started"

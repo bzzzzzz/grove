@@ -50,7 +50,7 @@ impl Setup {
 
     /// Run in the home folder, which is no graph.
     fn capture(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_grove"))
+        Command::new(grove_testing::program("grove"))
             .arg("capture")
             .args(args)
             .env("HOME", self.dir.path())

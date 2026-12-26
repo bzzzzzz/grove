@@ -1,11 +1,13 @@
+# Build and test with Bazel, not Cargo: `bazelisk test //...` (docs/dev/building.md). Bazel reads the crates, their
+# features and their versions from here and from Cargo.lock, so a dependency is still added here, with `cargo add`. Cargo
+# itself is for that and for editors: it doesn't know the web apps that some programs embed, nor what a test needs.
 [workspace]
-members = ["crates/ask", "crates/browse", "crates/classify", "crates/contents", "crates/core", "crates/files", "crates/grove", "crates/home", "crates/local", "crates/remote", "crates/telegram"]
+members = ["crates/ask", "crates/browse", "crates/classify", "crates/contents", "crates/core", "crates/files", "crates/grove", "crates/home", "crates/local", "crates/remote", "crates/telegram", "crates/testing", "upheap/crates/api", "upheap/crates/api-types", "upheap/crates/cli", "upheap/crates/domain", "upheap/crates/graph", "upheap/crates/grove-upheap", "upheap/crates/service", "upheap/crates/store"]
 resolver = "3"
-# Upheap's code is a workspace of its own.
-exclude = ["upheap"]
 
 [workspace.package]
 edition = "2024"
+rust-version = "1.95"
 version = "0.5.0"
 license = "MIT OR Apache-2.0"
 publish = false
@@ -16,17 +18,18 @@ base64 = "0.23.1"
 calamine = "0.41.0"
 caseless = "0.2.2"
 clap = { version = "4.6.10", features = ["derive"] }
-# As loose as Upheap's workspace needs, which locks its own versions.
 getrandom = "0.4"
 futures-util = { version = "0.3", default-features = false }
 googletest = "0.14.4"
 hayro = "0.10.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 indexmap = { version = "2.15.0", features = ["serde"] }
-jiff = "1.1.1"
+# With its own time zones, for a machine that has none.
+jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
 mail-parser = "0.11"
 mime_guess = "2.0.5"
-rust-embed = "8.14.0"
+# The web apps are in the program in every build: a path to them would hold only on the computer that built it.
+rust-embed = { version = "8.14.0", features = ["debug-embed"] }
 notify = "9.0.1"
 quick-xml = "0.42.0"
 rpassword = "7.4.0"
@@ -44,7 +47,7 @@ tokio = { version = "1.54.1", features = ["fs", "macros", "net", "process", "rt-
 toml = { version = "1.2.3", features = ["preserve_order"] }
 toml_edit = "0.25.22"
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 ulid = "3.0.0"
 unicode-general-category = "1.1.0"
 unicode-normalization = "0.1.26"
@@ -57,7 +60,56 @@ grove-home = { path = "crates/home" }
 grove-local = { path = "crates/local", default-features = false }
 # Without `net` it is only what `grove` hands to `grove-remote`.
 grove-remote = { path = "crates/remote", default-features = false }
+grove-testing = { path = "crates/testing" }
 typed-graph-ask = { path = "crates/ask" }
 typed-graph-contents = { path = "crates/contents" }
 typed-graph-core = { path = "crates/core" }
 typed-graph-files = { path = "crates/files" }
+
+# Upheap's crates, and what only they use.
+domain = { path = "upheap/crates/domain" }
+store = { path = "upheap/crates/store", default-features = false }
+service = { path = "upheap/crates/service" }
+api = { path = "upheap/crates/api" }
+api-types = { path = "upheap/crates/api-types" }
+graph = { path = "upheap/crates/graph" }
+cli = { path = "upheap/crates/cli" }
+anyhow = "1"
+# The CLI's config and data directories.
+dirs = "6"
+http-body-util = "0.1"
+owo-colors = "4"
+proptest = "1"
+rand = "0.9"
+# The CLI's HTTP client. rustls with ring, which sea-orm's driver already uses, and both the bundled and the system's
+# root certificates, so a self-hosted server with a private CA works.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots"] }
+sea-orm = { version = "2.0", default-features = false, features = ["macros", "runtime-tokio-rustls", "with-json"] }
+sea-orm-migration = { version = "2.0", default-features = false, features = ["runtime-tokio-rustls"] }
+# Query strings; already in the tree through axum and reqwest.
+serde_urlencoded = "0.7"
+# Word diffs of edited texts in history.
+similar = { version = "2", default-features = false, features = ["text"] }
+# Reading other processes' environment and working directory, which std can't and `unsafe` is forbidden: ending what an
+# agent run left running.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tower = "0.5"
+# `api` adds `trace` and `timeout`.
+tower-http = { version = "0.6", features = ["request-id", "util"] }
+utoipa = { version = "5", features = ["uuid"] }
+utoipa-axum = "0.2"
+uuid = { version = "1", features = ["v7", "serde"] }
+# The machine's hostname, which `work run` names the agent with.
+whoami = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

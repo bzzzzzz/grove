@@ -657,7 +657,12 @@ fn it_ends_when_asked_though_the_agent_is_thinking() {
 
     expect_eq!(status.success(), true);
     expect_that!(start.elapsed(), lt(Duration::from_secs(10)));
-    expect_eq!(TcpStream::connect(("127.0.0.1", site.port)).is_err(), true);
+    // The agent's process has the server's socket too, for the moment between its start and the program it becomes.
+    let answers = || TcpStream::connect(("127.0.0.1", site.port)).is_ok();
+    while answers() && start.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(20));
+    }
+    expect_eq!(answers(), false);
 }
 
 #[gtest]

@@ -1,0 +1,12 @@
+load("@crates//grove-remote:data.bzl", "all_crate_deps", "crate_data")
+load("//tools/bazel:cargo.bzl", "cargo_crate")
+
+cargo_crate(
+    crate = crate_data(),
+    programs = [
+        "//crates/browse:grove-browse",
+        "//crates/classify:grove-classify",
+        "//crates/grove:grove_bin",
+    ],
+    deps = all_crate_deps,
+)

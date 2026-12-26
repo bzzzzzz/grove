@@ -29,7 +29,7 @@ impl Home {
 
     /// The exit code and what it printed, on both outputs.
     fn notify(&self, chain: Option<&str>, input: &str) -> (Option<i32>, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_grove"));
+        let mut command = Command::new(grove_testing::program("grove"));
         command
             .arg("notify")
             .env("HOME", self.0.path())

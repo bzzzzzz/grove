@@ -1,7 +1,7 @@
 # End-to-end tests
 
 CI runs these without retries, on slower machines, at the desktop width; run the tablet and phone projects too before handing work
-back (`npx playwright test`). A check that depends on
+back (`pnpm exec playwright test`). A check that depends on
 timing fails someone's pull request later, and phone and tablet show it first. The configs set no `retries`, so it's
 Playwright's default of 0; don't add retries to hide a flake.
 
@@ -39,7 +39,7 @@ what only the new state shows, such as the Reopen button.
 
 When the browser is the slow part, slow the CPU in the test with
 `(await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 12 })`, then run
-`npx playwright test e2e/<file>.spec.ts --repeat-each 10 --project phone`.
+`pnpm exec playwright test e2e/<file>.spec.ts --repeat-each 10 --project phone`.
 
 When the server is the slow part, as in a flake that shows only under a full run, CPU throttling won't reproduce it:
 hold the suspected request instead, with a temporary

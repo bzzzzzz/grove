@@ -16,13 +16,12 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-/// `grove`, beside the extensions, where `cargo build` of the workspace puts it.
+/// `grove`, beside the extensions.
 fn grove() -> PathBuf {
-    let grove = Path::new(env!("CARGO_BIN_EXE_grove-share")).with_file_name("grove");
-    for name in ["grove", "grove-browse", "grove-classify"] {
-        assert!(grove.with_file_name(name).exists(), "build {name} first: cargo build");
+    for name in ["grove-browse", "grove-classify"] {
+        grove_testing::program(name);
     }
-    grove
+    grove_testing::program("grove").into()
 }
 
 /// A port that nothing listens on, and that no other test here gets. Asked by connecting: a listener opened here could be

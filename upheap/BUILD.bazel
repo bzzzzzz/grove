@@ -1,0 +1,17 @@
+load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
+
+genrule(
+    name = "openapi",
+    outs = ["generated/openapi.json"],
+    cmd = "$(execpath //upheap/crates/grove-upheap:grove-upheap_bin) openapi > $@",
+    tools = ["//upheap/crates/grove-upheap:grove-upheap_bin"],
+    visibility = ["//upheap/web:__pkg__"],
+)
+
+# The API as the code has it: `bazelisk run //upheap:api` writes this file and the web app's types, and a test of each
+# fails when it is old.
+write_source_files(
+    name = "api",
+    additional_update_targets = ["//upheap/web:api"],
+    files = {"openapi.json": ":openapi"},
+)

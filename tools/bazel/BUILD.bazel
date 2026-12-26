@@ -1,0 +1,16 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+exports_files([
+    "cargo_test.sh",
+    "e2e_test.sh",
+])
+
+sh_test(
+    name = "versions_test",
+    size = "small",
+    srcs = ["versions_test.sh"],
+    data = [
+        "//:MODULE.bazel",
+        "//:rust-toolchain.toml",
+    ],
+)

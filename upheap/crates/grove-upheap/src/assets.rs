@@ -16,7 +16,7 @@ struct WebAssets;
 static WEB_APP: LazyLock<WebApp> = LazyLock::new(|| {
     WebApp::new(
         |path| WebAssets::get(path).map(|file| file.data),
-        "The web app wasn't built into this binary. Run `npm run build` in web/ and rebuild.",
+        "The web app wasn't built into this binary. Build it with bazelisk, or run `pnpm run build` in web/ and rebuild.",
     )
 });
 

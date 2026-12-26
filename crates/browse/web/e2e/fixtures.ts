@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base } from "@playwright/test";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const serverBinary = process.env.E2E_SERVER_BINARY ?? join(repository, "target/debug/grove-browse");
-const groveBinary = process.env.GROVE_BIN ?? join(repository, "target/debug/grove");
+// Where globalSetup.ts leaves them.
+const programs = join(repository, "bazel-bin/crates/browse/web/e2e_programs");
+const serverBinary = process.env.E2E_SERVER_BINARY ?? join(programs, "grove-browse");
+const groveBinary = process.env.GROVE_BIN ?? join(programs, "grove");
 
 /** A 1×1 PNG, so the image has a size once loaded. */
 const PNG = Buffer.from(

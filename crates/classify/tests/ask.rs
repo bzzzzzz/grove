@@ -1,6 +1,6 @@
 //! `grove classify ask`, run as `grove` runs it: the built executable on a graph, with a shell script as the agent.
 //!
-//! The `grove` is the one built next to `grove-classify`, which `cargo test --workspace` builds.
+//! The `grove` is the one built next to `grove-classify`, which Bazel and `cargo test --workspace` build.
 
 mod common;
 

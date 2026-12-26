@@ -251,6 +251,9 @@ export async function editContext(page: Page): Promise<Locator> {
 export async function saveContext(page: Page, text: string) {
   const scope = isPhone(page) ? page.getByRole("dialog", { name: "Context", exact: true }) : itemPane(page);
   await scope.getByRole("button", { name: "Save", exact: true }).click();
+  // Once the save landed, the form goes and focus returns. The text alone is in the form before that, and what a test
+  // did meanwhile would lose the focus.
+  await expect(itemPane(page).getByRole("button", { name: "Edit context", exact: true })).toBeFocused();
   await expect(itemPane(page).getByRole("region", { name: "Context", exact: true })).toContainText(text);
 }
 

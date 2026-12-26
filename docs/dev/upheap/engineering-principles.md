@@ -177,11 +177,11 @@ and use cases. **Operations** are functions that do one job and return a result.
 
 #### Tooling
 
-1. **Clippy and rustfmt are law.** CI runs `cargo clippy --workspace --all-targets --locked -- -D warnings` and
-   `cargo fmt --all --check`. rustfmt uses edition 2024 and a maximum width of 120. Allow a lint only locally, with
+1. **Clippy and rustfmt are law.** CI runs both on every crate, with every warning an error
+   ([building.md](../building.md)). rustfmt uses edition 2024 and a maximum width of 120. Allow a lint only locally, with
    a comment explaining why.
 2. **Workspace dependencies.** Versions are declared once, in the root `Cargo.toml`; member crates use
-   `{ workspace = true }`. `Cargo.lock` is committed and CI builds with `--locked`.
+   `{ workspace = true }`. `Cargo.lock` is committed, and CI builds what it says.
 3. **Features for optional parts:** a database driver, profiling, a build that leaves a subsystem out. Not runtime
    flags.
 4. **No `unsafe`.** `#![forbid(unsafe_code)]` in every crate. A dependency that expands to `unsafe` in your code,

@@ -76,7 +76,7 @@ impl Home {
     }
 
     fn command(&self, graph: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_grove"));
+        let mut command = Command::new(grove_testing::program("grove"));
         command
             .arg("--graph")
             .arg(self.path(graph))

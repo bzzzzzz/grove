@@ -80,7 +80,7 @@ pub(crate) fn to_item_dto(mut view: ItemView, as_of: Timestamp, tz: &TimeZone) -
         impact: item.impact.map(SizeDto::from),
         due: item.due.map(|due| {
             let view = describe_due(due, as_of, tz);
-            let date = due.at.to_jiff().to_zoned(tz.clone()).date().to_string();
+            let date = due.at.to_jiff().to_zoned_datetime(tz.clone()).date().to_string();
             DueDto {
                 at: due.at.as_millis(),
                 date,

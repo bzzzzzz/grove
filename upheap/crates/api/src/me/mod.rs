@@ -524,7 +524,7 @@ fn to_agent_item_dto(item: &Item) -> WaitingItemDto {
 
 fn to_result_row_dto(row: ResultRow, as_of: Timestamp, tz: &TimeZone) -> ResultRowDto {
     let ended = row.ended;
-    let local = ended.at.to_jiff().to_zoned(tz.clone());
+    let local = ended.at.to_jiff().to_zoned_datetime(tz.clone());
     let reached_label = ended.reached.map(|reached| match reached {
         RunReached::WithContext => "with context".to_owned(),
         RunReached::Defined if row.goal == Goal::WithContext => {

@@ -1,0 +1,13 @@
+load("@crates//api-types:data.bzl", "all_crate_deps", "crate_data")
+load("//tools/bazel:cargo.bzl", "cargo_crate")
+
+filegroup(
+    name = "sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//upheap/crates:__pkg__"],
+)
+
+cargo_crate(
+    crate = crate_data(),
+    deps = all_crate_deps,
+)

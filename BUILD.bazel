@@ -1,0 +1,26 @@
+load("@npm//:defs.bzl", "npm_link_all_packages")
+
+npm_link_all_packages(name = "node_modules")
+
+exports_files([
+    "MODULE.bazel",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "clippy.toml",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+])
+
+# What goes beside the programs in a release.
+filegroup(
+    name = "documents",
+    srcs = [
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "README.md",
+    ],
+    visibility = ["//packaging:__pkg__"],
+)

@@ -2,11 +2,8 @@
   "name": "typed-graph-web",
   "private": true,
   "license": "MIT OR Apache-2.0",
-  "workspaces": [
-    "web/shared",
-    "upheap/web",
-    "crates/browse/web",
-    "crates/classify/web",
-    "crates/home/web"
-  ]
+  "engines": {
+    "node": ">=24",
+    "pnpm": ">=12"
+  }
 }

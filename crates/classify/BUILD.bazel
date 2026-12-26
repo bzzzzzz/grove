@@ -1,0 +1,9 @@
+load("@crates//grove-classify:data.bzl", "all_crate_deps", "crate_data")
+load("//tools/bazel:cargo.bzl", "cargo_crate")
+
+cargo_crate(
+    compile_data = ["//crates/classify/web:dist"],
+    crate = crate_data(),
+    programs = ["//crates/grove:grove_bin"],
+    deps = all_crate_deps,
+)

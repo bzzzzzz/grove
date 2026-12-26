@@ -57,7 +57,7 @@ pub fn describe_date(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String {
 /// else the date as [`describe_date`] says it ("yesterday", "3 Nov").
 pub fn describe_since(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String {
     if local_date(at, tz) == local_date(as_of, tz) {
-        at.to_jiff().to_zoned(tz.clone()).strftime("%H:%M").to_string()
+        at.to_jiff().to_zoned_datetime(tz.clone()).strftime("%H:%M").to_string()
     } else {
         describe_date(at, as_of, tz)
     }
@@ -66,14 +66,14 @@ pub fn describe_since(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String 
 /// When something past happened, to the minute: "today at 09:12", "yesterday at 09:12", "3 Nov at 09:12", with the
 /// date as [`describe_date`] says it.
 pub fn describe_at(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String {
-    let time = at.to_jiff().to_zoned(tz.clone()).strftime("%H:%M").to_string();
+    let time = at.to_jiff().to_zoned_datetime(tz.clone()).strftime("%H:%M").to_string();
     format!("{} at {time}", describe_date(at, as_of, tz))
 }
 
 /// When something ahead will happen, to the minute: the time ("17:40") if `at` is today in `tz`, the weekday and time
 /// ("Thu 09:00") within the next six days, else the date and time ("12 Mar 09:00", "12 Mar 2028 09:00").
 pub fn describe_until(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String {
-    let zoned = at.to_jiff().to_zoned(tz.clone());
+    let zoned = at.to_jiff().to_zoned_datetime(tz.clone());
     let time = zoned.strftime("%H:%M").to_string();
     let days = local_date(as_of, tz)
         .until(zoned.date())
@@ -96,7 +96,7 @@ pub fn describe_due_date(due: Due, tz: &TimeZone) -> String {
 /// When something happened, in `tz`: "12 Mar 2027, 14:05".
 pub fn describe_time(at: Timestamp, tz: &TimeZone) -> String {
     at.to_jiff()
-        .to_zoned(tz.clone())
+        .to_zoned_datetime(tz.clone())
         .strftime("%-d %b %Y, %H:%M")
         .to_string()
 }
@@ -199,7 +199,7 @@ pub fn list_due_choice_labels() -> Vec<&'static str> {
 }
 
 fn local_date(at: Timestamp, tz: &TimeZone) -> Date {
-    at.to_jiff().to_zoned(tz.clone()).date()
+    at.to_jiff().to_zoned_datetime(tz.clone()).date()
 }
 
 #[cfg(test)]

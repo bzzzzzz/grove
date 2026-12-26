@@ -2,7 +2,7 @@
 // image in app/Resources, the reader's favicon and logo, and the icons a phone's home screen shows for the pages. The tree is a set of straight vectors whose arrowheads join into
 // small crowns; below 128 pixels it blurs, so each smaller size has a simpler drawing.
 //
-// Usage: node packaging/icon/icon.mjs (on a Mac with Chrome, after `npm ci` at the root)
+// Usage: node packaging/icon/icon.mjs (on a Mac with Chrome, after `pnpm install`)
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

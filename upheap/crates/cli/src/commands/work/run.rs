@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use api_types::common::ItemDto;
 use api_types::heaps::HeapDto;
@@ -917,7 +917,7 @@ impl Shared<'_> {
         };
         // Used until now, so a run longer than the unused period doesn't lose its directory the moment it ends.
         if let Some(marker) = &marker
-            && let Err(err) = marker.set_modified(SystemTime::from(self.app.now()))
+            && let Err(err) = marker.set_modified(self.app.file_time_now())
         {
             tracing::warn!(run_id = %run.id, error = %err, "couldn't mark the run's directory as used");
         }
@@ -1291,7 +1291,7 @@ impl Shared<'_> {
             }
             *last = Some(Instant::now());
         }
-        let (runs_dir, now) = (logs::runs_dir(config_dir), SystemTime::from(self.app.now()));
+        let (runs_dir, now) = (logs::runs_dir(config_dir), self.app.file_time_now());
         // A failed task is a log left for the next time.
         let _ = tokio::task::spawn_blocking(move || logs::prune(&runs_dir, now)).await;
     }
@@ -1401,7 +1401,7 @@ impl Shared<'_> {
     /// Removes the kept directories of closed and missing items, and those unused for 7 days; see [`kept`]. Never
     /// fails: whatever goes wrong leaves a directory in place, or is a warning.
     async fn sweep(&self, root: &Path) {
-        let now = SystemTime::from(self.app.now());
+        let now = self.app.file_time_now();
         let found = {
             let root = root.to_owned();
             tokio::task::spawn_blocking(move || {
@@ -2015,7 +2015,7 @@ impl Shared<'_> {
     /// [`Self::local_time`], or `Nov 15 12:21` when `ms` is on another day than now.
     fn local_time_or_date(&self, ms: i64) -> String {
         let zone = zone_of(self.app.env.time_zone.as_deref());
-        let at = |ms| jiff::Timestamp::from_millisecond(ms).map(|at| at.to_zoned(zone.clone()));
+        let at = |ms| jiff::Timestamp::from_millisecond(ms).map(|at| at.to_zoned_datetime(zone.clone()));
         match (at(ms), at(self.app.now().as_millisecond())) {
             (Ok(there), Ok(today)) if there.date() != today.date() => there.strftime("%b %-d %H:%M").to_string(),
             _ => self.local_time(ms),
@@ -2056,7 +2056,7 @@ fn zone_of(zone: Option<&str>) -> jiff::tz::TimeZone {
 /// `ms`, UTC milliseconds, as `HH:MM` in the time zone named by `zone`, or in UTC when there is none or it is unknown.
 fn local_time(ms: i64, zone: Option<&str>) -> String {
     match jiff::Timestamp::from_millisecond(ms) {
-        Ok(at) => at.to_zoned(zone_of(zone)).strftime("%H:%M").to_string(),
+        Ok(at) => at.to_zoned_datetime(zone_of(zone)).strftime("%H:%M").to_string(),
         Err(_) => "--:--".to_owned(),
     }
 }

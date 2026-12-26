@@ -1,7 +1,7 @@
 [package]
 name = "domain"
 description = "Pure domain logic: types, state machine, ranking, due labels, permissions. No IO."
-version.workspace = true
+version = "0.16.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -19,6 +19,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 googletest.workspace = true
+grove-testing.workspace = true
 proptest.workspace = true
 
 [lints]

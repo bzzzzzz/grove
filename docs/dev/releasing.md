@@ -10,14 +10,14 @@ pushed:
 | `grove-x86_64-unknown-linux-musl.tar.gz`, `grove-aarch64-unknown-linux-musl.tar.gz` | The same programs for Linux, static, so they run on every distribution |
 | `SHA256SUMS` | The checksums of the others |
 
-The programs are `grove`, its extensions and `upheap`; [`build-programs.sh`](../../scripts/release/build-programs.sh) has
-the list. A pull request that changes how a release is built runs the workflow too, up to installing the cask, and
+The programs are `grove`, its extensions and `upheap`; [`packaging/BUILD.bazel`](../../packaging/BUILD.bazel) has the
+list, and Linux builds all of them, the Mac's too; a Mac only puts them in Grove.app and tries them. A pull request that changes how a release is built runs the workflow too, up to installing the cask, and
 publishes nothing.
 
 ## Cut a release
 
-1. Set `version` in `[workspace.package]` of the root `Cargo.toml`, run `cargo update -w` there and in `upheap/`, and merge
-   that to main. Upheap keeps a version of its own.
+1. Set `version` in `[workspace.package]` of the root `Cargo.toml`, run `cargo update -w` and `bazelisk mod deps`, and
+   merge that to main. Upheap keeps a version of its own.
 2. Check the commit, then tag it: `git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z`. Nothing asks
    again after that: the run publishes the release, and its `tap` job updates the cask in
    [homebrew-tap](https://github.com/bzzzzzz/homebrew-tap), which runs code on every Mac that upgrades.

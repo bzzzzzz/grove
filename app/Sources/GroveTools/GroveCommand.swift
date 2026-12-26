@@ -116,7 +116,7 @@ public struct GroveCommand: Tools {
 
     func program() throws -> URL {
         guard let program = path ?? Self.locate() else {
-            throw ToolError("grove isn't in Grove.app or ~/.cargo/bin: build Grove.app with app/build-app.sh")
+            throw ToolError("grove isn't in Grove.app or ~/.cargo/bin: build Grove.app as docs/dev/building.md says")
         }
         return program
     }

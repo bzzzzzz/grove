@@ -1,0 +1,10 @@
+node_modules
+crates/browse/web/node_modules
+crates/classify/web/node_modules
+crates/home/web/node_modules
+obsidian/node_modules
+upheap/web/node_modules
+web/shared/node_modules
+target
+app/.build
+.claude/worktrees

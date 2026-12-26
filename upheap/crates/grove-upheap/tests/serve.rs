@@ -14,16 +14,8 @@ use std::time::{Duration, Instant};
 
 const TOKEN: &str = "uph_the-owners-token-for-tests";
 
-/// `grove`, at `$GROVE_BIN` or where `cargo build -p grove` at the repository root puts it.
-fn grove_binary() -> Result<PathBuf> {
-    let binary = std::env::var_os("GROVE_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/debug/grove"));
-    ensure!(
-        binary.exists(),
-        "build grove first: cargo build -p grove at the repository root"
-    );
-    Ok(binary)
+fn grove_binary() -> PathBuf {
+    grove_testing::program("grove").into()
 }
 
 /// A home with a configuration naming a graph, and the port the server is to listen on.
@@ -55,7 +47,7 @@ impl Home {
         let dir = tempfile::tempdir()?;
         let graph = dir.path().join("Tasks");
         fs::create_dir(&graph)?;
-        let made = Command::new(grove_binary()?).arg("init").arg(&graph).output()?;
+        let made = Command::new(grove_binary()).arg("init").arg(&graph).output()?;
         ensure!(made.status.success(), "grove init failed");
         let port = free_port();
         let config = dir.path().join(".config/typed-graph/config.toml");
@@ -84,7 +76,7 @@ impl Home {
             &script,
             format!(
                 "#!/bin/sh\n'{}' \"$@\" || exit $?\ncase \"$*\" in *' apply'*) if [ -e '{arm}' ]; then rm '{arm}'; exit 1; fi;; esac\n",
-                grove_binary()?.display(),
+                grove_binary().display(),
                 arm = self.dir.path().join("arm").display(),
             ),
         )?;
@@ -93,12 +85,12 @@ impl Home {
     }
 
     fn command(&self) -> Result<Command> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_grove-upheap"));
+        let mut command = Command::new(grove_testing::program("grove-upheap"));
         command
             .arg("serve")
             .env("HOME", self.dir.path())
             .env("USER", "ada")
-            .env("GROVE_BIN", self.grove.clone().map_or_else(grove_binary, Ok)?)
+            .env("GROVE_BIN", self.grove.clone().unwrap_or_else(grove_binary))
             .env("GROVE_UPHEAP_TOKEN", TOKEN)
             // As `grove` starts an extension: the notices are left in its name.
             .env("GROVE_EXTENSION", "upheap")
@@ -317,10 +309,10 @@ async fn a_sign_in_code_opens_one_session() -> Result<()> {
 
 /// Runs `grove-upheap` with `args` against the server of `home`.
 fn run(home: &Home, args: &[&str]) -> Result<std::process::Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_grove-upheap"))
+    Ok(Command::new(grove_testing::program("grove-upheap"))
         .args(args)
         .env("HOME", home.dir.path())
-        .env("GROVE_BIN", grove_binary()?)
+        .env("GROVE_BIN", grove_binary())
         .env("GROVE_UPHEAP_TOKEN", TOKEN)
         .stdin(Stdio::null())
         .output()?)
@@ -737,17 +729,17 @@ fn set_up(home: &std::path::Path) -> Result<std::process::Output> {
     fs::write(
         &security,
         "#!/bin/sh\nitem=\"$HOME/item\"\n\
-         if [ \"$1\" = -i ]; then read -r command; set -- $command; printf %s \"$8\" | xxd -r -p > \"$item\"\n\
+         if [ \"$1\" = -i ]; then read -r command; set -- $command; printf %s \"$8\" | perl -ne 'print pack(q(H*), $_)' > \"$item\"\n\
          echo '[browse]' >> \"$HOME/.config/typed-graph/config.toml\"; exit; fi\n\
          [ \"$3 $5\" = 'grove-upheap token' ] && [ -e \"$item\" ] || exit 44\ncat \"$item\"\n",
     )?;
     fs::set_permissions(&security, fs::Permissions::from_mode(0o755))?;
-    Ok(Command::new(env!("CARGO_BIN_EXE_grove-upheap"))
+    Ok(Command::new(grove_testing::program("grove-upheap"))
         .args(["setup", "--graph", "~/New"])
         .env("HOME", home)
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("GROVE_UPHEAP_TOKEN")
-        .env("GROVE_BIN", grove_binary()?)
+        .env("GROVE_BIN", grove_binary())
         .env("GROVE_EXTENSION", "upheap")
         .env("GROVE_SECURITY", &security)
         .stdin(Stdio::null())
@@ -796,7 +788,7 @@ fn setup_refuses_a_folder_that_holds_something_else() -> Result<()> {
     let graph = home.path().join("New");
     fs::create_dir_all(&graph)?;
     fs::create_dir_all(home.path().join(".config/typed-graph"))?;
-    let made = Command::new(grove_binary()?).arg("init").arg(&graph).output()?;
+    let made = Command::new(grove_binary()).arg("init").arg(&graph).output()?;
     ensure!(made.status.success(), "grove init failed");
     fs::create_dir(graph.join("tasks"))?;
     fs::write(graph.join("tasks/Mine.md"), "Mine.\n")?;
@@ -842,7 +834,7 @@ async fn the_folder_is_named_in_the_configuration_and_renamed_with_it_beside_wha
 #[gtest]
 fn grove_reads_what_it_says_of_itself() -> Result<()> {
     let home = tempfile::tempdir()?;
-    let folder = PathBuf::from(env!("CARGO_BIN_EXE_grove-upheap"))
+    let folder = PathBuf::from(grove_testing::program("grove-upheap"))
         .parent()
         .context("a folder")?
         .to_path_buf();
@@ -851,7 +843,7 @@ fn grove_reads_what_it_says_of_itself() -> Result<()> {
     fs::create_dir_all(config.parent().context("a folder")?)?;
     fs::write(&config, "[upheap]\n")?;
 
-    let output = Command::new(grove_binary()?)
+    let output = Command::new(grove_binary())
         .arg("extensions")
         .env("HOME", home.path())
         .env("PATH", folder)
@@ -1050,7 +1042,7 @@ async fn a_notice_that_cannot_be_sent_neither_fails_nor_holds_up_the_request_and
         &script,
         format!(
             "#!/bin/sh\nif [ \"$3\" = notify ]; then sleep 3; cat >&2; exit 1; fi\nexec '{}' \"$@\"\n",
-            grove_binary()?.display()
+            grove_binary().display()
         ),
     )?;
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;

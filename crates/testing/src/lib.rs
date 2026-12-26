@@ -1,0 +1,52 @@
+//! Where a test finds the programs it runs and the repository's files.
+//!
+//! Neither path is known when a test is compiled by Bazel, which builds in one folder, runs in another and shares what it
+//! built between computers. So they are asked for when the test runs: `tools/bazel/cargo_test.sh` names them, and without
+//! it they are where Cargo has them.
+
+use std::env;
+use std::path::{Path, PathBuf};
+
+/// The absolute path of a program of this repository, such as `grove`. All that a test may run are in one folder, as
+/// `grove` finds its extensions beside itself.
+///
+/// # Panics
+///
+/// When the program isn't built. Bazel builds what the test's `programs` name; Cargo builds only those of the test's own
+/// crate.
+pub fn program(name: &str) -> String {
+    let folder = env::var_os("GROVE_TEST_PROGRAMS").map_or_else(cargo_programs, PathBuf::from);
+    let program = folder.join(name);
+    assert!(
+        program.exists(),
+        "{} isn't there. Run the test with bazel, or build it first: cargo build --workspace. A Bazel test names it in \
+         `programs` of its BUILD.bazel.",
+        program.display()
+    );
+    // Its real path, by which a program knows itself: Bazel's sandbox may be made of links.
+    text(&program.canonicalize().expect("it exists"))
+}
+
+/// The absolute path of a file or folder of the repository, named from its root.
+pub fn repository(path: &str) -> String {
+    let root = env::var_os("GROVE_TEST_ROOT").map_or_else(cargo_workspace, PathBuf::from);
+    text(&root.join(path))
+}
+
+/// `target/debug`, from the test in `target/debug/deps`.
+fn cargo_programs() -> PathBuf {
+    let test = env::current_exe().expect("the test's own path");
+    let folder = test.parent().and_then(Path::parent).expect("target/debug");
+    folder.to_owned()
+}
+
+/// The folder with `Cargo.lock`, above the package that `cargo test` runs.
+fn cargo_workspace() -> PathBuf {
+    let package = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo test or bazel test"));
+    let root = package.ancestors().find(|folder| folder.join("Cargo.lock").exists());
+    root.expect("a folder with Cargo.lock").to_owned()
+}
+
+fn text(path: &Path) -> String {
+    path.to_str().expect("a path in UTF-8").to_owned()
+}

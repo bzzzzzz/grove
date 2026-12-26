@@ -1,0 +1,9 @@
+load("@crates//typed-graph-core:data.bzl", "all_crate_deps", "crate_data")
+load("//tools/bazel:cargo.bzl", "cargo_crate")
+
+cargo_crate(
+    crate = crate_data(),
+    # It holds an edit to a time, which other tests beside it would take.
+    test_tags = {"apply": ["exclusive"]},
+    deps = all_crate_deps,
+)

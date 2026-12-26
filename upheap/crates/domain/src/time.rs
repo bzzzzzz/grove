@@ -53,7 +53,7 @@ impl Timestamp {
     ///
     /// Returns `None` when the date is at the very end of the supported range.
     pub fn at_end_of_day(date: Date, tz: &TimeZone) -> Option<Self> {
-        let next_midnight = date.tomorrow().ok()?.to_zoned(tz.clone()).ok()?;
+        let next_midnight = date.tomorrow().ok()?.to_zoned_datetime(tz.clone()).ok()?;
         Self::from_millis(next_midnight.timestamp().as_millisecond() - 1)
     }
 
@@ -61,7 +61,7 @@ impl Timestamp {
     ///
     /// Returns `None` when the date is outside the supported range.
     pub fn at_start_of_day(date: Date, tz: &TimeZone) -> Option<Self> {
-        let midnight = date.to_zoned(tz.clone()).ok()?;
+        let midnight = date.to_zoned_datetime(tz.clone()).ok()?;
         Self::from_millis(midnight.timestamp().as_millisecond())
     }
 

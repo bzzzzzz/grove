@@ -12,7 +12,9 @@ import { expect, test as base, type FrameLocator, type Page } from "@playwright/
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 /** It finds the extensions beside itself. */
-const groveBinary = process.env.E2E_SERVER_BINARY ?? join(repository, "target/debug/grove");
+// Where globalSetup.ts leaves them.
+const programs = join(repository, "bazel-bin/crates/home/web/e2e_programs");
+const groveBinary = process.env.E2E_SERVER_BINARY ?? join(programs, "grove");
 
 function freePort(): Promise<number> {
   return new Promise((resolvePort, reject) => {

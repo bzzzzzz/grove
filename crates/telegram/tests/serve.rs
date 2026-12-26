@@ -151,9 +151,7 @@ fn press(id: i64, from: i64, data: &str) -> Value {
 }
 
 fn grove() -> PathBuf {
-    let grove = Path::new(env!("CARGO_BIN_EXE_grove-telegram")).with_file_name("grove");
-    assert!(grove.exists(), "build grove first: cargo build -p grove");
-    grove
+    grove_testing::program("grove").into()
 }
 
 fn serve(home: &Path, telegram: &Telegram) -> Child {
@@ -161,7 +159,7 @@ fn serve(home: &Path, telegram: &Telegram) -> Child {
 }
 
 fn serve_with(home: &Path, telegram: &Telegram, grove: &Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_grove-telegram"))
+    Command::new(grove_testing::program("grove-telegram"))
         .arg("serve")
         .env("HOME", home)
         .env("GROVE_BIN", grove)

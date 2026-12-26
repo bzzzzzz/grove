@@ -27,7 +27,7 @@ pub struct Output {
 /// As `security`, the Keychain's program, with an item in a file: its name is `<service>.<account>`.
 const SECURITY: &str = r#"#!/bin/sh
 if [ "$1" = -i ]; then read -r command; set -- $command
-  printf %s "$8" | xxd -r -p > "$HOME/$4.$6"; exit; fi
+  printf %s "$8" | perl -ne 'print pack(q(H*), $_)' > "$HOME/$4.$6"; exit; fi
 [ -e "$HOME/$3.$5" ] || exit 44
 [ "$6" = -w ] && cat "$HOME/$3.$5" && echo; exit 0"#;
 
@@ -113,7 +113,7 @@ impl Setup {
     /// The same, with more in the environment.
     pub fn classify_in(&self, args: &[&str], typed: &str, environment: &[(&str, &str)]) -> Output {
         self.write("typed", typed);
-        let output = Command::new(env!("CARGO_BIN_EXE_grove-classify"))
+        let output = Command::new(grove_testing::program("grove-classify"))
             .args(args)
             .env("HOME", self.path("home"))
             .env("GROVE_ROOT", self.path("graph"))
@@ -170,9 +170,7 @@ impl Setup {
 }
 
 pub fn grove() -> PathBuf {
-    let grove = Path::new(env!("CARGO_BIN_EXE_grove-classify")).with_file_name("grove");
-    assert!(grove.exists(), "build grove first: cargo build -p grove");
-    grove
+    grove_testing::program("grove").into()
 }
 
 /// The usual answer with some of it changed.

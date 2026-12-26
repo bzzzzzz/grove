@@ -69,7 +69,7 @@ impl Home {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_grove"));
+        let mut command = Command::new(grove_testing::program("grove"));
         let path = std::env::var("PATH").unwrap_or_default();
         command
             .args(args)

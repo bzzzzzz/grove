@@ -56,8 +56,8 @@ grove --graph ~/things capture --text "Build a shelf for the hall"
 Everything it prints is JSON, for programs and agents as much as for you. `grove guide` tells an agent how to use it.
 
 To build it yourself, with [Rust](https://rustup.rs): `cargo install --path crates/grove` in a checkout installs `grove`
-alone. For the whole of it on a Mac, with Xcode's command-line tools and Node 24 too, `bash app/build-app.sh` builds
-Grove.app; copy `app/.build/Grove.app` to `~/Applications` and open it.
+alone. For the whole of it, with [Bazel](docs/dev/building.md): `bazelisk build --config=release //packaging:programs`, or
+`//app` on a Mac with Xcode, which is Grove.app.
 
 ## Documentation
 
@@ -68,6 +68,7 @@ Grove.app; copy `app/.build/Grove.app` to `~/Applications` and open it.
   [graphs on another computer](docs/user/remote.md).
 - [The data model](docs/dev/work/model-design.md) and why it is shaped so, [how it looks as
   files](docs/dev/work/files-design.md), and [the other designs](docs/dev/work/README.md).
+- [Building](docs/dev/building.md): how to build and test it.
 - [Releasing](docs/dev/releasing.md): how a version is built and published.
 - [Security](SECURITY.md): what is protected, what isn't, and how to report a hole.
 

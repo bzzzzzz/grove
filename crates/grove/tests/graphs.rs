@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 /// Runs `grove graphs` with this home folder, from a folder that is no graph.
 fn graphs(home: &TempDir) -> (Option<i32>, Value, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+    let output = Command::new(grove_testing::program("grove"))
         .arg("graphs")
         .env("HOME", home.path())
         .current_dir(home.path())
@@ -64,7 +64,7 @@ fn graphs_whose_folders_have_one_name_are_told_apart_and_found_by_the_names_give
     fs::write(home.path().join(".config/typed-graph/config.toml"), config).expect("a file");
     fs::write(home.path().join("Home/notes/Mine.md"), "x").expect("a file");
     let finds_mine = |graph: &str| {
-        let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+        let output = Command::new(grove_testing::program("grove"))
             .args(["--graph", graph, "get", "Mine"])
             .env("HOME", home.path())
             .current_dir(home.path())
@@ -130,7 +130,7 @@ fn the_guide_needs_no_graph_and_no_configuration_that_can_be_read() {
     )
     .expect("a file");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+    let output = Command::new(grove_testing::program("grove"))
         .arg("guide")
         .env("HOME", home.path())
         .current_dir(home.path())

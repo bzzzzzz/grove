@@ -69,72 +69,49 @@ what finishing a piece means. That and the rest of the agent setup are in
 
 ## Develop
 
+Upheap is built and tested with the rest of the repository, by Bazel: [Building Grove](../docs/dev/building.md). From the
+repository's root:
+
 ```sh
-# The server on a throwaway graph, in a throwaway HOME, with the web app's dev server. It is run by `grove`, built with
-# `cargo build -p grove` at the repository root. The table in the configuration has `grove` run it outside a graph.
-# The web app's packages install at the repository's root, an npm workspace with web/shared.
-(cd .. && npm ci)
-(cd web && npm run build)
-cargo build -p grove-upheap
-export HOME=$(mktemp -d) GROVE_UPHEAP_TOKEN=dev-token PATH="$PWD/target/debug:$PWD/../target/debug:$PATH"
+bazelisk test //upheap/...                          # everything of Upheap, with its web app in a browser
+bazelisk test //upheap/crates/api:teams_test        # the tests in crates/api/tests/teams.rs
+bazelisk run //upheap/crates/cli:upheap -- --help   # the command line from source
+```
+
+The server on a throwaway graph, in a throwaway HOME, with the web app's dev server. It is run by `grove`, and the table in
+the configuration has `grove` run it outside a graph.
+
+```sh
+pnpm install && bazelisk build //packaging:programs
+export GROVE_UPHEAP_TOKEN=dev-token PATH="$PWD/bazel-bin/packaging/programs:$PATH" HOME=$(mktemp -d)
 mkdir -p ~/.config/typed-graph && printf '[upheap]\ngraph = "~/Tasks"\n' > ~/.config/typed-graph/config.toml
 mkdir ~/Tasks && grove init ~/Tasks && grove upheap serve
-(cd web && npm run dev)         # http://localhost:5173, proxies /api to the server
+(cd upheap/web && pnpm run dev)         # in another terminal: http://localhost:5173, proxies /api to the server
 ```
 
-The CLI runs from source with `cargo run -p cli -- <command>`, and builds with `cargo build --release -p cli` (the
-binary is `target/release/upheap`).
+The CLI's tests write each test's database to a graph and rebuild it (`crates/graph`), with the `grove` that Bazel gives
+them. They skip it on a MySQL or Postgres server (`TEST_DATABASE_URL`).
 
-Checks:
+Advisories, after `cargo install --locked cargo-deny`: `cargo deny check advisories sources` and
+`pnpm audit --prod --audit-level=moderate`.
 
-```sh
-cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-(cd web && npm run typecheck && npm run lint && npm run format:check)
-scripts/check-workflow-secrets.py   # after changing a workflow
-cargo deny check advisories sources && (cd web && npm audit --omit=dev --audit-level=moderate)   # advisories, as the daily workflow runs them (cargo install --locked cargo-deny)
-```
-
-CI runs the same tests with [cargo-nextest](https://nexte.st) (`.github/workflows/ci.yml`), which runs the test
-binaries in parallel. `cargo test` runs the same tests.
-
-The CLI's tests write each test's database to a graph and rebuild it (`crates/graph`), which needs `grove`: run
-`cargo build -p grove` at the repository root first, or point `GROVE_BIN` at one. They skip it on a MySQL or Postgres
-server (`TEST_DATABASE_URL`).
-
-The full `cargo test --workspace` builds about 170 test binaries and takes well over 10 minutes on a laptop. While
-working, run the tests of what you changed, such as `cargo test -p api --test teams` or
-`cargo test -p service --lib`. Run the full suite once at the end, in the background with its output in a file, then
-look for `^test result` and `FAILED`. Don't start a second cargo command in the same checkout while it runs: they
-share the build lock and the CPU.
-
-End-to-end tests of the golden paths, in Chromium. Playwright builds the web app and starts the server on port 8139
-with an in-memory database:
-
-```sh
-(cd web && npx playwright install chromium && npm run e2e)
-```
-
-The tests use in-memory SQLite. To run the store and API suites on MySQL or Postgres as CI does, point
+The tests use in-memory SQLite. To run the store and API suites on MySQL or Postgres, point
 `TEST_DATABASE_URL` at a server (no database name; each test creates its own):
 
 ```sh
 docker run -d --rm --name upheap-test-mysql -e MYSQL_ROOT_PASSWORD=root -p 127.0.0.1:3307:3306 mysql:8.4
-TEST_DATABASE_URL=mysql://root:root@127.0.0.1:3307 cargo test -p store -p api
+TEST_DATABASE_URL=mysql://root:root@127.0.0.1:3307 bazelisk test --test_env=TEST_DATABASE_URL //upheap/crates/store/... //upheap/crates/api/...
 docker stop upheap-test-mysql
 
 docker run -d --rm --name upheap-test-postgres -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5433:5432 postgres:17
-TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433 cargo test -p store -p api
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433 bazelisk test --test_env=TEST_DATABASE_URL //upheap/crates/store/... //upheap/crates/api/...
 docker stop upheap-test-postgres
 ```
 
 Each test's database is a copy of `upheap_test_template`, which the run migrates first and keeps on the server. After
 editing a migration that the template already has, start a new server, or drop that database.
 
-After changing the API, regenerate the spec and the TypeScript types, and commit both:
-
-```sh
-cargo run -q -p grove-upheap -- openapi > openapi.json && (cd web && npm run gen:api)
-```
+After changing the API, regenerate the spec and the TypeScript types, and commit both: `bazelisk run //upheap:api`.
 
 ## Layout
 

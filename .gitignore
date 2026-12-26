@@ -1,5 +1,7 @@
 /target
 /app/.build/
-/node_modules/
+node_modules/
 .DS_Store
 /.claude/worktrees/
+/bazel-*
+.bazelrc.user

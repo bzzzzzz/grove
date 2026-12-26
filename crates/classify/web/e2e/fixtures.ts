@@ -11,7 +11,9 @@ import { expect, test as base } from "@playwright/test";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 /** It finds `grove-classify` beside itself. */
-const groveBinary = process.env.E2E_SERVER_BINARY ?? join(repository, "target/debug/grove");
+// Where globalSetup.ts leaves them.
+const programs = join(repository, "bazel-bin/crates/classify/web/e2e_programs");
+const groveBinary = process.env.E2E_SERVER_BINARY ?? join(programs, "grove");
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -21,7 +23,7 @@ const PNG = Buffer.from(
 /** As `security`, with an item in a file: its name is `<service>.<account>`. */
 const SECURITY = `#!/bin/sh
 if [ "$1" = -i ]; then read -r command; set -- $command
-  printf %s "$8" | xxd -r -p > "$HOME/$4.$6"; exit; fi
+  printf %s "$8" | perl -ne 'print pack(q(H*), $_)' > "$HOME/$4.$6"; exit; fi
 [ -e "$HOME/$3.$5" ] || exit 44
 [ "$6" = -w ] && cat "$HOME/$3.$5" && echo; exit 0
 `;

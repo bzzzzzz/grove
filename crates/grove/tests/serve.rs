@@ -45,6 +45,8 @@ impl Setup {
         }
         setup.write(".config/typed-graph/config.toml", &config);
         setup.extension("probe", r#""scope": "graph""#, probe);
+        // For the table above, as the service names an extension that isn't there.
+        setup.extension("classify", r#""scope": "graph""#, "");
         setup
     }
 
@@ -98,7 +100,7 @@ impl Setup {
     }
 
     fn grove(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_grove"));
+        let mut command = Command::new(grove_testing::program("grove"));
         let path = std::env::var("PATH").unwrap_or_default();
         command
             .args(args)
@@ -302,7 +304,7 @@ fn it_is_turned_on_and_off_at_sign_in() {
     expect_eq!(calls_then, calls);
     expect_that!(on, contains_substring("Library/Logs/grove.log"));
     expect_that!(is_valid, eq(true));
-    expect_that!(written, contains_substring(env!("CARGO_BIN_EXE_grove")));
+    expect_that!(written, contains_substring(grove_testing::program("grove")));
     expect_that!(written, contains_substring(setup.path("bin").display().to_string()));
     expect_eq!(
         (off.as_str(), again.as_str()),
@@ -317,7 +319,8 @@ fn it_is_turned_on_and_off_at_sign_in() {
 #[gtest]
 fn an_extension_with_a_table_is_kept_running_with_no_graph_and_its_end_is_told() {
     let setup = Setup::new(&[], "");
-    fs::copy(env!("CARGO_BIN_EXE_grove"), setup.path("bin/grove")).expect("a copy of grove");
+    fs::copy(grove_testing::program("grove"), setup.path("bin/grove")).expect("a copy of grove");
+    make_executable(&setup.path("bin/grove"));
     let says = r#""scope": "person", "serves": true"#;
     setup.extension("bot", says, "echo \"$@\" >> \"$HOME/bot\"; echo captured a text");
     // Beside `grove`, and with no table.

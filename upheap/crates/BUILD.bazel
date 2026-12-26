@@ -1,0 +1,15 @@
+# What the test that looks for labels in the other crates reads.
+filegroup(
+    name = "sources",
+    srcs = [
+        "//upheap/crates/api:sources",
+        "//upheap/crates/api-types:sources",
+        "//upheap/crates/cli:sources",
+        "//upheap/crates/domain:sources",
+        "//upheap/crates/graph:sources",
+        "//upheap/crates/grove-upheap:sources",
+        "//upheap/crates/service:sources",
+        "//upheap/crates/store:sources",
+    ],
+    visibility = ["//upheap/crates/domain:__pkg__"],
+)

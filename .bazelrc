@@ -1,0 +1,39 @@
+common --enable_platform_specific_config
+# The files that tools need are named, so a build is the same on every computer.
+build --incompatible_strict_action_env
+build --nolegacy_external_runfiles
+test --test_output=errors
+# What was built and tested once isn't again, in any worktree. For a filesystem that shares the outputs too, see
+# docs/dev/building.md.
+common --disk_cache=~/.cache/grove-bazel
+common --experimental_disk_cache_gc_max_size=30G
+
+# As `cargo clippy -- -D warnings`, in each crate's clippy_test.
+build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
+build --@rules_rust//rust/settings:clippy_flag=-Dwarnings
+build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
+
+# Formatting and lints alone, as .githooks/pre-push runs them.
+test:lint --build_tests_only
+test:lint --test_tag_filters=lint
+
+# In .github/workflows. What a run may change is only what it says, so the lock file has to be up to date. Its disk is
+# small, and nobody debugs there.
+common:ci --lockfile_mode=error
+common:ci --repository_cache=~/.cache/grove-bazel-downloads
+common:ci --repo_contents_cache=
+common:ci --color=yes --curses=no --show_progress_rate_limit=60
+build:ci --remote_download_outputs=minimal
+# Without their symbols the tests' programs, some 180, fit in the cache. A panic still says its line.
+build:ci --@rules_rust//rust/settings:extra_rustc_flag=-Cstrip=symbols
+test:ci --keep_going
+test:ci --test_env=CI=true
+
+# What is released: as [profile.release] of Cargo.toml.
+build:release --compilation_mode=opt
+build:release --@rules_rust//rust/settings:lto=thin
+build:release --@rules_rust//rust/settings:codegen_units=1
+build:release --@rules_rust//rust/settings:extra_rustc_flag=-Cstrip=symbols
+
+# Your own settings, such as a cache's address and key. Git doesn't keep it.
+try-import %workspace%/.bazelrc.user

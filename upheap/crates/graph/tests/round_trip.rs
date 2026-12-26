@@ -8,17 +8,11 @@ use graph::{Grove, export, import, is_old_layout, plan, read, rows, write};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 
 fn grove_binary() -> PathBuf {
-    std::env::var_os("GROVE_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/debug/grove"))
+    grove_testing::program("grove").into()
 }
 
 fn new_graph() -> Result<(tempfile::TempDir, Grove)> {
     let binary = grove_binary();
-    anyhow::ensure!(
-        binary.exists(),
-        "build grove first: cargo build -p grove at the repository root"
-    );
     let folder = tempfile::tempdir()?;
     let grove = Grove::init(binary, folder.path())?;
     Ok((folder, grove))

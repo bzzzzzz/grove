@@ -20,3 +20,4 @@ ureq = { workspace = true, features = ["rustls"] }
 
 [dev-dependencies]
 googletest = { workspace = true }
+grove-testing = { workspace = true }

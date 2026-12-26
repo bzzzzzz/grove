@@ -9,14 +9,17 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
-const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/things");
 const CONTRACT: &str = "Purchases/Sofa from Ikea/contract.pdf";
 const CONTRACT_PATH: &str = "Purchases/Sofa from Ikea/contract";
 const PASSAGE_PATH: &str = "Books/Meyer-1570/Wiktenauer Version/0034_I.1v.4+I.2r.1";
 const PASSAGE: &str = "Books/Meyer-1570/Wiktenauer Version/0034_I.1v.4+I.2r.1";
 
+fn fixture() -> String {
+    grove_testing::repository("crates/grove/tests/fixtures/things")
+}
+
 fn grove(dir: Option<&Path>, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_grove"));
+    let mut command = Command::new(grove_testing::program("grove"));
     if let Some(dir) = dir {
         command.arg("--graph").arg(dir);
     }
@@ -24,7 +27,7 @@ fn grove(dir: Option<&Path>, args: &[&str]) -> Output {
 }
 
 fn on_fixture(args: &[&str]) -> Output {
-    grove(Some(Path::new(FIXTURE)), args)
+    grove(Some(Path::new(&fixture())), args)
 }
 
 fn stdout_json(output: &Output) -> Value {
@@ -273,7 +276,7 @@ fn two_matches_by_key_are_refused_with_exit_3() {
 fn no_graph_exits_6() {
     let dir = TempDir::new().expect("a temp dir");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+    let output = Command::new(grove_testing::program("grove"))
         .current_dir(dir.path())
         .args(["get", ""])
         .output()
@@ -288,9 +291,9 @@ fn no_graph_exits_6() {
 
 #[gtest]
 fn the_graph_is_found_by_walking_up() {
-    let nested = Path::new(FIXTURE).join("Books");
+    let nested = Path::new(&fixture()).join("Books");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+    let output = Command::new(grove_testing::program("grove"))
         .current_dir(nested)
         .args(["get", "Purchases"])
         .output()
@@ -316,7 +319,7 @@ fn empty_graph() -> TempDir {
 
 /// Runs `grove` on a graph with `input` on stdin.
 fn grove_with_input(dir: &Path, args: &[&str], input: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_grove"))
+    let mut child = Command::new(grove_testing::program("grove"))
         .arg("--graph")
         .arg(dir)
         .args(args)
@@ -339,7 +342,7 @@ fn get_shows_the_revision() {
 
 #[gtest]
 fn get_prints_the_file_of_a_file_a_note_and_a_folder() {
-    let fixture = fs::canonicalize(FIXTURE).expect("the fixture");
+    let fixture = fs::canonicalize(fixture()).expect("the fixture");
     let file = |path: &str| json!(fixture.join(path).to_string_lossy().trim_end_matches('/'));
 
     let blob = stdout_json(&on_fixture(&["get", CONTRACT]));
@@ -629,7 +632,7 @@ fn fixture_copy() -> TempDir {
         }
     }
     let dir = TempDir::new().expect("a temp dir");
-    copy(Path::new(FIXTURE), dir.path());
+    copy(Path::new(&fixture()), dir.path());
     dir
 }
 
@@ -804,7 +807,7 @@ fn init_makes_a_folder_with_files_a_graph_and_changes_nothing_else() {
     fs::write(dir.path().join("Sub/idea.md"), "An idea.\n").expect("a file");
     let before = snapshot(dir.path());
 
-    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+    let output = Command::new(grove_testing::program("grove"))
         .arg("init")
         .arg(dir.path())
         .output()
@@ -823,7 +826,7 @@ fn init_makes_a_folder_with_files_a_graph_and_changes_nothing_else() {
 fn init_without_a_folder_makes_the_current_folder_a_graph() {
     let dir = TempDir::new().expect("a temp dir");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_grove"))
+    let output = Command::new(grove_testing::program("grove"))
         .current_dir(dir.path())
         .arg("init")
         .output()
@@ -883,7 +886,7 @@ fn an_extension_runs_with_the_arguments_and_variables_and_its_exit_code() {
     .expect("a PATH");
     let edits = r#"[{"create": {"under": {"path": ""}, "name": "Laptop", "title": "My laptop"}}]"#;
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_grove"))
+    let mut child = Command::new(grove_testing::program("grove"))
         .current_dir(work.path())
         .env("PATH", path)
         .args(["--graph", "g", "probe", "--flag", "x"])
@@ -911,7 +914,7 @@ fn an_extension_runs_with_the_arguments_and_variables_and_its_exit_code() {
         fs::canonicalize(lines[1]).expect("GROVE_ROOT exists"),
         fs::canonicalize(&graph).expect("the graph")
     );
-    expect_eq!(lines[2], env!("CARGO_BIN_EXE_grove"));
+    expect_eq!(lines[2], grove_testing::program("grove"));
     expect_eq!(lines[3], "0.1");
 }
 
@@ -932,7 +935,7 @@ fn an_unknown_command_exits_2() {
 fn grove_with_probe_beside() -> TempDir {
     let home = TempDir::new().expect("a temp dir");
     let copy = home.path().join("grove");
-    fs::copy(env!("CARGO_BIN_EXE_grove"), &copy).expect("a copy of grove");
+    fs::copy(grove_testing::program("grove"), &copy).expect("a copy of grove");
     make_executable(&copy);
     let probe = home.path().join("grove-probe");
     fs::write(&probe, "#!/bin/sh\necho beside\n").expect("a script");

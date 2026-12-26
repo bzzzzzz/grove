@@ -1,0 +1,73 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//obsidian:esbuild/package_json.bzl", esbuild = "bin")
+load("@npm//obsidian:typescript/package_json.bzl", typescript = "bin")
+load("//tools/bazel:programs.bzl", "programs_folder")
+load("//tools/bazel:web.bzl", "web_checks")
+
+npm_link_all_packages(name = "node_modules")
+
+js_library(
+    name = "sources",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "BUILD.bazel",
+            "main.js",
+            "node_modules/**",
+        ],
+    ),
+    deps = [":node_modules"],
+)
+
+# What Obsidian loads, with manifest.json and styles.css beside it.
+esbuild.esbuild(
+    name = "main",
+    srcs = [":sources"],
+    outs = ["main.js"],
+    args = [
+        "src/main.ts",
+        "--bundle",
+        "--external:obsidian",
+        "--external:@codemirror/state",
+        "--external:@codemirror/view",
+        "--platform=node",
+        "--format=cjs",
+        "--target=es2022",
+        "--outfile=main.js",
+    ],
+    chdir = package_name(),
+    visibility = ["//visibility:public"],
+)
+
+typescript.tsc_test(
+    name = "typecheck_test",
+    chdir = package_name(),
+    data = [":sources"],
+    include_types = True,
+)
+
+web_checks(
+    "obsidian",
+    [":sources"],
+)
+
+programs_folder(
+    name = "test_programs",
+    testonly = True,
+    programs = ["//crates/grove:grove_bin"],
+)
+
+[
+    js_test(
+        name = test.removeprefix("test/").removesuffix(".test.ts") + "_test",
+        size = "small",
+        data = [
+            ":sources",
+            ":test_programs",
+        ],
+        entry_point = test,
+        env = {"GROVE_TEST_PROGRAMS": "$(rootpath :test_programs)"},
+    )
+    for test in glob(["test/*.test.ts"])
+]

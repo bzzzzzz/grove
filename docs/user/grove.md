@@ -257,8 +257,7 @@ asked, or under Privacy & Security in System Settings.
 ## Grove
 
 Grove, in `app/`, is a Mac menu bar app that hands a typed thought to a graph's inbox with `grove capture`. Install
-it with `brew install --cask bzzzzzz/tap/grove`, or build it with `app/build-app.sh` (it needs cargo and npm) and copy
-`app/.build/Grove.app` to `~/Applications`. Then open it. ⇧⌥Space opens the bar over any
+it with `brew install --cask bzzzzzz/tap/grove`, or build it as [Building Grove](../dev/building.md) says. Then open it. ⇧⌥Space opens the bar over any
 app: Enter sends, Tab changes the graph, Esc closes and keeps what was typed. It posts a notification when a capture is filed or left unsure, and
 macOS asks once whether to allow it. It also takes files, folders and pictures, dropped on the bar or pasted with ⌘V, with the
 text as their note, or dropped on the menu bar icon, which opens the bar with them. Clicking a notification shows the filed file in the Finder
@@ -373,11 +372,11 @@ port = 4870
 
 A graph's folder opens in [Obsidian](https://obsidian.md) as a vault. The plugin in [obsidian/](../../obsidian) adds what
 Obsidian can't read by itself. It only reads, and it asks `grove` for everything, so install `grove` first. It works on
-a computer, not on a phone. To build it and put it in a vault, with Node 24 or later:
+a computer, not on a phone. To build it and put it in a vault, with Node 24 or later and pnpm:
 
 ```
 cd obsidian
-npm ci && npm run build
+pnpm install --filter . && pnpm run build
 mkdir -p ~/Projects/crafts/.obsidian/plugins/typed-graph
 cp main.js manifest.json styles.css ~/Projects/crafts/.obsidian/plugins/typed-graph/
 ```

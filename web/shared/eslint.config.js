@@ -1,4 +1,4 @@
-// The shared components are linted as Upheap's are (upheap/web/eslint.config.js), by each app's `npm run lint`.
+// The shared components are linted as Upheap's are (upheap/web/eslint.config.js), by Bazel and by each app's `pnpm run lint`.
 import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";

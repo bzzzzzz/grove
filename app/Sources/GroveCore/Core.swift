@@ -257,8 +257,8 @@ public final class Core {
                 }
             } catch {
                 lines.append(
-                    "grove can't say whether the service runs (\(firstLine(why(error)))): rebuild Grove.app with "
-                        + "app/build-app.sh.")
+                    "grove can't say whether the service runs (\(firstLine(why(error)))): rebuild Grove.app, see "
+                        + "docs/dev/building.md.")
             }
         }
         return lines

@@ -1,0 +1,32 @@
+load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
+load("@npm//upheap/web:openapi-typescript/package_json.bzl", openapi_typescript = "bin")
+load("//tools/bazel:web.bzl", "web_app")
+
+web_app(
+    programs = [
+        "//crates/grove:grove_bin",
+        "//upheap/crates/grove-upheap:grove-upheap_bin",
+    ],
+    server = "grove-upheap",
+    shards = 4,
+)
+
+openapi_typescript.openapi_typescript(
+    name = "schema",
+    srcs = ["//upheap:openapi"],
+    outs = ["generated/schema.d.ts"],
+    args = [
+        "upheap/generated/openapi.json",
+        "-o",
+        "upheap/web/generated/schema.d.ts",
+        "--root-types",
+        "--root-types-no-schema-prefix",
+    ],
+)
+
+# From the API as the code has it, not from openapi.json: one run of //upheap:api writes both.
+write_source_files(
+    name = "api",
+    files = {"src/api/schema.d.ts": ":schema"},
+    visibility = ["//upheap:__pkg__"],
+)

@@ -8,7 +8,7 @@ export default tseslint.config(
   {
     extends: [js.configs.recommended, ...tseslint.configs.strict],
     files: ["**/*.{ts,tsx}"],
-    // Set, since `npm run lint` lints web/shared beside these, under its own config.
+    // Set, since `pnpm run lint` lints web/shared beside these, under its own config.
     languageOptions: { globals: globals.browser, parserOptions: { tsconfigRootDir: import.meta.dirname } },
     rules: { "@typescript-eslint/no-explicit-any": "error" },
   },

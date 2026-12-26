@@ -21,9 +21,8 @@ fn an_agent_that_is_down_is_asked_once_for_a_drop() {
         "{config}port = {}\n[[graphs]]\nroot = {root:?}\nextensions = [\"classify\"]\n",
         free_port()
     ));
-    let programs = Path::new(env!("CARGO_BIN_EXE_grove-classify"))
-        .parent()
-        .expect("a folder");
+    let program = grove_testing::program("grove-classify");
+    let programs = Path::new(&program).parent().expect("a folder");
     let path = std::env::var("PATH").unwrap_or_default();
     let out = fs::File::create(setup.path("out")).expect("a file");
     let failures = || {

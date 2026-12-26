@@ -8,7 +8,7 @@
 
 use super::asked::{Asked, End};
 use super::{content, thumbnail};
-use crate::graph::{self, Refusal, Tg};
+use crate::graph::{self, Refusal, Tg, Tree};
 use crate::question::INBOX;
 use crate::run::Outcome;
 use crate::{Failure, agent, review, run, status};
@@ -100,7 +100,7 @@ pub fn serve() -> Result<(), Failure> {
             own_pages: Guard::new(port).with_open_assets(),
             web_app: WebApp::new(
                 |path| WebAssets::get(path).map(|file| file.data),
-                "The web app wasn't built into this binary. Run `npm run build` in crates/classify/web and rebuild.",
+                "The web app wasn't built into this binary. Build it with bazelisk, or run `pnpm run build` in crates/classify/web and rebuild.",
             ),
             codes: Codes::default(),
             sessions: Sessions::new("classify", port, SESSION),
@@ -394,17 +394,51 @@ async fn on_graph<T: Send + 'static>(
     .await
 }
 
+/// How long a list waits for a record that is being moved. The move itself takes an instant.
+const MOVING: Duration = Duration::from_secs(2);
+
+/// What a list is made of.
+struct Listing {
+    tree: Tree,
+    items: Vec<Value>,
+    /// Where the captures went that were filed.
+    moved: Vec<Value>,
+}
+
+/// Reads the graph again while an answer is just being put in it. Read meanwhile, a file may be gone from under the
+/// reading, or a record from the list before it is known where to, and the page would stop looking.
+fn read_settled(shared: &Shared, grove: &Tg) -> Result<Listing, Failure> {
+    let until = Instant::now() + MOVING;
+    loop {
+        let asked = shared.asked.open(&grove.root);
+        let read = review::ready(grove).map(|tree| {
+            let mut items = review::items(grove, &tree);
+            let moved = shared.asked.tell(&grove.root, &mut items);
+            Listing { tree, items, moved }
+        });
+        // What was being asked about before the reading is still there, and still asked about after it.
+        let is_settled = asked.iter().all(|path| {
+            read.as_ref().is_ok_and(|listing| {
+                let mut items = listing.items.iter();
+                items.any(|item| item["path"] == path.as_str() && item["asking"] == true)
+            })
+        });
+        if is_settled || Instant::now() >= until {
+            return read;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// What there is to go over in the graph, as `grove classify list` has it, with what the agent is being asked again; how
 /// many captures wait for a run; and why the last run failed, if it did.
 async fn list(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
     let listed = on_graph(&shared, limit, graph, |shared, grove| {
-        let tree = review::ready(&grove)?;
-        let mut items = review::items(&grove, &tree);
+        let Listing { tree, mut items, moved } = read_settled(shared, &grove)?;
         for item in items.iter_mut().filter_map(Value::as_object_mut) {
             // The page asks for a record's file by the record.
             item.remove("file");
         }
-        let moved = shared.asked.tell(&grove.root, &mut items);
         Ok(json!({
             "items": items,
             "moved": moved,

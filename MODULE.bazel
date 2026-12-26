@@ -1,0 +1,143 @@
+"""Grove's build. Crates come from Cargo.toml and Cargo.lock, npm packages from package.json and pnpm-lock.yaml:
+a dependency is added there, and nowhere here. docs/dev/building.md says how."""
+
+module(name = "grove")
+
+bazel_dep(name = "bazel_lib", version = "3.9.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_shell", version = "0.10.0")
+
+# Rust
+
+bazel_dep(name = "llvm", version = "0.8.28")
+
+osx = use_extension("@llvm//extensions:osx.bzl", "osx")
+osx.frameworks(names = [
+    "AppKit",
+    "ApplicationServices",
+    "CFNetwork",
+    "ColorSync",
+    "CoreFoundation",
+    "CoreGraphics",
+    "CoreServices",
+    "CoreText",
+    # ApplicationServices links to files in it, and Bazel caches nothing that reads a broken link.
+    "FontServices",
+    "Foundation",
+    "IOKit",
+    "ImageIO",
+    "Kernel",
+    "OSLog",
+    "Security",
+    "SystemConfiguration",
+])
+
+bazel_dep(name = "rules_rs", version = "0.2.7")
+
+rust = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
+rust.toolchain(
+    edition = "2024",
+    # As in rust-toolchain.toml, which //tools/bazel:versions_test checks.
+    version = "1.95.0",
+)
+use_repo(rust, "default_rust_toolchains")
+
+rules_rust = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
+use_repo(rules_rust, "rules_rust")
+
+register_toolchains(
+    # Before LLVM's, which else would be taken for Swift too.
+    "//app:apple_cc_toolchain",
+    "@default_rust_toolchains//...",
+    "@llvm//toolchain:all",
+)
+
+crate = use_extension("@rules_rs//rs:extensions.bzl", "crate")
+crate.from_cargo(
+    name = "crates",
+    cargo_lock = "//:Cargo.lock",
+    cargo_toml = "//:Cargo.toml",
+    generate_lint_config = True,
+    incompatible_no_root_alias_targets = True,
+    incompatible_no_root_crate_data = True,
+    platform_triples = [
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-unknown-linux-musl",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+    ],
+)
+
+# Cargo turns this on for the macros of sqlx only, and rules_rs, which builds a crate once, for sqlx-core as a whole. Then
+# its drivers need it too.
+[
+    crate.annotation(
+        crate = driver,
+        crate_features = ["offline"],
+    )
+    for driver in [
+        "sqlx-mysql",
+        "sqlx-postgres",
+        "sqlx-sqlite",
+    ]
+]
+
+crate.annotation(
+    crate = "libsqlite3-sys",
+    patch_args = ["-p1"],
+    # Its build script keeps the path of the folder it was compiled in, which is another one when it runs.
+    patches = ["//tools/bazel/patches:libsqlite3-sys-path.patch"],
+)
+use_repo(crate, "crates")
+
+cargo_packages = use_extension("//tools/bazel:packages.bzl", "cargo_packages")
+use_repo(cargo_packages, "cargo_packages")
+
+# JavaScript
+
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
+
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node", dev_dependency = True)
+node.toolchain(node_version = "24.13.0")
+use_repo(node, "nodejs_darwin_amd64", "nodejs_darwin_arm64", "nodejs_linux_amd64", "nodejs_linux_arm64")
+
+pnpm = use_extension("@aspect_rules_js//npm:extensions.bzl", "pnpm")
+pnpm.pnpm(
+    name = "pnpm",
+    pnpm_version = "12.4.1",
+)
+use_repo(pnpm, "pnpm")
+
+npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
+npm.npm_translate_lock(
+    name = "npm",
+    data = [
+        "//:package.json",
+        "//:pnpm-workspace.yaml",
+        "//crates/browse/web:package.json",
+        "//crates/classify/web:package.json",
+        "//crates/home/web:package.json",
+        "//obsidian:package.json",
+        "//upheap/web:package.json",
+        "//web/shared:package.json",
+    ],
+    pnpm_lock = "//:pnpm-lock.yaml",
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+use_repo(npm, "npm")
+
+browsers = use_extension("//tools/bazel:browsers.bzl", "browsers")
+use_repo(browsers, "playwright_chromium", "playwright_webkit")
+
+# The Mac app
+
+bazel_dep(name = "apple_support", version = "2.14.0")
+bazel_dep(name = "rules_apple", version = "5.5.0")
+bazel_dep(name = "rules_swift", version = "4.5.0")
+
+# Archives of a release
+
+bazel_dep(name = "rules_pkg", version = "1.2.0")

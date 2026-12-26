@@ -746,6 +746,11 @@ impl App {
         (self.clock)()
     }
 
+    /// The time now, as files have it. The system's own when its clock can't hold that of [`App::now`].
+    pub(crate) fn file_time_now(&self) -> std::time::SystemTime {
+        std::time::SystemTime::try_from(self.now()).unwrap_or_else(|_| std::time::SystemTime::now())
+    }
+
     /// All of stdin, read to its end as UTF-8.
     pub async fn read_stdin(&self, flag: &'static str) -> Result<String, UsageError> {
         let stdin = Arc::clone(&self.stdin);
