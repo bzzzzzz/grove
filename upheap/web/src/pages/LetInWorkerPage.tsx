@@ -9,7 +9,7 @@ import { compactButtonClass, textLinkClass } from "../components/buttons";
 import { Field } from "../components/Field";
 import { InlineError } from "../components/ErrorText";
 import { ProblemText } from "../components/ProblemText";
-import { SavingButton } from "../components/Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 import { pageSubtitleClass, pageTitleClass } from "../components/sectionHeading";
 import { listOf } from "../components/words";
 

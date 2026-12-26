@@ -1,8 +1,8 @@
 import { useId, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 
-import { compactButtonClass } from "./buttons";
-import { PHONE, useMedia } from "./media";
+import { PHONE, useMedia } from "../media";
+import { buttonClass, sheetButtonClass } from "./Button";
 import { SavingButton } from "./Saving";
 import { Sheet } from "./Sheet";
 
@@ -57,10 +57,10 @@ export function ConfirmModal({
             </p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <button type="button" autoFocus disabled={pending} onClick={onCancel} className={compactButtonClass.quiet}>
+            <button type="button" autoFocus disabled={pending} onClick={onCancel} className={buttonClass("quiet")}>
               Cancel
             </button>
-            <SavingButton pending={pending} onClick={onConfirm} className={compactButtonClass.primary}>
+            <SavingButton pending={pending} onClick={onConfirm} className={buttonClass("main")}>
               {confirmLabel}
             </SavingButton>
           </div>
@@ -111,16 +111,11 @@ export function ConfirmSheet({
             pending={pending}
             autoFocus
             onClick={onConfirm}
-            className={`flex min-h-13 items-center justify-center gap-2 rounded-xl text-[15px] font-semibold disabled:not-aria-busy:opacity-40 ${danger ? "bg-overdue-ink text-surface" : "bg-ink text-surface"}`}
+            className={sheetButtonClass(danger ? "danger" : "main")}
           >
             {confirmLabel}
           </SavingButton>
-          <button
-            type="button"
-            disabled={!canCancel}
-            onClick={onCancel}
-            className="min-h-13 rounded-xl border border-line text-[15px] text-ink disabled:opacity-40"
-          >
+          <button type="button" disabled={!canCancel} onClick={onCancel} className={sheetButtonClass("bordered")}>
             Cancel
           </button>
           {problem}

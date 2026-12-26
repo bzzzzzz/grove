@@ -2,7 +2,7 @@ import { useId } from "react";
 
 import type { HeapSummary } from "../api/schema";
 import { useMe } from "../api/queries/me";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ConfirmDialog } from "@grove/web-shared/ui/ConfirmDialog";
 import { treeOrder } from "./heapTree";
 import { ProblemText } from "./ProblemText";
 

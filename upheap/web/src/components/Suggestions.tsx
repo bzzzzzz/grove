@@ -13,7 +13,7 @@ import { ItemLink } from "./ItemLink";
 import { failedToast } from "./itemProblems";
 import { LinkRows, linkRows, linksOf } from "./LinkRows";
 import { ProblemText } from "./ProblemText";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 import { useToast } from "./UndoToast";
 import { useReturnFocus } from "./useConfirmation";
 import { isFocusLost } from "./waitNotes";

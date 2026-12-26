@@ -2,12 +2,12 @@ import { X } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import { Dialog, Heading, Popover } from "react-aria-components";
 
-import { PHONE, useMedia } from "./media";
+import { PHONE, useMedia } from "../media";
+import { iconButtonClass } from "./Button";
 import { Sheet } from "./Sheet";
-import { iconButtonClass } from "./buttons";
 
 /**
- * A panel that opens from a button (ux.md, The list §7): a popover under the button on a tablet or wide screen,
+ * A panel that opens from a button (ux.md, Parts, point 10): a popover under the button on a tablet or wide screen,
  * and a sheet from the bottom on a phone, above the keyboard. Escape or a tap outside closes it.
  */
 export function PopoverSheet({

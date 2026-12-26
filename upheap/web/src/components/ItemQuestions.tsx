@@ -29,7 +29,7 @@ import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 import { useUserNameAtStart } from "./userName";
 import { isFocusLost, useWaitNotes, WaitNotes, waitRowClass } from "./waitNotes";
-import { Saving } from "./Saving";
+import { Saving } from "@grove/web-shared/ui/Saving";
 import { sectionHeadingClass, sectionClass } from "./sectionHeading";
 
 export const isClosedMeanwhile = (error: Error) => error instanceof ApiProblem && error.code === "item_closed";

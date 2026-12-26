@@ -9,7 +9,7 @@ import { buttonPairClass, compactButtonClass, focusClass, textLinkClass } from "
 import { InlineError } from "./ErrorText";
 import { useOpensFullScreen } from "./ItemPane";
 import { useOverListLink } from "./overList";
-import { Saving } from "./Saving";
+import { Saving } from "@grove/web-shared/ui/Saving";
 import { waitRowClass } from "./waitNotes";
 
 /** A gone blocker as a row shows it: no `item` when it moved to another team, which is never named. */

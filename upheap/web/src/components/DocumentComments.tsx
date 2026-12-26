@@ -10,7 +10,7 @@ import { CommentCard } from "./CommentCard";
 import { commentCount, type PlacedThreads, type Thread } from "./documentThreads";
 import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
-import { Saving } from "./Saving";
+import { Saving } from "@grove/web-shared/ui/Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 

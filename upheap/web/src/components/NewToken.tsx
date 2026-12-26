@@ -7,7 +7,7 @@ import type { PersonalTokenExpiry } from "../api/schema";
 import { compactButtonClass, fieldLabelClass } from "./buttons";
 import { useCopyText } from "./copyLink";
 import { ProblemText } from "./ProblemText";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 
 const fieldClass = `text-sm max-sm:text-base ${fieldBoxClass}`;
 

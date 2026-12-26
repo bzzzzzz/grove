@@ -10,7 +10,7 @@ import { compactButtonClass } from "./buttons";
 import { MadeToken, MakeTokenForm, type Made } from "./NewToken";
 import { ProblemText } from "./ProblemText";
 import { useReturnFocus } from "./useConfirmation";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 import { AccountCard } from "./AccountCard";
 
 const code = (text: string) => <code className="font-mono text-[0.92em]">{text}</code>;

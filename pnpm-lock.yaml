@@ -359,6 +359,9 @@ importers:
       globals:
         specifier: ^17.14.0
         version: 17.14.0
+      react-aria-components:
+        specifier: ^1.22.1
+        version: 1.22.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       typescript-eslint:
         specifier: ^8.75.0
         version: 8.76.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)

@@ -14,20 +14,18 @@ line where they differ from the definition.
 - [x] The review on the library: its buttons, fields and the question before a delete.
 - [x] The bar of `grove home` on the library.
 - [x] The destination beside the review's Add: its server says where the files go, and the box shows the mark.
-- [x] Upheap on the library: its buttons (`buttons.ts` builds them from the library's looks), fields, group labels,
-      radii and colours, besides the key chip, titles, links, states and palette it had already.
+- [x] Upheap on the library: its buttons (`buttons.ts` names the library's looks), fields, group labels, radii and
+      colours, besides the key chip, titles, links, states and palette it had already.
+- [x] Upheap's overlays and its choice among a few are the library's: the sheet, the question before an action, the
+      menu, the panel that is a popover or a sheet, the saving ring, and the row of choices.
 - [ ] The Mac app and the command line: the destination's words.
 
 ## What isn't as ux.md has it yet
 
-- **Upheap's overlays** (its dialog, sheet, popover and menus) are its own components on React Aria, and not parts of
-  the library: no other app needs one yet.
-- **Upheap's choice among a few** (`ChoiceButtons`) and the library's theme picker look the same and are two
-  components, as Upheap's is React Aria's radio group.
-- **A few filled buttons in Upheap** (Add item, the heap switcher's, the list's controls) are styled where they stand,
-  with the tokens and the look of the main button, and not through `buttons.ts`.
-- **The destination** in the app's bar has no words for a graph with no classifier, and the review can't say "stays
-  on `<its name>`" for a graph on another computer.
+- **The destination through a share.** The review's page says "stays on this Mac" of the computer that serves it. Read
+  from another computer through `grove share`, it should say that computer's name, which the page's server doesn't
+  know.
+- **The destination in the app's bar** has no words for a graph with no classifier.
 
 ## Design
 
@@ -36,8 +34,12 @@ The library is a folder of the shared package, not a package of its own: the app
 give. What it holds is the look and the behaviour of a part and nothing of an app: no fetching, no routes, no words but
 a part's own.
 
-A part with behaviour that a browser doesn't give, such as a dialog, a menu or a sheet, is React Aria's, as in Upheap.
-The reader, the review and the bar need none of those today, so the library's first parts don't either, and an app that
-uses none doesn't load React Aria.
+A part with behaviour that a browser doesn't give, such as a dialog, a menu or a sheet, is built on React Aria. It is
+the package's optional peer: Upheap brings it, and the reader, the review and the bar, which use none of those parts,
+don't load it. So the theme picker, which they do use, is the browser's own radio buttons, and the row of choices, with
+the same look, is React Aria's.
+
+Upheap keeps two controls of its own shape: the square Add tile in its rail and in a phone's tabs, and the toast. They
+take the tokens and aren't parts, as nothing else has them.
 
 Each app moves in a change of its own, and its browser tests say that nothing but the look changed.

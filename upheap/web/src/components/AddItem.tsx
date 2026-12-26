@@ -1,4 +1,5 @@
 import { fieldBoxClass } from "@grove/web-shared/ui/field";
+import { sheetButtonClass } from "@grove/web-shared/ui/Button";
 import { groupLabelClass } from "@grove/web-shared/ui/text";
 import { MAC, useWindowKeys } from "@grove/web-shared/keys";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -24,7 +25,7 @@ import { useMe } from "../api/queries/me";
 import { heapTags, useTags } from "../api/queries/tags";
 import { useSendToAgent } from "../api/queries/turns";
 import { useAddAnother } from "./addAnother";
-import { ChoiceButtons, FieldFrame, FieldLabel, choiceButtonClass, chipRowClass } from "./ChoiceButtons";
+import { ChoiceButtons, FieldFrame, FieldLabel, choiceButtonClass, chipRowClass } from "@grove/web-shared/ui/Choice";
 import { DateField } from "./DateField";
 import { DuePicker } from "./DuePicker";
 import { RequestId } from "./RequestId";
@@ -35,15 +36,15 @@ import { PHONE, useMedia } from "./media";
 import { Kbd, WIDE_HINT } from "./Kbd";
 import { isPlainKey } from "./listKeys";
 import { NeedPicker } from "./NeedPicker";
-import { PopoverSheet } from "./PopoverSheet";
+import { PopoverSheet } from "@grove/web-shared/ui/PopoverSheet";
 import { formatDate, isToCome } from "./reminders";
-import { SavingButton } from "./Saving";
-import { Sheet, SheetChoice, SheetHandle } from "./Sheet";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
+import { Sheet, SheetChoice, SheetHandle } from "@grove/web-shared/ui/Sheet";
 import { TagPicker } from "./TagPicker";
 import { tagChipColor } from "./tagColor";
 import { heapNameOf, teamName } from "./teamName";
 import { useToast, useToastCount } from "./UndoToast";
-import { textAreaClass } from "./buttons";
+import { compactButtonClass, textAreaClass } from "./buttons";
 
 /** What is on screen over the page, so a key that opens another dialog waits: a dialog, or a confirmation. */
 export const OVERLAY = "[role=dialog], [role=alertdialog]";
@@ -100,7 +101,7 @@ export function AddItem({
         onClick={() => setOpen(true)}
         disabled={disabled}
         aria-keyshortcuts="n"
-        className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-ink px-3.5 text-sm font-semibold text-canvas outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 max-sm:hidden"
+        className={`${compactButtonClass.primary} shrink-0 max-sm:hidden`}
       >
         <Plus aria-hidden="true" className="size-4 shrink-0" strokeWidth={2.25} />
         Add item
@@ -639,7 +640,7 @@ export function AddItemDialog({
       disabled={!canAdd}
       title={submitKeys}
       aria-keyshortcuts={MAC ? "Meta+Enter" : "Control+Enter"}
-      className="inline-flex h-11 items-center gap-2 rounded-xl bg-ink px-5 text-sm font-semibold text-canvas disabled:not-aria-busy:opacity-40"
+      className={compactButtonClass.primary}
     >
       {sending ? "Add and send" : "Add"}
       <Kbd onInk className={`${WIDE_HINT} items-center`}>
@@ -1089,11 +1090,7 @@ function AgentChip({
           ))}
         </ToggleButtonGroup>
         {draft.agent !== "none" && line}
-        <button
-          type="button"
-          onClick={() => setOpen(false)}
-          className="mt-2 h-11 rounded-xl bg-ink px-5 text-sm font-semibold text-canvas"
-        >
+        <button type="button" onClick={() => setOpen(false)} className={`${sheetButtonClass("main")} mt-2`}>
           Done
         </button>
       </Sheet>

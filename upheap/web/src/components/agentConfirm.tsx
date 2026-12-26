@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 
 import type { Item, ItemState } from "../api/schema";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ConfirmDialog } from "@grove/web-shared/ui/ConfirmDialog";
 import { InlineConfirm } from "./InlineConfirm";
 import { isClosed } from "./labels";
 import { rowOf, type ChangeState } from "./ItemRow";

@@ -11,11 +11,11 @@ import { useSendWithUndo } from "./ItemTurn";
 import { Kbd } from "./Kbd";
 import { KindIcon, StageIcon, TargetIcon } from "./kindIcons";
 import { GOAL_LABELS, STAGE_LABELS, STATE_LABELS } from "./labels";
-import { MenuEntry, MenuPopover } from "./Menu";
+import { MenuEntry, MenuPopover } from "@grove/web-shared/ui/Menu";
 import { TOUCH, useMedia } from "./media";
 import type { RowPlace } from "./placeRows";
 import { formatDate } from "./reminders";
-import { Saving, SavingButton } from "./Saving";
+import { Saving, SavingButton } from "@grove/web-shared/ui/Saving";
 import { TagChips } from "./TagChips";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 

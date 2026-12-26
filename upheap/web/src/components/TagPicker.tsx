@@ -5,7 +5,7 @@ import { ApiProblem, type HeapRef } from "../api/client";
 import type { ItemTag } from "../api/schema";
 import { useMe } from "../api/queries/me";
 import { heapTags, useCreateTagIn, useTags } from "../api/queries/tags";
-import { FieldFrame, type FieldLayout } from "./ChoiceButtons";
+import { FieldFrame, type FieldLayout } from "@grove/web-shared/ui/Choice";
 import { RequestId } from "./RequestId";
 import { teamName } from "./teamName";
 import { tagChipColor, tagDotColor } from "./tagColor";

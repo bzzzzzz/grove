@@ -9,7 +9,7 @@ import { buttonPairClass, compactButtonClass, focusClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { FoldButton } from "./FoldButton";
 import { useConfirmation } from "./useConfirmation";
-import { Saving } from "./Saving";
+import { Saving } from "@grove/web-shared/ui/Saving";
 import { waitRowClass } from "./waitNotes";
 
 const isNotStuck = (error: Error) => error instanceof ApiProblem && error.code === "turn_not_stuck";

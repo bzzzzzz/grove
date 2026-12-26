@@ -69,3 +69,13 @@ export function IconButton({
     </button>
   );
 }
+
+const sheetLooks = {
+  main: "bg-ink font-semibold text-surface",
+  danger: "bg-overdue-ink font-semibold text-surface",
+  bordered: "border border-line text-ink",
+};
+
+/** A button of a phone's sheet: as wide as the sheet and 52 px tall, one under the other. */
+export const sheetButtonClass = (look: keyof typeof sheetLooks) =>
+  `flex min-h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-xl text-[15px] disabled:cursor-default disabled:not-aria-busy:opacity-40 ${sheetLooks[look]}`;

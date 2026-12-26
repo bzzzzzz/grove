@@ -1,4 +1,5 @@
 import { groupLabelClass } from "@grove/web-shared/ui/text";
+import { sheetButtonClass } from "@grove/web-shared/ui/Button";
 import { useNavigate } from "@tanstack/react-router";
 import { Archive, Check, ChevronRight, Clock, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
@@ -15,11 +16,11 @@ import { treeOrder } from "./heapTree";
 import { Kbd } from "./Kbd";
 import { PHONE, TOUCH, useMedia } from "./media";
 import { NewHeapLink } from "./NewHeapLink";
-import { PopoverSheet } from "./PopoverSheet";
+import { PopoverSheet } from "@grove/web-shared/ui/PopoverSheet";
 import { ProblemText, problemMessage } from "./ProblemText";
-import { sheetRowClass } from "./Sheet";
+import { sheetRowClass } from "@grove/web-shared/ui/Sheet";
 import { teamName } from "./teamName";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 
 type SwitcherTeam = Me["teams"][number];
 type Entry = { team: SwitcherTeam; heap: SwitcherTeam["heaps"][number] };
@@ -665,14 +666,14 @@ function NewHeapForm({
         </p>
       )}
       <div className="flex gap-2">
-        <button type="button" onClick={onCancel} className={newHeapButtonClass}>
+        <button type="button" onClick={onCancel} className={`${sheetButtonClass("bordered")} flex-1`}>
           Cancel
         </button>
         <SavingButton
           pending={create.isPending}
           type="submit"
           disabled={name.trim() === ""}
-          className={`${newHeapButtonClass} border-ink bg-ink font-medium text-canvas`}
+          className={`${sheetButtonClass("main")} flex-1`}
         >
           Add heap
         </SavingButton>

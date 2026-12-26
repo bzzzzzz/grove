@@ -24,8 +24,14 @@
     "./theme.css": "./src/theme.css",
     "./useSettled": "./src/useSettled.ts",
     "./ui/Button": "./src/ui/Button.tsx",
+    "./ui/Choice": "./src/ui/Choice.tsx",
+    "./ui/ConfirmDialog": "./src/ui/ConfirmDialog.tsx",
     "./ui/Destination": "./src/ui/Destination.tsx",
     "./ui/Key": "./src/ui/Key.tsx",
+    "./ui/Menu": "./src/ui/Menu.tsx",
+    "./ui/PopoverSheet": "./src/ui/PopoverSheet.tsx",
+    "./ui/Saving": "./src/ui/Saving.tsx",
+    "./ui/Sheet": "./src/ui/Sheet.tsx",
     "./ui/ThemePicker": "./src/ui/ThemePicker.tsx",
     "./ui/field": "./src/ui/field.ts",
     "./ui/palette": "./src/ui/palette.ts",
@@ -50,7 +56,13 @@
   "peerDependencies": {
     "lucide-react": "catalog:",
     "react": "catalog:",
+    "react-aria-components": "^1.22.1",
     "react-dom": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "react-aria-components": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -60,6 +72,7 @@
     "eslint": "catalog:",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
+    "react-aria-components": "^1.22.1",
     "typescript-eslint": "^8.75.0",
     "vite": "catalog:"
   }

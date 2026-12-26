@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { compactButtonClass } from "./buttons";
 import { Field } from "./Field";
 import { ProblemText } from "./ProblemText";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 import { useNameAndLinkFields } from "./useNameAndLinkFields";
 
 type NameAndLink = { name: string; slug?: string };

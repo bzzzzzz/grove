@@ -9,12 +9,12 @@ import { useMe, useSetItemOpening, useUpdateMe } from "../api/queries/me";
 import { AccountCard } from "../components/AccountCard";
 import { HistoryCard } from "../components/AccountHistory";
 import { compactButtonClass } from "../components/buttons";
-import { choiceButtonClass } from "../components/ChoiceButtons";
+import { choiceButtonClass } from "@grove/web-shared/ui/Choice";
 import { NameForm, type NameFormClasses } from "../components/NameForm";
 import { ProblemText } from "../components/ProblemText";
 import { PersonalTokensSection } from "../components/PersonalTokens";
 import { useTheme } from "../components/theme";
-import { SavingButton } from "../components/Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 import { pageTitleClass } from "../components/sectionHeading";
 import { settingLabelClass } from "./settingsForm";
 

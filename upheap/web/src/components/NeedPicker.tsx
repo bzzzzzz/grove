@@ -2,7 +2,7 @@ import { useId } from "react";
 import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 
 import type { Need } from "../api/schema";
-import { choiceButtonClass, FieldFrame, FieldLabel, type FieldLayout, chipRowClass } from "./ChoiceButtons";
+import { choiceButtonClass, FieldFrame, FieldLabel, type FieldLayout, chipRowClass } from "@grove/web-shared/ui/Choice";
 import { NEED_HINTS, NEED_LABELS, NEEDS } from "./labels";
 
 /**

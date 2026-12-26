@@ -11,14 +11,14 @@ import { useCreateTagIn, useUpdateTagIn, type TagScope } from "../api/queries/ta
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { InlineError } from "../components/ErrorText";
-import { MenuEntry, MoreMenu } from "../components/Menu";
+import { MenuEntry, MoreMenu } from "@grove/web-shared/ui/Menu";
 import { tagChipColor, tagColors, tagDotColor } from "../components/tagColor";
 import { useToast } from "../components/UndoToast";
 import { useEditing } from "../components/useConfirmation";
 import { problemMessage } from "../components/ProblemText";
 import { carriedBy, madeTeamTag, MergeConfirm } from "./MergeConfirm";
 import { cardClass, cardTitleClass, inputClass } from "./settingsForm";
-import { SavingButton } from "../components/Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 
 const chipShape =
   "inline-flex h-6 max-w-full shrink-0 items-center truncate rounded-full border px-[9px] text-[13px] font-medium max-sm:h-[26px] max-sm:px-2.5 max-sm:text-sm";

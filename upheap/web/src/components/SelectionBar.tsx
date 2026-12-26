@@ -21,8 +21,8 @@ import { plural, RefusedPanel, useBulkActions, type BulkAction, type Refused } f
 import { buttonClass, compactButtonClass } from "./buttons";
 import { itemProblem } from "./itemProblems";
 import { MoveToHeap } from "./MoveToHeap";
-import { PopoverSheet } from "./PopoverSheet";
-import { Saving } from "./Saving";
+import { PopoverSheet } from "@grove/web-shared/ui/PopoverSheet";
+import { Saving } from "@grove/web-shared/ui/Saving";
 import { useToast } from "./UndoToast";
 
 /**

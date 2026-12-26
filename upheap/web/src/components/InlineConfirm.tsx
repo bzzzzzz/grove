@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from "react";
 
 import { smallButtonClass } from "./buttons";
 import { ProblemText } from "./ProblemText";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 
 /**
  * The inline confirm of a wide screen (ux.md, Rules §1): focus moves to it, and Escape or Cancel goes back to the button that asked.

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ProblemText } from "./ProblemText";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 
 export type NameFormClasses = { input: string; save: string; cancel: string; problem?: string };
 

@@ -4,7 +4,7 @@ import { Button, Menu, MenuTrigger } from "react-aria-components";
 import type { HeapRef } from "../api/client";
 import type { Me } from "../api/schema";
 import { PHONE, useMedia } from "./media";
-import { MenuEntry, MenuPopover } from "./Menu";
+import { MenuEntry, MenuPopover } from "@grove/web-shared/ui/Menu";
 
 type Heap = Me["teams"][number]["heaps"][number];
 

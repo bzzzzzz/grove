@@ -1,7 +1,7 @@
 import { fieldClass } from "@grove/web-shared/ui/field";
 import { useId, useState } from "react";
 
-import { FieldFrame, FieldLabel, type FieldLayout } from "./ChoiceButtons";
+import { FieldFrame, FieldLabel, type FieldLayout } from "@grove/web-shared/ui/Choice";
 
 /** A date's input; `wide` is the larger one of a phone's sheet. */
 export const dateInputClass = (wide: boolean) =>

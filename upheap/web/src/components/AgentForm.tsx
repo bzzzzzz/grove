@@ -3,7 +3,7 @@ import { Button, Label, RadioGroup, TextArea, TextField } from "react-aria-compo
 
 import { buttonPairClass, compactButtonClass, fieldLabelClass, focusClass, textAreaClass } from "./buttons";
 import { PickRadio } from "./Pick";
-import { Saving } from "./Saving";
+import { Saving } from "@grove/web-shared/ui/Saving";
 
 /** How far the agent goes, as one choice out of `choices`: each value, and the words for it. */
 export function HowFar<T extends string>({

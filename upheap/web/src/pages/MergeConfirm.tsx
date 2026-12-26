@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { ApiProblem } from "../api/client";
 import type { MergeReach } from "../api/schema";
-import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ConfirmDialog } from "@grove/web-shared/ui/ConfirmDialog";
 import { listOf, plural } from "../components/words";
 import { chipClass, TagProblem, type TagSettings } from "./TagSettings";
 import { useMergeReachConfirm, type Send } from "./useMergeReachConfirm";

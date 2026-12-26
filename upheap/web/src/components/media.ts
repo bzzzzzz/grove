@@ -2,14 +2,13 @@
 // a panel is a popover or a sheet. Breakpoints are Tailwind's (ux.md, Layout).
 import { useEffect, type RefObject } from "react";
 
-export const PHONE = "(max-width: 639.98px)";
 export const TABLET = "(min-width: 640px) and (max-width: 1023.98px)";
 /** The widths with room for a rail beside a document's column and the sidebar: Tailwind's `xl` and up. */
 export const WIDE = "(min-width: 1280px)";
 /** A finger rather than a mouse: swipe actions and drag-to-close are offered only then. */
 export const TOUCH = "(pointer: coarse)";
 
-export { useMedia } from "@grove/web-shared/media";
+export { PHONE, useMedia } from "@grove/web-shared/media";
 
 /**
  * Keeps `--keyboard-inset` on the root at the height the on-screen keyboard covers, so sheets can sit above it. iOS

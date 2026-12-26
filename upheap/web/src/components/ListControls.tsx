@@ -1,4 +1,5 @@
 import { useWindowKeys } from "@grove/web-shared/keys";
+import { sheetButtonClass } from "@grove/web-shared/ui/Button";
 import { SlidersHorizontal, X } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 
@@ -20,7 +21,7 @@ import {
 } from "./labels";
 import { isPlainKey } from "./listKeys";
 import { PHONE, useMedia } from "./media";
-import { PopoverSheet } from "./PopoverSheet";
+import { PopoverSheet } from "@grove/web-shared/ui/PopoverSheet";
 import { Section } from "./Section";
 import { teamName } from "./teamName";
 import {
@@ -46,7 +47,7 @@ import {
   type ShownState,
   type ViewSetting,
 } from "./listView";
-import { fieldLabelClass } from "./buttons";
+import { compactButtonClass, fieldLabelClass } from "./buttons";
 
 export type Panel = "filters" | null;
 
@@ -553,11 +554,7 @@ function PanelFooter({
         : `Show ${counts.listed} ${items(counts.listed)}`;
     return (
       <div className="sticky bottom-0 -mx-4 mt-1 bg-surface px-4 pt-2">
-        <button
-          type="button"
-          onClick={onDone}
-          className="h-12 w-full rounded-xl bg-ink text-[15px] font-semibold text-canvas outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent"
-        >
+        <button type="button" onClick={onDone} className={sheetButtonClass("main")}>
           {label}
         </button>
       </div>
@@ -570,11 +567,7 @@ function PanelFooter({
           <b className="font-semibold text-ink">{counts.listed}</b> of {total} {items(total)}
         </span>
       )}
-      <button
-        type="button"
-        onClick={onDone}
-        className="ml-auto h-9 rounded-lg bg-ink px-4 text-sm font-medium text-canvas outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-11"
-      >
+      <button type="button" onClick={onDone} className={`${compactButtonClass.primary} ml-auto`}>
         Done
       </button>
     </div>

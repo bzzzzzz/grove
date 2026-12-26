@@ -70,7 +70,7 @@ What each colour means, on every surface:
 4. **Four radii:** 6 for what is inside a control (a tile, a segment), 8 for controls and rows, 12 for cards and
    panels, 16 for what floats. A chip is a pill.
 5. **Three heights:** a row is 32, a control 36, and both are 44 where the pointer is coarse. A small button beside a
-   title is 32.
+   title is 32, and one in a phone's sheet is 52 and as wide as the sheet.
 6. **Borders set things apart.** A shadow is only for what floats over the page: a palette, a dialog, a drawer, a
    toast.
 7. **Focus is a 2 px amber ring, 2 px off the edge,** on everything that takes it but a field, whose border turns
@@ -106,7 +106,9 @@ restyle one: a need that a part doesn't meet changes the part.
    error stands where the content would be, in red, with what to do and the request's ID where there is one. An empty
    place says so in one muted line.
 10. **Overlays are two kinds:** a centred dialog or a popover on a wide screen, a sheet from the bottom on a phone.
-    The palette that ⌘K opens is at the top of the screen, and as wide as a phone's.
+    The palette that ⌘K opens is at the top of the screen, and as wide as a phone's. A question before something that
+    can't be undone is one of them, and a menu is a popover whose rows are its actions. The page behind is dimmed by
+    `scrim`.
 11. **Theme.** System, Light or Dark, as three segments, kept in the browser. Where there is no room for three, as
     in the bar of `grove home`, one button goes from one to the next. A theme picked in one page holds for the pages
     beside it.

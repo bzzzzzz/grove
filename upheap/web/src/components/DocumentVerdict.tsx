@@ -10,7 +10,7 @@ import { useMe } from "../api/queries/me";
 import { buttonPairClass, compactButtonClass, fieldLabelClass, focusClass, textAreaClass } from "./buttons";
 import { InlineError } from "./ErrorText";
 import { isAnsweredMeanwhile, isClosedMeanwhile } from "./ItemQuestions";
-import { Saving } from "./Saving";
+import { Saving } from "@grove/web-shared/ui/Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 
 /** The open document review of document `number`, when the person may reply to it. */

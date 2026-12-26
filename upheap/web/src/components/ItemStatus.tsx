@@ -11,7 +11,7 @@ import { KindIcon, StageIcon } from "./kindIcons";
 import { isClosed, KIND_LABELS, STAGE_LABELS, STATE_LABELS } from "./labels";
 import { useOverListLink } from "./overList";
 import { placementTarget } from "./placeRows";
-import { PopoverSheet } from "./PopoverSheet";
+import { PopoverSheet } from "@grove/web-shared/ui/PopoverSheet";
 import { formatDate, isToCome } from "./reminders";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";

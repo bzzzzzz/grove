@@ -5,7 +5,7 @@ import { ApiProblem, type HeapRef } from "../api/client";
 import type { Me } from "../api/schema";
 import { compactButtonClass } from "./buttons";
 import { InlineError } from "./ErrorText";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 import { FindField } from "./FindField";
 import { currentRowClass, LONG_LIST, rowClass, SectionTitle, CheckColumn } from "./HeapSwitcher";
 import { itemProblem } from "./itemProblems";

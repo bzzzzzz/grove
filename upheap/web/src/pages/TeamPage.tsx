@@ -13,7 +13,7 @@ import { AuditHistory } from "../components/AuditHistory";
 import { compactButtonClass, smallButtonClass } from "../components/buttons";
 import { InlineError, PageError } from "../components/ErrorText";
 import { PHONE, useMedia } from "../components/media";
-import { MenuEntry, MoreMenu } from "../components/Menu";
+import { MenuEntry, MoreMenu } from "@grove/web-shared/ui/Menu";
 import { NameAndLinkForm } from "../components/NameAndLinkForm";
 import { NameForm, type NameFormClasses } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";

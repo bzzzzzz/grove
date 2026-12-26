@@ -11,7 +11,7 @@ import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import type { MarkdownEditorHandle } from "@grove/web-shared/MarkdownEditor";
 import { useFocusAfterRender } from "./useFocusAfterRender";
-import { Saving } from "./Saving";
+import { Saving } from "@grove/web-shared/ui/Saving";
 import { sectionHeadingClass, sectionClass } from "./sectionHeading";
 
 /**

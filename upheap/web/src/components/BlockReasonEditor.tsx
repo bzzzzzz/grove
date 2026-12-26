@@ -1,5 +1,5 @@
 import { compactButtonClass } from "./buttons";
-import { SavingButton } from "./Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 import { Field } from "./Field";
 import { itemProblem } from "./itemProblems";
 import { RequestId } from "./RequestId";

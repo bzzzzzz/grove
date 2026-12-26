@@ -16,12 +16,12 @@ import {
 import { heapTags, useTags } from "../api/queries/tags";
 import { compactButtonClass } from "../components/buttons";
 import { PageError } from "../components/ErrorText";
-import { MenuEntry, MoreMenu } from "../components/Menu";
+import { MenuEntry, MoreMenu } from "@grove/web-shared/ui/Menu";
 import { tagChipColor } from "../components/tagColor";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
 import { ProblemText } from "../components/ProblemText";
 import { cardClass, clampWeight, inputClass, introClass, labelClass } from "./settingsForm";
-import { SavingButton } from "../components/Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 
 /** What "Reset all to 10" sets: the weight new heaps start with. */
 const DEFAULT_WEIGHT = 10;

@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 
 /**
- * The saving ring (ux.md, Rules): shown inside the control that was pressed, or on the field or row it changed, from
+ * The saving ring (ux.md, Parts, point 9): shown inside the control that was pressed, or on the field or row it changed, from
  * the press until the server's answer and the refetch it starts have landed. The outer span appears after 150 ms, so a
  * fast answer shows no flicker; the inner one turns, or pulses under reduced motion. Two spans keep the pulse's
  * opacity apart from the delayed appearance.

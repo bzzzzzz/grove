@@ -15,7 +15,7 @@ import { useUserName } from "../components/userName";
 import { HeapLink, type HeapLabel } from "../components/ItemRow";
 import { HeapNotFound, TeamNotFound } from "../components/NotFound";
 import { teamName } from "../components/teamName";
-import { SavingButton } from "../components/Saving";
+import { SavingButton } from "@grove/web-shared/ui/Saving";
 
 /** A closed item on screen: the item, the heap it is in, and what names that heap on the list across heaps. */
 interface ClosedEntry {
