@@ -1,12 +1,9 @@
 //! Record names from titles, as the files take them (model-spec.md, Names, keys and paths).
 
+use typed_graph_core::{FORBIDDEN, is_device};
+
 /// Bytes a name may take, under the model's 200 so that an extension and a metadata file's suffix fit.
 const MAX_BYTES: usize = 190;
-
-const WINDOWS_RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
-    "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
 
 /// A name a graph takes from `raw`: what a file name can't hold is replaced by `-` (the model refuses `/ \ : * ? " < >
 /// |` and control characters), leading dots and spaces and trailing ones are dropped, and it is cut to fit.
@@ -30,7 +27,7 @@ fn sanitize_within(raw: &str, limit: usize) -> String {
     let replaced: String = raw
         .chars()
         .map(|c| {
-            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+            if c.is_control() || FORBIDDEN.contains(&c) {
                 '-'
             } else {
                 c
@@ -49,23 +46,10 @@ fn sanitize_within(raw: &str, limit: usize) -> String {
     if name.is_empty() {
         return "untitled".to_owned();
     }
-    if WINDOWS_RESERVED
-        .iter()
-        .any(|reserved| reserved.eq_ignore_ascii_case(name))
-    {
+    if is_device(name) {
         return format!("{name}_");
     }
     name.to_owned()
-}
-
-/// What the model compares names by: lower case, with everything that isn't a letter or a number replaced by `_`.
-/// The model folds with Unicode's NFKC_Casefold, which this leaves out: two names it folds together and this doesn't
-/// are refused by `grove` when written, not mixed up.
-pub(crate) fn key(name: &str) -> String {
-    name.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| if c.is_alphanumeric() { c } else { '_' })
-        .collect()
 }
 
 #[cfg(test)]
@@ -95,11 +79,5 @@ mod tests {
     fn a_clash_adds_the_key_within_the_length() {
         expect_that!(with_suffix("Same title", "PROJ-7"), eq("Same title (PROJ-7)"));
         expect_that!(with_suffix(&"x".repeat(300), "PROJ-7").len(), le(MAX_BYTES + 3));
-    }
-
-    #[gtest]
-    fn keys_ignore_case_and_punctuation() {
-        expect_that!(key("A,b"), eq(&key("a=B")));
-        expect_that!(key("Sofa from Ikea"), eq("sofa_from_ikea"));
     }
 }

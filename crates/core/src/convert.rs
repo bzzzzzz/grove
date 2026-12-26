@@ -216,7 +216,6 @@ fn is_clock(text: &str) -> bool {
     let [hours, minutes, seconds] = parts.as_slice() else {
         return false;
     };
-    let fits = |part: &str, below: u32| part.len() == 2 && digits(part).is_some_and(|n| n < below);
     fits(hours, 24)
         && fits(minutes, 60)
         && fits(seconds, 60)
@@ -227,8 +226,12 @@ fn is_offset(text: &str) -> bool {
     let Some((hours, minutes)) = text.split_once(':') else {
         return false;
     };
-    let fits = |part: &str, below: u32| part.len() == 2 && digits(part).is_some_and(|n| n < below);
     fits(hours, 24) && fits(minutes, 60)
+}
+
+/// Whether it is two digits, of a number under `below`.
+fn fits(part: &str, below: u32) -> bool {
+    part.len() == 2 && digits(part).is_some_and(|n| n < below)
 }
 
 fn digits(text: &str) -> Option<u32> {

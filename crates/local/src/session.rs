@@ -29,14 +29,20 @@ pub enum Refusal {
     NoCsrfHeader,
 }
 
-/// What the request's cookies named `name` hold.
-pub fn cookies<'a>(request: &'a HeaderMap, name: &str) -> impl Iterator<Item = &'a str> {
+/// The request's cookies, each as `name=value`.
+pub fn all_cookies(request: &HeaderMap) -> impl Iterator<Item = &str> {
     request
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
+        .map(str::trim)
+}
+
+/// What the request's cookies named `name` hold.
+pub fn cookies<'a>(request: &'a HeaderMap, name: &str) -> impl Iterator<Item = &'a str> {
+    all_cookies(request)
+        .filter_map(|pair| pair.split_once('='))
         .filter(move |(found, _)| *found == name)
         .map(|(_, value)| value)
 }

@@ -35,10 +35,11 @@ pub use edit::{ApplyOptions, BlobInput, Create, Edit, EditRef};
 pub use front_matter::split_front_matter;
 pub use graph::{Graph, Ref, Refusal};
 pub use input::{BlobInfo, FieldValue, Number, Origin, RecordInput, Writer};
-pub use key::{key_of, name_defect};
+pub use key::{FORBIDDEN, is_device, key_of, name_defect};
 pub use pattern::path_matches;
 pub use query::QueryOptions;
 pub use search::{Hit, SearchOptions, WordIndex, Words};
+pub use values::RESERVED_KEYS;
 pub use view::{
     DeclaredField, DeclaredType, IncompleteEntry, Level, LinkFrom, Place, Problem, RecordRef, RecordView, Report,
     ReportEntry, ResolvedType, TreeNode,

@@ -318,14 +318,19 @@ impl Run<'_> {
         Some((rewritten, count))
     }
 
+    /// The record a link led to, as it was before and as it is after.
+    fn target_of(&self, read: &Read) -> Option<(usize, usize)> {
+        let Outcome::Found(before) = read.outcome else {
+            return None;
+        };
+        Some((before, *self.relink.expected.get(&before)?))
+    }
+
     /// The new raw destination of a markdown link or image, anchor included, if it needs one.
     fn markdown(&self, before: usize, after: usize, dest: &str, raw: &str) -> Option<String> {
         let (graph_before, graph_after) = (self.relink.before, self.relink.after);
         let read = graph_before.markdown_target(before, dest)?;
-        let Outcome::Found(target_before) = read.outcome else {
-            return None;
-        };
-        let target = *self.relink.expected.get(&target_before)?;
+        let (target_before, target) = self.target_of(&read)?;
         let now = graph_after.markdown_target(after, dest)?;
         let leads = now.outcome == Outcome::Found(target);
         // A link in a note under the root may be read from the note's place or from the root, and was read from its
@@ -375,10 +380,7 @@ impl Run<'_> {
     fn wikilink(&self, target_text: &str) -> Option<String> {
         let (graph_before, graph_after) = (self.relink.before, self.relink.after);
         let read: Read = graph_before.wikilink_target(target_text, &self.names_before)?;
-        let Outcome::Found(target_before) = read.outcome else {
-            return None;
-        };
-        let target = *self.relink.expected.get(&target_before)?;
+        let (target_before, target) = self.target_of(&read)?;
         let now = graph_after.wikilink_target(target_text, &self.names_after)?;
         let by_path = target_text.contains('/');
         if by_path {

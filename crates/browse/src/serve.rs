@@ -12,7 +12,8 @@
 use crate::grove::{self, Graph, Grove, GroveError};
 use crate::{Failure, assets};
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path as UrlPath, Query, Request, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -98,14 +99,14 @@ fn router(app: Arc<App>, port: u16) -> Router {
             "/api/graphs/{graph}/text/{*path}",
             put(write_text).layer(DefaultBodyLimit::max(LONGEST_REQUEST)),
         )
-        .route("/api/graphs/{graph}/records", get(root_record))
-        .route("/api/graphs/{graph}/records/", get(root_record))
+        .route("/api/graphs/{graph}/records", get(record))
+        .route("/api/graphs/{graph}/records/", get(record))
         .route("/api/graphs/{graph}/records/{*path}", get(record))
-        .route("/api/graphs/{graph}/children", get(root_children))
-        .route("/api/graphs/{graph}/children/", get(root_children))
+        .route("/api/graphs/{graph}/children", get(children))
+        .route("/api/graphs/{graph}/children/", get(children))
         .route("/api/graphs/{graph}/children/{*path}", get(children))
-        .route("/api/graphs/{graph}/counts", get(root_counts))
-        .route("/api/graphs/{graph}/counts/", get(root_counts))
+        .route("/api/graphs/{graph}/counts", get(counts))
+        .route("/api/graphs/{graph}/counts/", get(counts))
         .route("/api/graphs/{graph}/counts/{*path}", get(counts))
         .route("/api/graphs/{graph}/blob/{*path}", get(blob))
         .route("/api/graphs/{graph}/pdf/{*path}", get(pdf))
@@ -113,8 +114,8 @@ fn router(app: Arc<App>, port: u16) -> Router {
         .route("/api/graphs/{graph}/resolve", get(resolve))
         .route("/api/graphs/{graph}/search", get(search))
         .route("/api/graphs/{graph}/changes", get(changes))
-        .route("/api/graphs/{graph}/frames", get(root_frame))
-        .route("/api/graphs/{graph}/frames/", get(root_frame))
+        .route("/api/graphs/{graph}/frames", get(frame))
+        .route("/api/graphs/{graph}/frames/", get(frame))
         .route("/api/graphs/{graph}/frames/{*path}", get(frame))
         .route("/api", get(no_such_api))
         .route("/api/{*rest}", get(no_such_api))
@@ -233,6 +234,36 @@ async fn find_graph(app: &App, limit: &GraphLimit, name: &str) -> Result<Graph, 
     Ok(graph)
 }
 
+/// What the address names: a graph that may be shown, and the path in it, empty for the root.
+struct Place {
+    app: Arc<App>,
+    graph: Graph,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct InUrl {
+    graph: String,
+    #[serde(default)]
+    path: String,
+}
+
+impl FromRequestParts<Arc<App>> for Place {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Place, Response> {
+        let Ok(limit) = GraphLimit::from_request_parts(parts, app).await;
+        let UrlPath(InUrl { graph, path }) = UrlPath::from_request_parts(parts, app)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let graph = find_graph(app, &limit, &graph)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let app = Arc::clone(app);
+        Ok(Place { app, graph, path })
+    }
+}
+
 /// The content's media type and extension, when the record has content.
 fn content_of(record: &Value) -> Option<(&str, Option<&str>)> {
     let content = record.get("content")?;
@@ -246,15 +277,6 @@ fn file_of(graph: &Graph, record: &Value) -> Result<std::path::PathBuf, Refused>
     let name = record.get("name").and_then(Value::as_str).unwrap_or_default();
     let extension = content_of(record).and_then(|(_, extension)| extension);
     record_file::own_file(&graph.root, path, name, extension).map_err(unreadable)
-}
-
-async fn root_record(
-    state: State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath(graph): UrlPath<String>,
-    or: Query<Or>,
-) -> Answer {
-    record(state, limit, UrlPath((graph, String::new())), or).await
 }
 
 /// Another path to try when the one in the URL finds nothing: a link in text names its record from where the text is,
@@ -372,13 +394,7 @@ async fn write_text(
 /// The record as `grove get` prints it, with its text when it is text: `textKind` is `markdown`, or `plain` for any
 /// other text, which the app shows as code; `editable`, whether `write_text` takes it; `blocks`, a Markdown text's parts (`blocks::parts`); and `folder`, whether
 /// the record is a folder. With `or`, the record there when `path` finds none (`Or`).
-async fn record(
-    State(app): State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath((graph, path)): UrlPath<(String, String)>,
-    Query(Or { or }): Query<Or>,
-) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn record(Query(Or { or }): Query<Or>, Place { app, graph, path }: Place) -> Answer {
     let record = get_either(&app, &graph, &path, or.as_deref()).await?;
     let Some(Text { kind, text, editable }) = text_of(&graph, &record).await? else {
         return Ok(Json(json!({"record": record})).into_response());
@@ -399,18 +415,9 @@ async fn record(
     Ok(Json(answer).into_response())
 }
 
-async fn root_children(state: State<Arc<App>>, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
-    children(state, limit, UrlPath((graph, String::new()))).await
-}
-
 /// The record's children, for the tree: each one's path and title, whether it has children of its own, and its
 /// content's media type and extension when it has content.
-async fn children(
-    State(app): State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath((graph, path)): UrlPath<(String, String)>,
-) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn children(Place { app, graph, path }: Place) -> Answer {
     let tree = app.grove.children(&graph.root, &path).await?;
     let listed: Vec<Value> = tree
         .get("children")
@@ -431,18 +438,9 @@ async fn children(
     Ok(Json(listed).into_response())
 }
 
-async fn root_counts(state: State<Arc<App>>, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
-    counts(state, limit, UrlPath((graph, String::new()))).await
-}
-
 /// For each of the record's children: how many children it has, and how many records are below it at any depth. Apart
 /// from `children`, as it reads the whole of what is below, and nothing on the page waits for it.
-async fn counts(
-    State(app): State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath((graph, path)): UrlPath<(String, String)>,
-) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn counts(Place { app, graph, path }: Place) -> Answer {
     let tree = app.grove.tree(&graph.root, &path).await?;
     let listed: Vec<Value> = nodes_under(&tree)
         .iter()
@@ -472,37 +470,20 @@ fn count_below(node: &Value) -> usize {
 /// and must be in the graph. The answer is never run as a page: `nosniff`, a policy that allows nothing in a sandbox,
 /// and every type but a few images saved, not shown.
 /// With `or`, the record there when `path` finds none (`Or`).
-async fn blob(
-    State(app): State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath((graph, path)): UrlPath<(String, String)>,
-    Query(Or { or }): Query<Or>,
-) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn blob(Query(Or { or }): Query<Or>, Place { app, graph, path }: Place) -> Answer {
     let record = get_either(&app, &graph, &path, or.as_deref()).await?;
     send_blob(&graph, &record).await
 }
 
 /// The bytes of the one record named `name`, as an embed by name (`![[photo.png]]`) finds it (`find_named`).
-async fn named_blob(
-    State(app): State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath(graph): UrlPath<String>,
-    Query(Named { name }): Query<Named>,
-) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn named_blob(Query(Named { name }): Query<Named>, Place { app, graph, .. }: Place) -> Answer {
     let path = find_named(&app, &graph, &name).await?;
     let record = app.grove.get(&graph.root, &path).await?;
     send_blob(&graph, &record).await
 }
 
 /// The record's PDF, for the browser's viewer (`record_file::pdf`); 404 for a record that holds none.
-async fn pdf(
-    State(app): State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath((graph, path)): UrlPath<(String, String)>,
-) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn pdf(Place { app, graph, path }: Place) -> Answer {
     let record = app.grove.get(&graph.root, &path).await?;
     let Some((record_file::PDF, extension)) = content_of(&record) else {
         return Err(Refused::new(
@@ -537,13 +518,7 @@ struct Named {
 
 /// The path of the one record named `name`, compared by key, as a wikilink finds it: 404 when none is, 409 when
 /// several are.
-async fn resolve(
-    State(app): State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath(graph): UrlPath<String>,
-    Query(Named { name }): Query<Named>,
-) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn resolve(Query(Named { name }): Query<Named>, Place { app, graph, .. }: Place) -> Answer {
     let path = find_named(&app, &graph, &name).await?;
     Ok(Json(json!({"path": path})).into_response())
 }
@@ -589,13 +564,7 @@ const MAX_FOUND: usize = 50;
 /// The records that match `q`, best first, as `grove search` finds them: each one's path, title and type, whether it is
 /// only near in meaning, at most `MAX_FOUND`, and `truncated` when more were found. Blank words find nothing. The words are never
 /// logged.
-async fn search(
-    State(app): State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath(graph): UrlPath<String>,
-    Query(Searched { q }): Query<Searched>,
-) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn search(Query(Searched { q }): Query<Searched>, Place { app, graph, .. }: Place) -> Answer {
     let words = q.trim();
     if words.is_empty() {
         return Ok(Json(json!({"records": [], "truncated": false})).into_response());
@@ -619,8 +588,7 @@ async fn search(
 
 /// Server-sent events, one after each change to the graph, until the page goes. What changed isn't said: the page asks
 /// again for what it shows.
-async fn changes(State(app): State<Arc<App>>, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
-    let graph = find_graph(&app, &limit, &graph).await?;
+async fn changes(Place { app, graph, .. }: Place) -> Answer {
     let mut child = app.grove.watch(&graph.root)?;
     let mut lines = child.stdout.take().map(|out| BufReader::new(out).lines());
     // The first line says that it watches. Answered only then, so that a page that has the answer misses no change.
@@ -653,16 +621,6 @@ struct Framed {
     block: Option<String>,
 }
 
-async fn root_frame(
-    state: State<Arc<App>>,
-    limit: GraphLimit,
-    UrlPath(graph): UrlPath<String>,
-    query: Query<Framed>,
-    request: HeaderMap,
-) -> Answer {
-    frame(state, limit, UrlPath((graph, String::new())), query, request).await
-}
-
 /// The `block`th top-level `html` block of the record's Markdown text, from 0, as a page (`html_block::response`): in a
 /// sandbox with no origin, running only the height script, framed only by the app, and sent only to a frame. Anything
 /// else gets a 404, and so do a record that isn't Markdown and a number with no block. A block of more than 256 KB is
@@ -670,7 +628,7 @@ async fn root_frame(
 async fn frame(
     State(app): State<Arc<App>>,
     limit: GraphLimit,
-    UrlPath((graph, path)): UrlPath<(String, String)>,
+    UrlPath(InUrl { graph, path }): UrlPath<InUrl>,
     Query(Framed { block }): Query<Framed>,
     request: HeaderMap,
 ) -> Answer {

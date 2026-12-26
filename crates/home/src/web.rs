@@ -1,8 +1,8 @@
 //! The web app: a bar that switches between the pages, each in a frame of its own. It asks two things of the server it
 //! comes from, which is `grove home` here, and `grove share` for a phone.
 
+use grove_local::embedded_web_app;
 use grove_local::web_app::WebApp;
-use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 
 /// Which pages there are: an array of `Listed`.
@@ -12,11 +12,6 @@ pub const ADDRESS: &str = "/api/pages/{name}/address";
 
 /// What a phone reads to put the page on its home screen, as it does with the icon: without its cookies.
 pub const MANIFEST: &str = "/manifest.webmanifest";
-
-#[derive(Embed)]
-#[folder = "web/dist"]
-#[allow_missing = true]
-struct WebAssets;
 
 #[derive(Serialize)]
 pub struct Listed {
@@ -38,11 +33,7 @@ pub struct Address {
 
 /// The app, whose frames hold only what is served at `sources`, as a policy names them.
 pub fn app(sources: &str) -> WebApp {
-    WebApp::new(
-        |path| WebAssets::get(path).map(|file| file.data),
-        "The web app wasn't built into this binary. Build it with bazelisk, or run `pnpm run build` in crates/home/web and rebuild.",
-    )
-    .framing(sources)
+    embedded_web_app!("web/dist", "crates/home/web").framing(sources)
 }
 
 /// What the app asks its server for by a path under this is never one of its own pages.

@@ -37,6 +37,16 @@ impl Reader {
         self.left_out.push(format!("{part}: {why}"));
     }
 
+    /// The table's known keys, each with its place and value; the others are noted.
+    fn known_keys<'t>(&mut self, part: &str, table: &'t Table, known: &[&str]) -> Vec<(&'t str, String, &'t Value)> {
+        self.unknown_keys(part, table, known);
+        table
+            .iter()
+            .filter(|(key, _)| known.contains(&key.as_str()))
+            .map(|(key, value)| (key.as_str(), join(part, key), value))
+            .collect()
+    }
+
     fn unknown_keys(&mut self, part: &str, table: &Table, known: &[&str]) {
         for key in table.keys().filter(|key| !known.contains(&key.as_str())) {
             self.left_out(&join(part, key), "an unknown key");
@@ -163,11 +173,9 @@ impl Reader {
             "order",
             "unchangeable",
         ];
-        self.unknown_keys(part, table, &KNOWN);
         let mut decl = TypeDecl::default();
-        for (key, value) in table.iter().filter(|(key, _)| KNOWN.contains(&key.as_str())) {
-            let here = join(part, key);
-            match key.as_str() {
+        for (key, here, value) in self.known_keys(part, table, &KNOWN) {
+            match key {
                 "description" => decl.description = self.string(&here, value),
                 "content" => decl.content = self.content(&here, value),
                 "media" => decl.media = self.strings(&here, value),
@@ -247,12 +255,11 @@ impl Reader {
             "applies_below",
             "fields",
         ];
-        self.unknown_keys(part, table, &KNOWN);
+        let known = self.known_keys(part, table, &KNOWN);
         let kind = self.kind(&join(part, "kind"), table.get("kind"))?;
         let mut decl = FieldDecl::of_kind(kind);
-        for (key, value) in table.iter().filter(|(key, _)| KNOWN.contains(&key.as_str())) {
-            let here = join(part, key);
-            match key.as_str() {
+        for (key, here, value) in known {
+            match key {
                 "description" => decl.description = self.string(&here, value),
                 "many" => decl.many = self.boolean(&here, value).unwrap_or(false),
                 "ordered" => decl.ordered = self.boolean(&here, value).unwrap_or(false),

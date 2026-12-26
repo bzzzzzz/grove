@@ -80,7 +80,7 @@ fn url(page: &Page) -> Result<String, Failure> {
 
 fn open(page: &Page) -> Result<(), Failure> {
     let url = url(page)?;
-    webbrowser::open(&url).map_err(|source| Failure::Said(format!("cannot run the browser: {source}")))?;
+    own_link::open(&url)?;
     // Not the link, which is spent.
     println!("Opened {} in the browser.", page.path);
     Ok(())

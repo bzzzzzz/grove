@@ -28,9 +28,8 @@ use grove_local::session::{self, Sessions};
 use grove_local::shell;
 use grove_local::sign_in::Codes;
 use grove_local::web_app::WebApp;
-use grove_local::{asked_by_frame, html_block};
+use grove_local::{asked_by_frame, embedded_web_app, html_block};
 use grove_pages::app_path::AppPath;
-use rust_embed::Embed;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -48,11 +47,6 @@ const ENDS_WITHIN: Duration = Duration::from_secs(2);
 
 /// How many thumbnails are made at once.
 const PICTURES: usize = 2;
-
-#[derive(Embed)]
-#[folder = "web/dist"]
-#[allow_missing = true]
-struct WebAssets;
 
 /// What the handlers share.
 struct Shared {
@@ -97,10 +91,7 @@ pub fn serve() -> Result<(), Failure> {
             secret,
             // Mermaid's frame loads its scripts from the assets.
             own_pages: Guard::new(port).with_open_assets(),
-            web_app: WebApp::new(
-                |path| WebAssets::get(path).map(|file| file.data),
-                "The web app wasn't built into this binary. Build it with bazelisk, or run `pnpm run build` in crates/classify/web and rebuild.",
-            ),
+            web_app: embedded_web_app!("web/dist", "crates/classify/web"),
             codes: Codes::default(),
             sessions: Sessions::new("classify", port, SESSION),
             asked: Asked::default(),
@@ -408,16 +399,27 @@ fn landed(path: &str) -> Answer {
     Ok(Json(json!({"path": path})).into_response())
 }
 
+/// Takes one step with a record, and says where the record is then.
+async fn land(
+    shared: &Arc<Shared>,
+    limit: GraphLimit,
+    graph: String,
+    step: Step,
+    take: fn(&Tg, &str, &str) -> Result<String, Failure>,
+) -> Answer {
+    let path = on_graph(shared, limit, graph, move |_, grove| {
+        Ok(take(&grove, &step.path, &step.revision)?)
+    });
+    landed(&path.await?)
+}
+
 async fn accept(
     State(shared): App,
     limit: GraphLimit,
     UrlPath(graph): UrlPath<String>,
     Json(step): Json<Step>,
 ) -> Answer {
-    let path = on_graph(&shared, limit, graph, move |_, grove| {
-        Ok(review::accept_one(&grove, &step.path, &step.revision)?)
-    });
-    landed(&path.await?)
+    land(&shared, limit, graph, step, review::accept_one).await
 }
 
 async fn back(
@@ -426,10 +428,7 @@ async fn back(
     UrlPath(graph): UrlPath<String>,
     Json(step): Json<Step>,
 ) -> Answer {
-    let path = on_graph(&shared, limit, graph, move |_, grove| {
-        Ok(review::back_one(&grove, &step.path, &step.revision)?)
-    });
-    landed(&path.await?)
+    land(&shared, limit, graph, step, review::back_one).await
 }
 
 async fn correct(

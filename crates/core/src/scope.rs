@@ -189,15 +189,21 @@ fn clean_type(name: &str, mut decl: TypeDecl, names: &Names, problems: &mut Vec<
     if let Some(under) = decl.under.take() {
         decl.under = Some(retain_existing(&label, "under", under, names, problems));
     }
-    decl.fields = decl
-        .fields
-        .into_iter()
-        .map(|(field, field_decl)| {
-            let cleaned = clean_field(&format!("{label} field {field:?}"), field_decl, names, problems);
-            (field, cleaned)
-        })
-        .collect();
+    decl.fields = clean_fields(&label, decl.fields, names, problems);
     decl
+}
+
+fn clean_fields(
+    label: &str,
+    fields: IndexMap<String, FieldDecl>,
+    names: &Names,
+    problems: &mut Vec<Problem>,
+) -> IndexMap<String, FieldDecl> {
+    let clean = |(field, decl): (String, FieldDecl)| {
+        let cleaned = clean_field(&format!("{label} field {field:?}"), decl, names, problems);
+        (field, cleaned)
+    };
+    fields.into_iter().map(clean).collect()
 }
 
 fn retain_existing(
@@ -250,13 +256,8 @@ fn clean_field(label: &str, mut decl: FieldDecl, names: &Names, problems: &mut V
         decl.applies_below = false;
     }
     if decl.kind == FieldKind::Group {
-        decl.fields = drop_reserved(label, std::mem::take(&mut decl.fields), problems)
-            .into_iter()
-            .map(|(field, field_decl)| {
-                let cleaned = clean_field(&format!("{label} field {field:?}"), field_decl, names, problems);
-                (field, cleaned)
-            })
-            .collect();
+        let kept = drop_reserved(label, std::mem::take(&mut decl.fields), problems);
+        decl.fields = clean_fields(label, kept, names, problems);
     } else if !decl.fields.is_empty() {
         problems.push(invalid_declaration(format!("{label} has `fields` but isn't a group")));
         decl.fields.clear();

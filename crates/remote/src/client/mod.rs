@@ -13,6 +13,7 @@ use clap::{Args, Parser, Subcommand};
 use config::Servers;
 use grove_elsewhere::command::Handed;
 use grove_elsewhere::name::{is_name, split_extension};
+use grove_local::own_link;
 use grove_pages::app_path::AppPath;
 use grove_person::home;
 use serde_json::{Value, json};
@@ -256,7 +257,7 @@ async fn at(home: &Path, grove: &Grove, name: &str, step: Step) -> Result<(), Fa
     };
     let url = format!("http://127.0.0.1:{port}{path}");
     if opens {
-        webbrowser::open(&url).map_err(|e| Failure::Said(format!("cannot run the browser: {e}")))?;
+        own_link::open(&url).map_err(|fault| Failure::Said(fault.to_string()))?;
         // Not the link, which may sign in.
         println!("Opened {name} in the browser.");
     } else {

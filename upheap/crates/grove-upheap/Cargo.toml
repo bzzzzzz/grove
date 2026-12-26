@@ -25,7 +25,6 @@ grove-pages = { workspace = true }
 grove-person = { workspace = true }
 notify.workspace = true
 reqwest.workspace = true
-rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 service.workspace = true
@@ -36,7 +35,6 @@ toml.workspace = true
 toml_edit.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-webbrowser.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true

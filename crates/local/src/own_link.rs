@@ -92,6 +92,11 @@ pub fn ask(grove: &Path, base: &str, path: &AppPath) -> Result<String, LinkError
     Ok(format!("{base}{SPEND_PATH}?code={code}"))
 }
 
+/// Opens a link in the person's browser.
+pub fn open(link: &str) -> Result<(), Fault> {
+    webbrowser::open(link).map_err(|source| Fault::Said(format!("cannot run the browser: {source}")))
+}
+
 /// The server's side: makes a code for who has the secret, and the page it is to land on. The page is kept with the
 /// code, not named in the link, so a link leads nowhere but to the app.
 pub fn answer(codes: &Codes<AppPath>, secret: &str, headers: &HeaderMap, ask: &Ask) -> Response {

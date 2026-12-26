@@ -18,13 +18,11 @@ futures-util = { workspace = true }
 grove-local = { workspace = true }
 grove-pages = { workspace = true }
 grove-person = { workspace = true }
-rust-embed = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "sync"] }
 tracing = { workspace = true }
-webbrowser = { workspace = true }
 
 [dev-dependencies]
 googletest = { workspace = true }

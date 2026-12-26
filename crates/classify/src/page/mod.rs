@@ -42,8 +42,7 @@ pub fn url(page: &Page) -> Result<(), Failure> {
 /// Opens the page in the browser, signed in.
 pub fn open(page: &Page) -> Result<(), Failure> {
     let base = base()?;
-    webbrowser::open(&link(&base, page)?)
-        .map_err(|source| Failure::Page(format!("cannot run the browser: {source}")))?;
+    own_link::open(&link(&base, page)?).map_err(|fault| Failure::Page(fault.to_string()))?;
     // Not the link, which is spent.
     crate::print(&format!("Opened {base}{} in the browser.", page.path))
 }

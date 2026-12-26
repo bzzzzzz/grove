@@ -220,9 +220,8 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Failure {
 /// can't be used, 5 an agent that can't be run or failed, 6 a configuration that is missing or broken, or a graph that
 /// isn't set up; or the code of a `grove` that failed.
 pub fn run() -> u8 {
-    // Asked before there is a graph, and no command for a person.
-    if std::env::args().nth(1).is_some_and(|first| first == "--describe") {
-        return print(&format!("{:#}", describe())).map_or(1, |()| 0);
+    if grove_person::command::is_described(describe) {
+        return 0;
     }
     let command = Cli::parse().command;
     // Their refusals are one sentence, also when `grove` gave them as JSON.

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use typed_graph_core::ApplyRefusal;
 
 #[derive(Debug, thiserror::Error)]
@@ -44,6 +44,12 @@ pub enum WriteError {
         #[source]
         source: serde_json::Error,
     },
+}
+
+/// Names the path that couldn't be written.
+pub(crate) fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> WriteError {
+    let path = path.to_path_buf();
+    move |source| WriteError::Io { path, source }
 }
 
 /// Why an `apply` didn't write.

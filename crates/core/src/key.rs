@@ -37,12 +37,18 @@ fn is_letter_mark_or_number(c: char) -> bool {
     )
 }
 
-const RESERVED: [&str; 22] = [
+const DEVICES: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
     "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
-const FORBIDDEN: [char; 10] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0'];
+/// The characters a name can't hold, besides the control characters.
+pub const FORBIDDEN: [char; 10] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0'];
 const MAX_NAME_BYTES: usize = 200;
+
+/// Whether Windows keeps the name for a device.
+pub fn is_device(name: &str) -> bool {
+    DEVICES.iter().any(|device| device.eq_ignore_ascii_case(name))
+}
 
 /// Why a name breaks the naming rules, or `None` when it keeps them.
 pub fn name_defect(name: &str) -> Option<&'static str> {
@@ -64,7 +70,7 @@ pub fn name_defect(name: &str) -> Option<&'static str> {
     if name.chars().any(|c| FORBIDDEN.contains(&c)) {
         return Some("holds a character a file name can't");
     }
-    if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(name)) {
+    if is_device(name) {
         return Some("is reserved on Windows");
     }
     if name.len() > MAX_NAME_BYTES {

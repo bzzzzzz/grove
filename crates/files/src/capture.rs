@@ -1,6 +1,6 @@
 //! Putting something in a graph's inbox, for the classifier or the person to file.
 
-use crate::error::{ApplyError, ReadError, WriteError};
+use crate::error::{ApplyError, ReadError, WriteError, io_error};
 use crate::hashes::Hashes;
 use crate::ignore::Ignored;
 use crate::read::{beside, read_graph_file, split_name};
@@ -112,7 +112,7 @@ fn title_of(text: &str) -> String {
 fn stage(capture: &Capture, staged: &Path) -> Result<(), ApplyError> {
     match capture {
         Capture::Path(path) => copy(path, staged).map_err(|(path, source)| WriteError::Copy { path, source }.into()),
-        Capture::Text(text) => write(staged, text).map_err(|source| io_error(staged, source)),
+        Capture::Text(text) => write(staged, text).map_err(|source| io_error(staged)(source).into()),
     }
 }
 
@@ -157,15 +157,15 @@ fn place(
     let _lock = journal::WriteLock::take(root)?;
     journal::run_pending(root)?;
     let inbox = root.join(INBOX);
-    let name = find_free_name(&inbox, name, staged.is_dir()).map_err(|source| io_error(&inbox, source))?;
+    let name = find_free_name(&inbox, name, staged.is_dir()).map_err(io_error(&inbox))?;
     let path = format!("{INBOX}/{name}");
     if Ignored::read(root)?.is_outside(Path::new(&path)) {
         let message = format!("{path} wouldn't be in the graph: its name starts with a dot, or the settings ignore it");
         return Err(ApplyRefusal::new("files.path_ignored", message).into());
     }
-    fs::create_dir_all(&inbox).map_err(|source| io_error(&inbox, source))?;
+    fs::create_dir_all(&inbox).map_err(io_error(&inbox))?;
     let target = inbox.join(&name);
-    fs::rename(staged, &target).map_err(|source| io_error(&target, source))?;
+    fs::rename(staged, &target).map_err(io_error(&target))?;
     if let Some(note) = note {
         let describe = Edit::Set {
             target: EditRef::Ref(Ref::Path(path.clone())),
@@ -268,9 +268,4 @@ fn remove(path: &Path) -> io::Result<()> {
     } else {
         fs::remove_file(path)
     }
-}
-
-fn io_error(path: &Path, source: io::Error) -> ApplyError {
-    let path = path.to_path_buf();
-    WriteError::Io { path, source }.into()
 }

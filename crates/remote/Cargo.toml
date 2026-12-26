@@ -40,7 +40,6 @@ tokio = { workspace = true, features = ["io-util", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io-util"] }
 toml = { workspace = true }
 toml_edit = { workspace = true }
-webbrowser = { workspace = true }
 
 [dev-dependencies]
 googletest = { workspace = true }

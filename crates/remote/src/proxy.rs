@@ -1,6 +1,7 @@
 //! What of a request or an answer is passed on, by either end.
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
+use grove_local::session::all_cookies;
 
 /// Headers of one connection, not of the message (RFC 9110, 7.6.1).
 const OF_THE_CONNECTION: [&str; 8] = [
@@ -79,12 +80,8 @@ impl Cookies {
 
     /// Leaves the page's own, under the names it knows.
     pub fn send(&self, headers: &mut HeaderMap) {
-        let own: Vec<String> = headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(';'))
-            .filter_map(|pair| pair.trim().strip_prefix(&self.prefix))
+        let own: Vec<String> = all_cookies(headers)
+            .filter_map(|pair| pair.strip_prefix(&self.prefix))
             .map(str::to_owned)
             .collect();
         headers.remove(header::COOKIE);

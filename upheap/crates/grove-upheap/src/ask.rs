@@ -5,6 +5,7 @@ use crate::sign_in::{ASK_PATH, Ask, Made, SPEND_PATH};
 use crate::{Failure, config, secret};
 use api_types::waiting::WaitingDto;
 use clap::Args;
+use grove_local::own_link;
 use grove_pages::app_path::AppPath;
 use reqwest::{Method, RequestBuilder};
 use serde::de::DeserializeOwned;
@@ -87,7 +88,7 @@ pub async fn url(page: &Page) -> Result<(), Failure> {
 pub async fn open(page: &Page) -> Result<(), Failure> {
     let server = Server::find()?;
     let link = server.link(page).await?;
-    webbrowser::open(&link).map_err(|source| Failure::Said(format!("cannot run the browser: {source}")))?;
+    own_link::open(&link)?;
     // Not the link, which is spent.
     println!("Opened {}{} in the browser.", server.base, page.path);
     Ok(())

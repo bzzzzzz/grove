@@ -17,6 +17,8 @@ thiserror.workspace = true
 # Running `grove`, which blocks, off the async tasks.
 tokio.workspace = true
 tracing.workspace = true
+# What a name may be. The graph itself is read and written through `grove`.
+typed-graph-core.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true

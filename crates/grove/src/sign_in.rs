@@ -24,11 +24,7 @@ pub fn turn_on(home: &Path) -> Result<PathBuf, Failure> {
     stop(home)?;
     let text = describe(&bin.to_string_lossy(), &path, &log.to_string_lossy());
     fs::write(&agent, text).map_err(io_error(&agent))?;
-    let output = launchctl(&["bootstrap", &domain(home)?, &agent.to_string_lossy()])?;
-    if !output.status.success() {
-        let why = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return Err(Failure::NotStarted { why });
-    }
+    start(home, &agent)?;
     Ok(log)
 }
 
@@ -55,11 +51,7 @@ pub fn resume(home: &Path) -> Result<PathBuf, Failure> {
     if !agent.is_file() {
         return Err(Failure::NotOn);
     }
-    let output = launchctl(&["bootstrap", &domain(home)?, &agent.to_string_lossy()])?;
-    if !output.status.success() {
-        let why = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return Err(Failure::NotStarted { why });
-    }
+    start(home, &agent)?;
     Ok(home.join("Library/Logs/grove.log"))
 }
 
@@ -85,6 +77,15 @@ fn stop(home: &Path) -> Result<(), Failure> {
         thread::sleep(Duration::from_millis(100));
     }
     Err(Failure::NotStopped)
+}
+
+fn start(home: &Path, agent: &Path) -> Result<(), Failure> {
+    let output = launchctl(&["bootstrap", &domain(home)?, &agent.to_string_lossy()])?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Err(Failure::NotStarted { why })
 }
 
 fn agent_file(home: &Path) -> Result<PathBuf, Failure> {

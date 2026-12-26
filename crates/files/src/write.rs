@@ -8,7 +8,7 @@
 //! that is gone is removed. The journal puts it in order (see `journal.rs`).
 
 use crate::declarations;
-use crate::error::{ApplyError, WriteError};
+use crate::error::{ApplyError, WriteError, io_error};
 use crate::ignore::Ignored;
 use crate::journal::Plan;
 use crate::metadata::{body, front_matter};
@@ -737,9 +737,4 @@ fn body_of(bytes: &[u8]) -> &[u8] {
         Ok(text) => &bytes[bytes.len() - body(text).len()..],
         Err(_) => bytes,
     }
-}
-
-fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> WriteError {
-    let path = path.to_path_buf();
-    move |source| WriteError::Io { path, source }
 }

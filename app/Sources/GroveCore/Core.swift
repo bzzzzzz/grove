@@ -265,12 +265,16 @@ public final class Core {
 
     private func refreshDestination() async {
         guard let root = draft.graph else { return }
+        await refreshStanding(of: root)
+        onChange?()
+    }
+
+    private func refreshStanding(of root: String) async {
         do {
             standings[root] = .success(try await tools.standing(root: root))
         } catch {
             standings[root] = .failure(ToolError(why(error)))
         }
-        onChange?()
     }
 
     /// Reads the standing of each usable graph, one after another; a graph that is gone is forgotten.
@@ -278,11 +282,7 @@ public final class Core {
         let usable = graphs.filter(\.usable).map(\.root)
         standings = standings.filter { usable.contains($0.key) }
         for root in usable {
-            do {
-                standings[root] = .success(try await tools.standing(root: root))
-            } catch {
-                standings[root] = .failure(ToolError(why(error)))
-            }
+            await refreshStanding(of: root)
         }
         onChange?()
     }

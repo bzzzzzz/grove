@@ -24,6 +24,32 @@ const MERMAID_FRAME_PAGE: &str = "/mermaid-frame.html";
 const MERMAID_FRAME_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'self'; \
                                  style-src 'unsafe-inline'; img-src data:";
 
+/// The web app embedded at build time from a folder of the crate that asks, such as `"web/dist"`. A binary built before
+/// the web app (`cargo build` without `pnpm run build`; Bazel builds it first) still builds, and answers every page with a
+/// note that says to build it in `$at`.
+#[macro_export]
+macro_rules! embedded_web_app {
+    ($folder:tt, $at:literal) => {{
+        #[derive($crate::web_app::rust_embed::Embed)]
+        #[crate_path = "::grove_local::web_app::rust_embed"]
+        #[folder = $folder]
+        #[allow_missing = true]
+        struct WebAssets;
+
+        $crate::web_app::WebApp::new(
+            |path| WebAssets::get(path).map(|file| file.data),
+            concat!(
+                "The web app wasn't built into this binary. Build it with bazelisk, or run `pnpm run build` in ",
+                $at,
+                " and rebuild."
+            ),
+        )
+    }};
+}
+
+#[doc(hidden)]
+pub use rust_embed;
+
 /// The bytes of the file at a path in the app's `dist`, such as `index.html`.
 pub type Files = fn(&str) -> Option<Cow<'static, [u8]>>;
 

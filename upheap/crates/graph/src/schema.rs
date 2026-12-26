@@ -5,43 +5,17 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::{Map, Number, Value};
+use typed_graph_core::RESERVED_KEYS;
 
 use crate::GraphError;
 
 /// A row's values by column name; a NULL is left out.
 pub type Row = Map<String, Value>;
 
-/// The model's reserved field names (model-spec.md, Declarations): a column called one is written under the same name
-/// with `upheap_` before it.
-const RESERVED: &[&str] = &[
-    "name",
-    "key",
-    "path",
-    "title",
-    "type",
-    "id",
-    "aliases",
-    "parent",
-    "children",
-    "related",
-    "replaces",
-    "replaced_by",
-    "origin",
-    "sources",
-    "content",
-    "media",
-    "extension",
-    "declares",
-    "trait",
-    "view",
-    "mount",
-    "settings",
-];
-
 /// The field that holds a column, which is named as the column unless the model reserves the name. The model won't take
 /// a UUID as a record's own `id` either, so the id of a row is the field `upheap_id`.
 pub(crate) fn field_name(column: &str) -> String {
-    if RESERVED.contains(&column) {
+    if RESERVED_KEYS.contains(&column) {
         format!("upheap_{column}")
     } else {
         column.to_owned()

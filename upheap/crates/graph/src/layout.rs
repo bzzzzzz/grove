@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sea_orm::DatabaseConnection;
 use serde_json::{Map, Value};
+use typed_graph_core::key_of;
 
 use crate::GraphError;
 use crate::mirror::{DOCUMENTS, IMAGES, On, PARTS, Part, image_extension, tables};
-use crate::names::{key, sanitize, with_suffix};
+use crate::names::{sanitize, with_suffix};
 use crate::records::{Blob, ROOT, Record, Records, folder_id};
 use crate::schema::{Kind, Row, Table, describe, select};
 
@@ -325,10 +326,10 @@ fn name_and_order(mut nodes: Vec<Node>, index: &HashMap<String, usize>) -> Resul
         });
         let mut used = HashSet::new();
         if at != 0 {
-            used.insert(key(&nodes[at].record.name));
+            used.insert(key_of(&nodes[at].record.name));
         }
         if nodes[at].on == On::Heap {
-            used.insert(key(DOCUMENTS));
+            used.insert(key_of(DOCUMENTS));
         }
         for child in &kept {
             let node = &mut nodes[*child];
@@ -336,13 +337,13 @@ fn name_and_order(mut nodes: Vec<Node>, index: &HashMap<String, usize>) -> Resul
                 sanitize(&node.title)
             } else {
                 let plain = sanitize(&node.title);
-                if used.contains(&key(&plain)) {
+                if used.contains(&key_of(&plain)) {
                     with_suffix(&node.title, &node.suffix)
                 } else {
                     plain
                 }
             };
-            if !used.insert(key(&name)) && !node.fixed {
+            if !used.insert(key_of(&name)) && !node.fixed {
                 return Err(GraphError::NameClash {
                     parent: nodes[at].record.id.clone(),
                     name,

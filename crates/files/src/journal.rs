@@ -10,7 +10,7 @@
 //! A checkpoint sits between the halves. On reaching it the journal is replaced, by a rename, with the steps after
 //! it, so that the first half never runs again once the second has begun: it would take away what was just placed.
 
-use crate::error::WriteError;
+use crate::error::{WriteError, io_error};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -244,11 +244,6 @@ fn remove_if_present(path: &Path, is_folder: bool) -> Result<(), WriteError> {
 
 fn relative(root: &Path, path: &Path) -> PathBuf {
     path.strip_prefix(root).unwrap_or(path).to_path_buf()
-}
-
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> WriteError {
-    let path = path.to_path_buf();
-    move |source| WriteError::Io { path, source }
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ use domain::personal_token::PERSONAL_TOKEN_PREFIX;
 use domain::run::{RunError, RunForbidden};
 use domain::validation::Field;
 use domain::{RunId, ValidationError, Version};
+use grove_local::session::cookies;
 use jiff::tz::TimeZone;
 use service::Principal;
 use service::ServiceError;
@@ -260,14 +261,9 @@ fn bearer_token(headers: &HeaderMap) -> Option<TokenSecret> {
 
 /// The session token from the `Cookie` header, if there is one.
 pub(crate) fn session_token(headers: &HeaderMap) -> Option<SessionToken> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(cookie, _)| *cookie == SESSION_COOKIE)
-        .map(|(_, value)| SessionToken::from_client(value.to_owned()))
+    cookies(headers, SESSION_COOKIE)
+        .next()
+        .map(|value| SessionToken::from_client(value.to_owned()))
 }
 
 /// A `Set-Cookie` value that stores `token` as the session cookie, for `max_age`. It isn't `Secure`, as the server is
