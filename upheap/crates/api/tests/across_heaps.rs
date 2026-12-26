@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::across_heaps::MAX_ACROSS_HEAPS_ROWS;
@@ -47,8 +47,7 @@ async fn make_heap(app: &TestApp, session: &str, team_id: &str, name: &str) -> R
 #[tokio::test]
 async fn nothing_listed_is_an_empty_list() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
 
     // Act
     let list = across(&app, &session, "").await?;
@@ -66,8 +65,7 @@ async fn nothing_listed_is_an_empty_list() -> Result<()> {
 #[tokio::test]
 async fn a_team_limits_the_list_to_its_heaps_in_the_same_relative_order() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     item(&app, &session, &personal, "A critical", "critical").await?;
     item(&app, &session, &shared, "B expected", "expected").await?;
@@ -94,8 +92,7 @@ async fn a_team_limits_the_list_to_its_heaps_in_the_same_relative_order() -> Res
 #[tokio::test]
 async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     app.register("bob@example.test").await?;
 
     // Act
@@ -115,8 +112,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn items_are_ordered_by_score_across_heaps_each_with_its_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     item(&app, &session, &personal, "A critical", "critical").await?;
     item(&app, &session, &personal, "A idea", "idea").await?;
@@ -156,8 +152,7 @@ async fn items_are_ordered_by_score_across_heaps_each_with_its_heap() -> Result<
 #[tokio::test]
 async fn equal_scores_in_two_heaps_order_by_heap_name_whatever_order_the_heaps_were_made_in() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let (team, _) = app.shared_heap(&session).await?;
     // Made in reverse, so neither creation order nor ID order is the name order.
     let beta = make_heap(&app, &session, &team, "Beta").await?;
@@ -177,8 +172,7 @@ async fn equal_scores_in_two_heaps_order_by_heap_name_whatever_order_the_heaps_w
 #[tokio::test]
 async fn in_progress_items_are_pinned_and_blocked_ones_hidden_unless_shown() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     let started = item(&app, &session, &personal, "Started", "idea").await?;
     app.change_item(&session, &started, json!({ "state": "in_progress" }))
@@ -227,8 +221,7 @@ async fn in_progress_items_are_pinned_and_blocked_ones_hidden_unless_shown() -> 
 #[tokio::test]
 async fn a_filter_applies_to_every_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     item(&app, &session, &personal, "Critical here", "critical").await?;
     item(&app, &session, &personal, "Idea here", "idea").await?;
@@ -251,8 +244,7 @@ async fn a_filter_applies_to_every_heap() -> Result<()> {
 #[tokio::test]
 async fn the_agent_filter_applies_to_every_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     app.accept_heap(&session, &personal).await?;
     let sent = item(&app, &session, &personal, "Sent", "expected").await?;
     item(&app, &session, &personal, "Unsent", "expected").await?;
@@ -277,8 +269,7 @@ async fn the_agent_filter_applies_to_every_heap() -> Result<()> {
 #[tokio::test]
 async fn archived_heaps_and_other_peoples_heaps_are_left_out() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (team, _) = app.shared_heap(&session).await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
     let archived = make_heap(&app, &session, &team, "Archived").await?;
@@ -300,8 +291,7 @@ async fn archived_heaps_and_other_peoples_heaps_are_left_out() -> Result<()> {
 #[tokio::test]
 async fn a_parameter_of_a_single_heap_list_is_refused() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
 
     for query in [
         "?tag=00000000-0000-0000-0000-000000000000",
@@ -324,8 +314,7 @@ async fn a_parameter_of_a_single_heap_list_is_refused() -> Result<()> {
 #[tokio::test]
 async fn the_count_says_how_many_are_listed_when_the_cap_holds_back_rows() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let one = item(&app, &session, &heap, "One of many", "expected").await?;
     app.copy_item(&one, MAX_ACROSS_HEAPS_ROWS).await?;
 
@@ -342,8 +331,7 @@ async fn the_count_says_how_many_are_listed_when_the_cap_holds_back_rows() -> Re
 #[tokio::test]
 async fn a_row_matches_the_entry_its_heaps_own_list_gives() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     item(&app, &session, &shared, "Critical", "critical").await?;
     item(&app, &session, &shared, "Expected", "expected").await?;
@@ -370,8 +358,7 @@ async fn a_row_matches_the_entry_its_heaps_own_list_gives() -> Result<()> {
 #[tokio::test]
 async fn a_heaps_priority_multiplies_its_scores_in_the_merge() -> Result<()> {
     // Arrange: heap A's only item outscores heap B's.
-    let app = TestApp::start().await?;
-    let (session, a) = app.register("ada@example.test").await?;
+    let (app, session, a) = registered().await?;
     let (_, b) = app.shared_heap(&session).await?;
     item(&app, &session, &a, "In A", "critical").await?;
     item(&app, &session, &b, "In B", "expected").await?;
@@ -398,8 +385,7 @@ async fn a_heaps_priority_multiplies_its_scores_in_the_merge() -> Result<()> {
 #[tokio::test]
 async fn a_heaps_priority_leaves_the_order_within_the_heap_alone() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, a) = app.register("ada@example.test").await?;
+    let (app, session, a) = registered().await?;
     item(&app, &session, &a, "Low", "idea").await?;
     item(&app, &session, &a, "High", "critical").await?;
 
@@ -421,8 +407,7 @@ struct TeamFilterWorld {
 }
 
 async fn team_filter_world() -> Result<TeamFilterWorld> {
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let (team, first) = app.shared_heap(&session).await?;
     let team_url = app.team_url(&team).await?;
     let second = make_heap(&app, &session, &team, "Second").await?;
@@ -489,12 +474,12 @@ async fn a_tag_that_isnt_the_teams_is_refused_with_a_team() -> Result<()> {
         (format!("?tag={}", w.tag), "invalid_query", None),
     ] {
         // Act
-        let response = w.app.read(&w.session, &format!("/api/v1/me/items{query}")).await?;
+        let response = w.app.get(&w.session, &format!("/api/v1/me/items{query}")).await?;
 
         // Assert
-        expect_that!(response["code"], eq(&json!(code)), "{query}");
+        expect_that!(response.body["code"], eq(&json!(code)), "{query}");
         if let Some(field) = field {
-            expect_that!(response["field"], eq(&json!(field)), "{query}");
+            expect_that!(response.body["field"], eq(&json!(field)), "{query}");
         }
     }
     Ok(())

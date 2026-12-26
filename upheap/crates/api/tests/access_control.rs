@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -1784,8 +1784,7 @@ fn every_endpoint_is_in_the_table() -> Result<()> {
 #[tokio::test]
 async fn the_bearer_scheme_is_offered_exactly_where_a_token_is_taken() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let made = app.make_personal_token(&session, "ci", None).await?;
     let token = made.body["secret"].as_str().context("no secret")?.to_owned();
     let spec = serde_json::to_value(api::openapi())?;

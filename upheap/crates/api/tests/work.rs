@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, World, allowed_actions, code, world};
+use common::{CSRF, TestResponse, World, allowed_actions, code, registered, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -2299,8 +2299,7 @@ async fn retrying_a_turn_that_is_not_stuck_or_has_no_turn_is_refused() -> Result
 #[tokio::test]
 async fn a_run_belongs_to_the_user_who_claimed_it() -> Result<()> {
     // Arrange: a shared heap with a second member.
-    let app = TestApp::start().await?;
-    let (admin, _) = app.register("ada@example.test").await?;
+    let (app, admin, _) = registered().await?;
     let (member, member_heap) = app.register("bob@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
     let me = app.me(&member).await?;
@@ -3271,8 +3270,7 @@ async fn firing_needs_what_came() -> Result<()> {
 
 /// Ada and Bob in one shared heap, both with it in their agent heaps. `w` is Ada's world.
 async fn shared_pair() -> Result<(World, String)> {
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let (bob, _) = app.register("bob@example.test").await?;
     let (team, heap) = app.shared_heap(&ada).await?;
     let me = app.me(&bob).await?;

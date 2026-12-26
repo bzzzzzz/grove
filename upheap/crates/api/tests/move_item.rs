@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, history_actions};
+use common::{CSRF, TestApp, TestResponse, history_actions, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -834,8 +834,7 @@ struct Across {
 }
 
 async fn across() -> Result<Across> {
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let (bob, _) = app.register("bob@example.test").await?;
     let (grace, _) = app.register("grace@example.test").await?;
     let (team_a, from) = app.shared_heap(&ada).await?;

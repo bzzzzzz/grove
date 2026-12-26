@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
-use common::TestApp;
+use common::{TestApp, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::json;
@@ -14,8 +14,7 @@ use service::auth::SessionToken;
 #[tokio::test]
 async fn api_responses_are_not_cached_or_sniffed() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
 
     // Act
     let me = app.get(&session, "/api/v1/me").await?;
@@ -48,8 +47,7 @@ async fn a_new_account_has_a_personal_heap() -> Result<()> {
 #[tokio::test]
 async fn items_are_ranked_with_contributors() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let items = format!("{}/items", app.heap_url(&heap).await?);
     app.post(
         &session,
@@ -83,8 +81,7 @@ async fn items_are_ranked_with_contributors() -> Result<()> {
 #[tokio::test]
 async fn a_new_item_with_a_field_the_server_does_not_have_is_refused_and_not_created() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let note = app.new_item(&session, &heap, json!({ "title": "Certs" })).await?;
     let items = format!("{}/items", app.heap_url(&heap).await?);
     let task = json!({ "title": "Rotate the certs", "need": "critical", "kind": "task" });
@@ -161,8 +158,7 @@ async fn items_say_who_added_them_and_how_long_ago() -> Result<()> {
 #[tokio::test]
 async fn edits_need_the_current_version() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let created = app
         .post(
             &session,
@@ -210,8 +206,7 @@ async fn edits_need_the_current_version() -> Result<()> {
 #[tokio::test]
 async fn closed_items_reopen_only_within_a_week() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let csrf = ("x-csrf-protection", "1");
     let mut ids = Vec::new();
     for title in ["Early", "Late"] {
@@ -373,8 +368,7 @@ async fn reopening_clears_who_closed_an_item() -> Result<()> {
 #[tokio::test]
 async fn outsiders_get_not_found() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (_, heap) = app.register("ada@example.test").await?;
+    let (app, _, heap) = registered().await?;
     let (outsider, _) = app.register("eve@example.test").await?;
 
     // Act
@@ -399,8 +393,7 @@ async fn outsiders_get_not_found() -> Result<()> {
 #[tokio::test]
 async fn writes_without_the_csrf_header_are_refused() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
 
     // Act
     let response = app
@@ -423,8 +416,7 @@ async fn writes_without_the_csrf_header_are_refused() -> Result<()> {
 #[tokio::test]
 async fn sessions_expire_and_sign_out_ends_them() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let second = second_session(&app, &session).await?;
 
     // Act
@@ -462,8 +454,7 @@ async fn me(app: &TestApp, cookie: String) -> Result<serde_json::Value> {
 #[tokio::test]
 async fn the_session_cookie_signs_in_and_signing_out_clears_it() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let hour = std::time::Duration::from_secs(3600);
 
     // Act
@@ -506,8 +497,7 @@ async fn the_session_cookie_signs_in_and_signing_out_clears_it() -> Result<()> {
 #[tokio::test]
 async fn starting_a_session_sweeps_expired_sessions() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let me = app.me(&session).await?;
     let id = domain::UserId::from_uuid(me["user"]["id"].as_str().context("no user id")?.parse()?);
     app.clock.advance(Duration::from_days(31));

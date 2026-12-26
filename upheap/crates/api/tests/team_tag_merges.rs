@@ -3,9 +3,9 @@
 
 mod common;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse, history_actions, names};
+use common::{TestApp, TestResponse, TwoHeaps, history_actions, id_of, names, texts, titles, two_heaps};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -21,19 +21,15 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
-    let (team, a) = app.shared_heap(&session).await?;
+    let TwoHeaps {
+        app,
+        session,
+        team,
+        first: a,
+        second: b,
+    } = two_heaps().await?;
+    let c = app.new_heap(&session, &team, json!({ "name": "C" })).await?;
     let team_path = app.team_url(&team).await?;
-    let mut others = Vec::new();
-    for name in ["B", "C"] {
-        let created = app
-            .post(&session, &format!("{team_path}/heaps"), json!({ "name": name }))
-            .await?;
-        others.push(created.body["id"].as_str().context("heap has no id")?.to_owned());
-    }
-    let c = others.pop().context("no heap C")?;
-    let b = others.pop().context("no heap B")?;
     Ok(World {
         app,
         team,
@@ -45,11 +41,23 @@ async fn world() -> Result<World> {
     })
 }
 
-fn id(value: &Value) -> &str {
-    value["id"].as_str().unwrap_or_default()
+/// The token of the reach that a refused merge names, which confirms it.
+fn reach_token(refused: &TestResponse) -> String {
+    refused.body["merge_reach"]["token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 impl World {
+    /// Makes a team tag that heap tags have the name of: asks, then confirms. Returns both responses.
+    async fn merge(&self, name: &str) -> Result<(TestResponse, TestResponse)> {
+        let refused = self.make_team_tag(json!({ "name": name }), None).await?;
+        let token = reach_token(&refused);
+        let made = self.make_team_tag(json!({ "name": name }), Some(&token)).await?;
+        Ok((refused, made))
+    }
+
     async fn make_team_tag(&self, body: Value, confirm: Option<&str>) -> Result<TestResponse> {
         let query = confirm
             .map(|token| format!("?confirm_reach={token}"))
@@ -63,7 +71,7 @@ impl World {
         let query = confirm
             .map(|token| format!("?confirm_reach={token}"))
             .unwrap_or_default();
-        let path = format!("{}/tags/{}{query}", self.team_path, id(tag));
+        let path = format!("{}/tags/{}{query}", self.team_path, id_of(tag));
         self.app
             .patch(&self.session, &path, &tag["version"], json!({ "name": name }))
             .await
@@ -85,7 +93,7 @@ impl World {
     }
 
     async fn read_item(&self, item: &Value) -> Result<Value> {
-        Ok(self.get(&self.app.item_url(id(item)).await?).await?.body)
+        Ok(self.get(&self.app.item_url(id_of(item)).await?).await?.body)
     }
 
     async fn heap_tags(&self, heap: &str) -> Result<Value> {
@@ -96,18 +104,12 @@ impl World {
     }
 
     async fn history(&self, heap: &str, entity: &str) -> Result<Value> {
-        Ok(self
-            .get(&format!("{}/audit?entity_id={entity}", self.app.heap_url(heap).await?))
-            .await?
-            .body)
+        self.app.history(&self.session, heap, entity).await
     }
 }
 
 fn tag_ids(item: &Value) -> Vec<&str> {
-    item["tags"]
-        .as_array()
-        .map(|tags| tags.iter().filter_map(|t| t["id"].as_str()).collect())
-        .unwrap_or_default()
+    texts(&item["tags"], "/id")
 }
 
 #[gtest]
@@ -123,10 +125,7 @@ async fn renaming_a_team_tag_back_merges_the_heap_tag_that_took_its_old_name() -
 
     // Act
     let refused = w.rename_team_tag(&renamed.body, "security", None).await?;
-    let token = refused.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let token = reach_token(&refused);
     let confirmed = w.rename_team_tag(&renamed.body, "security", Some(&token)).await?;
     let (one, two) = (w.read_item(&one).await?, w.read_item(&two).await?);
     let tags = w.heap_tags(&w.c).await?;
@@ -149,7 +148,7 @@ async fn renaming_a_team_tag_back_merges_the_heap_tag_that_took_its_old_name() -
     expect_that!(confirmed.status, eq(StatusCode::OK));
     expect_that!(confirmed.body["name"], eq(&json!("security")));
     for item in [&one, &two] {
-        expect_that!(tag_ids(item), elements_are![eq(&id(&team_tag))]);
+        expect_that!(tag_ids(item), elements_are![eq(&id_of(&team_tag))]);
     }
     expect_that!(names(&tags, "tags"), is_empty());
     expect_that!(names(&tags, "team_tags"), elements_are![eq(&"security")]);
@@ -175,10 +174,7 @@ async fn an_archived_heap_is_reached_and_keeps_the_team_tag_when_unarchived() ->
 
     // Act
     let refused = w.make_team_tag(promote.clone(), None).await?;
-    let token = refused.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let token = reach_token(&refused);
     let made = w.make_team_tag(promote, Some(&token)).await?;
     let unarchived = w
         .app
@@ -202,7 +198,7 @@ async fn an_archived_heap_is_reached_and_keeps_the_team_tag_when_unarchived() ->
     );
     expect_that!(made.status, eq(StatusCode::CREATED));
     expect_that!(made.body["description"], eq(&json!("Money matters")));
-    expect_that!(tag_ids(&z_item), elements_are![eq(&id(&made.body))]);
+    expect_that!(tag_ids(&z_item), elements_are![eq(&id_of(&made.body))]);
     expect_that!(names(&tags, "tags"), is_empty());
     expect_that!(names(&tags, "team_tags"), elements_are![eq(&"billing")]);
     Ok(())
@@ -217,40 +213,36 @@ async fn a_closed_item_is_merged_and_its_history_says_so() -> Result<()> {
     let infra_a = w.heap_tag(&w.a, "infra").await?;
     let infra_b = w.heap_tag(&w.b, "infra").await?;
     let closed = w.item(&w.a, "Closed", &[&billing]).await?;
-    let closed_url = w.app.item_url(id(&closed)).await?;
+    let closed_url = w.app.item_url(id_of(&closed)).await?;
     w.app
         .patch(&w.session, &closed_url, &closed["version"], json!({ "state": "done" }))
         .await?
         .ensure(StatusCode::OK, "close")?;
     let team_infra = w.make_team_tag(json!({ "name": "shared" }), None).await?.body;
-    let mover = w.item(&w.a, "Mover", &[&infra_a, id(&team_infra)]).await?;
+    let mover = w.item(&w.a, "Mover", &[&infra_a, id_of(&team_infra)]).await?;
 
     // Act
-    let refused = w.make_team_tag(json!({ "name": "billing" }), None).await?;
-    let token = refused.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let made = w.make_team_tag(json!({ "name": "billing" }), Some(&token)).await?;
+    let (refused, made) = w.merge("billing").await?;
     let closed = w.read_item(&closed).await?;
-    let history = w.history(&w.a, id(&closed)).await?;
+    let history = w.history(&w.a, id_of(&closed)).await?;
     let team_activity = w.get(&format!("{}/audit", w.team_path)).await?;
-    let mover_url = w.app.item_url(id(&mover)).await?;
+    let mover_url = w.app.item_url(id_of(&mover)).await?;
+    let target = json!({ "heap_id": w.b });
     let moved = w
         .app
-        .send_with(
+        .send_at(
             Method::POST,
+            &w.session,
             &format!("{mover_url}/move"),
-            Some(&w.session),
-            Some(json!({ "heap_id": w.b })),
-            &[common::CSRF, ("if-match", &mover["version"].to_string())],
+            &mover["version"],
+            Some(target),
         )
         .await?;
 
     // Assert
     expect_that!(refused.body["merge_reach"]["heaps"][0]["items"], eq(&json!(1)));
     expect_that!(made.status, eq(StatusCode::CREATED));
-    expect_that!(tag_ids(&closed), elements_are![eq(&id(&made.body))]);
+    expect_that!(tag_ids(&closed), elements_are![eq(&id_of(&made.body))]);
     expect_that!(
         history_actions(&history),
         elements_are![eq(&"tag_merged"), eq(&"item_updated"), eq(&"item_created")]
@@ -264,7 +256,7 @@ async fn a_closed_item_is_merged_and_its_history_says_so() -> Result<()> {
         ]))
     );
     expect_that!(merged["diff"]["tags"]["before"], eq(&json!([billing])));
-    expect_that!(merged["diff"]["tags"]["after"], eq(&json!([id(&made.body)])));
+    expect_that!(merged["diff"]["tags"]["after"], eq(&json!([id_of(&made.body)])));
     // An entry from before the merge still names the heap tag by its kept name.
     let earlier = history["entries"][2]["changes"].as_array().cloned().unwrap_or_default();
     expect_that!(
@@ -276,7 +268,7 @@ async fn a_closed_item_is_merged_and_its_history_says_so() -> Result<()> {
     expect_that!(history_actions(&team_activity.body), contains(eq(&"tag_merged")));
     expect_that!(moved.status, eq(StatusCode::OK));
     let moved = w.read_item(&mover).await?;
-    let mut expected = vec![id(&team_infra), infra_b.as_str()];
+    let mut expected = vec![id_of(&team_infra), infra_b.as_str()];
     expected.sort_unstable();
     let mut actual = tag_ids(&moved);
     actual.sort_unstable();
@@ -307,23 +299,14 @@ async fn tag_orders_follow_the_merge() -> Result<()> {
         .ensure(StatusCode::OK, "weights")?;
 
     // Act
-    let refused = w.make_team_tag(json!({ "name": "billing" }), None).await?;
-    let token = refused.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let made = w.make_team_tag(json!({ "name": "billing" }), Some(&token)).await?;
-    let team_tag = id(&made.body).to_owned();
+    let (_, made) = w.merge("billing").await?;
+    let team_tag = id_of(&made.body).to_owned();
     let through_view = w.get(&format!("{heap_url}/items?tag={team_tag}")).await?;
     let heap = w.get(&heap_url).await?;
 
     // Assert
     expect_that!(made.status, eq(StatusCode::CREATED));
-    let titles: Vec<&str> = through_view.body["ranked"]
-        .as_array()
-        .map(|rows| rows.iter().filter_map(|r| r["item"]["title"].as_str()).collect())
-        .unwrap_or_default();
-    expect_that!(titles, elements_are![eq(&"Invoices")]);
+    expect_that!(titles(&through_view.body["ranked"]), elements_are![eq("Invoices")]);
     expect_that!(heap.body["tag_order"], eq(&json!([x, team_tag])));
     Ok(())
 }
@@ -338,19 +321,13 @@ async fn a_reach_that_changed_is_refused_again_with_a_new_token() -> Result<()> 
         w.item(heap, "Invoice", &[&tag]).await?;
     }
     let first = w.make_team_tag(json!({ "name": "billing" }), None).await?;
-    let t1 = first.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let t1 = reach_token(&first);
 
     // Act
     let in_c = w.heap_tag(&w.c, "Billing").await?;
     w.item(&w.c, "Invoice", &[&in_c]).await?;
     let stale = w.make_team_tag(json!({ "name": "billing" }), Some(&t1)).await?;
-    let t2 = stale.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let t2 = reach_token(&stale);
     let made = w.make_team_tag(json!({ "name": "billing" }), Some(&t2)).await?;
     let mut carried = 0;
     for heap in [&w.a, &w.b, &w.c] {
@@ -397,19 +374,14 @@ async fn the_first_of_two_writes_for_one_name_wins() -> Result<()> {
     let item = w.item(&w.b, "Readme", &[&tag]).await?;
 
     // Act
-    let refused = w.make_team_tag(json!({ "name": "docs" }), None).await?;
-    let token = refused.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let made = w.make_team_tag(json!({ "name": "docs" }), Some(&token)).await?;
+    let (refused, made) = w.merge("docs").await?;
     let item = w.read_item(&item).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
     expect_that!(refused.body["merge_reach"]["heaps"][0]["heap"]["id"], eq(&json!(w.b)));
     expect_that!(made.status, eq(StatusCode::CREATED));
-    expect_that!(tag_ids(&item), elements_are![eq(&id(&made.body))]);
+    expect_that!(tag_ids(&item), elements_are![eq(&id_of(&made.body))]);
     Ok(())
 }
 
@@ -420,12 +392,9 @@ async fn an_item_edit_and_a_merge_in_the_same_heap_both_finish() -> Result<()> {
     let w = world().await?;
     let tag = w.heap_tag(&w.a, "billing").await?;
     let item = w.item(&w.a, "Invoice", &[&tag]).await?;
-    let item_url = w.app.item_url(id(&item)).await?;
+    let item_url = w.app.item_url(id_of(&item)).await?;
     let refused = w.make_team_tag(json!({ "name": "billing" }), None).await?;
-    let token = refused.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let token = reach_token(&refused);
 
     // Act
     let (merged, edited) = tokio::join!(
@@ -451,12 +420,9 @@ async fn an_item_edit_adding_the_tag_being_merged_never_keeps_a_merged_tag() -> 
     let w = world().await?;
     let tag = w.heap_tag(&w.a, "billing").await?;
     let item = w.item(&w.a, "Invoice", &[]).await?;
-    let item_url = w.app.item_url(id(&item)).await?;
+    let item_url = w.app.item_url(id_of(&item)).await?;
     let refused = w.make_team_tag(json!({ "name": "billing" }), None).await?;
-    let token = refused.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let token = reach_token(&refused);
 
     // Act
     let (merged, edited) = tokio::join!(
@@ -489,17 +455,13 @@ async fn an_item_edit_adding_the_tag_being_merged_never_keeps_a_merged_tag() -> 
 async fn a_member_reads_a_team_tags_history_with_its_merge_naming_the_heap_tags() -> Result<()> {
     // Arrange
     let w = world().await?;
-    let member_email = "grace@example.test";
-    let (member, _) = w.app.register(member_email).await?;
-    let me = w.app.me(&member).await?;
-    let member_id = me["user"]["id"].as_str().context("user has no id")?;
-    w.app.add_member(&w.team, member_id).await?;
+    let member = w.app.register_member(&w.team, "grace@example.test").await?;
     let team_tag = w.make_team_tag(json!({ "name": "billing-ops" }), None).await?.body;
     let described = w
         .app
         .patch(
             &w.session,
-            &format!("{}/tags/{}", w.team_path, id(&team_tag)),
+            &format!("{}/tags/{}", w.team_path, id_of(&team_tag)),
             &team_tag["version"],
             json!({ "description": "Money matters" }),
         )
@@ -508,16 +470,16 @@ async fn a_member_reads_a_team_tags_history_with_its_merge_naming_the_heap_tags(
     w.item(&w.c, "One", &[&heap_tag]).await?;
     w.item(&w.c, "Two", &[&heap_tag]).await?;
     let refused = w.rename_team_tag(&described.body, "billing", None).await?;
-    let token = refused.body["merge_reach"]["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let token = reach_token(&refused);
 
     // Act
     let renamed = w.rename_team_tag(&described.body, "billing", Some(&token)).await?;
     let history = w
         .app
-        .get(&member, &format!("{}/audit?entity_id={}", w.team_path, id(&team_tag)))
+        .get(
+            &member,
+            &format!("{}/audit?entity_id={}", w.team_path, id_of(&team_tag)),
+        )
         .await?;
 
     // Assert

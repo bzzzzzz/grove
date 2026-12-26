@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, history_actions};
+use common::{TestApp, history_actions, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -91,8 +91,7 @@ async fn an_items_history_reads_newest_first_with_names_for_ids() -> Result<()> 
 #[tokio::test]
 async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     for n in 0..110 {
         app.new_item(&session, &heap, json!({ "title": format!("Item {n}") }))
             .await?;
@@ -138,8 +137,7 @@ async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
 #[tokio::test]
 async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, root) = app.register("ada@example.test").await?;
+    let (app, session, root) = registered().await?;
     let heap = app.child_heap(&session, &root, "Notes").await?;
     let (team, _) = team_and_user(&app, &session).await?;
     app.new_item(&session, &heap, json!({ "title": "Item" })).await?;
@@ -183,8 +181,7 @@ async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
 #[tokio::test]
 async fn pages_follow_on_across_different_times() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     for n in 0..51 {
         app.clock.advance(domain::Duration::from_hours(1));
         app.new_item(&session, &heap, json!({ "title": format!("Item {n}") }))
@@ -224,8 +221,7 @@ async fn pages_follow_on_across_different_times() -> Result<()> {
 #[tokio::test]
 async fn an_items_history_names_kind_and_stage_changes_and_leaves_the_defaults_out_of_its_creation() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = app.new_item(&session, &heap, json!({ "title": "Rotate keys" })).await?;
     let id = item["id"].as_str().context("no id")?;
     app.clock.advance(domain::Duration::from_millis(1));
@@ -275,8 +271,7 @@ async fn an_items_history_names_kind_and_stage_changes_and_leaves_the_defaults_o
 #[tokio::test]
 async fn an_items_history_names_the_steps_added_and_ticked() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = app.new_item(&session, &heap, json!({ "title": "Rotate keys" })).await?;
     let id = item["id"].as_str().context("no id")?;
     let item_url = app.item_url(&id).await?;
@@ -383,8 +378,7 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
 #[tokio::test]
 async fn a_task_created_directly_says_so_in_its_creation_entry() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = app
         .new_item(&session, &heap, json!({ "title": "Rotate keys", "kind": "task" }))
         .await?;

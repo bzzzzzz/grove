@@ -6,7 +6,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::TestApp;
+use common::registered;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -19,8 +19,7 @@ fn longest(fill: char) -> String {
 #[tokio::test]
 async fn the_longest_contexts_in_four_byte_characters_are_saved_and_replaced_whole() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let (first, second) = (longest('😀'), longest('🚀'));
     let note = app
         .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
@@ -95,8 +94,7 @@ async fn the_longest_contexts_in_four_byte_characters_are_saved_and_replaced_who
 #[tokio::test]
 async fn the_longest_question_details_and_reply_comment_in_four_byte_characters_are_stored_whole() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let (details, comment) = (longest('😀'), longest('🚀'));
     let note = app
         .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
@@ -133,8 +131,7 @@ async fn the_longest_question_details_and_reply_comment_in_four_byte_characters_
 #[tokio::test]
 async fn the_longest_comment_in_four_byte_characters_is_stored_whole() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let body = longest('😀');
     let note = app
         .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))

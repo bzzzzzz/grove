@@ -6,6 +6,18 @@ use serde_json::{Value, json};
 
 use super::{CSRF, TestApp, TestResponse};
 
+/// What a member may do with a heap that isn't archived, but for the root heap of its team.
+pub const HEAP_ACTIONS: [&str; 8] = [
+    "rename",
+    "archive",
+    "edit_links",
+    "edit_context",
+    "edit_weights",
+    "set_agents_prepare",
+    "set_priority",
+    "view_history",
+];
+
 impl TestApp {
     /// The body of a `GET` that must succeed.
     pub async fn read(&self, session: &str, path: &str) -> Result<Value> {

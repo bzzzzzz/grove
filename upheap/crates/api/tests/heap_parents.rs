@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, code};
+use common::{CSRF, TestApp, TestResponse, code, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -17,8 +17,7 @@ struct Ada {
 }
 
 async fn ada() -> Result<Ada> {
-    let app = TestApp::start().await?;
-    let (session, home) = app.register("ada@example.test").await?;
+    let (app, session, home) = registered().await?;
     let me = app.me(&session).await?;
     let team = me["teams"][0]["id"].as_str().context("no team")?.to_owned();
     Ok(Ada {

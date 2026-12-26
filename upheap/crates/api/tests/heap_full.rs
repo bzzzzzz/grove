@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, code};
+use common::{CSRF, TestApp, TestResponse, code, registered};
 use domain::item::MAX_HEAP_OPEN_ITEMS;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -17,8 +17,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
     Ok(World { app, session, heap })
 }

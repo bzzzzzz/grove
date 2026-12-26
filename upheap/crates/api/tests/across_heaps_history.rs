@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -73,8 +73,7 @@ fn row(heap: &str, title: &str) -> (String, String) {
 #[tokio::test]
 async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_its_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     let personal_name = get(&app, &session, &app.heap_url(&personal).await?).await?["name"]
         .as_str()
@@ -117,8 +116,7 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
 #[tokio::test]
 async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     closed_item(&app, &session, &personal, "One").await?;
     let two = closed_item(&app, &session, &shared, "Two").await?;
@@ -147,8 +145,7 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
 #[tokio::test]
 async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_here() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     let archived = app.child_heap(&session, &shared, "Old stuff").await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
@@ -176,8 +173,7 @@ async fn archived_heaps_and_other_peoples_heaps_have_no_closed_items_or_history_
 #[tokio::test]
 async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     app.register("bob@example.test").await?;
 
     // Act and assert
@@ -198,8 +194,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     for n in 0..50 {
         app.new_item(&session, &personal, json!({ "title": format!("Earlier {n}") }))

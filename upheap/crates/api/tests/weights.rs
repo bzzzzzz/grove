@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, TwoPeople, history_actions, titles, two_people};
+use common::{HEAP_ACTIONS, TestResponse, TwoPeople, history_actions, titles, two_people};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -55,19 +55,7 @@ async fn a_heap_shows_its_weights() -> Result<()> {
     // Assert
     let tens = json!({ "need": 10, "age": 10, "deadline": 10, "value": 10, "tags": 0 });
     expect_that!(admin.body["weights"], eq(&tens));
-    expect_that!(
-        admin.body["allowed_actions"],
-        eq(&json!([
-            "rename",
-            "archive",
-            "edit_links",
-            "edit_context",
-            "edit_weights",
-            "set_agents_prepare",
-            "set_priority",
-            "view_history"
-        ]))
-    );
+    expect_that!(admin.body["allowed_actions"], eq(&json!(HEAP_ACTIONS)));
     expect_that!(member.body["weights"], eq(&tens));
     Ok(())
 }

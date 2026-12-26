@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::{CSRF, TestApp, TestResponse};
+use super::{CSRF, TestApp, TestResponse, registered};
 
 pub struct World {
     pub app: TestApp,
@@ -16,8 +16,7 @@ pub struct World {
 }
 
 pub async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
     let heap_ref = app.heap_ref(&heap).await?;
     Ok(World {

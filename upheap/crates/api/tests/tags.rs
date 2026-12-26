@@ -2,25 +2,31 @@
 
 mod common;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, id_of, names, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-fn tag_names(item: &Value) -> Vec<&str> {
-    item["tags"]
-        .as_array()
-        .map(|tags| tags.iter().filter_map(|t| t["name"].as_str()).collect())
-        .unwrap_or_default()
+/// Makes an item called "Task" with `tags`. Returns it and its path.
+async fn task(app: &TestApp, session: &str, heap: &str, tags: &[&str]) -> Result<(Value, String)> {
+    let item = app
+        .new_item(session, heap, json!({ "title": "Task", "tag_ids": tags }))
+        .await?;
+    let path = app.item_url(id_of(&item)).await?;
+    Ok((item, path))
+}
+
+/// The path of the heap's tags.
+async fn tags_path(app: &TestApp, heap: &str) -> Result<String> {
+    Ok(format!("{}/tags", app.heap_url(heap).await?))
 }
 
 #[gtest]
 #[tokio::test]
 async fn items_carry_their_tags_by_name() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let ops = app.new_tag_id(&session, &heap, "ops").await?;
     let backend = app.new_tag_id(&session, &heap, "Backend").await?;
 
@@ -33,15 +39,13 @@ async fn items_carry_their_tags_by_name() -> Result<()> {
         )
         .await?;
     let list = app.items(&session, &heap, "").await?;
-    let tags = app
-        .read(&session, &format!("{}/tags", app.heap_url(&heap).await?))
-        .await?;
+    let tags = app.read(&session, &tags_path(&app, &heap).await?).await?;
 
     // Assert
     expect_that!(created.status, eq(StatusCode::CREATED));
-    expect_that!(tag_names(&created.body), elements_are![eq(&"Backend"), eq(&"ops")]);
+    expect_that!(names(&created.body, "tags"), elements_are![eq(&"Backend"), eq(&"ops")]);
     expect_that!(
-        tag_names(&list["ranked"][0]["item"]),
+        names(&list["ranked"][0]["item"], "tags"),
         elements_are![eq(&"Backend"), eq(&"ops")]
     );
     expect_that!(tags["tags"].as_array().map(Vec::len), some(eq(2)));
@@ -54,16 +58,11 @@ async fn items_carry_their_tags_by_name() -> Result<()> {
 #[tokio::test]
 async fn tag_names_are_unique_per_heap_ignoring_case() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let (other_session, other_heap) = app.register("bob@example.test").await?;
     app.new_tag_id(&session, &heap, "Infra").await?;
     let ops = app.create_tag(&session, &heap, "ops").await?;
-    let ops_path = format!(
-        "{}/tags/{}",
-        app.heap_url(&heap).await?,
-        ops.body["id"].as_str().unwrap_or_default()
-    );
+    let ops_path = format!("{}/tags/{}", app.heap_url(&heap).await?, id_of(&ops.body));
 
     // Act
     let same_heap = app.create_tag(&session, &heap, "  infra ").await?;
@@ -90,13 +89,10 @@ async fn tag_names_are_unique_per_heap_ignoring_case() -> Result<()> {
 #[tokio::test]
 async fn renaming_a_tag_renames_it_on_every_item() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let tag = app.create_tag(&session, &heap, "infra").await?;
-    let tag_id = tag.body["id"].as_str().unwrap_or_default();
-    let item = app
-        .create_item(&session, &heap, json!({ "title": "Task", "tag_ids": [tag_id] }))
-        .await?;
+    let tag_id = id_of(&tag.body);
+    let (_, path) = task(&app, &session, &heap, &[tag_id]).await?;
 
     // Act
     let renamed = app
@@ -107,16 +103,11 @@ async fn renaming_a_tag_renames_it_on_every_item() -> Result<()> {
             json!({ "name": "platform", "description": "Shared services" }),
         )
         .await?;
-    let reloaded = app
-        .read(
-            &session,
-            &app.item_url(item.body["id"].as_str().unwrap_or_default()).await?,
-        )
-        .await?;
+    let reloaded = app.read(&session, &path).await?;
 
     // Assert
     expect_that!(renamed.body["description"], eq(&json!("Shared services")));
-    expect_that!(tag_names(&reloaded), elements_are![eq(&"platform")]);
+    expect_that!(names(&reloaded, "tags"), elements_are![eq(&"platform")]);
     Ok(())
 }
 
@@ -124,18 +115,14 @@ async fn renaming_a_tag_renames_it_on_every_item() -> Result<()> {
 #[tokio::test]
 async fn tags_can_be_removed_from_an_item_and_added_back() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let ops = app.new_tag_id(&session, &heap, "ops").await?;
     let docs = app.new_tag_id(&session, &heap, "docs").await?;
-    let item = app
-        .create_item(&session, &heap, json!({ "title": "Task", "tag_ids": [ops] }))
-        .await?;
-    let path = app.item_url(item.body["id"].as_str().unwrap_or_default()).await?;
+    let (item, path) = task(&app, &session, &heap, &[&ops]).await?;
 
     // Act
     let swapped = app
-        .patch(&session, &path, &item.body["version"], json!({ "tag_ids": [docs] }))
+        .patch(&session, &path, &item["version"], json!({ "tag_ids": [docs] }))
         .await?;
     let cleared = app
         .patch(&session, &path, &swapped.body["version"], json!({ "tag_ids": [] }))
@@ -158,9 +145,9 @@ async fn tags_can_be_removed_from_an_item_and_added_back() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(tag_names(&swapped.body), elements_are![eq(&"docs")]);
-    expect_that!(tag_names(&cleared.body), is_empty());
-    expect_that!(tag_names(&restored.body), elements_are![eq(&"docs"), eq(&"ops")]);
+    expect_that!(names(&swapped.body, "tags"), elements_are![eq(&"docs")]);
+    expect_that!(names(&cleared.body, "tags"), is_empty());
+    expect_that!(names(&restored.body, "tags"), elements_are![eq(&"docs"), eq(&"ops")]);
     expect_that!(unchanged.body["version"], eq(&restored.body["version"]));
     Ok(())
 }
@@ -169,19 +156,17 @@ async fn tags_can_be_removed_from_an_item_and_added_back() -> Result<()> {
 #[tokio::test]
 async fn tags_from_another_heap_are_refused() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let (other_session, other_heap) = app.register("bob@example.test").await?;
     let foreign = app.new_tag_id(&other_session, &other_heap, "theirs").await?;
-    let item = app.create_item(&session, &heap, json!({ "title": "Task" })).await?;
-    let path = app.item_url(item.body["id"].as_str().unwrap_or_default()).await?;
+    let (item, path) = task(&app, &session, &heap, &[]).await?;
 
     // Act
     let on_create = app
         .create_item(&session, &heap, json!({ "title": "x", "tag_ids": [foreign] }))
         .await?;
     let on_edit = app
-        .patch(&session, &path, &item.body["version"], json!({ "tag_ids": [foreign] }))
+        .patch(&session, &path, &item["version"], json!({ "tag_ids": [foreign] }))
         .await?;
     let unknown = app
         .create_item(
@@ -204,15 +189,11 @@ async fn tags_from_another_heap_are_refused() -> Result<()> {
 #[tokio::test]
 async fn closed_items_keep_their_tags_until_reopened() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let ops = app.new_tag_id(&session, &heap, "ops").await?;
-    let item = app
-        .create_item(&session, &heap, json!({ "title": "Task", "tag_ids": [ops] }))
-        .await?;
-    let path = app.item_url(item.body["id"].as_str().unwrap_or_default()).await?;
+    let (item, path) = task(&app, &session, &heap, &[&ops]).await?;
     let done = app
-        .patch(&session, &path, &item.body["version"], json!({ "state": "done" }))
+        .patch(&session, &path, &item["version"], json!({ "state": "done" }))
         .await?;
 
     // Act
@@ -226,7 +207,7 @@ async fn closed_items_keep_their_tags_until_reopened() -> Result<()> {
     // Assert
     expect_that!(retag.status, eq(StatusCode::CONFLICT));
     expect_that!(retag.body["code"], eq(&json!("item_closed")));
-    expect_that!(tag_names(&closed["items"][0]), elements_are![eq(&"ops")]);
+    expect_that!(names(&closed["items"][0], "tags"), elements_are![eq(&"ops")]);
     Ok(())
 }
 
@@ -234,30 +215,20 @@ async fn closed_items_keep_their_tags_until_reopened() -> Result<()> {
 #[tokio::test]
 async fn taking_a_tag_off_an_item_is_audited() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let ops = app.new_tag_id(&session, &heap, "ops").await?;
-    let item = app
-        .create_item(&session, &heap, json!({ "title": "Task", "tag_ids": [ops] }))
-        .await?;
-    let item_id = item.body["id"].as_str().unwrap_or_default().to_owned();
+    let (item, path) = task(&app, &session, &heap, &[&ops]).await?;
 
     // Act
-    app.patch(
-        &session,
-        &app.item_url(&item_id).await?,
-        &item.body["version"],
-        json!({ "tag_ids": [] }),
-    )
-    .await?;
-    let audit = app.audit_entries(&item_id).await?;
+    app.patch(&session, &path, &item["version"], json!({ "tag_ids": [] }))
+        .await?;
+    let updated = app.audit_diffs(id_of(&item), "item_updated").await?;
 
     // Assert
-    let updated = audit
-        .iter()
-        .find(|(action, _)| action == "item_updated")
-        .context("no item_updated entry")?;
-    expect_that!(updated.1, eq(&json!({ "tags": { "before": [ops], "after": [] } })));
+    expect_that!(
+        updated,
+        elements_are![eq(&json!({ "tags": { "before": [ops], "after": [] } }))]
+    );
     Ok(())
 }
 
@@ -265,17 +236,13 @@ async fn taking_a_tag_off_an_item_is_audited() -> Result<()> {
 #[tokio::test]
 async fn null_tag_ids_are_refused_rather_than_ignored() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let ops = app.new_tag_id(&session, &heap, "ops").await?;
-    let item = app
-        .create_item(&session, &heap, json!({ "title": "Task", "tag_ids": [ops] }))
-        .await?;
-    let path = app.item_url(item.body["id"].as_str().unwrap_or_default()).await?;
+    let (item, path) = task(&app, &session, &heap, &[&ops]).await?;
 
     // Act
     let null = app
-        .patch(&session, &path, &item.body["version"], json!({ "tag_ids": null }))
+        .patch(&session, &path, &item["version"], json!({ "tag_ids": null }))
         .await?;
 
     // Assert
@@ -288,9 +255,8 @@ async fn null_tag_ids_are_refused_rather_than_ignored() -> Result<()> {
 #[tokio::test]
 async fn a_new_tag_gets_a_colour_a_given_one_is_kept_and_items_carry_it() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let path = format!("{}/tags", app.heap_url(&heap).await?);
+    let (app, session, heap) = registered().await?;
+    let path = tags_path(&app, &heap).await?;
 
     // Act
     let first = app.create_tag(&session, &heap, "infra").await?;
@@ -319,9 +285,8 @@ async fn a_new_tag_gets_a_colour_a_given_one_is_kept_and_items_carry_it() -> Res
 #[tokio::test]
 async fn a_colour_outside_the_palette_is_refused() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let path = format!("{}/tags", app.heap_url(&heap).await?);
+    let (app, session, heap) = registered().await?;
+    let path = tags_path(&app, &heap).await?;
     let tag = app.create_tag(&session, &heap, "infra").await?;
 
     // Act
@@ -331,7 +296,7 @@ async fn a_colour_outside_the_palette_is_refused() -> Result<()> {
     let edited = app
         .patch(
             &session,
-            &format!("{path}/{}", tag.body["id"].as_str().unwrap_or_default()),
+            &format!("{path}/{}", id_of(&tag.body)),
             &tag.body["version"],
             json!({ "color": "mauve" }),
         )
@@ -340,7 +305,7 @@ async fn a_colour_outside_the_palette_is_refused() -> Result<()> {
     let cleared = app
         .patch(
             &session,
-            &format!("{path}/{}", tag.body["id"].as_str().unwrap_or_default()),
+            &format!("{path}/{}", id_of(&tag.body)),
             &tag.body["version"],
             json!({ "color": null }),
         )
@@ -360,13 +325,12 @@ async fn a_colour_outside_the_palette_is_refused() -> Result<()> {
 #[tokio::test]
 async fn changing_a_colour_bumps_the_version_and_shows_in_the_history() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let path = format!("{}/tags", app.heap_url(&heap).await?);
+    let (app, session, heap) = registered().await?;
+    let path = tags_path(&app, &heap).await?;
     let tag = app
         .post(&session, &path, json!({ "name": "infra", "color": "rose" }))
         .await?;
-    let tag_id = tag.body["id"].as_str().unwrap_or_default();
+    let tag_id = id_of(&tag.body);
 
     // Act
     let same = app
@@ -407,11 +371,10 @@ async fn changing_a_colour_bumps_the_version_and_shows_in_the_history() -> Resul
 #[tokio::test]
 async fn a_field_the_tag_requests_do_not_have_is_refused_and_nothing_is_saved() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let tags = format!("{}/tags", app.heap_url(&heap).await?);
+    let (app, session, heap) = registered().await?;
+    let tags = tags_path(&app, &heap).await?;
     let tag = app.create_tag(&session, &heap, "infra").await?;
-    let tag_id = tag.body["id"].as_str().unwrap_or_default();
+    let tag_id = id_of(&tag.body);
 
     // Act
     let created = app

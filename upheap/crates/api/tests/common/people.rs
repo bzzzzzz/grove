@@ -3,7 +3,7 @@
 use anyhow::Result;
 use serde_json::json;
 
-use super::TestApp;
+use super::{TestApp, registered};
 
 /// Ada, a team's admin, with two heaps in it: `first`, called "Shared", and `second`, called "Second".
 pub struct TwoHeaps {
@@ -15,8 +15,7 @@ pub struct TwoHeaps {
 }
 
 pub async fn two_heaps() -> Result<TwoHeaps> {
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let (team, first) = app.shared_heap(&session).await?;
     let second = app.new_heap(&session, &team, json!({ "name": "Second" })).await?;
     Ok(TwoHeaps {
@@ -39,8 +38,7 @@ pub struct TwoPeople {
 }
 
 pub async fn two_people() -> Result<TwoPeople> {
-    let app = TestApp::start().await?;
-    let (admin, _) = app.register("ada@example.test").await?;
+    let (app, admin, _) = registered().await?;
     let (team, heap) = app.shared_heap(&admin).await?;
     let member = app.register_member(&team, "bob@example.test").await?;
     Ok(TwoPeople {

@@ -28,7 +28,7 @@ use upheap_testing::{ManualClock, ScriptedKeys};
 #[allow(unused_imports)]
 pub use {
     held::{Held, held},
-    ops::{id_of, question, texts},
+    ops::{HEAP_ACTIONS, id_of, question, texts},
     people::{TwoHeaps, TwoPeople, two_heaps, two_people},
     world::{World, world},
 };
@@ -783,10 +783,16 @@ pub fn names<'a>(list: &'a Value, field: &str) -> Vec<&'a str> {
     texts(&list[field], "/name")
 }
 
-/// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
-pub async fn note() -> Result<(TestApp, String, String, String)> {
+/// Ada, registered in a new app. Returns the app, her session and her personal heap's ID.
+pub async fn registered() -> Result<(TestApp, String, String)> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
+    Ok((app, session, heap))
+}
+
+/// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
+pub async fn note() -> Result<(TestApp, String, String, String)> {
+    let (app, session, heap) = registered().await?;
     let key = app
         .new_item_key(&session, &heap, json!({ "title": "Rotate the certs" }))
         .await?;

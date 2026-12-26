@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, id_of, registered, texts};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -14,24 +14,6 @@ fn id(body: &Value) -> String {
 
 fn ids(items: &Value) -> Vec<String> {
     items.as_array().map(|a| a.iter().map(id).collect()).unwrap_or_default()
-}
-
-/// The team's URL, from one of its heaps.
-async fn team_of(app: &TestApp, heap: &str) -> Result<String> {
-    let url = app.heap_url(heap).await?;
-    Ok(url.split("/heaps/").next().context("heap url")?.to_owned())
-}
-
-async fn new_heap(app: &TestApp, session: &str, heap: &str, name: &str) -> Result<String> {
-    let created = app
-        .post(
-            session,
-            &format!("{}/heaps", team_of(app, heap).await?),
-            json!({ "name": name }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "create heap")?;
-    Ok(id(&created.body))
 }
 
 /// Posts the batch for `items` (each `(id, version)`) to the team of `team_heap`.
@@ -46,9 +28,11 @@ async fn move_items(
         .iter()
         .map(|(id, version)| json!({ "id": id, "version": version }))
         .collect();
+    let url = app.heap_url(team_heap).await?;
+    let team = url.split("/heaps/").next().context("heap url")?;
     app.post(
         session,
-        &format!("{}/items/move", team_of(app, team_heap).await?),
+        &format!("{team}/items/move"),
         json!({ "heap_id": target, "items": items }),
     )
     .await
@@ -56,19 +40,14 @@ async fn move_items(
 
 async fn ranked_ids(app: &TestApp, session: &str, heap: &str) -> Result<Vec<String>> {
     let list = app.items(session, heap, "").await?;
-    Ok(list["ranked"]
-        .as_array()
-        .map(|entries| entries.iter().map(|e| id(&e["item"])).collect())
-        .unwrap_or_default())
+    Ok(texts(&list["ranked"], "/item/id")
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
 }
 
 async fn moved_entries(app: &TestApp, item: &str) -> Result<usize> {
-    Ok(app
-        .audit_entries(item)
-        .await?
-        .iter()
-        .filter(|(action, _)| action == "item_moved")
-        .count())
+    Ok(app.audit_diffs(item, "item_moved").await?.len())
 }
 
 /// A user with two heaps, `from` and `to`, and three open items in `from`.
@@ -81,9 +60,8 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, from) = app.register("ada@example.test").await?;
-    let to = new_heap(&app, &session, &from, "Agent work").await?;
+    let (app, session, from) = registered().await?;
+    let to = app.child_heap(&session, &from, "Agent work").await?;
     let mut items = Vec::new();
     for title in ["One", "Two", "Three"] {
         items.push(app.new_item(&session, &from, json!({ "title": title })).await?);
@@ -99,13 +77,12 @@ async fn world() -> Result<World> {
 
 impl World {
     async fn move_all(&self, items: &[&Value]) -> Result<TestResponse> {
-        let ids: Vec<String> = items.iter().map(|i| id(i)).collect();
-        let pairs: Vec<(&str, &Value)> = ids
-            .iter()
-            .zip(items)
-            .map(|(id, item)| (id.as_str(), &item["version"]))
-            .collect();
-        move_items(&self.app, &self.session, &self.from, &self.to, &pairs).await
+        self.move_to(&self.to, items).await
+    }
+
+    async fn move_to(&self, target: &str, items: &[&Value]) -> Result<TestResponse> {
+        let pairs: Vec<(&str, &Value)> = items.iter().map(|item| (id_of(item), &item["version"])).collect();
+        move_items(&self.app, &self.session, &self.from, target, &pairs).await
     }
 }
 
@@ -209,20 +186,15 @@ async fn a_stale_version_is_a_conflict_for_that_item_only() -> Result<()> {
 async fn items_from_two_heaps_move_to_a_third() -> Result<()> {
     // Arrange
     let w = world().await?;
-    let other = new_heap(&w.app, &w.session, &w.from, "Other").await?;
-    let third = new_heap(&w.app, &w.session, &w.from, "Third").await?;
+    let other = w.app.child_heap(&w.session, &w.from, "Other").await?;
+    let third = w.app.child_heap(&w.session, &w.from, "Third").await?;
     let elsewhere = w
         .app
         .new_item(&w.session, &other, json!({ "title": "Elsewhere" }))
         .await?;
-    let pairs = [
-        (id(&w.items[0]), w.items[0]["version"].clone()),
-        (id(&elsewhere), elsewhere["version"].clone()),
-    ];
-    let pairs: Vec<(&str, &Value)> = pairs.iter().map(|(i, v)| (i.as_str(), v)).collect();
 
     // Act
-    let moved = move_items(&w.app, &w.session, &w.from, &third, &pairs).await?;
+    let moved = w.move_to(&third, &[&w.items[0], &elsewhere]).await?;
 
     // Assert
     expect_that!(moved.status, eq(StatusCode::OK));
@@ -237,35 +209,10 @@ async fn items_from_two_heaps_move_to_a_third() -> Result<()> {
 async fn a_target_in_another_team_of_the_caller_moves_nothing() -> Result<()> {
     // Arrange: Ada is a member of a second team, and has a heap there.
     let w = world().await?;
-    let team = w
-        .app
-        .post(&w.session, "/api/v1/teams", json!({ "name": "Shared" }))
-        .await?
-        .ensure(StatusCode::CREATED, "create team")?;
-    let slug = team.body["slug"].as_str().unwrap_or_default();
-    let other = w
-        .app
-        .post(
-            &w.session,
-            &format!("/api/v1/teams/{slug}/heaps"),
-            json!({ "name": "Work" }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "create heap")?;
-    let grace_heap = id(&other.body);
+    let (_, other) = w.app.shared_heap(&w.session).await?;
 
     // Act
-    let moved = move_items(
-        &w.app,
-        &w.session,
-        &w.from,
-        &grace_heap,
-        &w.items
-            .iter()
-            .map(|i| (i["id"].as_str().unwrap_or_default(), &i["version"]))
-            .collect::<Vec<_>>(),
-    )
-    .await?;
+    let moved = w.move_to(&other, &w.items.iter().collect::<Vec<_>>()).await?;
 
     // Assert
     expect_that!(moved.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -281,7 +228,7 @@ async fn an_empty_list_succeeds_with_nothing() -> Result<()> {
     let w = world().await?;
 
     // Act
-    let moved = move_items(&w.app, &w.session, &w.from, &w.to, &[]).await?;
+    let moved = w.move_all(&[]).await?;
 
     // Assert
     expect_that!(moved.status, eq(StatusCode::OK));
@@ -300,17 +247,7 @@ async fn a_target_the_caller_cant_see_is_not_in_the_team() -> Result<()> {
     let unknown = uuid::Uuid::new_v4().to_string();
 
     // Act
-    let moved = move_items(
-        &w.app,
-        &w.session,
-        &w.from,
-        &unknown,
-        &w.items
-            .iter()
-            .map(|i| (i["id"].as_str().unwrap_or_default(), &i["version"]))
-            .collect::<Vec<_>>(),
-    )
-    .await?;
+    let moved = w.move_to(&unknown, &w.items.iter().collect::<Vec<_>>()).await?;
 
     // Assert
     expect_that!(moved.status, eq(StatusCode::UNPROCESSABLE_ENTITY));

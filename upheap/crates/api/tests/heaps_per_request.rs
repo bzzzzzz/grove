@@ -6,7 +6,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::across_heaps::MAX_HEAPS_PER_REQUEST;
@@ -23,8 +23,7 @@ struct World {
 }
 
 async fn world(priorities: [i64; 3]) -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let mut heaps = Vec::new();
     for (name, priority) in ["Aaa", "Bbb", "Ccc"].into_iter().zip(priorities) {
         let heap = app.child_heap(&session, &personal, name).await?;

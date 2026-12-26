@@ -4,14 +4,13 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, allowed_actions};
+use common::{TestApp, allowed_actions, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
 /// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
 async fn note() -> Result<(TestApp, String, String, String)> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     // A send is refused in a heap outside the agent's heaps, and a heap prepares only for an adder who has it there.
     app.accept_heap(&session, &heap).await?;
     let key = add(&app, &session, &heap, "Rotate the certs").await?;
@@ -319,8 +318,7 @@ async fn listed_count(app: &TestApp, session: &str, heap: &str) -> Result<usize>
 #[tokio::test]
 async fn a_note_added_with_a_send_has_its_turn_in_the_same_request() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
 
     // Act
@@ -353,8 +351,7 @@ async fn a_note_added_with_a_send_has_its_turn_in_the_same_request() -> Result<(
 #[tokio::test]
 async fn a_note_added_with_a_send_to_defined_goes_to_defined() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
 
     // Act
@@ -376,8 +373,7 @@ async fn a_note_added_with_a_send_to_defined_goes_to_defined() -> Result<()> {
 #[tokio::test]
 async fn a_note_added_with_a_send_all_the_way_opens_at_defined_and_goes_on_to_done() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
 
     // Act
@@ -400,8 +396,7 @@ async fn a_note_added_with_a_send_all_the_way_opens_at_defined_and_goes_on_to_do
 #[tokio::test]
 async fn a_send_at_add_replaces_the_prepare_turn_and_no_send_keeps_it() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
     app.set_prepare(&session, &heap, true).await?;
 
@@ -434,8 +429,7 @@ async fn a_send_at_add_replaces_the_prepare_turn_and_no_send_keeps_it() -> Resul
 #[tokio::test]
 async fn an_add_with_a_send_that_is_refused_adds_nothing() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let send = json!({ "reach": "one" });
 
     // Act
@@ -706,8 +700,7 @@ async fn a_blocked_item_is_sent_and_its_turn_waits_until_it_is_unblocked() -> Re
 #[tokio::test]
 async fn an_item_added_blocked_and_sent_waits_until_it_is_unblocked() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
     let blocker = app.new_item(&session, &heap, json!({ "title": "Pick a host" })).await?;
 
@@ -915,8 +908,7 @@ async fn a_goal_the_item_cannot_go_to_is_refused_and_an_unknown_one_is_unknown()
 #[tokio::test]
 async fn a_task_added_with_a_send_and_steps_has_the_steps_before_the_turn() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
 
     // Act
@@ -953,8 +945,7 @@ async fn a_task_added_with_a_send_and_steps_has_the_steps_before_the_turn() -> R
 #[tokio::test]
 async fn a_task_added_with_steps_in_a_preparing_heap_has_the_prepare_turn_and_the_steps() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
     app.set_prepare(&session, &heap, true)
         .await?

@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp};
+use common::{CSRF, TestApp, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -42,8 +42,7 @@ async fn patch_item(app: &TestApp, session: &str, item: &Value, body: Value) -> 
 #[tokio::test]
 async fn a_heap_counts_what_its_list_shows_by_default() -> Result<()> {
     // Arrange: a team heap with four items.
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let (team, heap) = app.shared_heap(&ada).await?;
     let new = open_counts(&app, Some(&ada), &team, &heap).await?;
     let mut items = Vec::new();
@@ -90,8 +89,7 @@ async fn a_heap_counts_what_its_list_shows_by_default() -> Result<()> {
 #[tokio::test]
 async fn an_archived_heap_keeps_its_count_and_heaps_count_apart() -> Result<()> {
     // Arrange: two heaps in a team, with two items and one.
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let (team, heap) = app.shared_heap(&ada).await?;
     let other = app
         .post(
@@ -123,8 +121,7 @@ async fn an_archived_heap_keeps_its_count_and_heaps_count_apart() -> Result<()> 
 #[tokio::test]
 async fn me_reports_the_total_open_count_with_everything_below() -> Result<()> {
     // Arrange: a heap with one item, a heap under it with none, and a heap under that with two.
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let (team, top) = app.shared_heap(&ada).await?;
     let mut below: Vec<String> = Vec::new();
     for name in ["Middle", "Leaf"] {

@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::waiting::MAX_WAITING_ROWS;
@@ -74,8 +74,7 @@ async fn listed_waits(app: &TestApp, session: &str, heap: &str, key: &str) -> Re
 #[tokio::test]
 async fn nothing_waiting_is_an_empty_list() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     item(&app, &session, &heap, "No questions", "expected").await?;
 
     // Act
@@ -90,8 +89,7 @@ async fn nothing_waiting_is_an_empty_list() -> Result<()> {
 #[tokio::test]
 async fn rows_are_ordered_by_score_across_heaps_and_leave_out_what_cannot_be_answered() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (shared_team, shared) = app.shared_heap(&session).await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
 
@@ -167,8 +165,7 @@ async fn rows_are_ordered_by_score_across_heaps_and_leave_out_what_cannot_be_ans
 #[tokio::test]
 async fn a_member_sees_the_questions_of_their_teams_heaps() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (admin, _) = app.register("ada@example.test").await?;
+    let (app, admin, _) = registered().await?;
     let (team, shared) = app.shared_heap(&admin).await?;
     let (member, _) = app.register("cy@example.test").await?;
     let me = app.me(&member).await?;
@@ -196,8 +193,7 @@ async fn a_member_sees_the_questions_of_their_teams_heaps() -> Result<()> {
 #[tokio::test]
 async fn a_row_carries_the_title_of_the_step_its_question_names() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let key = item(&app, &session, &heap, "Release", "expected").await?;
     let item_url = app.item_path(&heap, &key).await?;
     let note = app.get_item(&session, &heap, &key).await?;
@@ -234,8 +230,7 @@ async fn a_row_carries_the_title_of_the_step_its_question_names() -> Result<()> 
 #[tokio::test]
 async fn an_item_waits_for_you_while_it_is_open_with_an_open_question_in_an_active_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let key = item(&app, &session, &heap, "Rotate the certs", "expected").await?;
     let quiet = item(&app, &session, &heap, "Nothing to ask", "expected").await?;
     let before = app.get_item(&session, &heap, &key).await?;
@@ -283,8 +278,7 @@ async fn an_item_waits_for_you_while_it_is_open_with_an_open_question_in_an_acti
 #[tokio::test]
 async fn an_item_in_an_archived_heap_does_not_wait_in_the_list_or_on_its_own() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let key = item(&app, &session, &heap, "Rotate the certs", "expected").await?;
     ask_text(&app, &session, &heap, &key, "Which CA?").await?;
     app.set_heap_archived(&heap, true).await?;
@@ -305,8 +299,7 @@ async fn an_item_in_an_archived_heap_does_not_wait_in_the_list_or_on_its_own() -
 #[tokio::test]
 async fn the_count_says_how_many_wait_when_the_cap_holds_back_rows() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     for n in 0..=MAX_WAITING_ROWS {
         let key = item(&app, &session, &heap, &format!("Item {n}"), "expected").await?;
         ask_text(&app, &session, &heap, &key, "Which?").await?;
@@ -325,8 +318,7 @@ async fn the_count_says_how_many_wait_when_the_cap_holds_back_rows() -> Result<(
 #[tokio::test]
 async fn equal_scores_in_two_heaps_order_by_heap_name_whatever_order_the_heaps_were_made_in() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let (team, _) = app.shared_heap(&session).await?;
     let team_url = app.team_url(&team).await?;
     let mut heaps = Vec::new();
@@ -357,8 +349,7 @@ async fn equal_scores_in_two_heaps_order_by_heap_name_whatever_order_the_heaps_w
 #[tokio::test]
 async fn a_waiting_blocker_ranks_with_what_it_blocks() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let blocker = item(&app, &session, &heap, "Quiet blocker", "idea").await?;
     let blocked = item(&app, &session, &heap, "Critical, waiting on it", "critical").await?;
     let plain = item(&app, &session, &heap, "Plain expected", "expected").await?;
@@ -393,8 +384,7 @@ async fn a_waiting_blocker_ranks_with_what_it_blocks() -> Result<()> {
 #[tokio::test]
 async fn a_question_on_a_reminder_to_come_waits_after_the_ranked_ones_soonest_date_first() -> Result<()> {
     // Arrange: two reminders for later, asked about in the opposite order, and an idea that ranks low.
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let later = app
         .new_item(
             &session,
@@ -436,8 +426,7 @@ async fn a_question_on_a_reminder_to_come_waits_after_the_ranked_ones_soonest_da
 #[tokio::test]
 async fn a_heaps_priority_multiplies_its_scores_among_the_waiting_rows() -> Result<()> {
     // Arrange: heap A's question is on a higher scored item than heap B's.
-    let app = TestApp::start().await?;
-    let (session, a) = app.register("ada@example.test").await?;
+    let (app, session, a) = registered().await?;
     let (_, b) = app.shared_heap(&session).await?;
     for (heap, title, need) in [(&a, "In A", "critical"), (&b, "In B", "expected")] {
         let key = item(&app, &session, heap, title, need).await?;

@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse, titles};
+use common::{TestApp, TestResponse, registered, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -47,8 +47,7 @@ async fn one_of_each_state(app: &TestApp, session: &str, heap: &str) -> Result<(
 #[tokio::test]
 async fn by_default_in_progress_is_pinned_and_blocked_is_hidden_but_counted() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     one_of_each_state(&app, &session, &heap).await?;
 
     // Act
@@ -67,8 +66,7 @@ async fn by_default_in_progress_is_pinned_and_blocked_is_hidden_but_counted() ->
 #[tokio::test]
 async fn each_state_can_be_pinned_shown_or_hidden() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     one_of_each_state(&app, &session, &heap).await?;
 
     // Act
@@ -85,8 +83,7 @@ async fn each_state_can_be_pinned_shown_or_hidden() -> Result<()> {
 #[tokio::test]
 async fn shown_blocked_items_are_grouped_or_mixed_in_by_priority() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     one_of_each_state(&app, &session, &heap).await?;
 
     // Act
@@ -106,8 +103,7 @@ async fn shown_blocked_items_are_grouped_or_mixed_in_by_priority() -> Result<()>
 #[tokio::test]
 async fn the_tag_filter_keeps_matching_items_in_priority_order() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let infra = app.new_tag_id(&session, &heap, "infra").await?;
     let docs = app.new_tag_id(&session, &heap, "docs").await?;
     let other = app.new_tag_id(&session, &heap, "other").await?;
@@ -151,8 +147,7 @@ async fn the_tag_filter_keeps_matching_items_in_priority_order() -> Result<()> {
 #[tokio::test]
 async fn a_blocker_keeps_the_priority_of_a_blocked_item_that_is_filtered_out() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let infra = app.new_tag_id(&session, &heap, "infra").await?;
     add(
         &app,
@@ -193,8 +188,7 @@ async fn a_blocker_keeps_the_priority_of_a_blocked_item_that_is_filtered_out() -
 #[tokio::test]
 async fn the_size_filters_keep_items_with_one_of_the_sizes() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     add(
         &app,
         &session,
@@ -230,8 +224,7 @@ async fn the_size_filters_keep_items_with_one_of_the_sizes() -> Result<()> {
 #[tokio::test]
 async fn the_need_filter_keeps_items_with_one_of_the_needs() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     add(
         &app,
         &session,
@@ -264,8 +257,7 @@ async fn the_need_filter_keeps_items_with_one_of_the_needs() -> Result<()> {
 #[tokio::test]
 async fn sorting_by_due_lists_the_soonest_first_and_renumbers_positions() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let due = |date: &str| json!({ "date": date, "firm": false });
     add(&app, &session, &heap, json!({ "title": "Small", "effort": "s" })).await?;
     add(
@@ -300,8 +292,7 @@ async fn sorting_by_due_lists_the_soonest_first_and_renumbers_positions() -> Res
 #[tokio::test]
 async fn a_tag_of_another_heap_is_refused() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let (other_session, other_heap) = app.register("bob@example.test").await?;
     let foreign = app.new_tag_id(&other_session, &other_heap, "infra").await?;
 
@@ -319,8 +310,7 @@ async fn a_tag_of_another_heap_is_refused() -> Result<()> {
 #[tokio::test]
 async fn an_unknown_sort_is_a_bad_request() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     // Act
     let response = list(&app, &session, &heap, "sort=title").await?;
@@ -335,8 +325,7 @@ async fn an_unknown_sort_is_a_bad_request() -> Result<()> {
 #[tokio::test]
 async fn grouped_blocked_items_stay_in_priority_order_whatever_the_sort() -> Result<()> {
     // Arrange: small waits for large, so large inherits its priority and comes first; by effort it would be last.
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let small = add(&app, &session, &heap, json!({ "title": "Small", "effort": "s" })).await?;
     let large = add(&app, &session, &heap, json!({ "title": "Large", "effort": "l" })).await?;
     move_to(&app, &session, &large, "blocked").await?;
@@ -369,8 +358,7 @@ async fn grouped_blocked_items_stay_in_priority_order_whatever_the_sort() -> Res
 #[tokio::test]
 async fn sorting_by_need_lists_the_most_needed_first() -> Result<()> {
     // Arrange: added from least to most needed, so the order comes from the sort.
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     add(&app, &session, &heap, json!({ "title": "Idea", "need": "idea" })).await?;
     add(
         &app,
@@ -409,8 +397,7 @@ async fn sorting_by_need_lists_the_most_needed_first() -> Result<()> {
 #[tokio::test]
 async fn sorting_by_effort_and_by_impact_puts_unset_values_last() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     add(&app, &session, &heap, json!({ "title": "Unsized" })).await?;
     add(
         &app,
@@ -447,8 +434,7 @@ async fn sorting_by_effort_and_by_impact_puts_unset_values_last() -> Result<()> 
 #[tokio::test]
 async fn the_hidden_count_only_counts_items_the_filters_keep() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let infra = app.new_tag_id(&session, &heap, "infra").await?;
     let tagged = add(&app, &session, &heap, json!({ "title": "Tagged", "tag_ids": [infra] })).await?;
     let untagged = add(&app, &session, &heap, json!({ "title": "Untagged" })).await?;
@@ -471,8 +457,7 @@ async fn the_hidden_count_only_counts_items_the_filters_keep() -> Result<()> {
 #[tokio::test]
 async fn the_list_counts_what_the_filters_leave_out_and_what_is_in_progress() -> Result<()> {
     // Arrange: an open, an in-progress and a blocked item, and a small open one, which the filter keeps alone.
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     one_of_each_state(&app, &session, &heap).await?;
     add(&app, &session, &heap, json!({ "title": "Small", "effort": "s" })).await?;
 
@@ -497,8 +482,7 @@ async fn the_list_counts_what_the_filters_leave_out_and_what_is_in_progress() ->
 #[tokio::test]
 async fn malformed_list_values_are_bad_requests() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     for query in [
         "effort=xs",
@@ -521,8 +505,7 @@ async fn malformed_list_values_are_bad_requests() -> Result<()> {
 #[tokio::test]
 async fn a_non_member_filtering_by_a_tag_of_the_heap_gets_not_found() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (owner, heap) = app.register("ada@example.test").await?;
+    let (app, owner, heap) = registered().await?;
     let infra = app.new_tag_id(&owner, &heap, "infra").await?;
     let (stranger, _) = app.register("eve@example.test").await?;
 
@@ -561,8 +544,7 @@ async fn note(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<S
 #[tokio::test]
 async fn the_agent_filter_keeps_items_with_an_agent_that_is_queued_or_running() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let sent = note(&app, &session, &heap, "Sent").await?;
     note(&app, &session, &heap, "Unsent").await?;
     send_to_agent(&app, &session, &sent, "one").await?;
@@ -584,8 +566,7 @@ async fn the_agent_filter_keeps_items_with_an_agent_that_is_queued_or_running() 
 #[tokio::test]
 async fn a_claimed_item_is_running_and_no_longer_queued() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.accept_heap(&session, &heap).await?;
     let sent = note(&app, &session, &heap, "Sent").await?;
     send_to_agent(&app, &session, &sent, "one").await?;
@@ -613,8 +594,7 @@ async fn a_claimed_item_is_running_and_no_longer_queued() -> Result<()> {
 #[tokio::test]
 async fn going_to_done_matches_a_note_sent_all_the_way() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let sent = note(&app, &session, &heap, "Sent").await?;
     send_to_agent(&app, &session, &sent, "all_the_way").await?;
 
@@ -632,8 +612,7 @@ async fn going_to_done_matches_a_note_sent_all_the_way() -> Result<()> {
 #[tokio::test]
 async fn an_open_question_makes_the_item_wait_and_a_blocked_item_with_a_turn_is_held() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let asked = note(&app, &session, &heap, "Asked").await?;
     let blocked = note(&app, &session, &heap, "Blocked").await?;
     send_to_agent(&app, &session, &asked, "one").await?;

@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -72,8 +72,7 @@ async fn heaps_of(app: &TestApp, session: &str, team: &str) -> Result<Vec<Value>
 #[tokio::test]
 async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let team = create_team(&app, &ada, "Platform").await?;
     let id = team["id"].as_str().context("no id")?.to_owned();
     let path = app.team_url(&id).await?;
@@ -127,8 +126,7 @@ async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() 
 #[tokio::test]
 async fn renaming_a_team_needs_its_current_version() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let team = create_team(&app, &ada, "Platform").await?;
     let id = team["id"].as_str().context("no id")?.to_owned();
     let path = app.team_url(&id).await?;

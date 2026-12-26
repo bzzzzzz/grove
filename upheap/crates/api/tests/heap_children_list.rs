@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, titles};
+use common::{TestApp, registered, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -19,8 +19,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
+    let (app, session, _) = registered().await?;
     let me = app.me(&session).await?;
     let team = me["teams"][0]["id"].as_str().context("no team")?.to_owned();
     let mut world = World {

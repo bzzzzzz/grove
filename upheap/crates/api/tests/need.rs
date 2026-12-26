@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, registered};
 use googletest::prelude::*;
 use serde_json::json;
 
@@ -12,8 +12,7 @@ use serde_json::json;
 #[tokio::test]
 async fn a_new_item_must_say_how_much_it_is_needed() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let items = format!("{}/items", app.heap_url(&heap).await?);
 
     // Act
@@ -39,8 +38,7 @@ async fn a_new_item_must_say_how_much_it_is_needed() -> Result<()> {
 #[tokio::test]
 async fn need_can_be_changed_but_not_cleared() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = app
         .new_item(&session, &heap, json!({ "title": "Task", "need": "idea" }))
         .await?;
@@ -66,8 +64,7 @@ async fn need_can_be_changed_but_not_cleared() -> Result<()> {
 #[tokio::test]
 async fn a_critical_item_ranks_above_an_idea_and_says_why() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     app.new_item(
         &session,
         &heap,
@@ -94,18 +91,19 @@ async fn a_critical_item_ranks_above_an_idea_and_says_why() -> Result<()> {
     Ok(())
 }
 
+/// Adds the item that comes first in the heap.
+async fn add_the_top_item(app: &TestApp, session: &str, heap: &str) -> Result<()> {
+    let top = json!({ "title": "Renew the certificate", "need": "critical", "effort": "s", "impact": "xl" });
+    app.new_item(session, heap, top).await?;
+    Ok(())
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_ranked_item_says_what_holds_it_back_and_the_first_one_says_nothing() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.new_item(
-        &session,
-        &heap,
-        json!({ "title": "Renew the certificate", "need": "critical", "effort": "s", "impact": "xl" }),
-    )
-    .await?;
+    let (app, session, heap) = registered().await?;
+    add_the_top_item(&app, &session, &heap).await?;
     app.new_item(&session, &heap, json!({ "title": "Dark mode", "need": "idea" }))
         .await?;
 
@@ -129,14 +127,8 @@ async fn a_ranked_item_says_what_holds_it_back_and_the_first_one_says_nothing() 
 #[tokio::test]
 async fn the_first_item_listed_says_nothing_even_when_it_is_not_the_top_of_the_heap() -> Result<()> {
     // Arrange: a filter leaves out the heap's top item, so the two left are first and second in the list.
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.new_item(
-        &session,
-        &heap,
-        json!({ "title": "Renew the certificate", "need": "critical", "effort": "s", "impact": "xl" }),
-    )
-    .await?;
+    let (app, session, heap) = registered().await?;
+    add_the_top_item(&app, &session, &heap).await?;
     for title in ["Dark mode", "Export"] {
         app.new_item(
             &session,
@@ -167,14 +159,8 @@ async fn the_first_item_listed_says_nothing_even_when_it_is_not_the_top_of_the_h
 #[tokio::test]
 async fn under_another_sort_nothing_holds_an_item_back() -> Result<()> {
     // Arrange: sorted by due date, the fields the gaps name don't move an item in the list.
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.new_item(
-        &session,
-        &heap,
-        json!({ "title": "Renew the certificate", "need": "critical", "effort": "s", "impact": "xl" }),
-    )
-    .await?;
+    let (app, session, heap) = registered().await?;
+    add_the_top_item(&app, &session, &heap).await?;
     app.new_item(&session, &heap, json!({ "title": "Dark mode", "need": "idea" }))
         .await?;
 

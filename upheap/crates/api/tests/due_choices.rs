@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::TestApp;
+use common::registered;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -12,8 +12,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn an_item_due_at_a_choice_reads_back_with_its_label() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     // Act
     let response = app.get(&session, "/api/v1/due-choices").await?;

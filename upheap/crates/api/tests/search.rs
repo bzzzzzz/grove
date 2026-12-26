@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -43,8 +43,7 @@ fn titles(found: &Value) -> Vec<String> {
 #[tokio::test]
 async fn finds_a_title_ignoring_case_in_every_heap_with_its_heap_and_team() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     item(&app, &session, &personal, "Rotate the certs").await?;
     item(&app, &session, &shared, "ROTATE keys").await?;
@@ -74,8 +73,7 @@ async fn finds_a_title_ignoring_case_in_every_heap_with_its_heap_and_team() -> R
 #[tokio::test]
 async fn an_item_with_the_key_comes_first_and_is_not_repeated_by_its_title() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let target = item(&app, &session, &heap, "Target").await?;
     let key = target["key"].as_str().context("key")?.to_owned();
     app.change_item(&session, &target, json!({ "title": format!("Target {key}") }))
@@ -98,8 +96,7 @@ async fn an_item_with_the_key_comes_first_and_is_not_repeated_by_its_title() -> 
 #[tokio::test]
 async fn leaves_out_other_teams_heaps_and_archived_heaps() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, personal) = app.register("ada@example.test").await?;
+    let (app, session, personal) = registered().await?;
     let (_, shared) = app.shared_heap(&session).await?;
     let (other, bobs_heap) = app.register("bob@example.test").await?;
     item(&app, &session, &personal, "Cert mine").await?;
@@ -119,8 +116,7 @@ async fn leaves_out_other_teams_heaps_and_archived_heaps() -> Result<()> {
 #[tokio::test]
 async fn orders_open_items_newest_first_then_closed_ones_most_recently_closed_first() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let first = item(&app, &session, &heap, "x first").await?;
     app.clock.advance(Duration::from_minutes(1));
     let second = item(&app, &session, &heap, "x second").await?;
@@ -147,8 +143,7 @@ async fn orders_open_items_newest_first_then_closed_ones_most_recently_closed_fi
 #[tokio::test]
 async fn percent_and_underscore_match_only_themselves() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     item(&app, &session, &heap, "50% off").await?;
     item(&app, &session, &heap, "500 off").await?;
     item(&app, &session, &heap, "a_b").await?;
@@ -171,8 +166,7 @@ async fn percent_and_underscore_match_only_themselves() -> Result<()> {
 #[tokio::test]
 async fn no_match_is_an_empty_list_and_a_missing_q_is_refused() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     item(&app, &session, &heap, "Something").await?;
 
     // Act
@@ -190,8 +184,7 @@ async fn no_match_is_an_empty_list_and_a_missing_q_is_refused() -> Result<()> {
 #[tokio::test]
 async fn the_cap_holds_rows_back_and_says_so() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let first = item(&app, &session, &heap, "Cert one").await?;
     app.copy_item(&first, MAX_SEARCH_ROWS - 1).await?;
 

@@ -4,61 +4,58 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, allowed_actions};
+use common::{CSRF, TestApp, TestResponse, allowed_actions, note, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// Registers a user and makes a task in their heap. Returns the app, the session, the heap, and the task's key.
-async fn task() -> Result<(TestApp, String, String, String)> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let note = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let key = note["key"].as_str().context("no key")?.to_owned();
-    app.patch(
-        &session,
-        &app.item_url(note["id"].as_str().context("no id")?).await?,
-        &note["version"],
-        json!({ "kind": "task" }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "make task")?;
-    Ok((app, session, heap, key))
+/// Ada's task, in her heap.
+struct Task {
+    app: TestApp,
+    session: String,
+    heap: String,
+    key: String,
+    /// `…/items/{key}`.
+    path: String,
 }
 
-fn item_path(heap: &str, key: &str, app: &TestApp) -> impl std::future::Future<Output = Result<String>> {
-    let heap = heap.to_owned();
-    let key = key.to_owned();
-    async move { Ok(format!("{}/items/{key}", app.heap_url(&heap).await?)) }
-}
-
-async fn add(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    app.post(session, &format!("{}/steps", item_path(heap, key, app).await?), body)
-        .await
-}
-
-async fn edit(
-    app: &TestApp,
-    session: &str,
-    heap: &str,
-    key: &str,
-    step: &str,
-    version: &Value,
-    body: Value,
-) -> Result<TestResponse> {
-    app.patch(
+async fn task() -> Result<Task> {
+    let (app, session, heap, key) = note().await?;
+    app.edit_item(&session, &heap, &key, json!({ "kind": "task" }))
+        .await?
+        .ensure(StatusCode::OK, "make task")?;
+    let path = app.item_path(&heap, &key).await?;
+    Ok(Task {
+        app,
         session,
-        &format!("{}/steps/{step}", item_path(heap, key, app).await?),
-        version,
-        body,
-    )
-    .await
+        heap,
+        key,
+        path,
+    })
 }
 
-async fn get(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
-    let fetched = app.read(session, &item_path(heap, key, app).await?).await?;
-    Ok(fetched)
+impl Task {
+    /// Adds a step from `body`.
+    async fn add(&self, body: Value) -> Result<TestResponse> {
+        self.app
+            .post(&self.session, &format!("{}/steps", self.path), body)
+            .await
+    }
+
+    /// Changes the step with number `step`, at `version` of it.
+    async fn edit(&self, step: &str, version: u64, body: Value) -> Result<TestResponse> {
+        self.app
+            .patch(
+                &self.session,
+                &format!("{}/steps/{step}", self.path),
+                &json!(version),
+                body,
+            )
+            .await
+    }
+
+    async fn get(&self) -> Result<Value> {
+        self.app.read(&self.session, &self.path).await
+    }
 }
 
 /// The numbers of the item's steps, in order.
@@ -81,19 +78,14 @@ fn step_version(item: &Value, number: u64) -> Value {
 #[tokio::test]
 async fn steps_are_numbered_in_the_order_they_were_added_and_leave_the_items_version_alone() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    let before = get(&app, &session, &heap, &key).await?;
+    let t = task().await?;
+    let before = t.get().await?;
 
     // Act
-    let first = add(&app, &session, &heap, &key, json!({ "title": "Inventory the certs" })).await?;
-    let second = add(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "title": "Run in staging", "context": "Blue stack" }),
-    )
-    .await?;
+    let first = t.add(json!({ "title": "Inventory the certs" })).await?;
+    let second = t
+        .add(json!({ "title": "Run in staging", "context": "Blue stack" }))
+        .await?;
 
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));
@@ -115,12 +107,12 @@ async fn steps_are_numbered_in_the_order_they_were_added_and_leave_the_items_ver
 #[tokio::test]
 async fn a_step_added_after_another_goes_right_behind_it() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    add(&app, &session, &heap, &key, json!({ "title": "Two" })).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
+    t.add(json!({ "title": "Two" })).await?;
 
     // Act
-    let third = add(&app, &session, &heap, &key, json!({ "title": "Three", "after": 1 })).await?;
+    let third = t.add(json!({ "title": "Three", "after": 1 })).await?;
 
     // Assert
     expect_that!(numbers(&third.body), elements_are![eq(&1), eq(&3), eq(&2)]);
@@ -131,21 +123,12 @@ async fn a_step_added_after_another_goes_right_behind_it() -> Result<()> {
 #[tokio::test]
 async fn ticking_a_step_bumps_its_version_and_not_the_items() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    let added = add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    add(&app, &session, &heap, &key, json!({ "title": "Two" })).await?;
+    let t = task().await?;
+    let added = t.add(json!({ "title": "One" })).await?;
+    t.add(json!({ "title": "Two" })).await?;
 
     // Act
-    let ticked = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    let ticked = t.edit("1", 1, json!({ "state": "ticked" })).await?;
 
     // Assert
     expect_that!(ticked.status, eq(StatusCode::OK));
@@ -161,24 +144,16 @@ async fn ticking_a_step_bumps_its_version_and_not_the_items() -> Result<()> {
 #[tokio::test]
 async fn editing_the_item_after_ticking_a_step_does_not_conflict() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    let added = add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    let t = task().await?;
+    let added = t.add(json!({ "title": "One" })).await?;
+    t.edit("1", 1, json!({ "state": "ticked" })).await?;
 
     // Act
-    let renamed = app
+    let renamed = t
+        .app
         .patch(
-            &session,
-            &item_path(&heap, &key, &app).await?,
+            &t.session,
+            &t.path,
             &added.body["version"],
             json!({ "title": "Rotate all the certs" }),
         )
@@ -195,32 +170,14 @@ async fn editing_the_item_after_ticking_a_step_does_not_conflict() -> Result<()>
 #[tokio::test]
 async fn a_dropped_step_stays_but_leaves_the_count_and_can_be_restored() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    add(&app, &session, &heap, &key, json!({ "title": "Two" })).await?;
-    edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
+    t.add(json!({ "title": "Two" })).await?;
+    t.edit("1", 1, json!({ "state": "ticked" })).await?;
 
     // Act
-    let dropped = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "2",
-        &json!(1),
-        json!({ "state": "dropped" }),
-    )
-    .await?;
-    let restored = edit(&app, &session, &heap, &key, "2", &json!(2), json!({ "state": "open" })).await?;
+    let dropped = t.edit("2", 1, json!({ "state": "dropped" })).await?;
+    let restored = t.edit("2", 2, json!({ "state": "open" })).await?;
 
     // Assert
     expect_that!(dropped.body["steps"][1]["state"], eq(&json!("dropped")));
@@ -234,20 +191,11 @@ async fn a_dropped_step_stays_but_leaves_the_count_and_can_be_restored() -> Resu
 #[tokio::test]
 async fn a_task_whose_steps_are_all_dropped_has_no_progress() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
 
     // Act
-    let dropped = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "dropped" }),
-    )
-    .await?;
+    let dropped = t.edit("1", 1, json!({ "state": "dropped" })).await?;
 
     // Assert
     expect_that!(dropped.body["step_progress"], eq(&Value::Null));
@@ -259,30 +207,12 @@ async fn a_task_whose_steps_are_all_dropped_has_no_progress() -> Result<()> {
 #[tokio::test]
 async fn a_step_dropped_can_go_straight_to_ticked() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "dropped" }),
-    )
-    .await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
+    t.edit("1", 1, json!({ "state": "dropped" })).await?;
 
     // Act
-    let ticked = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(2),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    let ticked = t.edit("1", 2, json!({ "state": "ticked" })).await?;
 
     // Assert
     expect_that!(ticked.status, eq(StatusCode::OK));
@@ -294,22 +224,15 @@ async fn a_step_dropped_can_go_straight_to_ticked() -> Result<()> {
 #[tokio::test]
 async fn title_and_context_are_edited_and_null_clears_the_context() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
 
     // Act
-    let edited = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "title": "  Uno  ", "context": "Some background" }),
-    )
-    .await?;
-    let cleared = edit(&app, &session, &heap, &key, "1", &json!(2), json!({ "context": null })).await?;
-    let blank = edit(&app, &session, &heap, &key, "1", &json!(3), json!({ "context": "  " })).await?;
+    let edited = t
+        .edit("1", 1, json!({ "title": "  Uno  ", "context": "Some background" }))
+        .await?;
+    let cleared = t.edit("1", 2, json!({ "context": null })).await?;
+    let blank = t.edit("1", 3, json!({ "context": "  " })).await?;
 
     // Assert
     expect_that!(edited.body["steps"][0]["title"], eq(&json!("Uno")));
@@ -325,26 +248,18 @@ async fn title_and_context_are_edited_and_null_clears_the_context() -> Result<()
 #[tokio::test]
 async fn a_stale_step_version_conflicts_and_a_missing_one_is_required() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
+    t.edit("1", 1, json!({ "state": "ticked" })).await?;
 
     // Act
-    let stale = edit(&app, &session, &heap, &key, "1", &json!(1), json!({ "state": "open" })).await?;
-    let missing = app
+    let stale = t.edit("1", 1, json!({ "state": "open" })).await?;
+    let missing = t
+        .app
         .send(
             Method::PATCH,
-            &format!("{}/steps/1", item_path(&heap, &key, &app).await?),
-            Some(&session),
+            &format!("{}/steps/1", t.path),
+            Some(&t.session),
             Some(json!({ "state": "open" })),
         )
         .await?;
@@ -361,38 +276,28 @@ async fn a_stale_step_version_conflicts_and_a_missing_one_is_required() -> Resul
 #[tokio::test]
 async fn a_step_the_item_does_not_have_is_not_found() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    let other = app.new_item(&session, &heap, json!({ "title": "Another" })).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
+    let other = t
+        .app
+        .new_item(&t.session, &t.heap, json!({ "title": "Another" }))
+        .await?;
 
     // Act
     let mut statuses = Vec::new();
     for step in ["9", "0", "-1", "abc"] {
-        statuses.push(
-            edit(
-                &app,
-                &session,
-                &heap,
-                &key,
-                step,
-                &json!(1),
-                json!({ "state": "ticked" }),
-            )
-            .await?
-            .status,
-        );
+        statuses.push(t.edit(step, 1, json!({ "state": "ticked" })).await?.status);
     }
     let other_key = other["key"].as_str().context("no key")?;
-    let elsewhere = edit(
-        &app,
-        &session,
-        &heap,
-        other_key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    let elsewhere = t
+        .app
+        .patch(
+            &t.session,
+            &format!("{}/steps/1", t.app.item_path(&t.heap, other_key).await?),
+            &json!(1),
+            json!({ "state": "ticked" }),
+        )
+        .await?;
 
     // Assert
     expect_that!(statuses, each(eq(&StatusCode::NOT_FOUND)));
@@ -404,13 +309,18 @@ async fn a_step_the_item_does_not_have_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn a_note_has_no_steps_and_does_not_offer_adding_one() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let note = app.new_item(&session, &heap, json!({ "title": "A note" })).await?;
     let key = note["key"].as_str().context("no key")?;
 
     // Act
-    let refused = add(&app, &session, &heap, key, json!({ "title": "One" })).await?;
+    let refused = app
+        .post(
+            &session,
+            &format!("{}/steps", app.item_path(&heap, key).await?),
+            json!({ "title": "One" }),
+        )
+        .await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
@@ -425,47 +335,21 @@ async fn a_note_has_no_steps_and_does_not_offer_adding_one() -> Result<()> {
 #[tokio::test]
 async fn a_closed_task_keeps_its_steps_read_only_until_it_is_reopened() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    let added = add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    let closed = app
-        .patch(
-            &session,
-            &item_path(&heap, &key, &app).await?,
-            &added.body["version"],
-            json!({ "state": "done" }),
-        )
+    let t = task().await?;
+    let added = t.add(json!({ "title": "One" })).await?;
+    let closed = t
+        .app
+        .patch(&t.session, &t.path, &added.body["version"], json!({ "state": "done" }))
         .await?;
 
     // Act
-    let adding = add(&app, &session, &heap, &key, json!({ "title": "Two" })).await?;
-    let editing = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
-    let reopened = app
-        .patch(
-            &session,
-            &item_path(&heap, &key, &app).await?,
-            &closed.body["version"],
-            json!({ "state": "open" }),
-        )
+    let adding = t.add(json!({ "title": "Two" })).await?;
+    let editing = t.edit("1", 1, json!({ "state": "ticked" })).await?;
+    let reopened = t
+        .app
+        .patch(&t.session, &t.path, &closed.body["version"], json!({ "state": "open" }))
         .await?;
-    let edited_after = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    let edited_after = t.edit("1", 1, json!({ "state": "ticked" })).await?;
 
     // Assert
     expect_that!(closed.body["steps"][0]["allowed_actions"], eq(&json!([])));
@@ -483,12 +367,12 @@ async fn a_closed_task_keeps_its_steps_read_only_until_it_is_reopened() -> Resul
 #[tokio::test]
 async fn after_a_step_the_item_does_not_have_is_refused_naming_the_field() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
 
     // Act
-    let unknown = add(&app, &session, &heap, &key, json!({ "title": "Two", "after": 9 })).await?;
-    let zero = add(&app, &session, &heap, &key, json!({ "title": "Two", "after": 0 })).await?;
+    let unknown = t.add(json!({ "title": "Two", "after": 9 })).await?;
+    let zero = t.add(json!({ "title": "Two", "after": 0 })).await?;
 
     // Assert
     expect_that!(unknown.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -503,17 +387,17 @@ async fn after_a_step_the_item_does_not_have_is_refused_naming_the_field() -> Re
 #[tokio::test]
 async fn a_step_moved_keeps_its_number_bumps_its_own_version_and_records_its_place() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
+    let t = task().await?;
     let mut added = Value::Null;
     for title in ["One", "Two", "Three"] {
-        added = add(&app, &session, &heap, &key, json!({ "title": title })).await?.body;
+        added = t.add(json!({ "title": title })).await?.body;
     }
     let id = added["id"].as_str().context("no id")?.to_owned();
 
     // Act
-    let to_first = edit(&app, &session, &heap, &key, "3", &json!(1), json!({ "after": null })).await?;
-    let after_two = edit(&app, &session, &heap, &key, "3", &json!(2), json!({ "after": 2 })).await?;
-    let in_place = edit(&app, &session, &heap, &key, "3", &json!(3), json!({ "after": 2 })).await?;
+    let to_first = t.edit("3", 1, json!({ "after": null })).await?;
+    let after_two = t.edit("3", 2, json!({ "after": 2 })).await?;
+    let in_place = t.edit("3", 3, json!({ "after": 2 })).await?;
 
     // Assert
     expect_that!(to_first.status, eq(StatusCode::OK));
@@ -525,12 +409,7 @@ async fn a_step_moved_keeps_its_number_bumps_its_own_version_and_records_its_pla
     expect_that!(in_place.status, eq(StatusCode::OK));
     expect_that!(numbers(&in_place.body), eq(&vec![1, 2, 3]));
     expect_that!(step_version(&in_place.body, 3), eq(&json!(3)));
-    let entries = app.audit_entries(&id).await?;
-    let updates: Vec<&Value> = entries
-        .iter()
-        .filter(|(action, _)| action == "step_updated")
-        .map(|(_, diff)| diff)
-        .collect();
+    let updates = t.app.audit_diffs(&id, "step_updated").await?;
     expect_that!(updates.len(), eq(2));
     expect_that!(updates[0]["step_place"], eq(&json!({ "before": 2, "after": 0 })));
     expect_that!(updates[1]["step_place"], eq(&json!({ "before": 0, "after": 2 })));
@@ -541,22 +420,13 @@ async fn a_step_moved_keeps_its_number_bumps_its_own_version_and_records_its_pla
 #[tokio::test]
 async fn a_place_can_come_with_other_fields_in_one_patch() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
+    let t = task().await?;
     for title in ["One", "Two"] {
-        add(&app, &session, &heap, &key, json!({ "title": title })).await?;
+        t.add(json!({ "title": title })).await?;
     }
 
     // Act
-    let patched = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "2",
-        &json!(1),
-        json!({ "after": null, "state": "ticked" }),
-    )
-    .await?;
+    let patched = t.edit("2", 1, json!({ "after": null, "state": "ticked" })).await?;
 
     // Assert
     expect_that!(numbers(&patched.body), eq(&vec![2, 1]));
@@ -568,14 +438,14 @@ async fn a_place_can_come_with_other_fields_in_one_patch() -> Result<()> {
 #[tokio::test]
 async fn moving_after_a_step_the_item_does_not_have_is_refused_naming_the_field() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    add(&app, &session, &heap, &key, json!({ "title": "Two" })).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
+    t.add(json!({ "title": "Two" })).await?;
 
     // Act
-    let unknown = edit(&app, &session, &heap, &key, "1", &json!(1), json!({ "after": 9 })).await?;
-    let itself = edit(&app, &session, &heap, &key, "1", &json!(1), json!({ "after": 1 })).await?;
-    let zero = edit(&app, &session, &heap, &key, "1", &json!(1), json!({ "after": 0 })).await?;
+    let unknown = t.edit("1", 1, json!({ "after": 9 })).await?;
+    let itself = t.edit("1", 1, json!({ "after": 1 })).await?;
+    let zero = t.edit("1", 1, json!({ "after": 0 })).await?;
 
     // Assert
     expect_that!(unknown.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -591,14 +461,14 @@ async fn moving_after_a_step_the_item_does_not_have_is_refused_naming_the_field(
 #[tokio::test]
 async fn the_hundred_and_first_step_is_refused() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
+    let t = task().await?;
     for n in 1..=100 {
-        let added = add(&app, &session, &heap, &key, json!({ "title": format!("Step {n}") })).await?;
+        let added = t.add(json!({ "title": format!("Step {n}") })).await?;
         anyhow::ensure!(added.status == StatusCode::CREATED, "step {n}: {}", added.body);
     }
 
     // Act
-    let one_more = add(&app, &session, &heap, &key, json!({ "title": "One more" })).await?;
+    let one_more = t.add(json!({ "title": "One more" })).await?;
 
     // Assert
     expect_that!(one_more.status, eq(StatusCode::CONFLICT));
@@ -610,30 +480,21 @@ async fn the_hundred_and_first_step_is_refused() -> Result<()> {
 #[tokio::test]
 async fn a_patch_that_changes_nothing_succeeds_and_writes_no_audit_entry() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    let added = add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
+    let t = task().await?;
+    let added = t.add(json!({ "title": "One" })).await?;
     let id = added.body["id"].as_str().context("no id")?;
-    let entries_before = app.audit_entries(id).await?.len();
+    let entries_before = t.app.audit_entries(id).await?.len();
 
     // Act
-    let empty = edit(&app, &session, &heap, &key, "1", &json!(1), json!({})).await?;
-    let same = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "title": "One", "state": "open" }),
-    )
-    .await?;
+    let empty = t.edit("1", 1, json!({})).await?;
+    let same = t.edit("1", 1, json!({ "title": "One", "state": "open" })).await?;
 
     // Assert
     expect_that!(empty.status, eq(StatusCode::OK));
     expect_that!(empty.body["steps"][0]["version"], eq(&json!(1)));
     expect_that!(same.status, eq(StatusCode::OK));
     expect_that!(same.body["steps"][0]["version"], eq(&json!(1)));
-    expect_that!(app.audit_entries(id).await?.len(), eq(entries_before));
+    expect_that!(t.app.audit_entries(id).await?.len(), eq(entries_before));
     Ok(())
 }
 
@@ -641,23 +502,14 @@ async fn a_patch_that_changes_nothing_succeeds_and_writes_no_audit_entry() -> Re
 #[tokio::test]
 async fn a_state_the_server_does_not_know_and_a_field_it_does_not_have_are_refused() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
 
     // Act
-    let state = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "parked" }),
-    )
-    .await?;
-    let field = edit(&app, &session, &heap, &key, "1", &json!(1), json!({ "color": "red" })).await?;
-    let blank = add(&app, &session, &heap, &key, json!({ "title": "  " })).await?;
-    let extra = add(&app, &session, &heap, &key, json!({ "title": "Two", "color": "red" })).await?;
+    let state = t.edit("1", 1, json!({ "state": "parked" })).await?;
+    let field = t.edit("1", 1, json!({ "color": "red" })).await?;
+    let blank = t.add(json!({ "title": "  " })).await?;
+    let extra = t.add(json!({ "title": "Two", "color": "red" })).await?;
 
     // Assert
     expect_that!(state.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -674,23 +526,18 @@ async fn a_state_the_server_does_not_know_and_a_field_it_does_not_have_are_refus
 #[tokio::test]
 async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
-    let note = app.new_item(&session, &heap, json!({ "title": "A note" })).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
+    t.edit("1", 1, json!({ "state": "ticked" })).await?;
+    let note = t
+        .app
+        .new_item(&t.session, &t.heap, json!({ "title": "A note" }))
+        .await?;
 
     // Act
-    let ranked = app
-        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
+    let ranked = t
+        .app
+        .get(&t.session, &format!("{}/items", t.app.heap_url(&t.heap).await?))
         .await?;
     let tasks = ranked.body["ranked"]
         .as_array()
@@ -700,7 +547,7 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
         .collect::<Vec<_>>();
     let listed_task = tasks
         .iter()
-        .find(|item| item["key"] == json!(key))
+        .find(|item| item["key"] == json!(t.key))
         .context("task not listed")?;
     let listed_note = tasks
         .iter()
@@ -716,16 +563,13 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
     expect_that!(allowed_actions(listed_note), not(contains(eq(&"add_step"))));
 
     // Act: close the task and read the closed list.
-    let fetched = get(&app, &session, &heap, &key).await?;
-    app.patch(
-        &session,
-        &item_path(&heap, &key, &app).await?,
-        &fetched["version"],
-        json!({ "state": "done" }),
-    )
-    .await?;
-    let closed = app
-        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
+    let fetched = t.get().await?;
+    t.app
+        .patch(&t.session, &t.path, &fetched["version"], json!({ "state": "done" }))
+        .await?;
+    let closed = t
+        .app
+        .read(&t.session, &format!("{}/items/closed", t.app.heap_url(&t.heap).await?))
         .await?;
 
     // Assert
@@ -736,7 +580,7 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
     );
 
     // Act: the item itself carries the steps, read-only now.
-    let item = get(&app, &session, &heap, &key).await?;
+    let item = t.get().await?;
 
     // Assert
     expect_that!(item["steps"][0]["state"], eq(&json!("ticked")));
@@ -749,23 +593,14 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
 #[tokio::test]
 async fn an_archived_heap_refuses_step_writes() -> Result<()> {
     // Arrange
-    let (app, session, heap, key) = task().await?;
-    add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
-    app.set_heap_archived(&heap, true).await?;
+    let t = task().await?;
+    t.add(json!({ "title": "One" })).await?;
+    t.app.set_heap_archived(&t.heap, true).await?;
 
     // Act
-    let adding = add(&app, &session, &heap, &key, json!({ "title": "Two" })).await?;
-    let editing = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(1),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
-    let fetched = get(&app, &session, &heap, &key).await?;
+    let adding = t.add(json!({ "title": "Two" })).await?;
+    let editing = t.edit("1", 1, json!({ "state": "ticked" })).await?;
+    let fetched = t.get().await?;
 
     // Assert
     expect_that!(adding.body["code"], eq(&json!("heap_archived")));
@@ -779,8 +614,7 @@ async fn an_archived_heap_refuses_step_writes() -> Result<()> {
 #[tokio::test]
 async fn a_task_created_with_steps_has_them_in_order_and_one_entry_each() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     // Act
     let created = app
@@ -794,7 +628,9 @@ async fn a_task_created_with_steps_has_them_in_order_and_one_entry_each() -> Res
             }),
         )
         .await?;
-    let read = get(&app, &session, &heap, created["key"].as_str().context("no key")?).await?;
+    let read = app
+        .get_item(&session, &heap, created["key"].as_str().context("no key")?)
+        .await?;
     let entries = app.audit_entries(created["id"].as_str().context("no id")?).await?;
 
     // Assert
@@ -817,8 +653,7 @@ async fn a_task_created_with_steps_has_them_in_order_and_one_entry_each() -> Res
 #[tokio::test]
 async fn steps_on_a_note_are_refused_and_nothing_is_added() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     // Act
     let refused = app
@@ -841,50 +676,28 @@ async fn steps_on_a_note_are_refused_and_nothing_is_added() -> Result<()> {
 #[tokio::test]
 async fn an_edit_in_a_run_records_its_writer_and_run_and_a_tick_keeps_them() -> Result<()> {
     // Arrange: Ada adds a step, then sends the task to her agent and claims it in a run.
-    let (app, session, heap, key) = task().await?;
-    let added = add(&app, &session, &heap, &key, json!({ "title": "One" })).await?;
+    let t = task().await?;
+    let added = t.add(json!({ "title": "One" })).await?;
     let ada = added.body["steps"][0]["created_by"]["id"].clone();
-    app.accept_heap(&session, &heap).await?;
-    let sent = app
-        .post(
-            &session,
-            &format!("{}/turn", item_path(&heap, &key, &app).await?),
-            json!({ "reach": "one" }),
-        )
-        .await?;
-    assert_that!(sent.status, eq(StatusCode::CREATED));
-    let heap_ref = app
-        .heap_url(&heap)
+    t.app.accept_heap(&t.session, &t.heap).await?;
+    t.app
+        .send_turn(&t.session, &t.heap, &t.key, json!({ "reach": "one" }))
         .await?
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/");
-    let claimed = app
-        .post(&session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
-        .await?;
-    assert_that!(claimed.status, eq(StatusCode::CREATED));
-    let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
-    let step = format!("{}/steps/1", item_path(&heap, &key, &app).await?);
+        .ensure(StatusCode::CREATED, "send")?;
+    let run = t.app.claimed(&t.session, &t.heap).await?;
+    let step = format!("{}/steps/1", t.path);
     // Act
-    let edited = app
+    let edited = t
+        .app
         .send_with(
             Method::PATCH,
             &step,
-            Some(&session),
+            Some(&t.session),
             Some(json!({ "title": "Uno" })),
             &[CSRF, ("if-match", "1"), ("upheap-run", &run)],
         )
         .await?;
-    let ticked = edit(
-        &app,
-        &session,
-        &heap,
-        &key,
-        "1",
-        &json!(2),
-        json!({ "state": "ticked" }),
-    )
-    .await?;
+    let ticked = t.edit("1", 2, json!({ "state": "ticked" })).await?;
 
     // Assert
     expect_that!(added.body["steps"][0]["edited_by"], eq(&Value::Null));

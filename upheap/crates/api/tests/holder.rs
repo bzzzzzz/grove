@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TestApp, registered};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -19,8 +19,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let (team, heap) = app.shared_heap(&ada).await?;
     let ben = app.register_member(&team, "ben@example.test").await?;
     let ada_id = app.user_id(&ada).await?;

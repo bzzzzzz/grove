@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, START, TestApp, TestResponse};
+use common::{CSRF, START, TestApp, TestResponse, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -23,8 +23,7 @@ struct World {
 }
 
 async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let mut items = Vec::new();
     for (title, need) in [
         ("a", "critical"),
@@ -453,8 +452,7 @@ async fn a_stale_version_is_a_conflict() -> Result<()> {
 #[tokio::test]
 async fn someone_outside_the_team_cannot_place_an_item() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (ada, _) = app.register("ada@example.test").await?;
+    let (app, ada, _) = registered().await?;
     let (bob, _) = app.register("bob@example.test").await?;
     let (_, heap) = app.shared_heap(&ada).await?;
     let first = app.new_item(&ada, &heap, json!({ "title": "first" })).await?;

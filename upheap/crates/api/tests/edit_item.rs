@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, registered};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -26,8 +26,7 @@ async fn patch(app: &TestApp, session: &str, item: &str, version: u64, body: Val
 #[tokio::test]
 async fn one_save_changes_every_field_in_one_version_and_one_audit_entry() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let blocker = create(&app, &session, &heap, json!({ "title": "Upgrade the database" })).await?;
     let item = create(&app, &session, &heap, json!({ "title": "Migrate" })).await?;
     let tag = app.new_tag_id(&session, &heap, "infra").await?;
@@ -77,8 +76,7 @@ async fn one_save_changes_every_field_in_one_version_and_one_audit_entry() -> Re
 #[tokio::test]
 async fn null_unsets_the_optional_fields() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = create(
         &app,
         &session,
@@ -126,8 +124,7 @@ async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> R
 #[tokio::test]
 async fn a_closed_item_refuses_edits_while_it_stays_closed() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = closed_item(&app, &session, &heap, "Task").await?;
 
     // Act
@@ -143,8 +140,7 @@ async fn a_closed_item_refuses_edits_while_it_stays_closed() -> Result<()> {
 #[tokio::test]
 async fn one_save_reopens_a_closed_item_and_edits_it() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = closed_item(&app, &session, &heap, "Task").await?;
 
     // Act
@@ -162,8 +158,7 @@ async fn one_save_reopens_a_closed_item_and_edits_it() -> Result<()> {
 #[tokio::test]
 async fn one_save_reopens_a_closed_item_as_blocked_with_its_blocker() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let blocker = create(&app, &session, &heap, json!({ "title": "Upgrade the database" })).await?;
     let item = closed_item(&app, &session, &heap, "Migrate").await?;
 
@@ -196,8 +191,7 @@ fn actions(item: &Value) -> Vec<&str> {
 #[tokio::test]
 async fn a_new_item_is_a_note_as_written_that_can_become_a_task() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     // Act
     let item = app
@@ -216,8 +210,7 @@ async fn a_new_item_is_a_note_as_written_that_can_become_a_task() -> Result<()> 
 #[tokio::test]
 async fn a_note_becomes_a_task_in_place() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let note = app
         .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
         .await?;
@@ -243,8 +236,7 @@ async fn a_note_becomes_a_task_in_place() -> Result<()> {
 #[tokio::test]
 async fn a_task_never_goes_back_to_a_note() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let id = create(&app, &session, &heap, json!({ "title": "Rotate the certs" })).await?;
     patch(&app, &session, &id, 1, json!({ "kind": "task" })).await?;
 
@@ -262,8 +254,7 @@ async fn a_task_never_goes_back_to_a_note() -> Result<()> {
 #[tokio::test]
 async fn only_a_task_can_be_defined() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let note = create(&app, &session, &heap, json!({ "title": "A note" })).await?;
     let other = create(&app, &session, &heap, json!({ "title": "Another" })).await?;
 
@@ -288,8 +279,7 @@ async fn only_a_task_can_be_defined() -> Result<()> {
 #[tokio::test]
 async fn a_kind_or_stage_the_server_doesnt_know_is_refused_naming_the_field() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = create(&app, &session, &heap, json!({ "title": "A note" })).await?;
 
     // Act
@@ -309,8 +299,7 @@ async fn a_kind_or_stage_the_server_doesnt_know_is_refused_naming_the_field() ->
 #[tokio::test]
 async fn a_closed_item_shows_no_stage_refuses_kind_changes_and_keeps_both_when_reopened() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = create(&app, &session, &heap, json!({ "title": "Task" })).await?;
     patch(&app, &session, &item, 1, json!({ "kind": "task", "stage": "defined" })).await?;
     let closed = patch(&app, &session, &item, 2, json!({ "state": "done" })).await?;
@@ -334,8 +323,7 @@ async fn a_closed_item_shows_no_stage_refuses_kind_changes_and_keeps_both_when_r
 #[tokio::test]
 async fn an_item_is_created_as_a_task_when_the_kind_says_so() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     // Act
     let task = app
@@ -365,8 +353,7 @@ async fn an_item_is_created_as_a_task_when_the_kind_says_so() -> Result<()> {
 #[tokio::test]
 async fn an_unknown_kind_on_create_is_refused_and_adds_nothing() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
 
     // Act
     let refused = app
@@ -386,8 +373,7 @@ async fn an_unknown_kind_on_create_is_refused_and_adds_nothing() -> Result<()> {
 #[tokio::test]
 async fn a_field_the_item_patch_does_not_have_is_refused_and_nothing_is_saved() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
+    let (app, session, heap) = registered().await?;
     let item = create(&app, &session, &heap, json!({ "title": "A note" })).await?;
 
     // Act
