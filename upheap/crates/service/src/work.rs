@@ -428,10 +428,7 @@ impl Services {
         store::turns::end_turn(&txn, &ended_turn).await?;
         let before = item.stage;
         let item = move_to_stage(&txn, item, after, now).await?;
-        let in_run = Principal {
-            run: Some(run.id),
-            ..principal
-        };
+        let in_run = principal.in_run(run.id);
         self.record_item(
             &txn,
             &heap,
@@ -502,10 +499,7 @@ impl Services {
         let ended_run = run.ended_as(RunEnd::HandedBack, now, Some(reason.clone()), Vec::new(), None);
         store::runs::end_run(&txn, &ended_run).await?;
         store::turns::end_turn(&txn, &turn.handed_back(principal.user_id, now)).await?;
-        let in_run = Principal {
-            run: Some(run.id),
-            ..principal
-        };
+        let in_run = principal.in_run(run.id);
         self.record_item(
             &txn,
             &heap,
@@ -565,10 +559,7 @@ impl Services {
         store::turns::set_failed_runs(&txn, turn.id, 0).await?;
         let watch = Watch { url, since: now };
         store::turns::set_turn_watch(&txn, turn.id, Some(&watch)).await?;
-        let in_run = Principal {
-            run: Some(run.id),
-            ..principal
-        };
+        let in_run = principal.in_run(run.id);
         self.record_item(
             &txn,
             &heap,

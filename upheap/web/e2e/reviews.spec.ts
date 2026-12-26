@@ -68,6 +68,14 @@ async function openByKey(page: Page, heapPath: string, key: string) {
   await expect(itemPane(page)).toBeVisible();
 }
 
+/** Unfolds the open item's one answered question, and returns the section of its questions. */
+async function openAnswered(page: Page) {
+  await itemPane(page)
+    .getByText(/^1 answered/)
+    .click();
+  return itemPane(page).getByRole("region", { name: "Questions" });
+}
+
 test("a review is a row with its link, and the reply does not close the task; the next round is round 2", async ({
   page,
   heapPath,
@@ -102,10 +110,7 @@ test("a review is a row with its link, and the reply does not close the task; th
 
   // The item's answered list.
   await openByKey(page, heapPath, task.key);
-  await itemPane(page)
-    .getByText(/^1 answered/)
-    .click();
-  const answered = itemPane(page).getByRole("region", { name: "Questions" });
+  const answered = await openAnswered(page);
   await expect(answered).toContainText("Review, round 1");
   await expect(answered).toContainText("→ Changes asked");
   await expect(answered).toContainText("Rename it.");
@@ -189,10 +194,7 @@ test("Not yet on a proposal with no reviews keeps the task open", async ({ page,
 
   await expect(open).toHaveCount(0);
   await expect(toastOf(page)).toHaveCount(0);
-  await itemPane(page)
-    .getByText(/^1 answered/)
-    .click();
-  const questions = itemPane(page).getByRole("region", { name: "Questions" });
+  const questions = await openAnswered(page);
   await expect(questions).toContainText("Ready to close");
   await expect(questions).toContainText("→ Not yet");
   await expect(questions).toContainText("Update the README.");
@@ -204,10 +206,7 @@ test("changing Not yet to Close as done closes the task, and focus stays on the 
   await proposeDone(page, task);
   await reply(page, task.item, 1, 1);
   await openByKey(page, heapPath, task.key);
-  await itemPane(page)
-    .getByText(/^1 answered/)
-    .click();
-  const questions = itemPane(page).getByRole("region", { name: "Questions" });
+  const questions = await openAnswered(page);
   await expect(questions).toContainText("→ Not yet");
 
   await questions.getByRole("button", { name: "Change reply", exact: true }).click();

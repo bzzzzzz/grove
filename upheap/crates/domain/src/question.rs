@@ -855,14 +855,7 @@ mod tests {
     }
 
     fn question(kind: QuestionKind, choices: &[&str], many: bool) -> Question {
-        Question::new(
-            QuestionId::from_uuid(Uuid::from_u128(7)),
-            ItemId::from_uuid(Uuid::from_u128(3)),
-            QuestionNumber::FIRST,
-            fields(kind, choices, many).expect("valid"),
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
-        )
+        asked(7, QuestionNumber::FIRST, fields(kind, choices, many).expect("valid"))
     }
 
     fn reply(question: &Question, picked: &[u32], note: &str) -> std::result::Result<Question, ReplyError> {
@@ -876,6 +869,23 @@ mod tests {
 
     fn invalid(error: ValidationError) -> ReplyError {
         ReplyError::Invalid(error)
+    }
+
+    /// Why a reply that picks `picked` is refused.
+    fn refused(question: &Question, picked: &[u32]) -> Option<ReplyError> {
+        reply(question, picked, "").err()
+    }
+
+    /// The question `number` of the item of these tests, as `fields` ask it.
+    fn asked(id: u128, number: QuestionNumber, fields: NewQuestion) -> Question {
+        Question::new(
+            QuestionId::from_uuid(Uuid::from_u128(id)),
+            ItemId::from_uuid(Uuid::from_u128(3)),
+            number,
+            fields,
+            UserId::from_uuid(Uuid::from_u128(10)),
+            Timestamp::EPOCH,
+        )
     }
 
     fn picked_of(question: &Question) -> Option<Vec<u32>> {
@@ -990,18 +1000,18 @@ mod tests {
         let answered = reply(&open, &[1], "").expect("valid");
         expect_that!(picked_of(&answered), some(eq(&vec![1])));
         expect_that!(answered.reply.and_then(|r| r.comment), none());
-        expect_that!(reply(&open, &[], ""), err(eq(&invalid(ValidationError::PickNone))));
+        expect_that!(refused(&open, &[]), some(eq(&invalid(ValidationError::PickNone))));
         expect_that!(
-            reply(&open, &[0, 1], ""),
-            err(eq(&invalid(ValidationError::PickTooMany)))
+            refused(&open, &[0, 1]),
+            some(eq(&invalid(ValidationError::PickTooMany)))
         );
         expect_that!(
-            reply(&open, &[2], ""),
-            err(eq(&invalid(ValidationError::PickOutOfRange)))
+            refused(&open, &[2]),
+            some(eq(&invalid(ValidationError::PickOutOfRange)))
         );
         expect_that!(
-            reply(&open, &[0, 0], ""),
-            err(eq(&invalid(ValidationError::PickRepeated)))
+            refused(&open, &[0, 0]),
+            some(eq(&invalid(ValidationError::PickRepeated)))
         );
     }
 
@@ -1012,10 +1022,10 @@ mod tests {
         let answered = reply(&open, &[2, 0], "").expect("valid");
         expect_that!(picked_of(&answered), some(eq(&vec![0, 2])));
         expect_that!(reply(&open, &[0, 1, 2], ""), ok(anything()));
-        expect_that!(reply(&open, &[], ""), err(eq(&invalid(ValidationError::PickNone))));
+        expect_that!(refused(&open, &[]), some(eq(&invalid(ValidationError::PickNone))));
         expect_that!(
-            reply(&open, &[1, 1], ""),
-            err(eq(&invalid(ValidationError::PickRepeated)))
+            refused(&open, &[1, 1]),
+            some(eq(&invalid(ValidationError::PickRepeated)))
         );
     }
 
@@ -1025,14 +1035,14 @@ mod tests {
 
         expect_that!(reply(&open, &[0], ""), ok(anything()));
         expect_that!(reply(&open, &[1], "No access"), ok(anything()));
-        expect_that!(reply(&open, &[], ""), err(eq(&invalid(ValidationError::PickNone))));
+        expect_that!(refused(&open, &[]), some(eq(&invalid(ValidationError::PickNone))));
         expect_that!(
-            reply(&open, &[0, 1], ""),
-            err(eq(&invalid(ValidationError::PickTooMany)))
+            refused(&open, &[0, 1]),
+            some(eq(&invalid(ValidationError::PickTooMany)))
         );
         expect_that!(
-            reply(&open, &[2], ""),
-            err(eq(&invalid(ValidationError::PickOutOfRange)))
+            refused(&open, &[2]),
+            some(eq(&invalid(ValidationError::PickOutOfRange)))
         );
     }
 
@@ -1219,13 +1229,10 @@ mod tests {
 
     fn review_of(number: u32, piece: &str, round: u32) -> Question {
         let fields = ask(QuestionKind::Review, Some(PR1), Some(piece)).expect("valid");
-        let mut question = Question::new(
-            QuestionId::from_uuid(Uuid::from_u128(100 + u128::from(number))),
-            ItemId::from_uuid(Uuid::from_u128(3)),
+        let mut question = asked(
+            100 + u128::from(number),
             QuestionNumber::new(number).expect("positive"),
             fields,
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
         )
         .in_round(round);
         question.run_id = None;
@@ -1486,13 +1493,10 @@ mod tests {
         let fields = doc_review(Some(1), None, None)
             .expect("valid")
             .of_document("k3x9a.d1", doc_page());
-        Question::new(
-            QuestionId::from_uuid(Uuid::from_u128(200 + u128::from(number))),
-            ItemId::from_uuid(Uuid::from_u128(3)),
+        asked(
+            200 + u128::from(number),
             QuestionNumber::new(number).expect("positive"),
             fields,
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
         )
         .in_round(round)
         .on_version(VersionNumber::new(2).expect("positive"))
@@ -1574,15 +1578,7 @@ mod tests {
             },
         )
         .expect("valid");
-        let question = Question::new(
-            QuestionId::from_uuid(Uuid::from_u128(300)),
-            ItemId::from_uuid(Uuid::from_u128(3)),
-            QuestionNumber::FIRST,
-            fields,
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
-        )
-        .on_version(VersionNumber::FIRST);
+        let question = asked(300, QuestionNumber::FIRST, fields).on_version(VersionNumber::FIRST);
         expect_that!(
             question.document,
             some(eq(QuestionDocument {

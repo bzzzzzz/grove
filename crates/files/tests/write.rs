@@ -91,14 +91,18 @@ fn a_created_folder_writes_its_node_file_in_the_canonical_form() -> Result<()> {
     Ok(())
 }
 
+/// A graph whose record `Thing` had the metadata `toml` and was then given the type `thing`.
+fn typed_as_thing(toml: &[u8]) -> Result<TempDir> {
+    let dir = graph(&[("Thing/.node.toml", toml)]);
+    run(&dir, json!([{"set": path("Thing"), "field": "type", "value": "thing"}])).or_fail()?;
+    Ok(dir)
+}
+
 #[gtest]
 fn a_new_key_comes_at_its_place_among_those_there() -> Result<()> {
-    let dir = graph(&[(
-        "Thing/.node.toml",
-        b"zebra = 1\nprice = 3\ntitle = \"T\"\nid = \"i\"\nrelated = [\"B\", \"A\"]\nparent = []\n",
-    )]);
-
-    run(&dir, json!([{"set": path("Thing"), "field": "type", "value": "thing"}])).or_fail()?;
+    let dir =
+        typed_as_thing(b"zebra = 1\nprice = 3\ntitle = \"T\"\nid = \"i\"\nrelated = [\"B\", \"A\"]\nparent = []\n")
+            .or_fail()?;
 
     expect_eq!(
         read(dir.path(), "Thing/.node.toml"),
@@ -109,12 +113,8 @@ fn a_new_key_comes_at_its_place_among_those_there() -> Result<()> {
 
 #[gtest]
 fn a_list_the_edits_leave_alone_keeps_its_order() -> Result<()> {
-    let dir = graph(&[(
-        "Thing/.node.toml",
-        b"title = \"T\"\nparent = []\nreplaces = [\"B\", \"A\"]\nrelated = [\"D\"]\n",
-    )]);
-
-    run(&dir, json!([{"set": path("Thing"), "field": "type", "value": "thing"}])).or_fail()?;
+    let dir =
+        typed_as_thing(b"title = \"T\"\nparent = []\nreplaces = [\"B\", \"A\"]\nrelated = [\"D\"]\n").or_fail()?;
 
     expect_eq!(
         read(dir.path(), "Thing/.node.toml"),

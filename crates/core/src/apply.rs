@@ -1008,23 +1008,21 @@ fn problem_key(origin: usize, problem: &Problem) -> ProblemKey {
     )
 }
 
+/// The problems of a level, each with the index of the record it is on.
+fn problems_of(graph: &Graph, level: Level) -> impl Iterator<Item = (usize, &Problem)> {
+    let nodes = graph.nodes.iter().enumerate();
+    nodes
+        .flat_map(|(idx, node)| node.problems.iter().map(move |problem| (idx, problem)))
+        .filter(move |(_, problem)| problem.level == level)
+}
+
 /// The problems of a level the graph has now and didn't have before, with the index of the record each is on.
 /// `origins` says, for each record of the graph now, which record given it is.
 fn added_problems(before: &Graph, after: &Graph, origins: &[Option<usize>], level: Level) -> Vec<(usize, Problem)> {
-    let had: HashSet<ProblemKey> = before
-        .nodes
-        .iter()
-        .enumerate()
-        .flat_map(|(idx, node)| node.problems.iter().map(move |problem| (idx, problem)))
-        .filter(|(_, problem)| problem.level == level)
+    let had: HashSet<ProblemKey> = problems_of(before, level)
         .map(|(idx, problem)| problem_key(idx, problem))
         .collect();
-    after
-        .nodes
-        .iter()
-        .enumerate()
-        .flat_map(|(idx, node)| node.problems.iter().map(move |problem| (idx, problem)))
-        .filter(|(_, problem)| problem.level == level)
+    problems_of(after, level)
         .filter(|(idx, problem)| !origins[*idx].is_some_and(|origin| had.contains(&problem_key(origin, problem))))
         .map(|(idx, problem)| (idx, problem.clone()))
         .collect()
@@ -1183,6 +1181,11 @@ impl Part {
     }
 }
 
+/// The refusal of `set` or `unset` for `parent`.
+fn parent_is_moved() -> ApplyRefusal {
+    ApplyRefusal::invalid_value("parent takes add and remove; the home changes by move".to_owned())
+}
+
 /// One record being changed by one edit.
 struct Writer<'a> {
     slot: &'a mut Slot,
@@ -1221,9 +1224,7 @@ impl Writer<'_> {
                 let items = self.checked_many(&Part::Replaces, value, field)?;
                 Ok(replace(&mut self.slot.input.replaces, Some(items)))
             }
-            Part::Parent => Err(ApplyRefusal::invalid_value(
-                "parent takes add and remove; the home changes by move".to_owned(),
-            )),
+            Part::Parent => Err(parent_is_moved()),
             Part::Declares => self.declares(field, Change::Set(value)),
             Part::Field => {
                 self.guard()?;
@@ -1253,9 +1254,7 @@ impl Writer<'_> {
             Part::Sources => Ok(self.slot.input.sources.take().is_some()),
             Part::Related => Ok(self.slot.input.related.take().is_some()),
             Part::Replaces => Ok(self.slot.input.replaces.take().is_some()),
-            Part::Parent => Err(ApplyRefusal::invalid_value(
-                "parent takes add and remove; the home changes by move".to_owned(),
-            )),
+            Part::Parent => Err(parent_is_moved()),
             Part::Declares => self.declares(field, Change::Unset),
             Part::Field => {
                 self.guard()?;

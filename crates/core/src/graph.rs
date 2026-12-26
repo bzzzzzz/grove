@@ -719,10 +719,7 @@ impl Graph {
     fn show_extensions(&mut self) {
         let mut shown = Vec::new();
         for node in &self.nodes {
-            let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
-            for &child in &node.children {
-                by_key.entry(&self.nodes[child].key).or_default().push(child);
-            }
+            let by_key = self.children_by_key(node);
             let mut told_apart: HashSet<usize> = HashSet::new();
             for &child in &node.children {
                 let Some(file_key) = self.nodes[child].file_key() else {
@@ -752,6 +749,15 @@ impl Graph {
         }
     }
 
+    /// The children of `node` under each key.
+    fn children_by_key(&self, node: &Node) -> HashMap<&str, Vec<usize>> {
+        let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
+        for &child in &node.children {
+            by_key.entry(&self.nodes[child].key).or_default().push(child);
+        }
+        by_key
+    }
+
     /// Whether a record clashes with one of its siblings of the same key: with any, but for two files that differ in
     /// their extension.
     fn clashes(&self, child: usize, same_key: &[usize]) -> bool {
@@ -765,10 +771,7 @@ impl Graph {
     fn find_duplicate_keys(&mut self) {
         let mut flagged = Vec::new();
         for node in &self.nodes {
-            let mut by_key: HashMap<&str, Vec<usize>> = HashMap::new();
-            for &child in &node.children {
-                by_key.entry(&self.nodes[child].key).or_default().push(child);
-            }
+            let by_key = self.children_by_key(node);
             let clashing = |child: &usize| self.clashes(*child, &by_key[self.nodes[*child].key.as_str()]);
             flagged.extend(node.children.iter().copied().filter(clashing));
         }

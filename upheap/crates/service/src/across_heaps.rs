@@ -10,8 +10,8 @@ use domain::list_view::{Group, ListView};
 use domain::team::Team;
 use domain::{TeamId, Timestamp};
 
-use crate::items::{ClosedCursor, ItemView, RankedEntry, RankedList, finish_group};
-use crate::{Principal, ServiceError, Services, cut_page};
+use crate::items::{ClosedCursor, ItemView, RankedEntry, RankedList, cut_closed_page, finish_group};
+use crate::{Principal, ServiceError, Services};
 
 /// Most rows [`Services::list_ranked_across_heaps`] returns, in all groups together. A person has tens to a few
 /// hundred open items across their heaps, so one response holds them all and the list needs no paging; this bounds a
@@ -124,10 +124,7 @@ impl Services {
         let viewable = self.list_viewable_heaps(principal, team).await?;
         let heap_ids: Vec<_> = viewable.iter().map(|viewable| viewable.heap.id).collect();
         let mut items = store::items::list_closed_items_of_heaps(&self.db, &heap_ids, after, crate::PAGE_QUERY).await?;
-        let next = cut_page(&mut items, |last| {
-            let closed_at = last.state.closed_at()?;
-            Some(ClosedCursor { closed_at, id: last.id })
-        });
+        let next = cut_closed_page(&mut items);
 
         // Each heap builds its own rows, with its tags; then the rows go back in the order they were read in.
         let order: Vec<_> = items.iter().map(|item| item.id).collect();

@@ -71,6 +71,11 @@ impl Principal {
             review: None,
         }
     }
+
+    /// The same caller, writing in `run`.
+    pub(crate) const fn in_run(self, run: RunId) -> Self {
+        Self { run: Some(run), ..self }
+    }
 }
 
 /// Deployment settings the use cases depend on.

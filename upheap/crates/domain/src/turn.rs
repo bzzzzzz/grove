@@ -648,32 +648,25 @@ mod tests {
         expect_that!(pick_goal(&task, Reach::AllTheWay, None), ok(eq(&Goal::Done)));
     }
 
+    /// Asked for the goal Defined with either reach, the turn opens at it.
+    fn expect_defined_when_asked(item: &Item) {
+        for reach in [Reach::One, Reach::AllTheWay] {
+            expect_that!(pick_goal(item, reach, Some(Goal::Defined)), ok(eq(&Goal::Defined)));
+        }
+    }
+
     #[gtest]
     fn the_default_goal_may_be_asked_with_either_reach() {
         let note = item(Kind::Note, Stage::WithContext);
 
-        expect_that!(
-            pick_goal(&note, Reach::One, Some(Goal::Defined)),
-            ok(eq(&Goal::Defined))
-        );
-        expect_that!(
-            pick_goal(&note, Reach::AllTheWay, Some(Goal::Defined)),
-            ok(eq(&Goal::Defined))
-        );
+        expect_defined_when_asked(&note);
     }
 
     #[gtest]
     fn a_note_as_written_asked_for_either_goal_opens_at_defined_all_the_way() {
         let note = item(Kind::Note, Stage::AsWritten);
 
-        expect_that!(
-            pick_goal(&note, Reach::One, Some(Goal::Defined)),
-            ok(eq(&Goal::Defined))
-        );
-        expect_that!(
-            pick_goal(&note, Reach::AllTheWay, Some(Goal::Defined)),
-            ok(eq(&Goal::Defined))
-        );
+        expect_defined_when_asked(&note);
         expect_that!(
             pick_goal(&note, Reach::AllTheWay, Some(Goal::WithContext)),
             ok(eq(&Goal::Defined))
@@ -860,25 +853,23 @@ mod tests {
         );
     }
 
+    /// The turn after `turn` once its item is a defined task.
+    fn follow_on_once_defined(turn: &Turn) -> Option<Turn> {
+        let task = item(Kind::Task, Stage::Defined);
+        turn.follow_on(TurnId::from_uuid(Uuid::from_u128(41)), &task, Timestamp::EPOCH)
+    }
+
     #[gtest]
     fn the_follow_on_of_a_defined_task_goes_to_done() {
         let turn = all_the_way(&item(Kind::Task, Stage::WithContext));
-        let next = turn.follow_on(
-            TurnId::from_uuid(Uuid::from_u128(41)),
-            &item(Kind::Task, Stage::Defined),
-            Timestamp::EPOCH,
-        );
+        let next = follow_on_once_defined(&turn);
         expect_that!(next.map(|next| next.goal), some(eq(Goal::Done)));
     }
 
     #[gtest]
     fn the_follow_on_goes_where_the_item_is_when_the_person_went_past_the_goal() {
         let turn = all_the_way(&item(Kind::Note, Stage::AsWritten));
-        let next = turn.follow_on(
-            TurnId::from_uuid(Uuid::from_u128(41)),
-            &item(Kind::Task, Stage::Defined),
-            Timestamp::EPOCH,
-        );
+        let next = follow_on_once_defined(&turn);
         expect_that!(turn.goal, eq(Goal::WithContext));
         expect_that!(next.map(|next| next.goal), some(eq(Goal::Done)));
     }

@@ -1014,6 +1014,11 @@ mod tests {
         super::describe_changes(entry, names, tz, &DiffBudget::start())
     }
 
+    /// The changes of an entry with `diff` that names nothing, in UTC.
+    fn changes_of(action: AuditAction, entity_type: EntityType, diff: Value) -> Vec<AuditChange> {
+        describe_changes(&entry(action, entity_type, diff), &Names::default(), &TimeZone::UTC)
+    }
+
     fn change(field: &str, label: &str, before: Option<&str>, after: Option<&str>) -> AuditChange {
         AuditChange {
             field: field.to_owned(),
@@ -1058,11 +1063,7 @@ mod tests {
             "effort": "m", "due": { "at": 1_798_891_200_000_i64, "firm": false },
         });
 
-        let changes = describe_changes(
-            &entry(AuditAction::ItemCreated, EntityType::Item, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::ItemCreated, EntityType::Item, diff);
 
         expect_that!(
             changes,
@@ -1144,11 +1145,7 @@ mod tests {
             "need_weight": { "before": 10, "after": 30 },
         });
 
-        let changes = describe_changes(
-            &entry(AuditAction::HeapUpdated, EntityType::Heap, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::HeapUpdated, EntityType::Heap, diff);
 
         expect_that!(
             changes,
@@ -1184,11 +1181,7 @@ mod tests {
     fn a_step_added_shows_its_title_and_context() {
         let diff = json!({ "step": { "number": 3, "title": "Run in staging" }, "step_context": "Use the blue stack" });
 
-        let changes = describe_changes(
-            &entry(AuditAction::StepAdded, EntityType::Item, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::StepAdded, EntityType::Item, diff);
 
         expect_that!(
             changes,
@@ -1217,11 +1210,7 @@ mod tests {
             "step_context": { "before": "old", "after": null },
         });
 
-        let changes = describe_changes(
-            &entry(AuditAction::StepUpdated, EntityType::Item, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::StepUpdated, EntityType::Item, diff);
 
         expect_that!(
             changes,
@@ -1255,11 +1244,7 @@ mod tests {
             "step_place": { "before": 2, "after": 0 },
         });
 
-        let changes = describe_changes(
-            &entry(AuditAction::StepUpdated, EntityType::Item, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::StepUpdated, EntityType::Item, diff);
 
         expect_that!(
             changes,
@@ -1277,11 +1262,7 @@ mod tests {
             "title": { "before": "Launch", "after": "Launch day" },
         });
 
-        let changes = describe_changes(
-            &entry(AuditAction::ItemUpdated, EntityType::Item, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::ItemUpdated, EntityType::Item, diff);
 
         expect_that!(
             changes,
@@ -1317,11 +1298,7 @@ mod tests {
         let diff =
             json!({ "context": { "before": "Planning for the web app", "after": "Planning for the whole web app" } });
 
-        let changes = describe_changes(
-            &entry(AuditAction::HeapContextUpdated, EntityType::Heap, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::HeapContextUpdated, EntityType::Heap, diff);
 
         expect_that!(
             changes,
@@ -1342,11 +1319,7 @@ mod tests {
             "after": ["Repo <https://github.com/x/y>", "Docs <https://docs.example.com>"],
         } });
 
-        let changes = describe_changes(
-            &entry(AuditAction::HeapContextUpdated, EntityType::Heap, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::HeapContextUpdated, EntityType::Heap, diff);
 
         expect_that!(
             changes,
@@ -1472,11 +1445,7 @@ mod tests {
             &names,
             &TimeZone::UTC,
         );
-        let unknown = describe_changes(
-            &entry(AuditAction::HeapPriorityChanged, EntityType::User, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let unknown = changes_of(AuditAction::HeapPriorityChanged, EntityType::User, diff);
 
         expect_that!(
             named,
@@ -1515,11 +1484,7 @@ mod tests {
     fn an_item_opening_change_names_the_way_before_and_after() {
         let diff = json!({ "item_opening": { "before": "pane", "after": "full_screen" } });
 
-        let changes = describe_changes(
-            &entry(AuditAction::ItemOpeningChanged, EntityType::User, diff),
-            &Names::default(),
-            &TimeZone::UTC,
-        );
+        let changes = changes_of(AuditAction::ItemOpeningChanged, EntityType::User, diff);
 
         expect_that!(
             changes,

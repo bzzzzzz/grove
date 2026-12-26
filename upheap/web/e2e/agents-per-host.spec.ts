@@ -94,12 +94,15 @@ test("removing an agent that holds items names them after the first try, then re
 
   await laptop.getByRole("button", { name: "Remove agent", exact: true }).click();
   const confirm = laptop.getByRole("alertdialog");
+  const expectHeld = async () => {
+    await confirm.getByRole("button", { name: "Remove agent", exact: true }).click();
+    await expect(confirm).toContainText("Finishes its run first (1): Rotate the certs.");
+  };
   await expect(confirm).toContainText("Remove laptop? Its own heaps go with it.");
   await expect(confirm).toContainText("If a loop on laptop claims again, laptop comes back with no heaps of its own.");
   await expect(confirm).not.toContainText("Rotate the certs");
 
-  await confirm.getByRole("button", { name: "Remove agent", exact: true }).click();
-  await expect(confirm).toContainText("Finishes its run first (1): Rotate the certs.");
+  await expectHeld();
 
   // Cancelled, a new press asks afresh: what the agent held then may have changed.
   await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -107,8 +110,7 @@ test("removing an agent that holds items names them after the first try, then re
   await laptop.getByRole("button", { name: "Remove agent", exact: true }).click();
   await expect(confirm).toContainText("Remove laptop? Its own heaps go with it.");
   await expect(confirm).not.toContainText("Rotate the certs");
-  await confirm.getByRole("button", { name: "Remove agent", exact: true }).click();
-  await expect(confirm).toContainText("Finishes its run first (1): Rotate the certs.");
+  await expectHeld();
 
   await confirm.getByRole("button", { name: "Remove agent", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "laptop is removed." })).toBeVisible();

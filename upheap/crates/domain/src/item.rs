@@ -838,21 +838,29 @@ mod tests {
         UserId::from_uuid(Uuid::from_u128(42))
     }
 
-    fn closing_patch() -> ItemPatch {
+    /// A patch that only changes the state.
+    fn to_state(state: StateKind) -> ItemPatch {
         ItemPatch {
-            state: Some(StateKind::Done),
+            state: Some(state),
             ..ItemPatch::default()
         }
+    }
+
+    fn closing_patch() -> ItemPatch {
+        to_state(StateKind::Done)
+    }
+
+    /// `item` after a patch that is allowed and changes it, made `day` days in.
+    fn patched(item: &Item, patch: &ItemPatch, day: i64) -> Item {
+        let changed = item.apply_patch(patch, actor(), at(day)).expect("allowed");
+        changed.expect("changed")
     }
 
     #[gtest]
     fn closing_records_when_and_by_whom() {
         let item = sample_item();
 
-        let closed = item
-            .apply_patch(&closing_patch(), actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let closed = patched(&item, &closing_patch(), 2);
 
         expect_that!(
             closed.state,
@@ -866,14 +874,8 @@ mod tests {
 
     #[gtest]
     fn reopening_forgets_who_closed_it() {
-        let closed = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
-        let reopen = ItemPatch {
-            state: Some(StateKind::InProgress),
-            ..ItemPatch::default()
-        };
+        let closed = patched(&sample_item(), &closing_patch(), 1);
+        let reopen = to_state(StateKind::InProgress);
 
         let reopened = closed
             .apply_patch(&reopen, UserId::from_uuid(Uuid::from_u128(43)), at(2))
@@ -886,33 +888,18 @@ mod tests {
 
     #[gtest]
     fn reopening_within_a_week_is_allowed() {
-        let closed = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
-        let reopen = ItemPatch {
-            state: Some(StateKind::Open),
-            ..ItemPatch::default()
-        };
+        let closed = patched(&sample_item(), &closing_patch(), 1);
+        let reopen = to_state(StateKind::Open);
 
-        let reopened = closed
-            .apply_patch(&reopen, actor(), at(8))
-            .expect("inside window")
-            .expect("changed");
+        let reopened = patched(&closed, &reopen, 8);
 
         expect_that!(reopened.state, eq(&ItemState::Open));
     }
 
     #[gtest]
     fn reopening_after_a_week_fails() {
-        let closed = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
-        let reopen = ItemPatch {
-            state: Some(StateKind::Open),
-            ..ItemPatch::default()
-        };
+        let closed = patched(&sample_item(), &closing_patch(), 1);
+        let reopen = to_state(StateKind::Open);
         let just_after = at(8).checked_add(Duration::from_millis(1)).expect("in range");
 
         let result = closed.apply_patch(&reopen, actor(), just_after);
@@ -928,10 +915,7 @@ mod tests {
 
     #[gtest]
     fn editing_a_closed_item_fails() {
-        let closed = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
+        let closed = patched(&sample_item(), &closing_patch(), 1);
         let rename = ItemPatch {
             title: Some(Title::parse("New").expect("valid")),
             ..ItemPatch::default()
@@ -945,10 +929,7 @@ mod tests {
 
     #[gtest]
     fn retagging_a_closed_item_fails() {
-        let closed = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
+        let closed = patched(&sample_item(), &closing_patch(), 1);
         let retag = ItemPatch {
             tags: Some(BTreeSet::from([TagId::from_uuid(Uuid::nil())])),
             ..ItemPatch::default()
@@ -962,20 +943,14 @@ mod tests {
 
     #[gtest]
     fn reopen_and_edit_in_one_patch() {
-        let closed = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
+        let closed = patched(&sample_item(), &closing_patch(), 1);
         let patch = ItemPatch {
             state: Some(StateKind::InProgress),
             effort: Some(Some(Size::S)),
             ..ItemPatch::default()
         };
 
-        let edited = closed
-            .apply_patch(&patch, actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let edited = patched(&closed, &patch, 2);
 
         expect_that!(edited.state, eq(&ItemState::InProgress));
         expect_that!(edited.effort, some(eq(Size::S)));
@@ -999,15 +974,9 @@ mod tests {
             need: Some(Need::Critical),
             ..ItemPatch::default()
         };
-        let closed = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
+        let closed = patched(&sample_item(), &closing_patch(), 1);
 
-        let edited = sample_item()
-            .apply_patch(&patch, actor(), at(1))
-            .expect("allowed")
-            .expect("changed");
+        let edited = patched(&sample_item(), &patch, 1);
 
         expect_that!(edited.need, eq(Need::Critical));
         expect_that!(
@@ -1068,6 +1037,12 @@ mod tests {
                 closed_by: None
             }))
         );
+    }
+
+    /// `item` moved to another heap, which has none of its tags.
+    fn moved_away(item: &Item) -> Item {
+        let key = crate::handle::ItemKey::parse("c8c8c").expect("valid");
+        item.moved_to(HeapId::from_uuid(Uuid::from_u128(9)), key, BTreeSet::new())
     }
 
     fn blocker() -> ItemId {
@@ -1151,16 +1126,9 @@ mod tests {
 
     #[gtest]
     fn blocking_and_picking_the_blocker_in_one_patch() {
-        let patch = ItemPatch {
-            state: Some(StateKind::Blocked),
-            blocked_by: Some(Some(blocker())),
-            ..ItemPatch::default()
-        };
+        let patch = block_patch(Some(blocker()), None);
 
-        let blocked = sample_item()
-            .apply_patch(&patch, actor(), at(1))
-            .expect("allowed")
-            .expect("changed");
+        let blocked = patched(&sample_item(), &patch, 1);
 
         expect_that!(blocked.blocked_by(), some(eq(blocker())));
     }
@@ -1181,24 +1149,11 @@ mod tests {
 
     #[gtest]
     fn leaving_the_blocked_state_drops_the_blocker() {
-        let block = ItemPatch {
-            state: Some(StateKind::Blocked),
-            blocked_by: Some(Some(blocker())),
-            ..ItemPatch::default()
-        };
-        let blocked = sample_item()
-            .apply_patch(&block, actor(), at(1))
-            .expect("ok")
-            .expect("changed");
-        let unblock = ItemPatch {
-            state: Some(StateKind::Open),
-            ..ItemPatch::default()
-        };
+        let block = block_patch(Some(blocker()), None);
+        let blocked = patched(&sample_item(), &block, 1);
+        let unblock = to_state(StateKind::Open);
 
-        let open = blocked
-            .apply_patch(&unblock, actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let open = patched(&blocked, &unblock, 2);
 
         expect_that!(open.state, eq(&ItemState::Open));
         expect_that!(open.blocked_by(), none());
@@ -1206,25 +1161,15 @@ mod tests {
 
     #[gtest]
     fn staying_blocked_keeps_the_blocker() {
-        let block = ItemPatch {
-            state: Some(StateKind::Blocked),
-            blocked_by: Some(Some(blocker())),
-            ..ItemPatch::default()
-        };
-        let blocked = sample_item()
-            .apply_patch(&block, actor(), at(1))
-            .expect("ok")
-            .expect("changed");
+        let block = block_patch(Some(blocker()), None);
+        let blocked = patched(&sample_item(), &block, 1);
         let retitle = ItemPatch {
             state: Some(StateKind::Blocked),
             title: Some(Title::parse("Renamed").expect("valid")),
             ..ItemPatch::default()
         };
 
-        let edited = blocked
-            .apply_patch(&retitle, actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let edited = patched(&blocked, &retitle, 2);
 
         expect_that!(edited.blocked_by(), some(eq(blocker())));
     }
@@ -1243,10 +1188,7 @@ mod tests {
     }
 
     fn blocked_for(by: Option<ItemId>, text: Option<&str>) -> Item {
-        sample_item()
-            .apply_patch(&block_patch(by, text), actor(), at(1))
-            .expect("allowed")
-            .expect("changed")
+        patched(&sample_item(), &block_patch(by, text), 1)
     }
 
     #[gtest]
@@ -1302,10 +1244,7 @@ mod tests {
             blocked_reason: Some(Some(reason("new"))),
             ..ItemPatch::default()
         };
-        let edited = blocked
-            .apply_patch(&patch, actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let edited = patched(&blocked, &patch, 2);
         expect_that!(edited.blocked_reason().map(BlockReason::as_str), some(eq("new")));
         expect_that!(edited.blocked_by(), some(eq(blocker())));
 
@@ -1327,10 +1266,7 @@ mod tests {
     #[gtest]
     fn blocking_again_replaces_the_reason_and_keeps_the_blocker() {
         let blocked = blocked_for(Some(blocker()), Some("old"));
-        let again = blocked
-            .apply_patch(&block_patch(None, Some("new")), actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let again = patched(&blocked, &block_patch(None, Some("new")), 2);
         expect_that!(again.blocked_reason().map(BlockReason::as_str), some(eq("new")));
         expect_that!(again.blocked_by(), some(eq(blocker())));
     }
@@ -1338,10 +1274,7 @@ mod tests {
     #[gtest]
     fn setting_the_blocker_keeps_the_reason() {
         let blocked = blocked_for(None, Some("old"));
-        let again = blocked
-            .apply_patch(&block_patch(Some(blocker()), None), actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let again = patched(&blocked, &block_patch(Some(blocker()), None), 2);
         expect_that!(again.blocked_reason().map(BlockReason::as_str), some(eq("old")));
         expect_that!(again.blocked_by(), some(eq(blocker())));
     }
@@ -1359,10 +1292,7 @@ mod tests {
                 state: Some(target),
                 ..ItemPatch::default()
             };
-            let left = blocked
-                .apply_patch(&patch, actor(), at(2))
-                .expect("allowed")
-                .expect("changed");
+            let left = patched(&blocked, &patch, 2);
             expect_that!(left.blocked_reason(), none(), "{target:?}");
         }
         expect_that!(blocked.freed().blocked_reason(), none());
@@ -1374,11 +1304,7 @@ mod tests {
             placement: Placement::new(2.0),
             ..sample_item()
         };
-        let moved = placed.moved_to(
-            HeapId::from_uuid(Uuid::from_u128(9)),
-            crate::handle::ItemKey::parse("c8c8c").expect("valid"),
-            BTreeSet::new(),
-        );
+        let moved = moved_away(&placed);
         expect_that!(moved.placement, none());
     }
 
@@ -1400,11 +1326,7 @@ mod tests {
     #[gtest]
     fn moving_keeps_the_reason_and_clears_the_blocker() {
         let blocked = blocked_for(Some(blocker()), Some("old"));
-        let moved = blocked.moved_to(
-            HeapId::from_uuid(Uuid::from_u128(9)),
-            crate::handle::ItemKey::parse("c8c8c").expect("valid"),
-            BTreeSet::new(),
-        );
+        let moved = moved_away(&blocked);
         expect_that!(moved.state.kind(), eq(StateKind::Blocked));
         expect_that!(moved.blocked_by(), none());
         expect_that!(moved.blocked_reason().map(BlockReason::as_str), some(eq("old")));
@@ -1452,10 +1374,7 @@ mod tests {
         let mut note = sample_item();
         note.stage = Stage::WithContext;
 
-        let task = note
-            .apply_patch(&make_task_patch(), actor(), at(3))
-            .expect("allowed")
-            .expect("changed");
+        let task = patched(&note, &make_task_patch(), 3);
 
         expect_that!(task.kind, eq(Kind::Task));
         expect_that!(task.stage, eq(Stage::WithContext));
@@ -1466,10 +1385,7 @@ mod tests {
     }
 
     fn sample_task() -> Item {
-        sample_item()
-            .apply_patch(&make_task_patch(), actor(), at(1))
-            .expect("allowed")
-            .expect("changed")
+        patched(&sample_item(), &make_task_patch(), 1)
     }
 
     #[gtest]
@@ -1506,10 +1422,7 @@ mod tests {
 
     #[gtest]
     fn the_kind_of_a_closed_item_cant_change() {
-        let closed = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
+        let closed = patched(&sample_item(), &closing_patch(), 1);
 
         expect_that!(
             closed.apply_patch(&make_task_patch(), actor(), at(2)),
@@ -1529,10 +1442,7 @@ mod tests {
             note.apply_patch(&define, actor(), at(2)),
             err(eq(&ItemError::StageNeedsTask { item_id: note.id }))
         );
-        let defined = sample_task()
-            .apply_patch(&define, actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let defined = patched(&sample_task(), &define, 2);
         expect_that!(defined.stage, eq(Stage::Defined));
     }
 
@@ -1544,10 +1454,7 @@ mod tests {
             ..ItemPatch::default()
         };
 
-        let task = sample_item()
-            .apply_patch(&patch, actor(), at(2))
-            .expect("allowed")
-            .expect("changed");
+        let task = patched(&sample_item(), &patch, 2);
 
         expect_that!((task.kind, task.stage), eq((Kind::Task, Stage::Defined)));
     }
@@ -1568,32 +1475,17 @@ mod tests {
             stage: Some(Stage::Defined),
             ..ItemPatch::default()
         };
-        let closed = sample_task()
-            .apply_patch(&define, actor(), at(1))
-            .expect("ok")
-            .expect("changed")
-            .apply_patch(&closing_patch(), actor(), at(2))
-            .expect("ok")
-            .expect("changed");
-        let reopen = ItemPatch {
-            state: Some(StateKind::Open),
-            ..ItemPatch::default()
-        };
+        let closed = patched(&patched(&sample_task(), &define, 1), &closing_patch(), 2);
+        let reopen = to_state(StateKind::Open);
 
-        let reopened = closed
-            .apply_patch(&reopen, actor(), at(3))
-            .expect("inside window")
-            .expect("changed");
+        let reopened = patched(&closed, &reopen, 3);
 
         expect_that!((reopened.kind, reopened.stage), eq((Kind::Task, Stage::Defined)));
     }
 
     #[gtest]
     fn stage_choices_depend_on_the_kind_and_are_empty_when_closed() {
-        let closed = sample_task()
-            .apply_patch(&closing_patch(), actor(), at(2))
-            .expect("ok")
-            .expect("changed");
+        let closed = patched(&sample_task(), &closing_patch(), 2);
 
         expect_that!(
             sample_item().stage_choices(),
@@ -1625,10 +1517,7 @@ mod tests {
 
     #[gtest]
     fn a_task_that_was_a_reminder_is_never_to_come() {
-        let task = sample_reminder()
-            .apply_patch(&make_task_patch(), actor(), at(1))
-            .expect("allowed")
-            .expect("changed");
+        let task = patched(&sample_reminder(), &make_task_patch(), 1);
 
         expect_that!(task.is_to_come(at(1)), eq(false));
     }
@@ -1671,10 +1560,7 @@ mod tests {
         let mut reminder = sample_reminder();
         reminder.stage = Stage::WithContext;
 
-        let task = reminder
-            .apply_patch(&make_task_patch(), actor(), at(1))
-            .expect("allowed")
-            .expect("changed");
+        let task = patched(&reminder, &make_task_patch(), 1);
 
         expect_that!(task.kind, eq(Kind::Task));
         expect_that!(task.stage, eq(Stage::AsWritten));
@@ -1685,10 +1571,7 @@ mod tests {
 
     #[gtest]
     fn a_reminder_made_a_task_before_its_date_ages_from_the_change() {
-        let task = sample_reminder()
-            .apply_patch(&make_task_patch(), actor(), at(5))
-            .expect("allowed")
-            .expect("changed");
+        let task = patched(&sample_reminder(), &make_task_patch(), 5);
 
         expect_that!(task.arrives_at, some(eq(at(5))));
     }
@@ -1697,10 +1580,7 @@ mod tests {
     fn a_reminder_made_a_task_after_its_date_keeps_its_arrival() {
         let reminder = sample_reminder();
 
-        let task = reminder
-            .apply_patch(&make_task_patch(), actor(), at(12))
-            .expect("allowed")
-            .expect("changed");
+        let task = patched(&reminder, &make_task_patch(), 12);
 
         expect_that!(task.arrives_at, eq(reminder.arrives_at));
     }
@@ -1712,21 +1592,22 @@ mod tests {
         expect_that!(Kind::Reminder.allows(Stage::Defined), eq(false));
     }
 
-    #[gtest]
-    fn a_new_date_makes_a_reminders_due_firm_and_moves_its_arrival() {
-        let patch = ItemPatch {
+    fn due_on_day_21() -> ItemPatch {
+        ItemPatch {
             due: Some(Some(Due {
                 at: at(21),
                 firm: false,
             })),
             due_starts_at: Some(at(20)),
             ..ItemPatch::default()
-        };
+        }
+    }
 
-        let moved = sample_reminder()
-            .apply_patch(&patch, actor(), at(1))
-            .expect("allowed")
-            .expect("changed");
+    #[gtest]
+    fn a_new_date_makes_a_reminders_due_firm_and_moves_its_arrival() {
+        let patch = due_on_day_21();
+
+        let moved = patched(&sample_reminder(), &patch, 1);
 
         expect_that!(moved.due, some(eq(Due { at: at(21), firm: true })));
         expect_that!(moved.arrives_at, some(eq(at(20))));
@@ -1748,19 +1629,9 @@ mod tests {
 
     #[gtest]
     fn a_due_date_on_a_note_doesnt_set_an_arrival() {
-        let patch = ItemPatch {
-            due: Some(Some(Due {
-                at: at(21),
-                firm: false,
-            })),
-            due_starts_at: Some(at(20)),
-            ..ItemPatch::default()
-        };
+        let patch = due_on_day_21();
 
-        let note = sample_item()
-            .apply_patch(&patch, actor(), at(1))
-            .expect("allowed")
-            .expect("changed");
+        let note = patched(&sample_item(), &patch, 1);
 
         expect_that!(note.arrives_at, none());
         expect_that!(note.due.map(|due| due.firm), some(eq(false)));
@@ -1806,10 +1677,7 @@ mod tests {
     fn only_an_open_note_becomes() {
         let mut task = sample_item();
         task.kind = Kind::Task;
-        let done = sample_item()
-            .apply_patch(&closing_patch(), actor(), at(1))
-            .expect("ok")
-            .expect("changed");
+        let done = patched(&sample_item(), &closing_patch(), 1);
 
         expect_that!(
             task.became(actor(), at(1)),
@@ -1826,10 +1694,7 @@ mod tests {
 
     #[gtest]
     fn a_patch_cannot_close_an_item_as_became() {
-        let patch = ItemPatch {
-            state: Some(StateKind::Became),
-            ..ItemPatch::default()
-        };
+        let patch = to_state(StateKind::Became);
         let item = sample_item();
 
         expect_that!(
@@ -1841,10 +1706,7 @@ mod tests {
     #[gtest]
     fn a_became_item_reopens_within_the_week_only() {
         let became = sample_item().became(actor(), at(1)).expect("note").expect("changed");
-        let reopen = ItemPatch {
-            state: Some(StateKind::Open),
-            ..ItemPatch::default()
-        };
+        let reopen = to_state(StateKind::Open);
 
         expect_that!(
             became.apply_patch(&reopen, actor(), at(8)),

@@ -134,17 +134,22 @@ impl Home {
     }
 
     fn request(&self, path: &str, host: &str, headers: &[(&str, &str)]) -> Answer {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).expect("connected");
         let mut request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
         for (name, value) in headers {
             request.push_str(&format!("{name}: {value}\r\n"));
         }
         request.push_str("\r\n");
-        stream.write_all(request.as_bytes()).expect("sent");
-        let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).expect("read");
-        Answer::parse(&raw)
+        ask(self.port, &request)
     }
+}
+
+/// The answer of the server at `port` to `request`, sent as it is.
+fn ask(port: u16, request: &str) -> Answer {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connected");
+    stream.write_all(request.as_bytes()).expect("sent");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read");
+    Answer::parse(&raw)
 }
 
 /// An HTTP answer: its status, its headers with lower-case names, and its body.
@@ -789,13 +794,7 @@ fn save(home: &Home, path: &str, text: &str, revision: &Value, headers: &[(&str,
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
     }
-    let mut stream = TcpStream::connect(("127.0.0.1", home.port)).expect("connected");
-    stream
-        .write_all(format!("{request}\r\n{body}").as_bytes())
-        .expect("sent");
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).expect("read");
-    Answer::parse(&raw)
+    ask(home.port, &format!("{request}\r\n{body}"))
 }
 
 #[gtest]

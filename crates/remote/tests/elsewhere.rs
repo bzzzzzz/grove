@@ -196,6 +196,13 @@ fn http_to(port: u16, host: &str, method: &str, path: &str, more: &str, body: &s
     }
 }
 
+/// The only graph among `graphs` is Life.
+fn expect_only_life(graphs: &Value) {
+    let graphs = graphs.as_array().into_iter().flatten();
+    let names: Vec<_> = graphs.map(|graph| &graph["name"]).collect();
+    expect_eq!(names, [&json!("Life")]);
+}
+
 #[gtest]
 fn a_graph_elsewhere_is_read_and_changed_as_one_here() {
     let two = Two::new();
@@ -493,13 +500,7 @@ fn the_pages_there_open_here_and_show_only_the_graphs_given() {
         cookie.split(';').next().unwrap_or_default()
     );
     let graphs = http(port, "GET", "/api/graphs", &cookie, "").json();
-    let names: Vec<_> = graphs
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|graph| &graph["name"])
-        .collect();
-    expect_eq!(names, [&json!("Life")]);
+    expect_only_life(&graphs);
     expect_eq!(http(port, "GET", "/api/graphs/Notes", &cookie, "").status, 404);
 
     // The extensions there are listed here, and stay listed when the computer can't be reached.
@@ -690,13 +691,7 @@ fn a_browser_is_let_in_by_a_link_and_opens_only_what_it_was_given() {
         expect_that!(opened.status, any![eq(200), eq(404)]);
         expect_eq!(opened.header("set-cookie"), None);
         let graphs = ask(host, "GET", "/api/graphs", &signed_in).json();
-        let names: Vec<_> = graphs
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|graph| &graph["name"])
-            .collect();
-        expect_eq!(names, [&json!("Life")]);
+        expect_only_life(&graphs);
         for (path, more) in [
             ("/api/graphs/Notes", ""),
             ("/api/graphs/Notes/children", "Grove-Graphs: Notes\r\n"),

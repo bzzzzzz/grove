@@ -11,16 +11,15 @@ use domain::permission::allowed_heap_actions;
 use domain::run::{RunError, RunForbidden};
 use domain::text::{Context, Name};
 use domain::turn::TakeBackWhy;
-use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, ValidationError, Version};
+use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
 use serde_json::json;
-use std::collections::BTreeSet;
 
 use crate::access::{authorize_heap, authorize_heap_write, authorize_team, authorize_team_write, read_item};
 use crate::agent_heaps::heaps_below;
 use crate::audit::{describe_new_named, diff_names, diff_policies};
 use crate::error::{check_version, handle_taken_on_duplicate};
 use crate::handles::free_heap_slug;
-use crate::items::load_heap_tags;
+use crate::items::{distinct_tags, load_heap_tags};
 use crate::teams::{HeapView, count_heap_open_items, load_heap_priority, load_heap_view, to_heap_view, with_origin};
 use crate::{Principal, ServiceError, Services, commit};
 
@@ -349,10 +348,7 @@ impl Services {
 
         let tag_order = match &change.tag_order {
             Some(order) => {
-                let distinct: BTreeSet<TagId> = order.iter().copied().collect();
-                if distinct.len() != order.len() {
-                    return Err(ValidationError::DuplicateTag.into());
-                }
+                let distinct = distinct_tags(order)?;
                 load_heap_tags(&txn, heap_id, &distinct).await?;
                 order.clone()
             }

@@ -43,6 +43,42 @@ import {
   test,
 } from "./fixtures";
 
+/** Adds two items to the test's heap, beside which there is another heap, and selects both. */
+async function addAndSelectTwo(page: Page) {
+  await addHeaps(page, ["Garden"]);
+  for (const title of ["Water the plants", "Pull the weeds"]) await addItem(page, title);
+  await selectItems(page, ["Water the plants", "Pull the weeds"]);
+}
+
+/** Makes the team Acme with the heap Roadmap and goes back to the test's heap. Returns the team's name in a link. */
+async function makeAcmeRoadmap(page: Page, heapPath: string): Promise<string> {
+  await createTeam(page, "Acme");
+  const acme = new URL(page.url()).pathname.split("/")[2] ?? "";
+  await makeHeap(page, acme, "Roadmap");
+  await page.goto(heapPath);
+  return acme;
+}
+
+/** Adds two items and opens "Dark mode", which ranks behind the other. */
+async function openTheSecondRanked(page: Page) {
+  await addItem(page, "Renew the certificate", { need: "Critical", effort: "S", impact: "XL" });
+  await addItem(page, "Dark mode", { need: "Idea" });
+  await openItem(page, "Dark mode");
+}
+
+/** Opens Move to another heap… from the open item's ⋯. */
+async function openMovePicker(page: Page): Promise<Locator> {
+  await moreEntry(page, await openMore(page), "Move to another heap…").click();
+  return page.getByRole("dialog", { name: "Move to", exact: true });
+}
+
+/** Adds an item and opens it. */
+async function addAndOpen(page: Page, title: string): Promise<Locator> {
+  await addItem(page, title);
+  await openItem(page, title);
+  return itemPane(page);
+}
+
 test("added items are ranked, and an edit moves an item", async ({ page }) => {
   await addItem(page, "Slog", { effort: "XL", impact: "S" });
   await addItem(page, "Quick win", { effort: "S", impact: "XL" });
@@ -145,9 +181,7 @@ test("the fields read first, and a value opens its editor on a click", async ({ 
 });
 
 test("an unset effort, impact and due date that hold the rank back are marked", async ({ page }) => {
-  await addItem(page, "Renew the certificate", { need: "Critical", effort: "S", impact: "XL" });
-  await addItem(page, "Dark mode", { need: "Idea" });
-  await openItem(page, "Dark mode");
+  await openTheSecondRanked(page);
 
   // The server says what keeps it from ranking higher; the fields that can fix that carry the mark.
   await expect(fieldButton(page, "Effort")).toHaveAttribute("data-gap", "true");
@@ -163,9 +197,7 @@ test("an unset effort, impact and due date that hold the rank back are marked", 
 });
 
 test("the rank chip says why the item ranks where it does", async ({ page }) => {
-  await addItem(page, "Renew the certificate", { need: "Critical", effort: "S", impact: "XL" });
-  await addItem(page, "Dark mode", { need: "Idea" });
-  await openItem(page, "Dark mode");
+  await openTheSecondRanked(page);
 
   const chip = itemPane(page).getByRole("button", { name: "Why it's #2", exact: true });
   await expect(chip).toHaveText("#2");
@@ -196,9 +228,7 @@ test("the item that ranks first says nothing holds it back", async ({ page }) =>
 test("the context reads as Markdown, never runs what is written in it, and Edit changes the source", async ({
   page,
 }) => {
-  await addItem(page, "Write the plan");
-  await openItem(page, "Write the plan");
-  const pane = itemPane(page);
+  const pane = await addAndOpen(page, "Write the plan");
   const context = pane.getByRole("region", { name: "Context", exact: true });
   await expect(context).toContainText("No context yet.");
 
@@ -929,8 +959,7 @@ test("an item is moved to another heap of its team from ⋯, after a confirm ste
   await addItem(page, "Water the plants");
   await openItem(page, "Water the plants");
 
-  await moreEntry(page, await openMore(page), "Move to another heap…").click();
-  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  const picker = await openMovePicker(page);
   await picker.getByRole("menuitem", { name: "Garden" }).click();
   await expect(picker.getByRole("heading", { name: "Move to Garden?" })).toBeVisible();
   await expect(picker).toContainText("Tags it doesn't have there are dropped.");
@@ -942,15 +971,11 @@ test("an item is moved to another heap of its team from ⋯, after a confirm ste
 });
 
 test("an item is moved to a heap of another team from ⋯", async ({ page, heapPath }) => {
-  await createTeam(page, "Acme");
-  const acme = new URL(page.url()).pathname.split("/")[2] ?? "";
-  await makeHeap(page, acme, "Roadmap");
-  await page.goto(heapPath);
+  const acme = await makeAcmeRoadmap(page, heapPath);
   await addItem(page, "Water the plants");
   await openItem(page, "Water the plants");
 
-  await moreEntry(page, await openMore(page), "Move to another heap…").click();
-  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  const picker = await openMovePicker(page);
   // The team's name heads its heaps, and its root heap is named after it too.
   await expect(picker.getByText("Acme", { exact: true }).first()).toBeVisible();
   await picker.getByRole("menuitem", { name: "Roadmap" }).click();
@@ -966,10 +991,7 @@ test("an item is moved to a heap of another team from ⋯", async ({ page, heapP
 });
 
 test("a note heaps were made from moves only within its team", async ({ page, heapPath }) => {
-  await createTeam(page, "Acme");
-  const acme = new URL(page.url()).pathname.split("/")[2] ?? "";
-  await makeHeap(page, acme, "Roadmap");
-  await page.goto(heapPath);
+  await makeAcmeRoadmap(page, heapPath);
   await addItem(page, "Plan the garden");
   await openItem(page, "Plan the garden");
   const key = new URL(page.url()).pathname.split("/").at(-1) ?? "";
@@ -985,8 +1007,7 @@ test("a note heaps were made from moves only within its team", async ({ page, he
   }
   await page.goto(`${heapPath}/items/${key}`);
 
-  await moreEntry(page, await openMore(page), "Move to another heap…").click();
-  const picker = page.getByRole("dialog", { name: "Move to", exact: true });
+  const picker = await openMovePicker(page);
   await expect(picker.getByRole("menuitem", { name: "Beds" })).toBeVisible();
   await expect(picker.getByRole("menuitem", { name: "Roadmap" })).toHaveCount(0);
   await expect(picker).toContainText(/Heaps were made from this note, so it moves only within .+'s team\./);
@@ -1062,9 +1083,7 @@ test("selected items are marked done at once, after asking", async ({ page }) =>
 });
 
 test("selected items are closed as won't do at once, after asking", async ({ page }) => {
-  await addHeaps(page, ["Garden"]);
-  for (const title of ["Water the plants", "Pull the weeds"]) await addItem(page, title);
-  await selectItems(page, ["Water the plants", "Pull the weeds"]);
+  await addAndSelectTwo(page);
 
   await bulkButton(page, "Won't do").click();
   const question = page.getByRole("alertdialog", { name: "Close 2 items as won't do?" });
@@ -1075,9 +1094,7 @@ test("selected items are closed as won't do at once, after asking", async ({ pag
 });
 
 test("selected items are started and paused at once, and select mode ends", async ({ page }) => {
-  await addHeaps(page, ["Garden"]);
-  for (const title of ["Water the plants", "Pull the weeds"]) await addItem(page, title);
-  await selectItems(page, ["Water the plants", "Pull the weeds"]);
+  await addAndSelectTwo(page);
 
   await bulkButton(page, "Start").click();
   await expect(statusWith(page, "Started 2 items.")).toBeVisible();
@@ -1134,9 +1151,7 @@ test("an item the server refuses is listed and stays selected", async ({ page, h
 });
 
 test("selected items are sent to an agent at once, and select mode ends", async ({ page }) => {
-  await addHeaps(page, ["Garden"]);
-  for (const title of ["Water the plants", "Pull the weeds"]) await addItem(page, title);
-  await selectItems(page, ["Water the plants", "Pull the weeds"]);
+  await addAndSelectTwo(page);
 
   await bulkButton(page, "Send to an agent…").click();
   const form = page.getByRole("dialog", { name: "Send to an agent", exact: true });
@@ -1152,16 +1167,20 @@ test("selected items are sent to an agent at once, and select mode ends", async 
 });
 
 test("closing the selection's send form keeps its line and choice, and Cancel and Send drop them", async ({ page }) => {
-  await addHeaps(page, ["Garden"]);
-  for (const title of ["Water the plants", "Pull the weeds"]) await addItem(page, title);
-  await selectItems(page, ["Water the plants", "Pull the weeds"]);
+  await addAndSelectTwo(page);
   const form = page.getByRole("dialog", { name: "Send to an agent", exact: true });
   const line = () => form.getByLabel("A line for the agent (optional)");
-  const allTheWay = () => form.getByRole("radio", { name: "All the way" });
   const openForm = () => bulkButton(page, "Send to an agent…").click();
   const typeDraft = async () => {
     await form.locator("label").filter({ hasText: "All the way" }).click();
     await line().fill("Use the new hose.");
+  };
+  // Closed, and open again with what was typed.
+  const expectKept = async () => {
+    await expect(form).toHaveCount(0);
+    await openForm();
+    await expect(line()).toHaveValue("Use the new hose.");
+    await expect(form.getByRole("radio", { name: "All the way" })).toBeChecked();
   };
   const expectEmpty = async () => {
     await expect(line()).toHaveValue("");
@@ -1171,16 +1190,10 @@ test("closing the selection's send form keeps its line and choice, and Cancel an
   await openForm();
   await typeDraft();
   await page.keyboard.press("Escape");
-  await expect(form).toHaveCount(0);
-  await openForm();
-  await expect(line()).toHaveValue("Use the new hose.");
-  await expect(allTheWay()).toBeChecked();
+  await expectKept();
 
   await page.mouse.click(5, 5);
-  await expect(form).toHaveCount(0);
-  await openForm();
-  await expect(line()).toHaveValue("Use the new hose.");
-  await expect(allTheWay()).toBeChecked();
+  await expectKept();
 
   await form.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(form).toHaveCount(0);
@@ -1314,9 +1327,7 @@ test("saving a context someone else changed meanwhile shows theirs above the dra
   heapPath,
 }) => {
   test.skip(isPhone(page), "the phone's sheet is checked in its own test");
-  await addItem(page, "Write the plan");
-  await openItem(page, "Write the plan");
-  const pane = itemPane(page);
+  const pane = await addAndOpen(page, "Write the plan");
   const context = pane.getByRole("region", { name: "Context", exact: true });
   const saved = pane.getByRole("heading", { name: "Saved meanwhile", exact: true });
 
@@ -1345,9 +1356,7 @@ test("saving a context someone else changed meanwhile shows theirs above the dra
 
 test("a conflict on Done keeps the item open, with theirs shown above the draft", async ({ page, heapPath }) => {
   test.skip(isPhone(page), "a phone edits the context in a sheet, which covers the pane's Done");
-  await addItem(page, "Ship the release");
-  await openItem(page, "Ship the release");
-  const pane = itemPane(page);
+  const pane = await addAndOpen(page, "Ship the release");
   await fillEditor(await editContext(page), "Shipped");
   await changeElsewhere(page, heapPath, { description: "Held back", title: "Renamed" });
   await refetchShowing(page, "Renamed");
@@ -1365,9 +1374,7 @@ test("a draft stays readable when the item is closed elsewhere, and says it wasn
   heapPath,
 }) => {
   test.skip(isPhone(page), "the phone's sheet is checked in its own test");
-  await addItem(page, "Ship the release");
-  await openItem(page, "Ship the release");
-  const pane = itemPane(page);
+  const pane = await addAndOpen(page, "Ship the release");
   await fillEditor(await editContext(page), "Original");
   await saveContext(page, "Original");
   await fillEditor(await editContext(page), "Wrap-up that never got saved");
@@ -1409,9 +1416,7 @@ test("on a phone the context sheet has Save and Cancel, and a conflict keeps it 
 
 test("a context typed for the wrap-up is saved before Done closes the item", async ({ page }) => {
   test.skip(isPhone(page), "a phone edits the context in a sheet, which covers the pane's Done");
-  await addItem(page, "Ship the release");
-  await openItem(page, "Ship the release");
-  const pane = itemPane(page);
+  const pane = await addAndOpen(page, "Ship the release");
   await fillEditor(await editContext(page), "Shipped, and the notes are in the wiki");
 
   await changeState(page, "Done", "more");
@@ -1426,9 +1431,7 @@ test("a context typed for the wrap-up is saved before Done closes the item", asy
 
 test("leaving with a conflict shown doesn't save the draft over theirs", async ({ page, heapPath }) => {
   test.skip(isPhone(page), "the phone's sheet is checked in its own test");
-  await addItem(page, "Write the plan");
-  await openItem(page, "Write the plan");
-  const pane = itemPane(page);
+  const pane = await addAndOpen(page, "Write the plan");
   await fillEditor(await editContext(page), "Mine");
   await changeElsewhere(page, heapPath, { description: "Theirs", title: "Renamed" });
   await refetchShowing(page, "Renamed");

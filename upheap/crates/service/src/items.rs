@@ -585,10 +585,7 @@ impl Services {
         let tag_order = ordered_tags(&heap.tag_order, &heap_tags);
         let drafted_tag_order = match &draft.tag_order {
             Some(order) => {
-                let distinct: BTreeSet<TagId> = order.iter().copied().collect();
-                if distinct.len() != order.len() {
-                    return Err(ValidationError::DuplicateTag.into());
-                }
+                let distinct = distinct_tags(order)?;
                 ensure_tags_in_heap(&heap_tags, &distinct)?;
                 ordered_tags(order, &heap_tags)
             }
@@ -631,10 +628,7 @@ impl Services {
     ) -> Result<ClosedPage, ServiceError> {
         let heap = authorize_heap(&self.db, principal, heap_id).await?;
         let mut items = store::items::list_closed_items(&self.db, heap_id, after, crate::PAGE_QUERY).await?;
-        let next = cut_page(&mut items, |last| {
-            let closed_at = last.state.closed_at()?;
-            Some(ClosedCursor { closed_at, id: last.id })
-        });
+        let next = cut_closed_page(&mut items);
 
         let items = self.closed_item_views(principal, &heap, items).await?;
         Ok(ClosedPage { heap, items, next })
@@ -1976,6 +1970,23 @@ pub(crate) async fn load_heap_tags(
         return Err(ServiceError::TagNotInHeap { tag_id });
     }
     Ok(tags)
+}
+
+/// Cuts `items`, closed ones read with `PAGE_QUERY`, to a page, and says where the next one starts.
+pub(crate) fn cut_closed_page(items: &mut Vec<Item>) -> Option<ClosedCursor> {
+    cut_page(items, |last| {
+        let closed_at = last.state.closed_at()?;
+        Some(ClosedCursor { closed_at, id: last.id })
+    })
+}
+
+/// The tags of `order`, each of which it may name once.
+pub(crate) fn distinct_tags(order: &[TagId]) -> Result<BTreeSet<TagId>, ValidationError> {
+    let distinct: BTreeSet<TagId> = order.iter().copied().collect();
+    if distinct.len() != order.len() {
+        return Err(ValidationError::DuplicateTag);
+    }
+    Ok(distinct)
 }
 
 /// Fails with [`ServiceError::TagNotInHeap`] unless every tag in `ids` is one of `heap_tags`, the heap's tags.
