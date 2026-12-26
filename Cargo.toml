@@ -94,7 +94,7 @@ similar = { version = "2", default-features = false, features = ["text"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tower = "0.5"
 # `api` adds `trace` and `timeout`.
-tower-http = { version = "0.6", features = ["request-id", "util"] }
+tower-http = { version = "0.6", features = ["request-id"] }
 utoipa = { version = "5", features = ["uuid"] }
 utoipa-axum = "0.2"
 uuid = { version = "1", features = ["v7", "serde"] }
