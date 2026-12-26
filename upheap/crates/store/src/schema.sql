@@ -17,13 +17,6 @@ CREATE TABLE users (
 );
 CREATE INDEX idx_users_unconfirmed_since ON users (unconfirmed_since);
 
-CREATE TABLE password_credentials (
-    user_id char(36) NOT NULL PRIMARY KEY,
-    password_hash text NOT NULL,
-    updated_at integer NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-
 CREATE TABLE sessions (
     token_hash char(64) NOT NULL PRIMARY KEY,
     user_id char(36) NOT NULL,
@@ -147,20 +140,6 @@ CREATE TABLE item_tags (
 );
 CREATE INDEX idx_item_tags_tag ON item_tags (tag_id);
 
-CREATE TABLE saved_views (
-    id char(36) NOT NULL PRIMARY KEY,
-    heap_id char(36) NOT NULL,
-    name varchar(100) NOT NULL,
-    list_view text NOT NULL,
-    created_by char(36) NOT NULL,
-    created_at integer NOT NULL,
-    archived_at integer NULL,
-    version integer NOT NULL,
-    FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_saved_views_heap ON saved_views (heap_id);
-
 CREATE TABLE parameter_options (
     id char(36) NOT NULL PRIMARY KEY,
     parameter_id char(36) NOT NULL,
@@ -195,68 +174,6 @@ CREATE TABLE item_parameter_values (
 );
 CREATE INDEX idx_item_parameter_values_parameter ON item_parameter_values (parameter_id);
 CREATE INDEX idx_item_parameter_values_option ON item_parameter_values (option_id);
-
-CREATE TABLE sign_in_attempts (
-    email_hash char(64) NOT NULL PRIMARY KEY,
-    attempts integer NOT NULL,
-    window_ends_at integer NOT NULL
-);
-CREATE INDEX idx_sign_in_attempts_window_ends_at ON sign_in_attempts (window_ends_at);
-
-CREATE TABLE oauth_token_families (
-    id char(36) NOT NULL PRIMARY KEY,
-    user_id char(36) NOT NULL,
-    client_id varchar(64) NOT NULL,
-    created_at integer NOT NULL,
-    revoked_at integer NULL,
-    device_name varchar(64) NULL,
-    revoke_reason varchar NULL,
-    signed_in_at integer NOT NULL DEFAULT 0,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_oauth_token_families_user ON oauth_token_families (user_id);
-
-CREATE TABLE oauth_auth_codes (
-    code_hash char(64) NOT NULL PRIMARY KEY,
-    user_id char(36) NOT NULL,
-    client_id varchar(64) NOT NULL,
-    redirect_uri text NOT NULL,
-    code_challenge varchar(128) NOT NULL,
-    created_at integer NOT NULL,
-    expires_at integer NOT NULL,
-    used_at integer NULL,
-    family_id char(36) NULL,
-    signed_in_at integer NOT NULL DEFAULT 0,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (family_id) REFERENCES oauth_token_families (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-
-CREATE TABLE oauth_tokens (
-    token_hash char(64) NOT NULL PRIMARY KEY,
-    family_id char(36) NOT NULL,
-    kind varchar(16) NOT NULL,
-    created_at integer NOT NULL,
-    expires_at integer NOT NULL,
-    used_at integer NULL,
-    FOREIGN KEY (family_id) REFERENCES oauth_token_families (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_oauth_tokens_family ON oauth_tokens (family_id);
-
-CREATE TABLE invite_links (
-    id char(36) NOT NULL PRIMARY KEY,
-    team_id char(36) NOT NULL,
-    token varchar(43) NOT NULL,
-    created_by char(36) NOT NULL,
-    created_at integer NOT NULL,
-    revoked_at integer NULL,
-    revoked_by char(36) NULL,
-    version integer NOT NULL,
-    FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (revoked_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE UNIQUE INDEX uq_invite_links_token ON invite_links (token);
-CREATE INDEX ix_invite_links_team ON invite_links (team_id);
 
 CREATE TABLE item_steps (
     id char(36) NOT NULL PRIMARY KEY,
@@ -337,17 +254,6 @@ CREATE TABLE item_turns (
 CREATE INDEX ix_item_turns_item_ended ON item_turns (item_id, ended_at);
 CREATE INDEX ix_item_turns_send ON item_turns (send_id);
 
-CREATE TABLE password_reset_links (
-    token_hash char(64) NOT NULL PRIMARY KEY,
-    user_id char(36) NOT NULL,
-    created_at integer NOT NULL,
-    expires_at integer NOT NULL,
-    used_at integer NULL,
-    cancelled_at integer NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX ix_password_reset_links_user ON password_reset_links (user_id);
-
 CREATE TABLE item_runs (
     id char(36) NOT NULL PRIMARY KEY,
     item_id char(36) NOT NULL,
@@ -398,32 +304,6 @@ CREATE TABLE item_comments (
 );
 CREATE UNIQUE INDEX uq_item_comments_number ON item_comments (item_id, number);
 
-CREATE TABLE user_identities (
-    user_id char(36) NOT NULL,
-    provider varchar(255) NOT NULL,
-    subject varchar(255) NOT NULL,
-    created_at integer NOT NULL,
-    synced_issued_at integer NULL,
-    PRIMARY KEY (provider, subject),
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX ix_user_identities_user ON user_identities (user_id);
-
-CREATE TABLE oidc_sign_ins (
-    state_hash char(64) NOT NULL PRIMARY KEY,
-    nonce varchar(255) NOT NULL,
-    pkce_verifier varchar(255) NOT NULL,
-    redirect varchar(2048) NULL,
-    subject varchar(255) NULL,
-    email varchar(255) NULL,
-    display_name varchar(255) NULL,
-    created_at integer NOT NULL,
-    expires_at integer NOT NULL,
-    groups text NULL,
-    id_token text NULL
-);
-CREATE INDEX ix_oidc_sign_ins_expires_at ON oidc_sign_ins (expires_at);
-
 CREATE TABLE heap_priorities (
     user_id char(36) NOT NULL,
     heap_id char(36) NOT NULL,
@@ -464,36 +344,6 @@ CREATE TABLE tags (
 CREATE UNIQUE INDEX uq_tags_heap_name_key ON tags (heap_id, name_key);
 CREATE UNIQUE INDEX uq_tags_team_name_key ON tags (team_id, name_key);
 
-CREATE TABLE scim_users (
-    id char(36) NOT NULL PRIMARY KEY,
-    user_name varchar(255) NOT NULL UNIQUE,
-    external_id varchar(255) NULL,
-    active boolean NOT NULL,
-    body text NOT NULL,
-    created_at integer NOT NULL,
-    updated_at integer NOT NULL
-);
-CREATE INDEX ix_scim_users_external_id ON scim_users (external_id);
-
-CREATE TABLE scim_groups (
-    id char(36) NOT NULL PRIMARY KEY,
-    display_name varchar(255) NOT NULL UNIQUE,
-    external_id varchar(255) NULL,
-    body text NOT NULL,
-    created_at integer NOT NULL,
-    updated_at integer NOT NULL
-);
-CREATE INDEX ix_scim_groups_external_id ON scim_groups (external_id);
-
-CREATE TABLE scim_group_members (
-    group_id char(36) NOT NULL,
-    user_id char(36) NOT NULL,
-    PRIMARY KEY (group_id, user_id),
-    FOREIGN KEY (group_id) REFERENCES scim_groups (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (user_id) REFERENCES scim_users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX ix_scim_group_members_user ON scim_group_members (user_id);
-
 CREATE TABLE item_former_handles (
     id char(36) NOT NULL PRIMARY KEY,
     item_id char(36) NOT NULL,
@@ -504,29 +354,6 @@ CREATE TABLE item_former_handles (
     FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 );
 CREATE INDEX idx_item_former_handles_handle ON item_former_handles (heap_id, "key");
-
-CREATE TABLE email_change_links (
-    token_hash char(64) NOT NULL PRIMARY KEY,
-    user_id char(36) NOT NULL,
-    new_email varchar(254) NOT NULL,
-    created_at integer NOT NULL,
-    expires_at integer NOT NULL,
-    used_at integer NULL,
-    cancelled_at integer NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX ix_email_change_links_user ON email_change_links (user_id);
-
-CREATE TABLE email_confirmation_links (
-    token_hash char(64) NOT NULL PRIMARY KEY,
-    user_id char(36) NOT NULL,
-    created_at integer NOT NULL,
-    expires_at integer NOT NULL,
-    used_at integer NULL,
-    cancelled_at integer NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX ix_email_confirmation_links_user ON email_confirmation_links (user_id);
 
 CREATE TABLE parameters (
     id char(36) NOT NULL PRIMARY KEY,
@@ -660,15 +487,6 @@ CREATE TABLE agent_own_heaps (
     FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 );
 
-CREATE TABLE team_add_blocks (
-    team_id char(36) NOT NULL,
-    user_id char(36) NOT NULL,
-    created_at integer NOT NULL,
-    PRIMARY KEY (team_id, user_id),
-    FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-
 CREATE TABLE notifications (
     id char(36) NOT NULL PRIMARY KEY,
     user_id char(36) NOT NULL,
@@ -682,67 +500,3 @@ CREATE TABLE notifications (
     FOREIGN KEY (actor_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 );
 CREATE INDEX idx_notifications_user_acknowledged ON notifications (user_id, acknowledged_at);
-
-CREATE TABLE tick_jobs (
-    name varchar(64) NOT NULL PRIMARY KEY,
-    leased_until integer NOT NULL
-);
-
-CREATE TABLE jira_account (
-    site varchar(255) NOT NULL PRIMARY KEY,
-    status varchar(16) NOT NULL,
-    checked_at integer NOT NULL,
-    account_id varchar(128) NULL,
-    display_name varchar(255) NULL,
-    message text NULL
-);
-
-CREATE TABLE jira_heap_links (
-    heap_id char(36) NOT NULL PRIMARY KEY,
-    linked_by char(36) NOT NULL,
-    epic_key varchar(64) NOT NULL,
-    epic_id varchar(64) NOT NULL,
-    project_id varchar(64) NOT NULL,
-    issue_type varchar(255) NOT NULL,
-    last_pass_at integer NULL,
-    last_error text NULL,
-    unlinked_at integer NULL,
-    created_at integer NOT NULL,
-    updated_at integer NOT NULL,
-    priority_map text NULL,
-    time_zone varchar(64) NULL,
-    polled_at integer NULL,
-    poll_tried_at integer NULL,
-    FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (linked_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-
-CREATE TABLE jira_issue_links (
-    item_id char(36) NOT NULL PRIMARY KEY,
-    issue_id varchar(64) NOT NULL,
-    issue_key varchar(64) NOT NULL,
-    description_hash varchar(64) NULL,
-    created_at integer NOT NULL,
-    updated_at integer NOT NULL,
-    jira_text_hash varchar(64) NULL,
-    context_hash varchar(64) NULL,
-    FOREIGN KEY (item_id) REFERENCES items (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-
-CREATE TABLE jira_outbox (
-    item_id char(36) NOT NULL PRIMARY KEY,
-    changed_at integer NOT NULL,
-    attempts integer NOT NULL,
-    moved_out_of char(36) NULL,
-    FOREIGN KEY (item_id) REFERENCES items (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_jira_outbox_changed_at ON jira_outbox (changed_at);
-
-CREATE TABLE jira_comment_links (
-    comment_id char(36) NOT NULL PRIMARY KEY,
-    jira_comment_id varchar(64) NOT NULL,
-    direction varchar(16) NOT NULL,
-    created_at integer NOT NULL,
-    FOREIGN KEY (comment_id) REFERENCES item_comments (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE UNIQUE INDEX idx_jira_comment_links_jira_comment ON jira_comment_links (jira_comment_id);

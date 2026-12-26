@@ -1,4 +1,4 @@
-//! `upheap item list`: the ranked list, its flags, saved views, closed items, and the errors on the way.
+//! `upheap item list`: the ranked list, its flags, closed items, and the errors on the way.
 
 mod common;
 
