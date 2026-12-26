@@ -19,11 +19,11 @@ import { useCachedItem, useCreateItem } from "../api/queries/items";
 import { useBlockerCandidates } from "../api/queries/lists";
 import { useBecame, useNoteToStep } from "../api/queries/moves";
 import { useTeam } from "../api/queries/teams";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, fieldLabelClass } from "./buttons";
 import { choiceButtonClass, ChoiceButtons } from "./ChoiceButtons";
+import { InlineError } from "./ErrorText";
 import { itemProblem } from "./itemProblems";
 import { isClosed } from "./labels";
-import { labelClass } from "./ItemQuestions";
 import { PHONE, useMedia } from "./media";
 import { NeedPicker } from "./NeedPicker";
 import { problemMessage } from "./ProblemText";
@@ -348,12 +348,7 @@ function SplitNote({
           </ListBoxItem>
         )}
       </ListBox>
-      {stepError && (
-        <p role="alert" className="text-sm text-overdue-ink">
-          {itemProblem(stepError)}
-        </p>
-      )}
-      <RequestId error={stepError} />
+      <InlineError error={stepError} />
       <p className="text-xs text-muted">
         The note's title and context become the step's, at the end of the task's steps.
       </p>
@@ -364,7 +359,7 @@ function SplitNote({
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <label className="flex flex-col gap-1.5">
-          <span className={labelClass}>
+          <span className={fieldLabelClass}>
             Name{madeHeap && <span className="ml-2 font-normal text-muted">Heap made</span>}
           </span>
           <input
@@ -376,15 +371,10 @@ function SplitNote({
             className={inputClass}
           />
         </label>
-        {heapError && (
-          <p role="alert" className="text-sm text-overdue-ink">
-            {problemMessage(heapError)}
-          </p>
-        )}
-        <RequestId error={heapError} />
+        <InlineError error={heapError} message={heapError && problemMessage(heapError)} />
       </div>
       <label className="flex flex-col gap-1.5">
-        <span className={labelClass}>Context</span>
+        <span className={fieldLabelClass}>Context</span>
         <textarea
           value={context}
           onChange={(e) => setContext(e.target.value)}
@@ -415,7 +405,7 @@ function SplitNote({
   ) : (
     <>
       <div className="flex flex-col gap-1.5">
-        <span id="split-into" className={labelClass}>
+        <span id="split-into" className={fieldLabelClass}>
           Into
         </span>
         <ToggleButtonGroup
@@ -617,12 +607,7 @@ function RowFields({
           />
         )}
       </div>
-      {row.error && (
-        <p role="alert" className="text-sm text-overdue-ink">
-          {itemProblem(row.error)}
-        </p>
-      )}
-      <RequestId error={row.error} />
+      <InlineError error={row.error} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 // The URL is the state: the heap and the page live in the route, so links and reloads work. Paths name teams, heaps
 // and items by their handles (architecture.md, Handles), and `/h/…` short links expand to them.
+import { Centred } from "@grove/web-shared/states";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   type AnyRouteMatch,
@@ -15,12 +16,12 @@ import {
   useSearch,
 } from "@tanstack/react-router";
 
+import { PageError } from "./components/ErrorText";
 import { api, isNotFound, isUnauthenticated } from "./api/client";
 import { useHeap } from "./api/queries/heaps";
 import { meQuery } from "./api/queries/me";
 import { parseAcrossSearch, parseListSearch, type ListSearch } from "./components/listView";
 import { HeapNotFound, NotFound } from "./components/NotFound";
-import { RequestId } from "./components/RequestId";
 import { AllItemsPage } from "./pages/AllItemsPage";
 import { AccountPage } from "./pages/AccountPage";
 import { AllActivityPage, HeapActivityPage, TeamActivityPage } from "./pages/ActivityPage";
@@ -53,7 +54,7 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient; router:
  * Outside the app's shell. With a session it goes to the app, so reloading it after signing in again does. It asks the
  * API past the query cache, whose handler of a `401` leads here.
  */
-export const signedOutRoute = createRoute({
+const signedOutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/signed-out",
   beforeLoad: async () => {
@@ -260,16 +261,9 @@ const heapSettingsRoute = createRoute({
     if (record.data) return <HeapSettingsLayout key={record.data.id} heap={{ team, heap }} />;
     if (record.isError) {
       if (isNotFound(record.error)) return <HeapNotFound />;
-      return (
-        <>
-          <p role="alert" className="py-16 text-center text-overdue-ink">
-            {record.error.message}
-          </p>
-          <RequestId error={record.error} className="justify-center" />
-        </>
-      );
+      return <PageError error={record.error} />;
     }
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   },
 });
 

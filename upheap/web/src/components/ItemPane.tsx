@@ -1,3 +1,4 @@
+import { linkClass } from "@grove/web-shared/Markdown";
 import type { HistoryState } from "@tanstack/history";
 import { Link, type LinkProps, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { Check, ChevronDown, ChevronUp, Link as LinkIcon, Maximize2, Minimize2, X } from "lucide-react";
@@ -11,19 +12,20 @@ import { useMe } from "../api/queries/me";
 import { gerund, takesBack } from "./agentConfirm";
 import { HistoryDisclosure } from "./AuditHistory";
 import { borderedClass, buttonClass } from "./buttons";
+import { ConfirmSheet } from "./ConfirmDialog";
 import { InlineConfirm } from "./InlineConfirm";
 import { ContextDraft, type FlushDraft } from "./contextDraft";
 import { shortLink, useCopyText } from "./copyLink";
+import { InlineError } from "./ErrorText";
 import { ItemContext } from "./ItemContext";
 import { ItemFieldList } from "./ItemFieldList";
-import { itemProblem } from "./itemProblems";
 import { ItemActions } from "./ItemMore";
 import { SplitNoteDialog } from "./SplitNote";
 import { ItemComments } from "./ItemComments";
 import { ItemDocuments } from "./ItemDocuments";
 import { ItemBecame } from "./ItemBecame";
 import { ItemQuestions, useItemWaits, WaitsForYou } from "./ItemQuestions";
-import { HeldBanner } from "./ItemTurn";
+import { QueuedBanner } from "./ItemTurn";
 import { ItemRuns } from "./ItemRuns";
 import { ItemSteps } from "./ItemSteps";
 import { StatusLine } from "./ItemStatus";
@@ -32,7 +34,6 @@ import { itemAddress } from "./listView";
 import { PHONE, TABLET, TOUCH, useMedia } from "./media";
 import { useOverListLink } from "./overList";
 import { Saving } from "./Saving";
-import { Sheet } from "./Sheet";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
 import { useUserName } from "./userName";
@@ -592,19 +593,12 @@ function ItemFields({
         />
       </div>
 
-      <HeldBanner heapRef={heapRef} item={item} onTakenBack={focusMore} />
+      <QueuedBanner heapRef={heapRef} item={item} onTakenBack={focusMore} />
 
       <WaitsForYou heapRef={heapRef} item={item} waits={waits} />
 
       <ItemFieldList heapRef={heapRef} item={item} entry={entry} canEdit={canEdit} save={save} />
-      {update.error && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {itemProblem(update.error)}
-          </p>
-          <RequestId error={update.error} />
-        </>
-      )}
+      <InlineError error={update.error} />
 
       <ContextDraft.Provider value={setFlushDraft}>
         <ItemContext item={item} canEdit={canEdit} onSave={saveContext} />
@@ -658,7 +652,6 @@ function TakeBackAndChange({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const questionId = useId();
   const verb = state === "in_progress" ? "start" : "close";
   const question = `An agent has this. ${gerund(state)} it takes it back. Take it back and ${verb} it?`;
   const confirmLabel = `Take back and ${verb}`;
@@ -675,38 +668,16 @@ function TakeBackAndChange({
     );
   }
   return (
-    <Sheet
+    <ConfirmSheet
       title="Take back from the agent?"
-      role="alertdialog"
-      describedBy={questionId}
-      isOpen
-      onClose={onCancel}
+      body={question}
+      confirmLabel={confirmLabel}
+      pending={pending}
+      canCancel
       aside={title}
-    >
-      <div className="flex flex-col gap-2 pb-1">
-        <p id={questionId} className="px-1 py-1 text-[15px] text-ink">
-          {question}
-        </p>
-        <button
-          type="button"
-          autoFocus
-          disabled={pending}
-          aria-busy={pending || undefined}
-          onClick={onConfirm}
-          className="flex min-h-13 items-center justify-center gap-2 rounded-xl bg-accent text-[15px] font-semibold text-stone-950 disabled:not-aria-busy:opacity-40"
-        >
-          <Saving pending={pending} />
-          {confirmLabel}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="min-h-13 rounded-xl border border-line text-[15px] text-ink"
-        >
-          Cancel
-        </button>
-      </div>
-    </Sheet>
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
   );
 }
 
@@ -740,7 +711,7 @@ function ItemFrom({ item }: { item: Item }) {
         to="/teams/$team/heaps/$heap/items/$item"
         params={{ team: origin.heap.team_slug, heap: origin.heap.slug, item: origin.key }}
         {...overList({ team: origin.heap.team_slug, heap: origin.heap.slug }, origin.key)}
-        className="text-accent-ink underline"
+        className={linkClass}
       >
         “{origin.title}”, a {origin.kind}
       </Link>

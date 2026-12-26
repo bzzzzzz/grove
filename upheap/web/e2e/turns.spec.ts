@@ -5,22 +5,21 @@ import type { Locator, Page } from "@playwright/test";
 
 import {
   addItem,
+  drag,
   expect,
   goTo,
+  headers,
   isPhone,
   itemPane,
-  drag,
   markDoneFromList,
   moreEntry,
-  openHistory,
   openChildHeap,
+  openHistory,
   openMore,
   row,
   seed,
   test,
 } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
 
 /** Opens the item with `key` by its address, and waits for it to show. */
 async function open(page: Page, heapPath: string, key: string, title: string) {

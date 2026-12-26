@@ -22,7 +22,7 @@ export type FromShell =
   /** The answer to `signed-out`. */
   | { grove: "signed-in"; ok: boolean };
 
-export const isFramed = window.parent !== window;
+const isFramed = window.parent !== window;
 
 function tell(message: FromPage) {
   if (isFramed) window.parent.postMessage(message, "*");

@@ -5,5 +5,4 @@ web_app(
         "//crates/browse:grove-browse",
         "//crates/grove:grove_bin",
     ],
-    server = "grove-browse",
 )

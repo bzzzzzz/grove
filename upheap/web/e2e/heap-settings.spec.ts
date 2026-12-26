@@ -1,5 +1,5 @@
 // The heap's settings (ux.md, Heap settings): General, Context, Tags, Parameters and Ranking as tabs, each at its own path.
-import { addHeaps, addItem, expect, expectOrder, fillEditor, goTo, openChildHeap, test } from "./fixtures";
+import { addHeaps, addItem, expect, expectOrder, fillEditor, goTo, headers, openChildHeap, test } from "./fixtures";
 
 test("General renames the heap, changes its link name and archives it", async ({ page }) => {
   const heapPath = await openChildHeap(page);
@@ -439,7 +439,7 @@ test("a context saved by someone else meanwhile is shown above the draft, which 
   expect(current.ok()).toBe(true);
   const { version } = await current.json();
   const patched = await page.request.patch(url, {
-    headers: { "x-csrf-protection": "1", "If-Match": `"${version}"` },
+    headers: { ...headers, "If-Match": `"${version}"` },
     data: { context: "Their version" },
   });
   expect(patched.ok()).toBe(true);

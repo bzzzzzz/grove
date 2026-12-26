@@ -6,10 +6,10 @@ import type { Item } from "../api/schema";
 import { compactButtonClass } from "./buttons";
 import { Saving } from "./Saving";
 import { useRegisterDraft, type FlushDraft } from "./contextDraft";
+import { InlineError } from "./ErrorText";
 import { itemProblem } from "./itemProblems";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { PHONE, useMedia } from "./media";
-import { RequestId } from "./RequestId";
 import { Sheet } from "./Sheet";
 import { useToast } from "./UndoToast";
 import { useFocusAfterRender } from "./useFocusAfterRender";
@@ -340,12 +340,7 @@ function ContextForm({
           yours, or Cancel to keep theirs.
         </p>
       )}
-      {error !== null && (
-        <p role="alert" className="text-sm text-overdue-ink">
-          {itemProblem(error)}
-        </p>
-      )}
-      <RequestId error={error} />
+      <InlineError error={error} />
     </div>
   );
 }

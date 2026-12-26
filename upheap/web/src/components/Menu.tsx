@@ -28,14 +28,12 @@ export function MenuPopover({
 export function MenuEntry({
   id,
   icon: Icon,
-  textValue,
   onAction,
   isDisabled,
   children,
 }: {
   id: string;
   icon?: LucideIcon | undefined;
-  textValue?: string;
   onAction?: () => void;
   /** A line that only says something, such as why a choice is missing. */
   isDisabled?: boolean;
@@ -44,7 +42,7 @@ export function MenuEntry({
   return (
     <MenuItem
       id={id}
-      textValue={textValue ?? (typeof children === "string" ? children : undefined)}
+      textValue={typeof children === "string" ? children : undefined}
       onAction={onAction}
       isDisabled={isDisabled}
       className="flex min-h-11 cursor-default items-center gap-3 rounded-lg px-3 text-[15px] outline-none data-[disabled]:text-muted data-[focused]:bg-sunken"

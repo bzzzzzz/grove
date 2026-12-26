@@ -1,8 +1,6 @@
 // Comments on an item (ux.md, The item §18): the thread under the context, and the field that adds to it. Added here
 // as a person would, through the item's own field. Server build only.
-import { expect, fillEditor, isPhone, itemPane, openItem, test } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
+import { expect, fillEditor, headers, isPhone, itemPane, openItem, test } from "./fixtures";
 
 test("a comment is added from the item's field and reads under Comments with its author", async ({
   page,

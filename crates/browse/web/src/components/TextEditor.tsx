@@ -1,13 +1,13 @@
 // A record's text, edited as it is written and saved only when asked, by the button or by ⌘S. It is saved at the revision
 // it was read at, so a change made elsewhere meanwhile is never written over without the person saying so.
-import { ApiError } from "@grove/web-shared/http";
+import { ApiError, messageOf } from "@grove/web-shared/http";
+import { MAC, useWindowKeys } from "@grove/web-shared/keys";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { recordQuery, saveText, sessionQuery, type RecordAnswer } from "../api";
-import { MAC } from "./SearchPalette";
 
 /** A text field knows only LF; a file whose lines end in CRLF gets them back when it is saved. */
 const toField = (text: string) => text.replaceAll("\r\n", "\n");
@@ -65,18 +65,13 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
   const isSignedOut = session.data?.signedIn === false;
   const canSave = isDirty && !hasMoved && !isSignedOut && !save.isPending;
 
-  const onKey = useEffectEvent((event: KeyboardEvent) => {
+  useWindowKeys((event) => {
     if (event.key.toLowerCase() !== "s" || event.shiftKey || event.altKey) return;
     if (MAC ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return;
     // Also with nothing to save, or the browser would offer to save the page.
     event.preventDefault();
     if (canSave) save.mutate();
   });
-  useEffect(() => {
-    const listen = (event: KeyboardEvent) => onKey(event);
-    window.addEventListener("keydown", listen);
-    return () => window.removeEventListener("keydown", listen);
-  }, []);
 
   useBlocker({
     shouldBlockFn: () => isDirty && !window.confirm(DISCARD),
@@ -143,7 +138,7 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
       )}
       {save.isError && problem?.code !== "conflict" && problem?.code !== "signed_out" && (
         <p role="alert" className="text-sm text-overdue-ink">
-          Not saved. {problem?.message ?? "Something went wrong."}
+          Not saved. {messageOf(save.error)}
         </p>
       )}
       {answer.textKind === "markdown" ? (

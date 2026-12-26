@@ -1,25 +1,8 @@
 // What the tests share: for each worker a home of its own, with two graphs made by `grove init` and a configuration
 // naming them, and `grove browse serve` on a free port, which every page of the worker's tests is opened from. The
 // tests of one worker share it, so one that changes a file has a record of its own.
-import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { expect, test as base } from "@playwright/test";
-
-const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-// Where globalSetup.ts leaves them.
-const programs = join(repository, "bazel-bin/crates/browse/web/e2e_programs");
-const serverBinary = process.env.E2E_SERVER_BINARY ?? join(programs, "grove-browse");
-const groveBinary = process.env.GROVE_BIN ?? join(programs, "grove");
-
-/** A 1×1 PNG, so the image has a size once loaded. */
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64",
-);
+import { test as base } from "../../../../web/shared/e2e/csp";
+import { freePorts, PNG, Site } from "../../../../web/shared/e2e/site";
 
 /** A PDF of one page, which says "Hello". */
 const PDF = [
@@ -115,91 +98,32 @@ const FILES: Record<string, string | Buffer> = {
   ].join("\n"),
 };
 
-/** A port nothing listens on at the moment it is asked, picked by the OS. */
-function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      probe.close(() => resolvePort(port));
-    });
-  });
-}
-
-async function waitUntilReady(baseURL: string) {
-  for (let attempt = 0; attempt < 300; attempt++) {
-    try {
-      if ((await fetch(`${baseURL}/api/graphs`)).ok) return;
-    } catch {
-      // Not answering yet.
-    }
-    await new Promise((done) => setTimeout(done, 100));
+class Reader extends Site<"browse"> {
+  protected prepare() {
+    for (const [path, contents] of Object.entries(FILES)) this.write(path, contents);
+    const graphs = ["Notes", "Other", "Work/Plans", "Home/Plans"];
+    for (const graph of graphs) this.grove(["init", graph]);
+    this.write(
+      ".config/typed-graph/config.toml",
+      graphs.map((graph) => `[[graphs]]\nroot = "~/${graph}"\n`).join("") + `[browse]\nport = ${this.ports.browse}\n`,
+    );
   }
-  throw new Error(`the reader at ${baseURL} wasn't ready after 30 s`);
+
+  /** A link that signs in and lands on the page at `path`. */
+  link(path: string): string {
+    return this.pageLink("browse", path);
+  }
 }
 
-export const test = base.extend<
-  { cspViolations: string[] },
-  { server: { baseURL: string; home: string; link: (path: string) => string } }
->({
-  /** The page's console errors about the reader's Content-Security-Policy: the policy is part of the app, so a test
-   * fails if it blocked anything. */
-  cspViolations: [
-    async ({ page }, use) => {
-      const violations: string[] = [];
-      page.on("console", (message) => {
-        if (message.type() === "error" && message.text().includes("Content Security Policy")) {
-          violations.push(message.text());
-        }
-      });
-      await use(violations);
-      expect(violations).toEqual([]);
-    },
-    { auto: true },
-  ],
+export const test = base.extend<object, { server: Reader }>({
   server: [
     // eslint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a function uses from its first parameter.
-    async ({}, use) => {
-      const home = mkdtempSync(join(tmpdir(), "grove-browse-e2e-"));
-      for (const [path, contents] of Object.entries(FILES)) {
-        mkdirSync(dirname(join(home, path)), { recursive: true });
-        writeFileSync(join(home, path), contents);
-      }
-      const graphs = ["Notes", "Other", "Work/Plans", "Home/Plans"];
-      for (const graph of graphs) execFileSync(groveBinary, ["init", join(home, graph)]);
-      const port = await freePort();
-      mkdirSync(join(home, ".config/typed-graph"), { recursive: true });
-      writeFileSync(
-        join(home, ".config/typed-graph/config.toml"),
-        graphs.map((graph) => `[[graphs]]\nroot = "~/${graph}"\n`).join("") + `[browse]\nport = ${port}\n`,
-      );
-      // As the service runs it, but for the Keychain, which the tests leave alone.
-      const env = { ...process.env, HOME: home, GROVE_SECURITY: "files" };
-      const child = spawn(serverBinary, ["serve"], {
-        stdio: ["ignore", "ignore", "inherit"],
-        env: { ...env, GROVE_BIN: groveBinary, GROVE_EXTENSION: "browse" },
-      });
-      /** A link that signs in and lands on the page at `path`. */
-      const link = (path: string) =>
-        execFileSync(groveBinary, ["browse", "url", "--path", path], { env, encoding: "utf8" }).trim();
-      const baseURL = `http://127.0.0.1:${port}`;
-      try {
-        await waitUntilReady(baseURL);
-        await use({ baseURL, home, link });
-      } finally {
-        const exited = new Promise((done) => child.once("exit", done));
-        child.kill("SIGTERM");
-        await exited;
-        rmSync(home, { recursive: true, force: true });
-      }
-    },
+    async ({}, use) => new Reader(await freePorts("browse")).serve(use),
     { scope: "worker", timeout: 60_000 },
   ],
   baseURL: async ({ server }, use) => {
-    await use(server.baseURL);
+    await use(server.baseURL("browse"));
   },
 });
 
-export { expect };
+export { expect } from "@playwright/test";

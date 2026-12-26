@@ -9,7 +9,7 @@ const isObject = (value: unknown): value is Plain =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Shows a `Ref`, the record a link in a field leads to. */
-export type ShowRef = (to: Plain) => ReactNode;
+type ShowRef = (to: Plain) => ReactNode;
 
 export function Value({ value, showRef }: { value: unknown; showRef: ShowRef }): ReactNode {
   if (value === null || value === undefined || value === "") return <span className="text-muted">—</span>;

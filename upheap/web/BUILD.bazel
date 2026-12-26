@@ -7,7 +7,6 @@ web_app(
         "//crates/grove:grove_bin",
         "//upheap/crates/grove-upheap:grove-upheap_bin",
     ],
-    server = "grove-upheap",
     shards = 4,
 )
 

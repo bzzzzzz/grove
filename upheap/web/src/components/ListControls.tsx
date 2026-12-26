@@ -1,5 +1,6 @@
+import { useWindowKeys } from "@grove/web-shared/keys";
 import { SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 
 import type { HeapRef } from "../api/client";
 import type { BlockedLayout, ChildrenMode, Me, RemindersMode, Size, StateMode, Tag } from "../api/schema";
@@ -17,6 +18,7 @@ import {
   SIZES,
   STATE_LABELS,
 } from "./labels";
+import { isPlainKey } from "./listKeys";
 import { PHONE, useMedia } from "./media";
 import { PopoverSheet } from "./PopoverSheet";
 import { Section } from "./Section";
@@ -70,7 +72,7 @@ function useFilterSources(heapRef: HeapRef | undefined, teamSlug: string | undef
  * How many items the view lists (`listed`) and would list without its filters (`total`), when the list says: the one
  * across heaps doesn't.
  */
-export type ListCounts = { listed: number; total: number | undefined };
+type ListCounts = { listed: number; total: number | undefined };
 
 /**
  * The team choice of the list across heaps: `chosen` is the slug in the address, if any. The Filters panel offers the
@@ -121,18 +123,11 @@ export function ListControls({
   const badge = changes + (phone && sortValue(view) !== "priority" ? 1 : 0);
   const close = () => onPanel(null);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing = target?.closest("input, textarea, select, [contenteditable]");
-      if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useWindowKeys((event) => {
+    if (event.key !== "/" || !isPlainKey(event)) return;
+    event.preventDefault();
+    searchRef.current?.focus();
+  });
 
   return (
     <div className="mt-6">
@@ -476,7 +471,7 @@ function NarrowSection({
               onClick={() => onChange({ ...view, tag: toggled(view.tag, tag.id) })}
             >
               {tag.name}
-              {tag.kind === "team" && <TeamMark of="tag" />}
+              {tag.kind === "team" && <TeamMark />}
             </Toggle>
           ))}
         </PanelRow>

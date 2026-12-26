@@ -1,6 +1,7 @@
 // A record, laid out as Upheap lays out a document (DocumentPage.tsx): its title, its text and its children in a column,
 // and on a wide screen what describes it in a rail beside them: its type, its fields and the links that point at it. On a
 // narrower one, and beside a table or a PDF, which take the whole width, those are above and below the text.
+import { useMedia } from "@grove/web-shared/media";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "@tanstack/react-router";
 import { FieldList } from "@grove/web-shared/Fields";
@@ -13,7 +14,6 @@ import { Download, ExternalLink, Pencil } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { blobUrl, frameUrl, namedBlobUrl, pdfUrl, recordQuery, type RecordAnswer } from "../api";
-import { useIsWide } from "../useIsWide";
 import { Children } from "./Children";
 import { isTable, TableText } from "./TableText";
 import { TextEditor } from "./TextEditor";
@@ -190,7 +190,8 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   const { content, aliases = [] } = record;
   // A table or a page of a PDF takes the width there is; text is read best in a narrower column.
   const takesAll = isTable(content?.mediaType) || isPdf(content?.mediaType);
-  const isWide = useIsWide();
+  // Tailwind's `xl`, from which Upheap's document page has its rail too.
+  const isWide = useMedia("(min-width: 80rem)");
   const hasRail = isWide && !takesAll;
   const fields = <FieldList fields={record.fields} showRef={(to) => <RefLink graph={graph} to={to} />} />;
   const hasFields = Object.keys(record.fields ?? {}).length > 0;

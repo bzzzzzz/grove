@@ -1,9 +1,7 @@
-import { expect, expectOrder, itemPane, openItem, row, seed, test } from "./fixtures";
+import { expect, expectOrder, headers, itemPane, openItem, row, seed, test } from "./fixtures";
 import type { Locator, Page } from "@playwright/test";
 
 // Placing an item by hand in the priority list (ux.md, The list): the grip, Alt+↑/↓ and a long press on a phone.
-
-const headers = { "x-csrf-protection": "1" };
 
 /** Three items that rank in this order, the oldest first, and the list open. */
 async function listOfThree(page: Page, heapPath: string) {

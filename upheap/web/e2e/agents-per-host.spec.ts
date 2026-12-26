@@ -2,28 +2,12 @@
 // agent. Nothing in the web app runs a loop, so the claims are made through the API, as a loop would. Server build only.
 import type { Page } from "@playwright/test";
 
-import { expect, seed, test } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
-
-/** `team/heap`, as the queue names a heap. */
-const refOf = (heapPath: string) =>
-  heapPath
-    .split("/")
-    .filter((part) => part !== "" && part !== "teams" && part !== "heaps")
-    .join("/");
+import { expect, headers, openAgents, refOf, seed, test } from "./fixtures";
 
 /** A claim by the agent named `agent`: the first one makes it. */
 async function claim(page: Page, heapPath: string, agent: string) {
   const claimed = await page.request.post("/api/v1/work/runs", { headers, data: { heaps: [refOf(heapPath)], agent } });
   expect(claimed.ok()).toBe(true);
-}
-
-/** Goes to the Agents page through its navigation entry, after a reload so what is read is the server's. */
-async function openAgents(page: Page) {
-  await page.reload();
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
 }
 
 const defaults = (page: Page) => page.getByRole("region", { name: "Default heaps" });

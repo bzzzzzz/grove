@@ -1,3 +1,5 @@
+import { useSettled } from "@grove/web-shared/useSettled";
+import { Centred } from "@grove/web-shared/states";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Ellipsis, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
@@ -14,12 +16,12 @@ import {
 } from "../api/queries/heaps";
 import { heapTags, useTags } from "../api/queries/tags";
 import { compactButtonClass } from "../components/buttons";
+import { PageError } from "../components/ErrorText";
 import { MenuEntry, MenuPopover } from "../components/Menu";
 import { tagChipColor } from "../components/tagColor";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
 import { ProblemText } from "../components/ProblemText";
 import { cardClass, clampWeight, inputClass, introClass, labelClass } from "./settingsForm";
-import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
 
 /** What "Reset all to 10" sets: the weight new heaps start with. */
@@ -75,17 +77,10 @@ export function HeapRankingSettings({ heap: heapRef }: { heap: HeapRef }) {
   // A failed refetch keeps the data, so what is on screen (and any draft in it) stays; the error shows only without it.
   const failure = (!heap.data && heap.error) || (!tags.data && tags.error);
   if (failure) {
-    return (
-      <>
-        <p role="alert" className="py-16 text-center text-overdue-ink">
-          {failure.message}
-        </p>
-        <RequestId error={failure} className="justify-center" />
-      </>
-    );
+    return <PageError error={failure} />;
   }
   if (!heap.data || !tags.data) {
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
   return <RankingForm heapRef={heapRef} heap={heap.data} tags={heapTags(tags.data)} />;
 }
@@ -696,15 +691,4 @@ function toPreviewDraft(
 
 function isBuiltIn(key: string): key is (typeof BUILT_IN)[number]["key"] {
   return BUILT_IN.some((factor) => factor.key === key);
-}
-
-/** `value` once it has stopped changing for `delay` ms, so a slider being dragged asks the server once, not per step. */
-function useSettled<T>(value: T, delay: number): T {
-  const key = JSON.stringify(value);
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(JSON.parse(key) as T), delay);
-    return () => clearTimeout(timer);
-  }, [key, delay]);
-  return settled;
 }

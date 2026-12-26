@@ -1,6 +1,6 @@
 // The list's one Filters panel (ux.md, The list §7), at each width: what the list shows and the filters
 // together, with chips for both, and on a phone the sort inside it.
-import { addItem, expect, expectOrder, isPhone, row, test } from "./fixtures";
+import { addItem, expect, expectOrder, headers, isPhone, row, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 /** Opens the panel: Filters on a tablet or wide screen, Filters & sort on a phone. */
@@ -123,7 +123,6 @@ test("a tag in a row filters the list, a second tag adds to it, and the same tag
   page,
   heapPath,
 }) => {
-  const headers = { "x-csrf-protection": "1" };
   const tag = async (name: string) => {
     const created = await page.request.post(`/api/v1${heapPath}/tags`, { headers, data: { name } });
     expect(created.status()).toBe(201);

@@ -11,19 +11,21 @@ import {
   dayFromToday,
   editContext,
   expect,
+  expectBackKeepsScroll,
   expectOrder,
   field,
   fieldButton,
   fillEditor,
   goTo,
+  headers,
   isPhone,
   itemPane,
   makeTask,
   markDoneFromList,
   moreEntry,
+  openChildHeap,
   openHistory,
   openItem,
-  openChildHeap,
   openMore,
   pick,
   row,
@@ -293,7 +295,7 @@ test("a reader's item has values to read, no Edit, no ⋯, and its link to copy"
   await addItem(page, "Rotate the certs", { effort: "S" });
   await openItem(page, "Rotate the certs");
   const key = new URL(page.url()).pathname.split("/").at(-1) ?? "";
-  const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers: { "x-csrf-protection": "1" } });
+  const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers });
   expect(archived.ok()).toBe(true);
   await page.goto(`${heapPath}/items/${key}`);
   const pane = itemPane(page);
@@ -933,7 +935,7 @@ test("an item is moved to a heap of another team from ⋯", async ({ page, heapP
   await createTeam(page, "Acme");
   const acme = new URL(page.url()).pathname.split("/")[2] ?? "";
   const made = await page.request.post(`/api/v1/teams/${acme}/heaps`, {
-    headers: { "x-csrf-protection": "1" },
+    headers,
     data: { name: "Roadmap" },
   });
   expect(made.status()).toBe(201);
@@ -960,7 +962,6 @@ test("an item is moved to a heap of another team from ⋯", async ({ page, heapP
 test("a note heaps were made from moves only within its team", async ({ page, heapPath }) => {
   await createTeam(page, "Acme");
   const acme = new URL(page.url()).pathname.split("/")[2] ?? "";
-  const headers = { "x-csrf-protection": "1" };
   const made = await page.request.post(`/api/v1/teams/${acme}/heaps`, { headers, data: { name: "Roadmap" } });
   expect(made.status()).toBe(201);
   await page.goto(heapPath);
@@ -1036,7 +1037,7 @@ async function selectItems(page: Page, titles: string[]) {
 /** Adds an item through the API and returns its key and version. */
 async function seedItem(page: Page, heapPath: string, title: string) {
   const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers: { "x-csrf-protection": "1" },
+    headers,
     data: { title, need: "expected" },
   });
   expect(created.status()).toBe(201);
@@ -1102,7 +1103,7 @@ test("a blocked item starts with the others, without a question", async ({ page,
   const blocked = await seedItem(page, heapPath, "Water the plants");
   await seedItem(page, heapPath, "Pull the weeds");
   const patched = await page.request.patch(`/api/v1${heapPath}/items/${blocked.key}`, {
-    headers: { "x-csrf-protection": "1", "if-match": `"${blocked.version}"` },
+    headers: { ...headers, "if-match": `"${blocked.version}"` },
     data: { state: "blocked", blocked_reason: "Waiting for the hose" },
   });
   expect(patched.status()).toBe(200);
@@ -1124,7 +1125,7 @@ test("an item the server refuses is listed and stays selected", async ({ page, h
 
   // Another edit makes the page's copy of one item stale.
   const edited = await page.request.patch(`/api/v1${heapPath}/items/${stale.key}`, {
-    headers: { "x-csrf-protection": "1", "if-match": `"${stale.version}"` },
+    headers: { ...headers, "if-match": `"${stale.version}"` },
     data: { effort: "l" },
   });
   expect(edited.status()).toBe(200);
@@ -1214,7 +1215,7 @@ test("Start on a selection where an agent has an item asks first, and confirming
   const held = await seedItem(page, heapPath, "Water the plants");
   await seedItem(page, heapPath, "Pull the weeds");
   const sent = await page.request.post(`/api/v1${heapPath}/items/${held.key}/turn`, {
-    headers: { "x-csrf-protection": "1" },
+    headers,
     data: { reach: "one", line: null },
   });
   expect(sent.status()).toBe(201);
@@ -1314,7 +1315,7 @@ async function changeElsewhere(page: Page, heapPath: string, patch: Record<strin
   expect(current.ok()).toBe(true);
   const { version } = await current.json();
   const changed = await page.request.patch(address, {
-    headers: { "x-csrf-protection": "1", "If-Match": `"${version}"` },
+    headers: { ...headers, "If-Match": `"${version}"` },
     data: patch,
   });
   expect(changed.ok()).toBe(true);
@@ -1478,7 +1479,6 @@ test("on a phone the sheet of an item closed elsewhere shows the draft and still
 
 /** Makes a task through the API with one step, which has this context, and opens it. */
 async function openTaskWithStep(page: Page, heapPath: string, context?: string) {
-  const headers = { "x-csrf-protection": "1" };
   const created = await page.request.post(`/api/v1${heapPath}/items`, {
     headers,
     data: { title: "Rotate the certs", need: "expected" },
@@ -1537,7 +1537,7 @@ test("a step's context renders as Markdown, and Edit opens its source in a field
 test("a reader sees a step's context rendered and no Edit", async ({ page }) => {
   const heapPath = await openChildHeap(page);
   const steps = await openTaskWithStep(page, heapPath, "Check **all** hosts");
-  const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers: { "x-csrf-protection": "1" } });
+  const archived = await page.request.post(`/api/v1${heapPath}/archive`, { headers });
   expect(archived.ok()).toBe(true);
   await page.reload();
   await steps.getByRole("button", { name: "Show context" }).click();
@@ -1588,7 +1588,7 @@ test("the list keeps its place while items open, switch, walk and close over it"
   const titles = Array.from({ length: 40 }, (_, i) => `Item ${String(i + 1).padStart(2, "0")}`);
   for (const title of titles) {
     const created = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers: { "x-csrf-protection": "1" },
+      headers,
       data: { title, need: "expected" },
     });
     expect(created.status()).toBe(201);
@@ -1647,35 +1647,7 @@ test("the list keeps its place while items open, switch, walk and close over it"
 });
 
 test("the browser's Back from an item leaves the list where it was scrolled beside it", async ({ page, heapPath }) => {
-  for (let i = 1; i <= 40; i++) {
-    const created = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers: { "x-csrf-protection": "1" },
-      data: { title: `Item ${String(i).padStart(2, "0")}`, need: "expected" },
-    });
-    expect(created.status()).toBe(201);
-  }
-  await page.goto(heapPath);
-  const scrollY = () => page.evaluate(() => window.scrollY);
-  await row(page, "Item 30")
-    .locator("[data-row-link]")
-    .evaluate((link) => link.scrollIntoView({ block: "center" }));
-  const opened = await scrollY();
-  expect(opened).toBeGreaterThan(200);
-
-  await openItem(page, "Item 30");
-  await expect.poll(scrollY).toBe(opened);
-  await page.evaluate(() => window.scrollBy(0, -100));
-  await expect.poll(scrollY).toBe(opened - 100);
-  await page.goBack();
-  await expect(itemPane(page)).toHaveCount(0);
-  // Beside the item, the list stays where it is now, as ✕ leaves it; on a phone, where the item covers the list, the
-  // list goes back to where it was when the item opened.
-  await expect.poll(scrollY).toBe(isPhone(page) ? opened : opened - 100);
-
-  // Forward opens the item again, and the browser puts the list back where it was when the item was left.
-  await page.goForward();
-  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Item 30");
-  await expect.poll(scrollY).toBe(opened - 100);
+  await expectBackKeepsScroll(page, heapPath, heapPath);
 });
 
 test("the browser's Back and Forward between two items over the list leave it where it was scrolled", async ({
@@ -1684,7 +1656,7 @@ test("the browser's Back and Forward between two items over the list leave it wh
 }) => {
   const post = async (data: object) => {
     const response = await page.request.post(`/api/v1${heapPath}/items`, {
-      headers: { "x-csrf-protection": "1" },
+      headers,
       data,
     });
     expect(response.status()).toBe(201);
@@ -1732,9 +1704,9 @@ test("a link in the item to another in its heap brings that row into view, selec
   page,
   heapPath,
 }) => {
-  const post = async (path: string, data: object, headers: Record<string, string> = {}) => {
+  const post = async (path: string, data: object, more: Record<string, string> = {}) => {
     const response = await page.request.post(`/api/v1${path}`, {
-      headers: { "x-csrf-protection": "1", ...headers },
+      headers: { ...headers, ...more },
       data,
     });
     expect(response.ok()).toBe(true);
@@ -1778,7 +1750,7 @@ test("a link in the item to another in its heap brings that row into view, selec
   const current = await page.request.get(`/api/v1${heapPath}/items/${note.key}`);
   const { version } = (await current.json()) as { version: number };
   const closed = await page.request.patch(`/api/v1${heapPath}/items/${note.key}`, {
-    headers: { "x-csrf-protection": "1", "if-match": `"${version}"` },
+    headers: { ...headers, "if-match": `"${version}"` },
     data: { state: "done" },
   });
   expect(closed.ok()).toBe(true);
@@ -1809,7 +1781,6 @@ test("a link in the item to another in its heap brings that row into view, selec
 
 /** Makes a task through the API with these steps, in order, and opens it. Returns the Steps region and the item's URL. */
 async function openTaskWithSteps(page: Page, heapPath: string, titles: string[]) {
-  const headers = { "x-csrf-protection": "1" };
   const created = await page.request.post(`/api/v1${heapPath}/items`, {
     headers,
     data: { title: "Rotate the certs", need: "expected" },
@@ -1915,7 +1886,7 @@ test("a move the server refuses goes back, and the reason shows under the steps"
   const current = await page.request.get(item);
   const two = (await current.json()).steps.find((step: { number: number }) => step.number === 2);
   const edited = await page.request.patch(`${item}/steps/2`, {
-    headers: { "x-csrf-protection": "1", "If-Match": `"${two.version}"` },
+    headers: { ...headers, "If-Match": `"${two.version}"` },
     data: { context: "Changed meanwhile" },
   });
   expect(edited.status()).toBe(200);

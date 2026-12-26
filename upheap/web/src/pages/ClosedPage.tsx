@@ -1,3 +1,4 @@
+import { Centred } from "@grove/web-shared/states";
 import { Link } from "@tanstack/react-router";
 import { useId } from "react";
 
@@ -7,12 +8,12 @@ import { useReopenAcrossHeaps, useReopenItem } from "../api/queries/items";
 import { useClosedAcrossHeaps, useClosedItems } from "../api/queries/lists";
 import { useMe } from "../api/queries/me";
 import { acrossSubtitle } from "../components/acrossHeaps";
+import { InlineError, PageError } from "../components/ErrorText";
 import { becameWords, CLOSED_GROUP_LABELS, STATE_LABELS } from "../components/labels";
 import { useUserName } from "../components/userName";
 import { HeapLink, type HeapLabel } from "../components/ItemRow";
 import { HeapNotFound, TeamNotFound } from "../components/NotFound";
 import { teamName } from "../components/teamName";
-import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
 
 /** A closed item on screen: the item, the heap it is in, and what names that heap on the list across heaps. */
@@ -56,11 +57,11 @@ export function ClosedPage({ heap: heapRef }: { heap: HeapRef }) {
   const reopen = useReopenItem(heapRef);
 
   if (closed.isPending) {
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
   if (closed.isError) {
     if (isNotFound(closed.error)) return <HeapNotFound />;
-    return <LoadFailed error={closed.error} />;
+    return <PageError error={closed.error} />;
   }
 
   return (
@@ -85,11 +86,11 @@ export function AllClosedPage({ team }: { team: string | undefined }) {
   const reopen = useReopenAcrossHeaps();
 
   if (closed.isPending) {
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
   if (closed.isError) {
     if (isNotFound(closed.error)) return <TeamNotFound />;
-    return <LoadFailed error={closed.error} />;
+    return <PageError error={closed.error} />;
   }
 
   // The team is named only where the rows are of several: with one chosen, or for a person in one, the heap is enough.
@@ -116,17 +117,6 @@ export function AllClosedPage({ team }: { team: string | undefined }) {
       reopenError={reopen.error}
       more={closed}
     />
-  );
-}
-
-function LoadFailed({ error }: { error: Error }) {
-  return (
-    <>
-      <p role="alert" className="py-16 text-center text-overdue-ink">
-        {error.message}
-      </p>
-      <RequestId error={error} className="justify-center" />
-    </>
   );
 }
 
@@ -165,14 +155,7 @@ function ClosedList({
           onReopen={onReopen}
         />
       ))}
-      {reopenError && (
-        <>
-          <p role="alert" className="mt-2 text-sm text-overdue-ink">
-            {reopenError.message}
-          </p>
-          <RequestId error={reopenError} />
-        </>
-      )}
+      {reopenError && <InlineError error={reopenError} message={reopenError.message} className="mt-2" />}
       {more.hasNextPage && (
         <div className="mt-4 flex justify-center">
           <button

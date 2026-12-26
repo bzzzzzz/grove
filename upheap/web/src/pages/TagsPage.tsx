@@ -1,9 +1,10 @@
+import { Centred } from "@grove/web-shared/states";
 import { Link } from "@tanstack/react-router";
 
 import type { HeapRef } from "../api/client";
 import { useMe } from "../api/queries/me";
 import { useTags } from "../api/queries/tags";
-import { RequestId } from "../components/RequestId";
+import { PageError } from "../components/ErrorText";
 import { teamName } from "../components/teamName";
 import { plural } from "../components/words";
 import { cardTitleClass, introClass } from "./settingsForm";
@@ -22,16 +23,9 @@ export function TagsPage({ heap: heapRef }: { heap: HeapRef }) {
   // A failed refetch keeps the data, so what is on screen (and any draft in it) stays; the error shows only without it.
   if (!tags.data) {
     if (tags.isError) {
-      return (
-        <>
-          <p role="alert" className="py-16 text-center text-overdue-ink">
-            {tags.error.message}
-          </p>
-          <RequestId error={tags.error} className="justify-center" />
-        </>
-      );
+      return <PageError error={tags.error} />;
     }
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
 
   const { heap, allowed_actions, team_tags: teamTags } = tags.data;

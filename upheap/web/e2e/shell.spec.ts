@@ -2,21 +2,23 @@
 // than the screen.
 import type { Locator, Page } from "@playwright/test";
 
+import { expectThemeKept } from "../../../web/shared/e2e/theme";
 import {
   addHeaps,
   addItem,
+  type AppPage,
   closeItem,
   createTeam,
   expect,
   expectFitsWidth,
   goTo,
-  markDoneFromList,
+  headers,
   HEAP_URL,
   itemPane,
+  markDoneFromList,
   openItem,
   row,
   test,
-  type AppPage,
 } from "./fixtures";
 
 // Account last: it belongs to no heap, so it has no heap views to go on from.
@@ -152,7 +154,7 @@ test("the open counts follow items added elsewhere every 30 s", async ({ page, h
   // An item added through the API, as an agent or a teammate would, reaches the count on the next poll, with no
   // reload, focus or write of the person's own.
   const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers: { "x-csrf-protection": "1" },
+    headers,
     data: { title: "Water the plants", need: "expected" },
   });
   expect(created.ok()).toBe(true);
@@ -467,54 +469,8 @@ test("Sign out is on the Account page, not in the navigation", async ({ page }) 
 test("the theme picked on Account holds over a reload and in other tabs, and System follows the device", async ({
   page,
 }) => {
-  await page.emulateMedia({ colorScheme: "light" });
-  const html = page.locator("html");
-  // The canvas token, as the page's background shows it.
-  const canvasOf = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  const light = "rgb(250, 250, 249)";
-  const dark = "rgb(12, 10, 9)";
   await goTo(page, "Account");
-  const theme = page.getByRole("radiogroup", { name: "Theme" });
-  await expect(theme.getByRole("radio", { name: "System" })).toBeChecked();
-  await expect(html).not.toHaveAttribute("data-theme");
-  expect(await canvasOf()).toBe(light);
-  const other = await page.context().newPage();
-  await other.emulateMedia({ colorScheme: "light" });
-  await other.goto(page.url());
-
-  await theme.getByRole("radio", { name: "Dark" }).click();
-  await expect(html).toHaveAttribute("data-theme", "dark");
-  expect(await canvasOf()).toBe(dark);
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("dark");
-  // Pressing the picked theme again keeps it: there's always one.
-  await theme.getByRole("radio", { name: "Dark" }).click();
-  await expect(theme.getByRole("radio", { name: "Dark" })).toBeChecked();
-  await expect(other.locator("html")).toHaveAttribute("data-theme", "dark");
-  await other.close();
-
-  // Dark before the app runs, so a reload doesn't flash light first.
-  await page.route("**/assets/*.js", (route) => route.abort());
-  await page.reload();
-  await expect(html).toHaveAttribute("data-theme", "dark");
-  // On <html> itself too, so the browser's own canvas is dark before the CSS loads.
-  await expect(html).toHaveCSS("color-scheme", "dark");
-  expect(await page.evaluate(() => document.documentElement.style.colorScheme)).toBe("dark");
-  expect(await canvasOf()).toBe(dark);
-  await page.unrouteAll();
-  await page.reload();
-  await expect(theme.getByRole("radio", { name: "Dark" })).toBeChecked();
-
-  // Light holds on a dark device, and System follows the device again.
-  await page.emulateMedia({ colorScheme: "dark" });
-  await theme.getByRole("radio", { name: "Light" }).click();
-  await expect(html).toHaveAttribute("data-theme", "light");
-  expect(await canvasOf()).toBe(light);
-  await theme.getByRole("radio", { name: "System" }).click();
-  await expect(html).not.toHaveAttribute("data-theme");
-  await expect(html).not.toHaveAttribute("style", /color-scheme/);
-  expect(await canvasOf()).toBe(dark);
-  await page.emulateMedia({ colorScheme: "light" });
-  expect(await canvasOf()).toBe(light);
+  await expectThemeKept(page, async () => page.getByRole("radiogroup", { name: "Theme" }));
 });
 
 /** The bar the heap's views are in at this width: the phone's tabs, or the sidebar or rail. */
@@ -620,7 +576,6 @@ test("on a phone, the rows' chips and buttons scroll under the top bar and the t
   heapPath,
 }) => {
   test.skip(!isPhone(page), "Only a phone has the sticky top bar and the tabs.");
-  const headers = { "x-csrf-protection": "1" };
   const tag = await page.request.post(`/api/v1${heapPath}/tags`, { headers, data: { name: "infra" } });
   expect(tag.status()).toBe(201);
   const tagId = (await tag.json()).id as string;

@@ -1,8 +1,6 @@
 // A document's Show changes view: the version on screen against an older one, each block marked in place. Published
 // through the API as the CLI does. Server build only.
-import { expect, isPhone, test } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
+import { expect, headers, isPhone, test } from "./fixtures";
 
 const STEADY = ["Steady one.", "Steady two.", "Steady three.", "Steady four."];
 const FLOW = (start: string, end: string) =>

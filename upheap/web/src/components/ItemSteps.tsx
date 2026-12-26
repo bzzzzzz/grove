@@ -1,4 +1,4 @@
-import { Markdown } from "@grove/web-shared/Markdown";
+import { linkClass, Markdown } from "@grove/web-shared/Markdown";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowDown,
@@ -18,12 +18,11 @@ import { Button, Checkbox, Menu, MenuTrigger } from "react-aria-components";
 import type { HeapRef } from "../api/client";
 import type { Item, Step, StepPatch } from "../api/schema";
 import { useAddStep, useUpdateStep } from "../api/queries/steps";
-import { compactButtonClass } from "./buttons";
-import { itemProblem } from "./itemProblems";
+import { compactButtonClass, editorBoxClass } from "./buttons";
+import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { MenuEntry, MenuPopover } from "./Menu";
 import { useOverListLink } from "./overList";
-import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
 import { sectionHeadingClass } from "./sectionHeading";
 import { useDragToReorder, type GripProps } from "./useDragToReorder";
@@ -155,14 +154,7 @@ export function ItemSteps({ heapRef, item }: { heapRef: HeapRef; item: Item }) {
           }
         />
       )}
-      {failed?.error && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {itemProblem(failed.error)}
-          </p>
-          <RequestId error={failed.error} />
-        </>
-      )}
+      <InlineError error={failed?.error} />
     </section>
   );
 }
@@ -402,7 +394,7 @@ function StepRow({
                   }
                 });
               }}
-              className="min-h-14 w-full rounded-lg border border-line bg-surface focus-within:border-accent"
+              className={editorBoxClass}
             />
           ) : (
             <>
@@ -429,7 +421,7 @@ function StepRow({
                 to="/teams/$team/heaps/$heap/items/$item"
                 params={{ team: step.origin.heap.team_slug, heap: step.origin.heap.slug, item: step.origin.key }}
                 {...overList({ team: step.origin.heap.team_slug, heap: step.origin.heap.slug }, step.origin.key)}
-                className="text-accent-ink underline"
+                className={linkClass}
               >
                 “{step.origin.title}”, a {step.origin.kind}
               </Link>

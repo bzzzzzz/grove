@@ -1,3 +1,4 @@
+import { Centred } from "@grove/web-shared/states";
 import { linkClass, Markdown } from "@grove/web-shared/Markdown";
 import { Link, Outlet } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
@@ -12,6 +13,7 @@ import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { HistoryDisclosure } from "../components/AuditHistory";
 import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
+import { PageError } from "../components/ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { heapsUnder, treeOrder } from "../components/heapTree";
 import { NameForm } from "../components/NameForm";
@@ -19,7 +21,6 @@ import { NewHeapLink } from "../components/NewHeapLink";
 import { PopoverSheet } from "../components/PopoverSheet";
 import { ProblemText, problemMessage } from "../components/ProblemText";
 import { cardClass, cardTitleClass, inputClass, nameFormClasses } from "./settingsForm";
-import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
 import { SheetChoice } from "../components/Sheet";
 import { Switch } from "../components/Switch";
@@ -82,16 +83,9 @@ export function HeapGeneralSettings({ heap: heapRef }: { heap: HeapRef }) {
   // A failed refetch keeps the data, so what is on screen (and any draft in it) stays; the error shows only without it.
   if (!heap.data) {
     if (heap.isError) {
-      return (
-        <>
-          <p role="alert" className="py-16 text-center text-overdue-ink">
-            {heap.error.message}
-          </p>
-          <RequestId error={heap.error} className="justify-center" />
-        </>
-      );
+      return <PageError error={heap.error} />;
     }
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
 
   const data = heap.data;
@@ -328,11 +322,7 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
           {parent ? (
             <>
               Under{" "}
-              <Link
-                to="/teams/$team/heaps/$heap"
-                params={{ team, heap: parent.slug }}
-                className="text-accent-ink underline"
-              >
+              <Link to="/teams/$team/heaps/$heap" params={{ team, heap: parent.slug }} className={linkClass}>
                 {parent.name}
               </Link>
             </>
@@ -347,11 +337,7 @@ function ParentCard({ team, heap, canSet }: { team: string; heap: Heap; canSet: 
           {children.map((child, at) => (
             <Fragment key={child.id}>
               {at > 0 && ", "}
-              <Link
-                to="/teams/$team/heaps/$heap"
-                params={{ team, heap: child.slug }}
-                className="text-accent-ink underline"
-              >
+              <Link to="/teams/$team/heaps/$heap" params={{ team, heap: child.slug }} className={linkClass}>
                 {child.name}
               </Link>
             </Fragment>
@@ -500,16 +486,9 @@ export function HeapContextSettings({ heap: heapRef }: { heap: HeapRef }) {
   // A failed refetch keeps the data; the error shows only without it.
   if (!heap.data) {
     if (heap.isError) {
-      return (
-        <>
-          <p role="alert" className="py-16 text-center text-overdue-ink">
-            {heap.error.message}
-          </p>
-          <RequestId error={heap.error} className="justify-center" />
-        </>
-      );
+      return <PageError error={heap.error} />;
     }
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
   const data = heap.data;
   return (
@@ -521,7 +500,7 @@ export function HeapContextSettings({ heap: heapRef }: { heap: HeapRef }) {
             to="/teams/$team/heaps/$heap/items/$item"
             params={{ team: data.origin.heap.team_slug, heap: data.origin.heap.slug, item: data.origin.key }}
             search={true}
-            className="text-accent-ink underline"
+            className={linkClass}
           >
             “{data.origin.title}”, a note in {data.origin.heap.name}
           </Link>
@@ -662,18 +641,7 @@ function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canE
             Add a link
           </button>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button
-              type="submit"
-              disabled={update.isPending}
-              aria-busy={update.isPending || undefined}
-              className={`${compactButtonClass.primary} max-sm:flex-1`}
-            >
-              <Saving pending={update.isPending} />
-              Save
-            </button>
-            <button type="button" onClick={close} className={`${compactButtonClass.quiet} max-sm:flex-1`}>
-              Cancel
-            </button>
+            <SaveOrCancel pending={update.isPending} onCancel={close} />
             {update.error instanceof ApiProblem && update.error.code === "version_conflict" ? (
               <p role="alert" className="basis-full text-sm text-overdue-ink">
                 Someone else changed this heap meanwhile. Save again to replace their links with yours.
@@ -788,18 +756,7 @@ function HeapContextCard({ team, heap, canEdit }: { team: string; heap: Heap; ca
             autoFocus
             className="min-h-48 w-full rounded-lg border border-line bg-surface focus-within:border-accent"
           />
-          <button
-            type="submit"
-            disabled={update.isPending}
-            aria-busy={update.isPending || undefined}
-            className={`${compactButtonClass.primary} max-sm:flex-1`}
-          >
-            <Saving pending={update.isPending} />
-            Save
-          </button>
-          <button type="button" onClick={close} className={`${compactButtonClass.quiet} max-sm:flex-1`}>
-            Cancel
-          </button>
+          <SaveOrCancel pending={update.isPending} onCancel={close} />
           {contextChanged ? (
             <p role="alert" className="basis-full text-sm text-overdue-ink">
               Someone else changed the context while you were editing. Their version is above; Save again to replace it
@@ -843,5 +800,25 @@ function HeapContextCard({ team, heap, canEdit }: { team: string; heap: Heap; ca
         </>
       )}
     </section>
+  );
+}
+
+/** The buttons of a card's form, each half the width on a phone. */
+function SaveOrCancel({ pending, onCancel }: { pending: boolean; onCancel: () => void }) {
+  return (
+    <>
+      <button
+        type="submit"
+        disabled={pending}
+        aria-busy={pending || undefined}
+        className={`${compactButtonClass.primary} max-sm:flex-1`}
+      >
+        <Saving pending={pending} />
+        Save
+      </button>
+      <button type="button" onClick={onCancel} className={`${compactButtonClass.quiet} max-sm:flex-1`}>
+        Cancel
+      </button>
+    </>
   );
 }

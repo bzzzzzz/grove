@@ -3,9 +3,7 @@
 // build only.
 import type { Locator, Page } from "@playwright/test";
 
-import { closeItem, expect, isPhone, itemPane, row, test } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
+import { closeItem, expect, headers, isPhone, itemPane, row, test } from "./fixtures";
 
 type Seed = {
   kind: "question" | "request";

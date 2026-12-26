@@ -1,3 +1,4 @@
+import { Centred } from "@grove/web-shared/states";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
@@ -13,7 +14,8 @@ import {
   useRemoveAgentHeap,
 } from "../api/queries/agentHeaps";
 import { useMe, useResults } from "../api/queries/me";
-import { compactButtonClass } from "../components/buttons";
+import { compactButtonClass, textLinkClass } from "../components/buttons";
+import { PageError } from "../components/ErrorText";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { itemProblem } from "../components/itemProblems";
 import { MenuEntry, MenuHeading, MenuPopover } from "../components/Menu";
@@ -42,7 +44,7 @@ function ItemLink({
       state={(prev) => ({ ...prev, closesBack: true })}
       data-row-link={row.item.key}
       // A finger gets a 44 px target: padding on an inline link grows what it catches without changing the line.
-      className="font-medium text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:py-4"
+      className={`font-medium ${textLinkClass} pointer-coarse:py-4`}
     >
       {row.item.title}
     </Link>
@@ -107,14 +109,9 @@ export function AgentsPage() {
         </div>
       )}
       {pending ? (
-        <p className="py-16 text-center text-muted">Loading…</p>
+        <Centred>Loading…</Centred>
       ) : failed ? (
-        <>
-          <p role="alert" className="py-16 text-center text-overdue-ink">
-            {results.error?.message}
-          </p>
-          <RequestId error={results.error} className="justify-center" />
-        </>
+        <PageError error={results.error} />
       ) : rows.length === 0 ? (
         <div className="py-16 text-center">
           <p>No agent has finished anything yet.</p>

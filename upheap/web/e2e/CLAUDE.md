@@ -30,7 +30,7 @@ what only the new state shows, such as the Reopen button.
   guessed number of frames, racing React Aria's own focus restore after an overlay closes. Fix the app, not the test:
   move focus after the render (`useFocusAfterRender` in `web/src/components/useFocusAfterRender.ts`), not on a timer
   ([engineering-principles.md](../../../docs/dev/upheap/engineering-principles.md), TypeScript and React, Components).
-- Each test starts a server of its own (`fixtures.ts`, `startServer.mjs`), with one person and a graph made for it, so
+- Each test starts a server of its own (`fixtures.ts`), with one person and a graph made for it, so
   tests run in parallel and share nothing; pages that list everything of the person's (All items, Waiting for me,
   Agents) see only that test's data
   ([engineering-principles.md](../../../docs/dev/upheap/engineering-principles.md), TypeScript and React, Tests).

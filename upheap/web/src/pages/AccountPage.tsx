@@ -1,17 +1,19 @@
+import { THEMES } from "@grove/web-shared/theme";
 import { useNavigate } from "@tanstack/react-router";
 import { useId } from "react";
-import type { ItemOpening } from "../api/schema";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 
+import type { ItemOpening } from "../api/schema";
 import { useSignOut } from "../api/queries/auth";
 import { useMe, useSetItemOpening, useUpdateMe } from "../api/queries/me";
+import { AccountCard } from "../components/AccountCard";
 import { HistoryCard } from "../components/AccountHistory";
 import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
 import { NameForm, type NameFormClasses } from "../components/NameForm";
 import { ProblemText } from "../components/ProblemText";
 import { PersonalTokensSection } from "../components/PersonalTokens";
-import { useTheme, type Theme } from "../components/theme";
+import { useTheme } from "../components/theme";
 import { Saving } from "../components/Saving";
 
 /** The display name form in the design tokens, its buttons the size of the Your data confirm's. */
@@ -21,12 +23,6 @@ const nameFormClasses: NameFormClasses = {
   cancel: compactButtonClass.quiet,
   problem: "text-overdue-ink",
 };
-
-const themes: readonly { id: Theme; label: string }[] = [
-  { id: "system", label: "System" },
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
-];
 
 const itemOpenings: readonly { id: ItemOpening; label: string }[] = [
   { id: "pane", label: "Beside the list" },
@@ -50,10 +46,7 @@ export function AccountPage() {
     <main>
       <h1 className="mt-6 mb-4 text-[22px] font-semibold tracking-[-0.015em]">Account</h1>
       <div className="flex flex-col gap-6">
-        <section aria-labelledby="profile" className="rounded-[14px] border border-line bg-surface p-5">
-          <h2 id="profile" className="text-base font-semibold">
-            Profile
-          </h2>
+        <AccountCard id="profile" title="Profile">
           <dl className="mt-4 flex flex-col gap-4">
             <div>
               <dt className="mb-1.5 text-sm font-medium text-ink">Display name</dt>
@@ -73,7 +66,7 @@ export function AccountPage() {
               <dd className="text-sm break-words text-ink-soft">{user.email}</dd>
             </div>
           </dl>
-        </section>
+        </AccountCard>
         <AppearanceSection itemOpening={me.item_opening} />
         <PersonalTokensSection />
         <HistoryCard />
@@ -98,83 +91,85 @@ export function AccountPage() {
 }
 
 /**
- * The theme for this browser, and how items open, which the account keeps on the server. Unlike ChoiceButtons,
- * pressing the picked button again keeps it: each has always one value, and System is the way back to none.
+ * The theme for this browser, and how items open, which the account keeps on the server. System is the way back to no
+ * theme picked.
  */
 function AppearanceSection({ itemOpening }: { itemOpening: ItemOpening }) {
   const [theme, setTheme] = useTheme();
   const setItemOpening = useSetItemOpening();
+  return (
+    <AccountCard id="appearance" title="Appearance">
+      <PickOne
+        label="Theme"
+        hint="System follows your device. Kept in this browser only."
+        options={THEMES}
+        value={theme}
+        onChange={setTheme}
+      />
+      <PickOne
+        label="Open items"
+        hint="On a tablet or a wide screen. A phone always shows the item as a sheet."
+        options={itemOpenings}
+        value={itemOpening}
+        onChange={(opening) => setItemOpening.mutate(opening)}
+        error={setItemOpening.error}
+      />
+    </AccountCard>
+  );
+}
+
+/**
+ * One value out of a few, which always has one: unlike ChoiceButtons, pressing the picked button again keeps it.
+ */
+function PickOne<T extends string>({
+  label,
+  hint,
+  options,
+  value,
+  onChange,
+  error = null,
+}: {
+  label: string;
+  hint: string;
+  options: readonly { id: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  error?: Error | null;
+}) {
   const labelId = useId();
   const hintId = useId();
-  const openingLabelId = useId();
-  const openingHintId = useId();
   return (
-    <section aria-labelledby="appearance" className="rounded-[14px] border border-line bg-surface p-5">
-      <h2 id="appearance" className="text-base font-semibold">
-        Appearance
-      </h2>
-      <div className="mt-4 flex flex-col gap-1.5">
-        <span id={labelId} className="text-sm font-medium text-ink">
-          Theme
-        </span>
-        <ToggleButtonGroup
-          aria-labelledby={labelId}
-          selectionMode="single"
-          disallowEmptySelection
-          selectedKeys={[theme]}
-          onSelectionChange={(keys) => {
-            const [picked] = [...keys];
-            if (picked !== undefined) setTheme(String(picked) as Theme);
-          }}
-          className="grid max-w-xs auto-cols-fr grid-flow-col gap-1"
-        >
-          {themes.map((option) => (
-            <ToggleButton
-              key={option.id}
-              id={option.id}
-              // On each button: the group passes no `aria-describedby` on.
-              aria-describedby={hintId}
-              className={`${choiceButtonClass} rounded-lg`}
-            >
-              {option.label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-        <span id={hintId} className="text-xs text-muted">
-          System follows your device. Kept in this browser only.
-        </span>
-      </div>
-      <div className="mt-4 flex flex-col gap-1.5">
-        <span id={openingLabelId} className="text-sm font-medium text-ink">
-          Open items
-        </span>
-        <ToggleButtonGroup
-          aria-labelledby={openingLabelId}
-          selectionMode="single"
-          disallowEmptySelection
-          selectedKeys={[itemOpening]}
-          onSelectionChange={(keys) => {
-            const [picked] = [...keys];
-            if (picked !== undefined) setItemOpening.mutate(String(picked) as ItemOpening);
-          }}
-          className="grid max-w-xs auto-cols-fr grid-flow-col gap-1"
-        >
-          {itemOpenings.map((option) => (
-            <ToggleButton
-              key={option.id}
-              id={option.id}
-              aria-describedby={openingHintId}
-              className={`${choiceButtonClass} rounded-lg`}
-            >
-              {option.label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-        <span id={openingHintId} className="text-xs text-muted">
-          On a tablet or a wide screen. A phone always shows the item as a sheet.
-        </span>
-        <ProblemText error={setItemOpening.error} className="text-overdue-ink" />
-      </div>
-    </section>
+    <div className="mt-4 flex flex-col gap-1.5">
+      <span id={labelId} className="text-sm font-medium text-ink">
+        {label}
+      </span>
+      <ToggleButtonGroup
+        aria-labelledby={labelId}
+        selectionMode="single"
+        disallowEmptySelection
+        selectedKeys={[value]}
+        onSelectionChange={(keys) => {
+          const [picked] = [...keys];
+          if (picked !== undefined) onChange(String(picked) as T);
+        }}
+        className="grid max-w-xs auto-cols-fr grid-flow-col gap-1"
+      >
+        {options.map((option) => (
+          <ToggleButton
+            key={option.id}
+            id={option.id}
+            // On each button: the group passes no `aria-describedby` on.
+            aria-describedby={hintId}
+            className={`${choiceButtonClass} rounded-lg`}
+          >
+            {option.label}
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+      <span id={hintId} className="text-xs text-muted">
+        {hint}
+      </span>
+      <ProblemText error={error} className="text-overdue-ink" />
+    </div>
   );
 }

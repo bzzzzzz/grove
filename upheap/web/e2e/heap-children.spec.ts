@@ -2,9 +2,7 @@
 // under it, each named by its heap, at each width.
 import type { Page } from "@playwright/test";
 
-import { closeItem, expect, isPhone, itemPane, markDoneFromList, row, test } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
+import { closeItem, expect, headers, isPhone, itemPane, markDoneFromList, row, test } from "./fixtures";
 
 /** Makes a heap in the team of `heapPath`, under `parent` if given, and returns its ID and address in the app. */
 async function makeHeap(page: Page, heapPath: string, name: string, parent?: { id: string }) {

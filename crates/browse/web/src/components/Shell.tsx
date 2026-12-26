@@ -1,12 +1,13 @@
 // The reader's shell, in Upheap's look (docs/dev/upheap/ux.md, Layout): on a wide screen a sidebar with the graph
 // switcher and the tree beside the record; on a phone a bar at the top, whose button opens the tree as a drawer.
+import { MAC } from "@grove/web-shared/keys";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Menu, Search, X } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import { useChanges, useGraphs } from "../api";
 import { RecordPage } from "./RecordPage";
-import { MAC, SearchPalette, useSearchShortcut } from "./SearchPalette";
+import { SearchPalette, useSearchShortcut } from "./SearchPalette";
 import { ThemeSetting } from "./ThemeSetting";
 import { Tree } from "./Tree";
 

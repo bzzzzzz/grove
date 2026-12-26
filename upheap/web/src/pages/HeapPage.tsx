@@ -1,7 +1,9 @@
+import { MAC } from "@grove/web-shared/keys";
+import { Centred } from "@grove/web-shared/states";
 import { Link, type LinkProps, type NavigateOptions } from "@tanstack/react-router";
 import { ChevronRight, Layers } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 
 import { ApiProblem, isNotFound, requestIdOf, type HeapRef } from "../api/client";
 import type { HeapSummary, Item, ItemPatchRequest, RankedItem, RankedList } from "../api/schema";
@@ -14,14 +16,7 @@ import { useConfirmAgentStateChange } from "../components/agentConfirm";
 import { AddItem } from "../components/AddItem";
 import { compactButtonClass } from "../components/buttons";
 import { HeapContextLink } from "../components/HeapContextLink";
-import {
-  ComingRow,
-  focusFirstRow,
-  ItemRow,
-  useRefocusStartedRow,
-  type ChangeState,
-  type RowFilters,
-} from "../components/ItemRow";
+import { ComingRow, ItemRow, useRefocusStartedRow, type ChangeState, type RowFilters } from "../components/ItemRow";
 import { STATE_LABELS } from "../components/labels";
 import { ItemPane, useFullScreenShown, useOpensFullScreen } from "../components/ItemPane";
 import { useListSearch } from "../components/listSearch";
@@ -48,7 +43,8 @@ import {
   viewChanges,
   type ListSearch,
 } from "../components/listView";
-import { Kbd, MAC } from "../components/Kbd";
+import { Kbd } from "../components/Kbd";
+import { useListKeys } from "../components/listKeys";
 import { HeapNotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
 
@@ -126,25 +122,7 @@ export function HeapPage({
     setAnchor(id);
   };
 
-  // The list's keys (ux.md, The list §4): the arrows start on the first row when nothing has the focus, and
-  // Escape closes the open item, or leaves select mode. The rows handle the arrows, `x` and `s` themselves.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "ArrowDown" && document.activeElement === document.body) {
-        event.preventDefault();
-        focusFirstRow();
-      } else if (event.key === "Escape" && selecting && !document.querySelector("[role=dialog]")) {
-        event.preventDefault();
-        leaveSelecting();
-      } else if (event.key === "Escape" && closeItem && !document.querySelector("[role=dialog]")) {
-        event.preventDefault();
-        closeItem();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [closeItem, selecting, leaveSelecting]);
+  useListKeys(selecting ? leaveSelecting : closeItem);
 
   // The heap of the open item: this one's, or the heap under it that `in` names, which a stale `in` doesn't find.
   const openHeapId =
@@ -320,7 +298,7 @@ function ListPage({
   const self = teamHeaps?.find((heap) => heap.slug === heapRef.heap);
   const hasChildren = self !== undefined && directChildren(teamHeaps, self.id).length > 0;
   if (list.isPending) {
-    return <p className="py-16 text-center text-muted">Loading…</p>;
+    return <Centred>Loading…</Centred>;
   }
 
   const controls = (

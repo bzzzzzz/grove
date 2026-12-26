@@ -1,6 +1,7 @@
 // The app shell at each width (ux.md, Layout): a sidebar on a wide screen, a rail on a tablet, and on a
 // phone the heap name at the top with tabs at the bottom. Each part shows at its own widths through CSS alone, so
 // the layout never waits for script to measure the screen.
+import { MAC, useWindowKeys } from "@grove/web-shared/keys";
 import {
   Link,
   Outlet,
@@ -40,7 +41,7 @@ import { useMe, usePolledMe, useWaiting } from "../api/queries/me";
 import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { AddItemDialog, OVERLAY } from "../components/AddItem";
 import { FindPalette } from "../components/FindPalette";
-import { Kbd, MAC, WIDE_HINT } from "../components/Kbd";
+import { Kbd, WIDE_HINT } from "../components/Kbd";
 import { KeysHelp } from "../components/KeysHelp";
 import { ConnectionBanner } from "../components/ConnectionBanner";
 import { readRecentHeaps, recordRecentHeap } from "../components/heapSwitcherStorage";
@@ -48,6 +49,7 @@ import { acrossLabel, useAcrossHeaps } from "../components/acrossHeaps";
 import { HeapContextLink } from "../components/HeapContextLink";
 import { HeapPath } from "../components/HeapPath";
 import { HeapSwitcher, openItemCount } from "../components/HeapSwitcher";
+import { isPlainKey } from "../components/listKeys";
 import { useListSearch, ListSearchProvider } from "../components/listSearch";
 import { Logo } from "../components/Logo";
 import { useKeyboardInset, usePhoneTabsHeight } from "../components/media";
@@ -107,25 +109,16 @@ export function AppLayout() {
     router.history.back();
   };
   const [addingFrom, setAddingFrom] = useState<{ heap: HeapRef; title: string } | null>(null);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      // ⌘K (Ctrl K off a Mac) works in fields too, and not over another dialog, the palette itself included.
-      if ((MAC ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        if (!document.querySelector(OVERLAY)) openFind();
-        return;
-      }
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable]")) return;
-      if (event.key === "?") {
-        event.preventDefault();
-        setHelpOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [openFind]);
+  useWindowKeys((event) => {
+    // ⌘K (Ctrl K off a Mac) works in fields too, and not over another dialog, the palette itself included.
+    if ((MAC ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (!document.querySelector(OVERLAY)) openFind();
+    } else if (event.key === "?" && !event.defaultPrevented && isPlainKey(event)) {
+      event.preventDefault();
+      setHelpOpen(true);
+    }
+  });
 
   return (
     // On a wide screen the shell is one centred block, at most the sidebar plus the content column plus the item

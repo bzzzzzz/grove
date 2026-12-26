@@ -3,21 +3,9 @@
 // is made through the API, as a loop would: claim, then finish with a failure, three times. Server build only.
 import type { Locator, Page } from "@playwright/test";
 
-import { addToAgentHeaps, expect, isPhone, itemPane, openHistory, row, test } from "./fixtures";
+import { expect, headers, isPhone, itemPane, openHistory, refOf, row, test } from "./fixtures";
 
 // A claim names the test's heap, and gives work only from the account's agent heaps.
-test.beforeEach(async ({ page, heapPath }) => {
-  await addToAgentHeaps(page, heapPath);
-});
-
-const headers = { "x-csrf-protection": "1" };
-
-/** `team/heap`, as the queue names a heap. */
-const refOf = (heapPath: string) =>
-  heapPath
-    .split("/")
-    .filter((part) => part !== "" && part !== "teams" && part !== "heaps")
-    .join("/");
 
 /** Adds a note and sends it to an agent through the API. Returns its key, its ID and its API address. */
 async function seed(page: Page, heapPath: string, title: string, need = "expected") {

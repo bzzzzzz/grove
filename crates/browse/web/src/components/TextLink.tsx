@@ -45,7 +45,7 @@ function Unresolved({ children, why }: { children?: ReactNode; why: string }) {
 }
 
 /** A link by name, to the one record that has it. */
-export function NameLink({ graph, name, children }: { graph: string; name: string; children?: ReactNode }) {
+function NameLink({ graph, name, children }: { graph: string; name: string; children?: ReactNode }) {
   const found = useQuery(resolveQuery(graph, name));
   if (found.data) return <RecordLink graph={graph} path={found.data} children={children} />;
   if (found.isPending) return <span>{children}</span>;

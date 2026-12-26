@@ -5,9 +5,10 @@ import type { HeapRef } from "../api/client";
 import type { Item, ItemState, Reach } from "../api/schema";
 import { useChangeStates } from "../api/queries/items";
 import { useSendToAgent } from "../api/queries/turns";
-import { ConfirmDialog, takesBack } from "./agentConfirm";
-import { compactButtonClass } from "./buttons";
-import { fieldClass, focusClass, HowFar, labelClass } from "./ItemTurn";
+import { takesBack } from "./agentConfirm";
+import { compactButtonClass, fieldLabelClass, focusClass } from "./buttons";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { fieldClass, HowFar } from "./ItemTurn";
 import { itemProblem } from "./itemProblems";
 import { PopoverSheet } from "./PopoverSheet";
 import { RequestId } from "./RequestId";
@@ -111,7 +112,7 @@ function SendToAgentForm({
         <HowFar value="all_the_way">All the way</HowFar>
       </RadioGroup>
       <TextField value={line} onChange={(value) => onDraft({ ...draft, line: value })} className="flex flex-col gap-1">
-        <Label className={labelClass}>A line for the agent (optional)</Label>
+        <Label className={fieldLabelClass}>A line for the agent (optional)</Label>
         <TextArea rows={3} className={fieldClass} />
       </TextField>
       <div className="flex gap-2 max-sm:grid max-sm:grid-cols-2">

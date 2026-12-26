@@ -51,8 +51,8 @@ export function FieldFrame({
 }
 
 /**
- * One value out of a few, as a row of buttons: effort and impact sizes, a parameter's options. Pressing the picked
- * button again clears it, so "unset" needs no button of its own. `hint` goes under the buttons.
+ * One value out of a few, as a row of buttons: effort and impact sizes. Pressing the picked
+ * button again clears it, so "unset" needs no button of its own.
  */
 export function ChoiceButtons<T extends string>({
   label,
@@ -61,7 +61,6 @@ export function ChoiceButtons<T extends string>({
   onChange,
   disabled,
   layout = "stack",
-  hint,
 }: {
   label: ReactNode;
   options: readonly { id: T; label: string }[];
@@ -69,10 +68,8 @@ export function ChoiceButtons<T extends string>({
   onChange: (value: T | null) => void;
   disabled?: boolean;
   layout?: FieldLayout;
-  hint?: ReactNode;
 }) {
   const labelId = useId();
-  const hintId = useId();
   const onSelectionChange = (keys: Set<Key>) => {
     const [picked] = [...keys];
     onChange(picked === undefined ? null : (String(picked) as T));
@@ -93,19 +90,12 @@ export function ChoiceButtons<T extends string>({
           <ToggleButton
             key={option.id}
             id={option.id}
-            // On each button: the group passes no `aria-describedby` on.
-            aria-describedby={hint ? hintId : undefined}
             className={`${choiceButtonClass} rounded-lg ${grid ? "min-w-11" : "px-1"}`}
           >
             {option.label}
           </ToggleButton>
         ))}
       </ToggleButtonGroup>
-      {hint && (
-        <span id={hintId} className="text-xs text-muted">
-          {hint}
-        </span>
-      )}
     </FieldFrame>
   );
 }

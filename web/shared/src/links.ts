@@ -1,7 +1,7 @@
 // Links and images in a record's text, read as model-spec.md's "Links in text" says.
 
 /** Where a link written in the text goes. */
-export type Target =
+type Target =
   | { kind: "record"; path: string; or?: string }
   | { kind: "name"; name: string }
   | { kind: "anchor"; href: string }
@@ -37,7 +37,7 @@ function walk(base: string[], segments: string[]): string {
  * itself when it is a folder and else its home parent. Percent-decoded, with anything after a `#` or a `?` dropped.
  * A blob's extension may stay: `grove` finds `Beta.md` as the record `Beta` (model-spec.md, paths, rule 7).
  */
-export function resolvePath(address: string, base: string): string {
+function resolvePath(address: string, base: string): string {
   const path = address.replace(/[#?].*$/, "");
   const segments = path.split("/").map(decode);
   return walk(path.startsWith("/") ? [] : base.split("/").filter(Boolean), segments);
@@ -79,7 +79,7 @@ export function readTarget(href: string, base: string): Target {
 }
 
 /** Where an image in the text loads from: a record by path, or by name for an embed `![[photo.png]]`. */
-export type ImageTarget = { path: string; or?: string } | { name: string };
+type ImageTarget = { path: string; or?: string } | { name: string };
 
 /** The record an image in the text shows, when it is the graph's; `undefined` for a remote one, which never loads. */
 export function imageTarget(address: string, base: string): ImageTarget | undefined {

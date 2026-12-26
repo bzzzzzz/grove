@@ -1,37 +1,37 @@
 // The reader's API (crates/browse/src/serve.rs): every graph's name, and a graph's records, children, blobs and
 // names, all read through `grove`. A record is `grove get`'s JSON as it is (model-spec.md, RecordView).
-import { ApiError, askJson, encodePath } from "@grove/web-shared/http";
+import { ApiError, askJson, encodePath, graphBase, sending } from "@grove/web-shared/http";
 import { signInAgain } from "@grove/web-shared/shell";
 import type { TextPart } from "@grove/web-shared/RecordText";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
-export interface GraphEntry {
+interface GraphEntry {
   name: string;
   usable: boolean;
   problem?: string | null;
 }
 
-export interface RecordRef {
+interface RecordRef {
   path: string;
   id?: string;
   title: string;
 }
 
-export interface LinkFrom {
+interface LinkFrom {
   from: RecordRef;
   field: string;
   note?: string;
 }
 
-export interface Problem {
+interface Problem {
   level: "error" | "warning";
   code: string;
   message: string;
   field?: string;
 }
 
-export interface RecordView {
+interface RecordView {
   name: string;
   path: string;
   /** Changes with the record: a save names the one its text was read at. */
@@ -80,8 +80,6 @@ const UNREACHABLE = "The reader can't be reached. Is grove browse serve running?
 
 const getJson = <T>(url: string) => askJson<T>(url, UNREACHABLE);
 
-const graphBase = (graph: string) => `/api/graphs/${encodeURIComponent(graph)}`;
-
 /** `?or=<path>`, the path the server tries when the first finds nothing, or nothing. */
 const orQuery = (or: string | undefined) => (or === undefined ? "" : `?or=${encodeURIComponent(or)}`);
 
@@ -113,7 +111,7 @@ export interface Found {
   byMeaning: boolean;
 }
 
-export interface SearchAnswer {
+interface SearchAnswer {
   records: Found[];
   /** More were found than the server sends. */
   truncated: boolean;
@@ -129,7 +127,7 @@ export function searchQuery(graph: string, words: string) {
   });
 }
 
-export const graphsQuery = queryOptions({
+const graphsQuery = queryOptions({
   queryKey: ["graphs"],
   queryFn: () => getJson<GraphEntry[]>("/api/graphs"),
 });
@@ -191,11 +189,11 @@ export const sessionQuery = queryOptions({
 /** Replaces a record's text, unless the record has changed since `revision`: then an `ApiError` with the code
  * `conflict`. Its new revision. */
 export async function saveText(graph: string, path: string, text: string, revision: string): Promise<string> {
-  const saved = await askJson<{ revision: string }>(`${graphBase(graph)}/text/${encodePath(path)}`, UNREACHABLE, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", "X-CSRF-Protection": "1" },
-    body: JSON.stringify({ text, revision }),
-  });
+  const saved = await askJson<{ revision: string }>(
+    `${graphBase(graph)}/text/${encodePath(path)}`,
+    UNREACHABLE,
+    sending("PUT", { text, revision }),
+  );
   return saved.revision;
 }
 

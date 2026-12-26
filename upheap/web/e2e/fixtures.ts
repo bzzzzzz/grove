@@ -1,65 +1,44 @@
 // What the golden-path tests share: a fresh heap per test, and ways to find and add items as a user would.
-import { spawn, type ChildProcess } from "node:child_process";
-import { type Locator, type Page } from "@playwright/test";
-import { createServer } from "node:net";
-import { fileURLToPath } from "node:url";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type Locator, type Page } from "@playwright/test";
 
-import { expect, test as base } from "./csp";
-import { OWNER_TOKEN } from "./owner";
+import { test as base } from "../../../web/shared/e2e/csp";
+import { freePorts, Site } from "../../../web/shared/e2e/site";
+
+/** What `grove upheap serve` lets its one person in with. */
+const OWNER_TOKEN = "uph_e2e-owner-token";
+
+/** What the API asks of a request that writes, so that no other site can make one. */
+export const headers = { "x-csrf-protection": "1" };
 
 type Size = "S" | "M" | "L" | "XL";
 
-/** A port nothing listens on at the moment it is asked, picked by the OS. */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      probe.close(() => resolve(port));
-    });
-  });
-}
-
-/** Waits until the server at `baseURL` answers `/readyz`, or fails when its process exits first. */
-async function waitUntilReady(baseURL: string, child: ChildProcess) {
-  for (let attempt = 0; attempt < 600; attempt++) {
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`the server at ${baseURL} exited`);
-    try {
-      if ((await fetch(`${baseURL}/readyz`)).ok) return;
-    } catch {
-      // Not answering yet.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+class Upheap extends Site<"upheap"> {
+  protected override get env() {
+    // The token stands in for the Keychain's.
+    return { ...super.env, USER: "ada", GROVE_UPHEAP_TOKEN: OWNER_TOKEN };
   }
-  throw new Error(`the server at ${baseURL} wasn't ready after 60 s`);
+
+  protected prepare() {
+    mkdirSync(join(this.home, "Tasks"));
+    this.grove(["init", "Tasks"]);
+    this.write(
+      ".config/typed-graph/config.toml",
+      `[upheap]\ngraph = "~/Tasks"\nfolder = "Personal"\nport = ${this.ports.upheap}\n`,
+    );
+  }
 }
 
 export const test = base.extend<{ heapPath: string; server: string }>({
   /**
-   * A server of the test's own, on a graph and a home of its own (`startServer.mjs`), so the one person the server has
+   * A server of the test's own, on a graph and a home of its own (`Upheap`), so the one person the server has
    * is the test's alone: pages that list everything of theirs (All items, Waiting for me, Agents) see only this test's
    * data, and tests run in parallel.
    */
   server: [
     // eslint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a function uses from its first parameter.
-    async ({}, use) => {
-      const port = await freePort();
-      const baseURL = `http://127.0.0.1:${port}`;
-      const child = spawn("node", [fileURLToPath(new URL("./startServer.mjs", import.meta.url))], {
-        stdio: ["ignore", "ignore", "inherit"],
-        env: { ...process.env, GROVE_UPHEAP_TOKEN: OWNER_TOKEN, E2E_PORT: String(port) },
-      });
-      try {
-        await waitUntilReady(baseURL, child);
-        await use(baseURL);
-      } finally {
-        const exited = new Promise((resolve) => child.once("exit", resolve));
-        child.kill("SIGTERM");
-        await exited;
-      }
-    },
+    async ({}, use) => new Upheap(await freePorts("upheap")).serve((site) => use(site.baseURL("upheap"))),
     { auto: true, timeout: 120_000 },
   ],
   baseURL: async ({ server }, use) => {
@@ -83,8 +62,8 @@ export const test = base.extend<{ heapPath: string; server: string }>({
    */
   heapPath: [
     async ({ page }, use) => {
-      await signInAsOwner(page);
-      const heapPath = await makeHeap(page);
+      const team = await signInAsOwner(page);
+      const heapPath = await makeHeap(page, team, `e2e ${crypto.randomUUID().slice(0, 8)}`);
       await page.goto(`.${heapPath}`);
       await expect(page).toHaveURL(HEAP_URL);
       // A send is refused in a heap outside the account's agent heaps, so the test's own heap is among them.
@@ -95,7 +74,7 @@ export const test = base.extend<{ heapPath: string; server: string }>({
   ],
 });
 
-export { expect };
+export { expect } from "@playwright/test";
 
 /** A heap's address: `/teams/{team}/heaps/{heap}`. */
 export const HEAP_URL = /\/teams\/[^/]+\/heaps\/[^/]+$/;
@@ -120,19 +99,20 @@ export async function signInAsOwner(page: Page): Promise<string> {
   return team.slug;
 }
 
-/** Makes a heap with a name no other test uses in the owner's personal team, through the API, and returns its path. */
-async function makeHeap(page: Page): Promise<string> {
-  const me = await page.request.get("/api/v1/me");
-  const body: { teams: { slug: string; personal: boolean }[] } = await me.json();
-  const team = body.teams.find((candidate) => candidate.personal)?.slug;
-  if (!team) throw new Error("the owner has no personal team");
-  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, {
-    headers: apiHeaders,
-    data: { name: `e2e ${crypto.randomUUID().slice(0, 8)}` },
-  });
+/** Makes a heap in `team` through the API and returns its path. */
+async function makeHeap(page: Page, team: string, name: string): Promise<string> {
+  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, { headers, data: { name } });
   expect(created.status()).toBe(201);
   const heap: { slug: string } = await created.json();
   return `/teams/${team}/heaps/${heap.slug}`;
+}
+
+/** The team of the heap the page is on. */
+function teamOf(page: Page): string {
+  const { pathname } = new URL(page.url());
+  const team = /\/teams\/([^/]+)\//.exec(pathname)?.[1];
+  if (!team) throw new Error(`not on a heap: ${pathname}`);
+  return team;
 }
 
 /**
@@ -456,15 +436,8 @@ export const dayFromToday = (days: number) => new Date(Date.now() + days * 86_40
  */
 export async function addHeaps(page: Page, names: string[]) {
   const start = new URL(page.url()).pathname;
-  const team = /\/teams\/([^/]+)\//.exec(start)?.[1];
-  if (!team) throw new Error(`not on a heap: ${start}`);
-  for (const name of names) {
-    const created = await page.request.post(`/api/v1/teams/${team}/heaps`, {
-      headers: { "x-csrf-protection": "1" },
-      data: { name },
-    });
-    expect(created.status()).toBe(201);
-  }
+  const team = teamOf(page);
+  for (const name of names) await makeHeap(page, team, name);
   await page.goto(start);
   await expect(page).toHaveURL(HEAP_URL);
 }
@@ -474,16 +447,7 @@ export async function addHeaps(page: Page, names: string[]) {
  * and returns its path. For tests that rename or archive the heap, which the team's root heap can't be.
  */
 export async function openChildHeap(page: Page, name = "Work") {
-  const start = new URL(page.url()).pathname;
-  const team = /\/teams\/([^/]+)\//.exec(start)?.[1];
-  if (!team) throw new Error(`not on a heap: ${start}`);
-  const created = await page.request.post(`/api/v1/teams/${team}/heaps`, {
-    headers: { "x-csrf-protection": "1" },
-    data: { name },
-  });
-  expect(created.status()).toBe(201);
-  const heap: { slug: string } = await created.json();
-  const path = `/teams/${team}/heaps/${heap.slug}`;
+  const path = await makeHeap(page, teamOf(page), name);
   await addToAgentHeaps(page, path);
   await page.goto(path);
   await expect(page).toHaveURL(HEAP_URL);
@@ -512,18 +476,16 @@ export async function heapTagOnNewItem(page: Page, path: string, title: string, 
   await closeItem(page);
 }
 
-const apiHeaders = { "x-csrf-protection": "1" };
-
 /** Adds the heap to the account's agent heaps, so a claim that names it finds the turns the account sent there. */
 export async function addToAgentHeaps(page: Page, heapPath: string) {
-  const added = await page.request.put(`/api/v1${heapPath}/agent`, { headers: apiHeaders });
+  const added = await page.request.put(`/api/v1${heapPath}/agent`, { headers });
   expect(added.status()).toBe(200);
 }
 
 /** Adds a note through the API and returns its key and its address in the API. */
 export async function seed(page: Page, heapPath: string, title: string, sendToAgent = false) {
   const created = await page.request.post(`/api/v1${heapPath}/items`, {
-    headers: apiHeaders,
+    headers,
     data: { title, need: "expected" },
   });
   expect(created.status()).toBe(201);
@@ -531,10 +493,58 @@ export async function seed(page: Page, heapPath: string, title: string, sendToAg
   const item = `/api/v1${heapPath}/items/${key}`;
   if (sendToAgent) {
     const sent = await page.request.post(`${item}/turn`, {
-      headers: apiHeaders,
+      headers,
       data: { reach: "one", line: "Use the new CA." },
     });
     expect(sent.status()).toBe(201);
   }
   return { key, id, item };
+}
+
+/** `team/heap`, as the queue names a heap. */
+export const refOf = (heapPath: string) =>
+  heapPath
+    .split("/")
+    .filter((part) => part !== "" && part !== "teams" && part !== "heaps")
+    .join("/");
+
+/** Changes what is at `url` in the API, from `version`, and returns the answer. */
+export async function patch(page: Page, url: string, version: number, data: object) {
+  const done = await page.request.patch(url, { headers: { ...headers, "if-match": `"${version}"` }, data });
+  expect(done.status()).toBe(200);
+  return done.json();
+}
+
+/** Goes to the Agents page through its navigation entry, after a reload so what is read is the server's. */
+export async function openAgents(page: Page) {
+  await page.reload();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
+}
+
+/** Expects the browser's Back from an item to leave the page `list`, of 40 items added to the heap, where it was. */
+export async function expectBackKeepsScroll(page: Page, heapPath: string, list: string) {
+  for (let i = 1; i <= 40; i++) await seed(page, heapPath, `Item ${String(i).padStart(2, "0")}`);
+  await page.goto(list);
+  const scrollY = () => page.evaluate(() => window.scrollY);
+  await row(page, "Item 30")
+    .locator("[data-row-link]")
+    .evaluate((link) => link.scrollIntoView({ block: "center" }));
+  const opened = await scrollY();
+  expect(opened).toBeGreaterThan(200);
+
+  await openItem(page, "Item 30");
+  await expect.poll(scrollY).toBe(opened);
+  await page.evaluate(() => window.scrollBy(0, -100));
+  await expect.poll(scrollY).toBe(opened - 100);
+  await page.goBack();
+  await expect(itemPane(page)).toHaveCount(0);
+  // Beside the item, the list stays where it is now, as ✕ leaves it; on a phone, where the item covers the list, the
+  // list goes back to where it was when the item opened.
+  await expect.poll(scrollY).toBe(isPhone(page) ? opened : opened - 100);
+
+  // Forward opens the item again, and the browser puts the list back where it was when the item was left.
+  await page.goForward();
+  await expect(itemPane(page).getByLabel("Title", { exact: true })).toHaveValue("Item 30");
+  await expect.poll(scrollY).toBe(opened - 100);
 }

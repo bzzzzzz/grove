@@ -41,10 +41,11 @@ and `Grove` (the app). `upheap/` is Upheap's code, its crates and a web app, mov
 ([upheap-design.md](docs/dev/work/upheap-design.md)). `plugins/grove/` is the plugin for Claude Code, which
 `.claude-plugin/marketplace.json` offers: a hook that tells a session of the graphs, and skills. It knows a graph only
 through `grove`, and `crates/grove/tests/plugin.rs` tests it. `plugins/upheap/` is Upheap's, for Claude Code and Copilot
-CLI, which knows a list only through `upheap`; `upheap/crates/cli/tests/plugin.rs` tests it. `web/shared/` holds the web
-parts that render a document (Markdown, diagrams, HTML blocks, fields, the theme), shared by the web apps; the root
-`pnpm-workspace.yaml` makes them one workspace with one lock file. `crates/testing` tells the tests where the programs
-and files they use are and helps to run them, and `tools/bazel/` holds the build's own rules.
+CLI, which knows a list only through `upheap`; `upheap/crates/cli/tests/plugin.rs` tests it. `web/shared/` holds what
+the web apps share: the parts that render a document (Markdown, diagrams, HTML blocks, fields, the theme), the
+configuration and the browser tests' scaffolding; the root `pnpm-workspace.yaml` makes them one workspace with one lock
+file. `crates/testing` tells the tests where the programs and files they use are and helps to run them, and
+`tools/bazel/` holds the build's own rules.
 
 Design docs follow the engineering base's write-up shape (`engineering/design/write-up.md` in the engineering-kit
 plugin). A fact lives in one doc: why the model is shaped so in model-design.md, its exact data and operations in

@@ -6,14 +6,11 @@ import { ApiProblem, type HeapRef } from "../api/client";
 import type { WaitingStuck } from "../api/schema";
 import { useRetryTurn, useTakeBack } from "../api/queries/turns";
 import { TAKE_BACK_QUESTION } from "./agentConfirm";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, focusClass } from "./buttons";
+import { InlineError } from "./ErrorText";
 import { InlineConfirm } from "./InlineConfirm";
-import { itemProblem } from "./itemProblems";
 import { useConfirmation } from "./useConfirmation";
-import { RequestId } from "./RequestId";
 import { Saving } from "./Saving";
-
-const focusClass = "outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent";
 
 const isNotStuck = (error: Error) => error instanceof ApiProblem && error.code === "turn_not_stuck";
 
@@ -102,14 +99,7 @@ export function StuckRow({
           </div>
         )
       )}
-      {error && (
-        <>
-          <p role="alert" className="text-sm text-overdue-ink">
-            {itemProblem(error)}
-          </p>
-          <RequestId error={error} />
-        </>
-      )}
+      <InlineError error={error} />
     </li>
   );
 }

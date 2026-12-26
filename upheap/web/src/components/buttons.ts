@@ -4,7 +4,7 @@ export const buttonClass =
   "inline-flex items-center justify-center gap-2 text-sm font-medium disabled:not-aria-busy:opacity-40 pointer-coarse:min-h-11";
 export const borderedClass = "border border-line-strong bg-surface text-ink hover:bg-sunken";
 /** For buttons without a visible border, so they stand as tall as bordered ones beside them. */
-export const unborderedClass = "border border-transparent";
+const unborderedClass = "border border-transparent";
 
 /**
  * Buttons 38 px tall, as tall as a 38 px input beside them, or in a dialog: the wide replace confirm, and Save and
@@ -18,7 +18,7 @@ export const compactButtonClass = {
   danger: `${compactClass} ${unborderedClass} bg-overdue-ink px-3.5 font-semibold text-surface`,
   /** Bordered, in red: an action that ends something but needs no confirm, such as Sign out. */
   borderedDanger: `${compactClass} px-3 border border-line-strong bg-surface text-overdue-ink hover:bg-sunken`,
-  /** Unbordered, in red: an action that asks first, such as Archive parameter. */
+  /** Unbordered, in red: an action that asks first, such as Archive. */
   quietDanger: `${compactClass} ${unborderedClass} px-3 text-overdue-ink hover:bg-overdue-soft`,
   /** A square button with only an icon, which carries the `aria-label`: 36 px, 44 px to a finger. */
   icon: `${buttonClass} ${unborderedClass} size-9 shrink-0 rounded-[9px] text-ink-soft hover:bg-sunken hover:text-ink pointer-coarse:size-11`,
@@ -27,3 +27,16 @@ export const compactButtonClass = {
 /** The chip's pill, shared by the rank and agent chips (ux.md, The item): 44 px tall where the pointer is coarse. */
 export const chipClass =
   "inline-flex min-h-6 items-center rounded-full border border-line bg-sunken px-2 text-xs text-ink-soft outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:min-h-11 pointer-coarse:px-3";
+
+/** The focus ring of a control of React Aria. */
+export const focusClass = "outline-none data-[focus-visible]:outline-2 data-[focus-visible]:outline-accent";
+
+/** A link in a text or a row of its own, underlined, with a focus ring close around it. */
+export const textLinkClass =
+  "text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent";
+
+/** The label above a field of an item's forms. */
+export const fieldLabelClass = "text-xs font-medium text-ink-soft";
+
+/** The box around a Markdown editor for a comment, a step's text or a question. */
+export const editorBoxClass = "min-h-14 w-full rounded-lg border border-line bg-surface focus-within:border-accent";

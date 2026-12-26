@@ -1,9 +1,10 @@
 // Going over one graph, a record at a time: the list at the side, the record large, and the steps by buttons and keys.
-import { ApiError } from "@grove/web-shared/http";
+import { messageOf } from "@grove/web-shared/http";
+import { useWindowKeys } from "@grove/web-shared/keys";
 import { Centred, ErrorText } from "@grove/web-shared/states";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { correct, leaveIfSignedOut, listQuery, readDraft, take, type Choice, type Item, type List } from "../api";
 import { Button } from "./Button";
@@ -123,7 +124,7 @@ export function Review({ graph, at }: { graph: string; at: string }) {
     } catch (error) {
       isStale = true;
       if (!isCorrecting) leaveIfSignedOut(error);
-      setRefusal({ path: item.path, why: error instanceof ApiError ? error.message : "Something went wrong." });
+      setRefusal({ path: item.path, why: messageOf(error) });
       if (!isCorrecting) go(item.path, true);
     }
     if (isStale) await client.invalidateQueries({ queryKey: listQuery(graph).queryKey });
@@ -172,7 +173,7 @@ export function Review({ graph, at }: { graph: string; at: string }) {
     });
   };
 
-  const onKey = useEffectEvent((event: KeyboardEvent) => {
+  useWindowKeys((event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || busy || correction || !current) return;
     if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select")) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -186,11 +187,6 @@ export function Review({ graph, at }: { graph: string; at: string }) {
     else return;
     event.preventDefault();
   });
-  useEffect(() => {
-    const listen = (event: KeyboardEvent) => onKey(event);
-    window.addEventListener("keydown", listen);
-    return () => window.removeEventListener("keydown", listen);
-  }, []);
 
   if (!data) return error ? <ErrorText error={error} /> : <Centred>Reading…</Centred>;
   const moved = current ? undefined : data.moved.find((one) => matches(one.from, at))?.to;

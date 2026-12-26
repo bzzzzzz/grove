@@ -1,5 +1,5 @@
 // The review's API (crates/classify/src/page/serve.rs): the graphs, what there is to go over in one, and the steps.
-import { ApiError, askJson } from "@grove/web-shared/http";
+import { ApiError, askJson, graphBase, sending } from "@grove/web-shared/http";
 import type { TextPart } from "@grove/web-shared/RecordText";
 import { queryOptions } from "@tanstack/react-query";
 
@@ -64,14 +64,12 @@ export type Shown =
 const ask = <T>(url: string, init?: RequestInit) =>
   askJson<T>(url, "The review can't be reached. Is the classifier still on, and grove serve running?", init);
 
-const base = (graph: string) => `/api/graphs/${encodeURIComponent(graph)}`;
-
 export const graphsQuery = queryOptions({ queryKey: ["graphs"], queryFn: () => ask<GraphEntry[]>("/api/graphs") });
 
 export const listQuery = (graph: string) =>
   queryOptions({
     queryKey: ["list", graph],
-    queryFn: () => ask<List>(base(graph)),
+    queryFn: () => ask<List>(graphBase(graph)),
     // The answer to a question comes with the list.
     refetchInterval: ({ state }) => (state.data?.items.some((item) => item.asking) ? 2000 : false),
   });
@@ -80,15 +78,11 @@ export const listQuery = (graph: string) =>
 export const contentQuery = (graph: string, { path, revision }: Item) =>
   queryOptions({
     queryKey: ["content", graph, path, revision],
-    queryFn: () => ask<Shown>(`${base(graph)}/content?path=${encodeURIComponent(path)}`),
+    queryFn: () => ask<Shown>(`${graphBase(graph)}/content?path=${encodeURIComponent(path)}`),
   });
 
 const post = <T>(graph: string, step: string, body: object) =>
-  ask<T>(`${base(graph)}/${step}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-CSRF-Protection": "1" },
-    body: JSON.stringify(body),
-  });
+  ask<T>(`${graphBase(graph)}/${step}`, sending("POST", body));
 
 /** Does a step to the record as it was listed. The path it has then; asked again, it has the same for now. */
 export const take = async (graph: string, step: "accept" | "back" | "retry", { path, revision }: Item) =>
@@ -96,21 +90,21 @@ export const take = async (graph: string, step: "accept" | "back" | "retry", { p
 
 /** The text a correction starts from. */
 export const readDraft = async (graph: string, { path }: Item) =>
-  (await ask<{ text: string }>(`${base(graph)}/correct?path=${encodeURIComponent(path)}`)).text;
+  (await ask<{ text: string }>(`${graphBase(graph)}/correct?path=${encodeURIComponent(path)}`)).text;
 
 export const correct = (graph: string, { path, revision }: Item, text: string) =>
   post(graph, "correct", { path, revision, text });
 
 /** The image at `path`; with `or`, the one there when `path` finds none. */
 export const imageUrl = (graph: string, path: string, or?: string) =>
-  `${base(graph)}/image?path=${encodeURIComponent(path)}${or === undefined ? "" : `&or=${encodeURIComponent(or)}`}`;
+  `${graphBase(graph)}/image?path=${encodeURIComponent(path)}${or === undefined ? "" : `&or=${encodeURIComponent(or)}`}`;
 
 export const thumbnailUrl = (graph: string, path: string) =>
-  `${base(graph)}/thumbnail?path=${encodeURIComponent(path)}`;
+  `${graphBase(graph)}/thumbnail?path=${encodeURIComponent(path)}`;
 
 /** A text's `block`th `html` block, served to frames only. */
 export const frameUrl = (graph: string, path: string, block: number) =>
-  `${base(graph)}/frame?path=${encodeURIComponent(path)}&block=${block}`;
+  `${graphBase(graph)}/frame?path=${encodeURIComponent(path)}&block=${block}`;
 
 /** Loads the page again when the session has ended: the server then says how to get back in, and Grove.app does it. */
 export function leaveIfSignedOut(error: unknown) {

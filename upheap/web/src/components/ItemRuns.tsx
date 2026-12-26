@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { Item, ItemRun, RunEnd } from "../api/schema";
 import { Disclosure } from "./AuditHistory";
+import { textLinkClass } from "./buttons";
 import { GOAL_LABELS, STAGE_LABELS, usd } from "./labels";
 
 const END_LABELS: Record<RunEnd, string> = {
@@ -34,7 +35,7 @@ function RunLink({ href }: { href: string }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="text-xs break-all text-accent-ink underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      className={`text-xs break-all ${textLinkClass} pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center`}
     >
       ↗ {href.replace(/^https?:\/\//, "")}
     </a>

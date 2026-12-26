@@ -3,9 +3,7 @@
 // them from the web app. Server build only.
 import type { Page } from "@playwright/test";
 
-import { changeState, closeItem, expect, isPhone, itemPane, openChildHeap, test } from "./fixtures";
-
-const headers = { "x-csrf-protection": "1" };
+import { changeState, closeItem, expect, headers, isPhone, itemPane, openChildHeap, test } from "./fixtures";
 
 type Seed = {
   kind: "question" | "request";

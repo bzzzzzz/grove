@@ -5,10 +5,10 @@ import { Button, Input, Label, Radio, RadioGroup, TextField } from "react-aria-c
 import { ApiProblem } from "../api/client";
 import type { AskQuestionRequest, Item } from "../api/schema";
 import type { useAskQuestion } from "../api/queries/questions";
-import { compactButtonClass } from "./buttons";
+import { compactButtonClass, editorBoxClass, fieldLabelClass, focusClass } from "./buttons";
 import { itemProblem } from "./itemProblems";
 import { RequestId } from "./RequestId";
-import { focusClass, labelClass, pickBoxClass, pickClass } from "./ItemQuestions";
+import { pickBoxClass, pickClass } from "./ItemQuestions";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { Saving } from "./Saving";
 import { useFocusAfterRender } from "./useFocusAfterRender";
@@ -206,7 +206,7 @@ function AskForm({
         orientation="horizontal"
         className="flex flex-col gap-1"
       >
-        <Label className={labelClass}>Kind</Label>
+        <Label className={fieldLabelClass}>Kind</Label>
         <div className="flex gap-4">
           {(["question", "request"] as const).map((value) => (
             <Radio key={value} value={value} className={pickClass}>
@@ -231,7 +231,7 @@ function AskForm({
         }}
         className="flex flex-col gap-1"
       >
-        <Label className={labelClass}>{kind === "question" ? "Question" : "What to do"}</Label>
+        <Label className={fieldLabelClass}>{kind === "question" ? "Question" : "What to do"}</Label>
         <Input ref={textRef} className={inputClass} />
         {textLength >= TEXT_COUNTER_FROM && <Counter length={textLength} max={TEXT_MAX} />}
       </TextField>
@@ -245,7 +245,7 @@ function AskForm({
             setDetails(value);
             edited();
           }}
-          className="min-h-14 w-full rounded-lg border border-line bg-surface focus-within:border-accent"
+          className={editorBoxClass}
         />
         {detailsLength >= DETAILS_COUNTER_FROM && <Counter length={detailsLength} max={DETAILS_MAX} />}
       </div>
@@ -259,7 +259,7 @@ function AskForm({
           }}
           className="flex flex-col gap-1"
         >
-          <Label className={labelClass}>Answer</Label>
+          <Label className={fieldLabelClass}>Answer</Label>
           <div className="flex flex-wrap gap-x-4">
             {(
               [
@@ -343,7 +343,7 @@ function AskForm({
 
       {steps.length > 0 && (
         <label className="flex flex-col gap-1">
-          <span className={labelClass}>About a step</span>
+          <span className={fieldLabelClass}>About a step</span>
           <select
             value={step}
             onChange={(event) => {

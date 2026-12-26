@@ -5,12 +5,12 @@ import { Autocomplete, Menu, MenuItem, MenuSection } from "react-aria-components
 import { ApiProblem, type HeapRef } from "../api/client";
 import type { Me } from "../api/schema";
 import { compactButtonClass } from "./buttons";
+import { InlineError } from "./ErrorText";
 import { Saving } from "./Saving";
 import { FindField } from "./FindField";
 import { currentRowClass, LONG_LIST, rowClass, SectionTitle } from "./HeapSwitcher";
 import { itemProblem } from "./itemProblems";
 import { teamName } from "./teamName";
-import { RequestId } from "./RequestId";
 
 type MoveTeam = Me["teams"][number];
 type MoveHeap = MoveTeam["heaps"][number];
@@ -100,14 +100,7 @@ export function MoveToHeap({
               : "Tags they don't have there are dropped."}
           </p>
         )}
-        {error && (
-          <>
-            <p role="alert" className="text-sm text-overdue-ink">
-              {problem}
-            </p>
-            <RequestId error={error} />
-          </>
-        )}
+        {error && <InlineError error={error} message={problem} />}
         <div className="flex items-center justify-end gap-2">
           <button
             type="button"

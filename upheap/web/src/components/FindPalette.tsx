@@ -1,3 +1,4 @@
+import { useSettled } from "@grove/web-shared/useSettled";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -89,16 +90,12 @@ function FindBody({
 }) {
   const navigate = useNavigate();
   const [text, setText] = useState("");
-  // The text the search is sent for, once typing has stopped.
-  const [settled, setSettled] = useState("");
   // The item whose actions show in place of the results; the text is kept for the way back.
   const [acting, setActing] = useState<SearchRow | null>(null);
   const query = text.trim();
   const searching = query !== "";
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(query), DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [query]);
+  // The text the search is sent for, once typing has stopped.
+  const settled = useSettled(query, DEBOUNCE_MS);
   const search = useSearch(searching ? settled : "");
   // The results are the answer to what is typed now, not the previous text's rows that stay while the next load. Until
   // then Enter and Tab do nothing, so they never act on a row the person didn't see for this text.

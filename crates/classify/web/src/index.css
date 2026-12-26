@@ -4,15 +4,6 @@
 
 @import "@grove/web-shared/theme.css";
 
-@layer base {
-  body {
-    @apply bg-canvas text-ink antialiased;
-  }
-  :focus-visible {
-    @apply outline-2 outline-offset-2 outline-accent;
-  }
-}
-
 /* iOS zooms in on a focused field whose text is under 16 px. */
 @media (pointer: coarse) {
   textarea {

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiProblem } from "../api/client";
 import { problemMessage } from "./ProblemText";
 
-export type NameAndLinkField = "name" | "slug";
+type NameAndLinkField = "name" | "slug";
 
 /**
  * The Name and Link name fields of a form that makes something with a link name (Create team, New heap). A problem
