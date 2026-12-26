@@ -875,6 +875,19 @@ async fn a_run_tried_again_adds_steps_to_the_tasks_the_failed_run_of_its_turn_sp
     Ok(())
 }
 
+/// Has the heap prepare new items, then makes a task from `note` as the person, which gets a prepare turn to defined.
+/// `run` adds its step.
+async fn split_into_a_prepared_task(w: &World, run: &str, note: &Value) -> Result<Value> {
+    set_prepare(w).await?;
+    let task = w
+        .split(note, "Rotate staging", json!({ "description": "Done when: it works." }))
+        .await?
+        .ensure(StatusCode::CREATED, "split")?
+        .body;
+    w.add_step_in_run(run, key_of(&task)).await?;
+    Ok(task)
+}
+
 #[gtest]
 #[tokio::test]
 async fn became_ends_the_prepare_turn_of_a_task_the_person_split_and_passes_the_note_s_turn_on() -> Result<()> {
@@ -882,28 +895,19 @@ async fn became_ends_the_prepare_turn_of_a_task_the_person_split_and_passes_the_
     // from the note gets a prepare turn to defined. The run adds its step.
     let w = world().await?;
     let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    set_prepare(&w).await?;
-    let task = w
-        .split(
-            &note,
-            "Rotate staging",
-            json!({ "description": "Done when: it works." }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "split")?;
-    expect_that!(task.body["turn"]["goal"], eq(&json!("defined")));
-    w.add_step_in_run(&run, key_of(&task.body)).await?;
+    let task = split_into_a_prepared_task(&w, &run, &note).await?;
+    expect_that!(task["turn"]["goal"], eq(&json!("defined")));
 
     // Act
     let became = w.became_in_run(&run, key_of(&note)).await?;
 
     // Assert: the prepare turn ended as reached, and the task has the note's turn, all the way to done.
     expect_that!(became.status, eq(StatusCode::OK));
-    let entries = w.app.audit_entries(id_of(&task.body)).await?;
+    let entries = w.app.audit_entries(id_of(&task)).await?;
     let reached = diff_of(&entries, "turn_reached")?;
     expect_that!(reached["how"], eq(&json!("became")));
     expect_that!(reached["goal"], eq(&json!("defined")));
-    let turn = &w.get(key_of(&task.body)).await?["turn"];
+    let turn = &w.get(key_of(&task)).await?["turn"];
     expect_that!(turn["reach"], eq(&json!("all_the_way")));
     expect_that!(turn["goal"], eq(&json!("done")));
     Ok(())
@@ -915,30 +919,21 @@ async fn became_ends_the_prepare_turn_of_a_task_the_person_split_from_a_note_sen
     // Arrange: as above, with the note sent one state.
     let w = world().await?;
     let (note, run) = w.note_in_a_run("critical").await?;
-    set_prepare(&w).await?;
-    let task = w
-        .split(
-            &note,
-            "Rotate staging",
-            json!({ "description": "Done when: it works." }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "split")?;
-    w.add_step_in_run(&run, key_of(&task.body)).await?;
+    let task = split_into_a_prepared_task(&w, &run, &note).await?;
 
     // Act
     let became = w.became_in_run(&run, key_of(&note)).await?;
 
     // Assert: the prepare turn ended as reached, and no turn is left on the task.
     expect_that!(became.status, eq(StatusCode::OK));
-    let entries = w.app.audit_entries(id_of(&task.body)).await?;
+    let entries = w.app.audit_entries(id_of(&task)).await?;
     expect_that!(
         entries
             .iter()
             .any(|(action, diff)| action == "turn_reached" && diff["how"] == json!("became")),
         eq(true)
     );
-    expect_that!(w.get(key_of(&task.body)).await?["turn"], eq(&Value::Null));
+    expect_that!(w.get(key_of(&task)).await?["turn"], eq(&Value::Null));
     Ok(())
 }
 

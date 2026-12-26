@@ -27,6 +27,21 @@ impl World {
         Ok(key)
     }
 
+    /// [`World::add_sent`] with an open question, so the item waits for the person.
+    async fn add_sent_with_a_question(&self, title: &str) -> Result<()> {
+        let key = self.add_sent(title).await?;
+        self.app
+            .ask(
+                &self.session,
+                &self.heap,
+                &key,
+                json!({ "kind": "question", "text": "Which CA?" }),
+            )
+            .await?
+            .ensure(StatusCode::CREATED, "ask")?;
+        Ok(())
+    }
+
     /// Sends the item to an agent, all the way, with a line.
     async fn send_all_the_way(&self, key: &str) -> Result<()> {
         self.send_turn_with(key, json!({ "reach": "all_the_way", "line": "Use the new CA." }))
@@ -171,17 +186,7 @@ async fn only_open_unblocked_items_with_a_turn_and_no_question_are_in_the_queue(
     let _plain = w.add("No turn", json!({})).await?;
     let blocked = w.add_sent("Blocked").await?;
     w.edit(&blocked, json!({ "state": "blocked" })).await?;
-    let asked = w.add_sent("Has a question").await?;
-    let question = w
-        .app
-        .ask(
-            &w.session,
-            &w.heap,
-            &asked,
-            json!({ "kind": "question", "text": "Which CA?" }),
-        )
-        .await?;
-    expect_that!(question.status, eq(StatusCode::CREATED));
+    w.add_sent_with_a_question("Has a question").await?;
     let closed = w.add_sent("Closed").await?;
     w.edit(&closed, json!({ "state": "wont_do" })).await?;
     let ready = w.add_sent("Ready").await?;
@@ -784,12 +789,7 @@ async fn a_miss_names_the_first_condition_and_leaves_the_run_live() -> Result<()
 async fn defined_needs_a_task_with_context_and_a_step() -> Result<()> {
     // Arrange: a note with context, whose turn goes to defined.
     let w = world().await?;
-    let key = w
-        .add("Rotate the certs", json!({ "description": "Why and how" }))
-        .await?;
-    w.edit(&key, json!({ "stage": "with_context" })).await?;
-    w.send_turn(&key).await?;
-    let run = w.claimed().await?;
+    let (key, run) = note_in_a_turn_to_defined(&w).await?;
 
     // Act
     let note = w.reached(&run).await?;
@@ -811,6 +811,17 @@ async fn defined_needs_a_task_with_context_and_a_step() -> Result<()> {
     expect_that!(item["stage"], eq(&json!("defined")));
     expect_that!(item["kind"], eq(&json!("task")));
     Ok(())
+}
+
+/// A note at the stage "with context" whose turn goes to defined, claimed by a run. Returns the key and the run.
+async fn note_in_a_turn_to_defined(w: &World) -> Result<(String, String)> {
+    let key = w
+        .add("Rotate the certs", json!({ "description": "Why and how" }))
+        .await?;
+    w.edit(&key, json!({ "stage": "with_context" })).await?;
+    w.send_turn(&key).await?;
+    let run = w.claimed().await?;
+    Ok((key, run))
 }
 
 /// A note with a context whose turn goes to with context, claimed by a run. Returns the key and the run.
@@ -879,12 +890,7 @@ async fn a_reported_defined_is_checked_against_defined_and_the_run_stays_live() 
 async fn a_stage_below_the_goal_is_refused_and_the_run_stays_live() -> Result<()> {
     // Arrange: a note with a context whose turn goes to defined.
     let w = world().await?;
-    let key = w
-        .add("Rotate the certs", json!({ "description": "Why and how" }))
-        .await?;
-    w.edit(&key, json!({ "stage": "with_context" })).await?;
-    w.send_turn(&key).await?;
-    let run = w.claimed().await?;
+    let (key, run) = note_in_a_turn_to_defined(&w).await?;
 
     // Act
     let refused = w.reached_at(&run, "with_context").await?;
@@ -2676,17 +2682,7 @@ async fn queue_lists_every_candidate_in_the_order_next_takes_them() -> Result<()
         .add("Rotate the certs", json!({ "impact": "l", "effort": "m" }))
         .await?;
     w.send_turn(&higher).await?;
-    let asked = w.add_sent("Has a question").await?;
-    let question = w
-        .app
-        .ask(
-            &w.session,
-            &w.heap,
-            &asked,
-            json!({ "kind": "question", "text": "Which CA?" }),
-        )
-        .await?;
-    expect_that!(question.status, eq(StatusCode::CREATED));
+    w.add_sent_with_a_question("Has a question").await?;
 
     // Act
     let queue = w.queue().await?;

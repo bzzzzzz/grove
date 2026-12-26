@@ -60,6 +60,14 @@ impl Documents {
         .await
     }
 
+    /// Publishes "First", with a second version "First again", and "Second".
+    async fn publish_two(&self) -> Result<()> {
+        self.publish("First", "One.\n").await?;
+        self.publish("Second", "Two.\n").await?;
+        self.revise("First again", "One, again.\n").await?;
+        Ok(())
+    }
+
     /// Reads the documents' path with `rest` after it.
     async fn get(&self, rest: &str) -> Result<TestResponse> {
         self.app.get(&self.session, &format!("{}{rest}", self.path)).await
@@ -160,9 +168,7 @@ async fn the_list_has_every_document_with_its_version_summaries() -> Result<()> 
     // Arrange
     let d = documents().await?;
     let empty = d.get("").await?;
-    d.publish("First", "One.\n").await?;
-    d.publish("Second", "Two.\n").await?;
-    d.revise("First again", "One, again.\n").await?;
+    d.publish_two().await?;
 
     // Act
     let listed = d.get("").await?;
@@ -192,9 +198,7 @@ async fn the_item_carries_its_documents_and_the_list_rows_do_not() -> Result<()>
     let d = documents().await?;
     let item_path = d.app.item_path(&d.heap, &d.key).await?;
     let fresh = d.app.get(&d.session, &item_path).await?;
-    d.publish("First", "One.\n").await?;
-    d.publish("Second", "Two.\n").await?;
-    d.revise("First again", "One, again.\n").await?;
+    d.publish_two().await?;
 
     // Act
     let item = d.app.get(&d.session, &item_path).await?;

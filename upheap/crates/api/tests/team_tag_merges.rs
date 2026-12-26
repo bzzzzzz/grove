@@ -50,6 +50,12 @@ fn reach_token(refused: &TestResponse) -> String {
 }
 
 impl World {
+    /// The token that confirms merging the heap tags called `name` into a team tag.
+    async fn merge_token(&self, name: &str) -> Result<String> {
+        let refused = self.make_team_tag(json!({ "name": name }), None).await?;
+        Ok(reach_token(&refused))
+    }
+
     /// Makes a team tag that heap tags have the name of: asks, then confirms. Returns both responses.
     async fn merge(&self, name: &str) -> Result<(TestResponse, TestResponse)> {
         let refused = self.make_team_tag(json!({ "name": name }), None).await?;
@@ -393,8 +399,7 @@ async fn an_item_edit_and_a_merge_in_the_same_heap_both_finish() -> Result<()> {
     let tag = w.heap_tag(&w.a, "billing").await?;
     let item = w.item(&w.a, "Invoice", &[&tag]).await?;
     let item_url = w.app.item_url(id_of(&item)).await?;
-    let refused = w.make_team_tag(json!({ "name": "billing" }), None).await?;
-    let token = reach_token(&refused);
+    let token = w.merge_token("billing").await?;
 
     // Act
     let (merged, edited) = tokio::join!(
