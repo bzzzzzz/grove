@@ -3,8 +3,8 @@
 # them as a GitHub Release, and updates the Homebrew cask in bzzzzzz/homebrew-tap. A pull request that changes how a
 # release is built, and a manual run, do everything up to the release and publish nothing.
 #
-# The builds start from main's cache, where ci.yml and mac.yml built the same things with the same options, so a release of
-# a commit that they finished builds next to nothing. Only one job in its way needs a Mac, which can take long to get. The
+# The builds use the cache in the network, where ci.yml and mac.yml built the same things with the same options, so a
+# release of a commit that they finished builds next to nothing. Only one job in its way needs a Mac, which can take long to get. The
 # tap's key is in the `release` environment, which admits only `v*` tags: a cask runs code on every Mac that upgrades.
 name: release
 
@@ -77,10 +77,10 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The cache that ci.yml's job of this name left on main.
       - uses: ./.github/actions/bazel
         with:
           name: release-${{ matrix.target }}
+          key: ${{ secrets.BUILDBUDDY_API_KEY }}
       - name: Build the programs
         run: |
           bazelisk build --config=ci --config=release --remote_download_outputs=toplevel \
@@ -159,10 +159,10 @@ jobs:
           programs/grove --graph graph search joints | tee found.json
           grep -q Woodwork found.json
 
-      # The cache that mac.yml left on main.
       - uses: ./.github/actions/bazel
         with:
           name: app
+          key: ${{ secrets.BUILDBUDDY_API_KEY }}
       - name: Build Grove.app
         run: |
           options=(--config=ci --config=release --remote_download_outputs=toplevel)

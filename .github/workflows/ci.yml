@@ -1,5 +1,5 @@
 # Everything that Linux can check, which is all but the Mac app (mac.yml): the build and its tests are Bazel's
-# (docs/dev/building.md). A run gets main's cache, so it builds and tests only what the change can affect.
+# (docs/dev/building.md). A run uses the cache in the network, so it builds and tests only what the change can affect.
 name: ci
 
 on:
@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 
-# On main each commit is tested, and leaves its cache.
+# On main each commit is tested.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
@@ -31,7 +31,7 @@ jobs:
           # The web apps in a browser. They take as long as all the others together.
           - name: browser
             run: bazelisk test --config=ci --build_tests_only --test_tag_filters=e2e //...
-          # The programs as release.yml builds them, with the same options, so a release finds them in main's cache and
+          # The programs as release.yml builds them, with the same options, so a release finds them in the cache and
           # builds nothing. Code for macOS alone is compiled nowhere else.
           - name: release-aarch64-apple-darwin
             run: &release >-
@@ -48,23 +48,8 @@ jobs:
       - uses: ./.github/actions/bazel
         with:
           name: ${{ matrix.name }}
+          key: ${{ secrets.BUILDBUDDY_API_KEY }}
       - run: ${{ matrix.run }}
-      # Bazel marks what a run uses. What it didn't is of older code, and would only make the cache grow. Also after a test
-      # that failed, which isn't in the cache, so that the next run has the rest.
-      - name: Trim the cache
-        if: github.ref == 'refs/heads/main' && !cancelled()
-        run: |
-          bazelisk shutdown
-          find ~/.cache/grove-bazel -type f ! -newer "$RUNNER_TEMP/bazel-started" -delete
-          du -sh ~/.cache/grove-bazel*
-      - name: Save the cache
-        if: github.ref == 'refs/heads/main' && !cancelled()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cache/grove-bazel
-            ~/.cache/grove-bazel-downloads
-          key: bazel-${{ runner.os }}-${{ matrix.name }}-${{ github.sha }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

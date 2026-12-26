@@ -36,14 +36,7 @@ jobs:
       - uses: ./.github/actions/bazel
         with:
           name: app
+          key: ${{ secrets.BUILDBUDDY_API_KEY }}
       - run: bazelisk test --config=ci //app:core_test //app:bundle
-      # As release.yml builds it, which then finds it in this cache.
+      # As release.yml builds it, which then finds it in the cache.
       - run: bazelisk build --config=ci --config=release //app:bundle
-      - name: Save the cache
-        if: github.ref == 'refs/heads/main' && !cancelled()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cache/grove-bazel
-            ~/.cache/grove-bazel-downloads
-          key: bazel-${{ runner.os }}-app-${{ github.sha }}

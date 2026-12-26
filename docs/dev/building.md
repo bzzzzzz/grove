@@ -92,12 +92,16 @@ It isn't the default, as a build with it fails while the app isn't running.
 ## CI
 
 - **[ci.yml](../../.github/workflows/ci.yml),** on Linux, for each pull request and each commit of main: everything but the
-  Mac app, in two jobs, one of them for the tests in a browser. Each starts from main's cache, so it runs the tests that the
+  Mac app, in two jobs, one of them for the tests in a browser. Each uses the cache below, so it runs the tests that the
   change can affect. Three more jobs build the programs of a release, one for each platform and with a release's options, so
-  that a release finds them in main's cache. Code for macOS alone is compiled nowhere else.
+  that a release finds them in the cache. Code for macOS alone is compiled nowhere else.
 - **[mac.yml](../../.github/workflows/mac.yml),** on a Mac, only when `app/` or the build's setup changes: the app and its
   tests, and the app as a release builds it, for the same reason.
 - **[release.yml](../../.github/workflows/release.yml):** [releasing.md](releasing.md).
+
+All of them share one cache, at [BuildBuddy](https://www.buildbuddy.io), whose key is the repository's secret
+`BUILDBUDDY_API_KEY`: what one job built or tested, no other does again, in any workflow. A pull request from a fork gets
+no secrets, so it builds everything. Only what Bazel downloads is kept in GitHub's cache, for each job.
 
 ## Why it is so
 

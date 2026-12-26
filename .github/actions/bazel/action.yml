@@ -1,28 +1,42 @@
 name: Bazel with a cache
-description: Installs Bazelisk where it is missing, and gets what Bazel built, tested and downloaded in main's last run.
+description: >-
+  Installs Bazelisk where it is missing, and points Bazel at the cache in the network, which every job and workflow
+  shares.
 
 inputs:
   name:
-    description: Of the job. Each has a cache of its own, as they build different things.
+    description: Of the job. Each keeps the downloads of its own, as they need different ones.
     required: true
+  key:
+    description: The cache's key, the secret BUILDBUDDY_API_KEY. A pull request from a fork has none, and builds everything.
+    required: false
+    default: ""
 
 runs:
   using: composite
   steps:
     - shell: bash
       run: command -v bazelisk || brew install bazelisk
-    # Saved by the job itself, on main alone: GitHub drops the oldest caches over 10 GB, and one that a pull request saves
-    # helps only itself.
-    - uses: actions/cache/restore@v4
+    # In .bazelrc.user, which .bazelrc reads and Git ignores, so no command has to name the key.
+    - if: inputs.key != ''
+      shell: bash
+      env:
+        KEY: ${{ inputs.key }}
+      run: |
+        cat > .bazelrc.user <<EOF
+        build --remote_cache=grpcs://remote.buildbuddy.io
+        build --remote_header=x-buildbuddy-api-key=$KEY
+        build --remote_timeout=10m
+        build --remote_cache_compression
+        EOF
+    # What Bazel downloads to know what to build: the compilers, Node, the packages and the browsers. The cache in the
+    # network holds only what is built from them.
+    - uses: actions/cache@v4
       with:
-        path: |
-          ~/.cache/grove-bazel
-          ~/.cache/grove-bazel-downloads
-        key: bazel-${{ runner.os }}-${{ inputs.name }}-${{ github.sha }}
-        restore-keys: bazel-${{ runner.os }}-${{ inputs.name }}-
+        path: ~/.cache/grove-bazel-downloads
+        key: downloads-${{ runner.os }}-${{ inputs.name }}-${{ hashFiles('MODULE.bazel.lock', 'Cargo.lock', 'pnpm-lock.yaml') }}
+        restore-keys: downloads-${{ runner.os }}-${{ inputs.name }}-
     # Many tests at once watch folders, and Linux gives a person 128 watchers.
     - if: runner.os == 'Linux'
       shell: bash
       run: sudo sysctl -w fs.inotify.max_user_instances=1024
-    - shell: bash
-      run: touch "$RUNNER_TEMP/bazel-started"

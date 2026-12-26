@@ -18,13 +18,14 @@ test:lint --build_tests_only
 test:lint --test_tag_filters=lint
 
 # In .github/workflows. What a run may change is only what it says, so the lock file has to be up to date. Its disk is
-# small, and nobody debugs there.
+# small, and nobody debugs there. Its cache is in the network (.github/actions/bazel), so it keeps none on the disk.
 common:ci --lockfile_mode=error
 common:ci --repository_cache=~/.cache/grove-bazel-downloads
 common:ci --repo_contents_cache=
+common:ci --disk_cache=
 common:ci --color=yes --curses=no --show_progress_rate_limit=60
 build:ci --remote_download_outputs=minimal
-# Without their symbols the tests' programs, some 180, fit in the cache. A panic still says its line.
+# Without their symbols the tests' programs, some 180, are quick to send to the cache. A panic still says its line.
 build:ci --@rules_rust//rust/settings:extra_rustc_flag=-Cstrip=symbols
 test:ci --keep_going
 test:ci --test_env=CI=true
