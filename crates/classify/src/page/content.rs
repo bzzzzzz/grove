@@ -124,7 +124,7 @@ pub fn html(grove: &Tg, path: &str, n: usize) -> Result<String, Refused> {
     let bytes = fs::read(&held.file).map_err(record_file::FileError::Io)?;
     let text = TextKind::Markdown.text(&bytes);
     let block = blocks::nth_html(&text, n).ok_or_else(none)?;
-    if block.len() > grove_local::fences::MAX_HTML_BYTES {
+    if block.len() > grove_pages::fences::MAX_HTML_BYTES {
         return Err(Refused {
             status: StatusCode::UNPROCESSABLE_ENTITY,
             code: "too_large",

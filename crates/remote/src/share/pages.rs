@@ -7,8 +7,8 @@ use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
-use grove_local::app_path::AppPath;
 use grove_local::graph_limit::{GRAPHS_HEADER, encode_graphs};
+use grove_pages::app_path::AppPath;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 

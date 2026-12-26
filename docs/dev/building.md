@@ -29,6 +29,10 @@ packages and the browsers. Only the Mac app needs something more: a Mac with Xco
 A test runs in a folder and a home of its own, with the programs and files that its target names and no others. When it
 passes under Cargo and not here, it uses something that isn't declared: name it in the crate's `BUILD.bazel`.
 
+Upheap's tests run the real `grove`, so what `grove` is built from reruns them, which is most of the time all tests take.
+Before giving `grove`, `crates/pages` or `crates/elsewhere` a new dependency, look at what it brings: a crate is built
+once, with the features that anything here asks for, so a feature turned off for `grove` alone is still in it.
+
 ## Where things are said
 
 A dependency, a version or a feature is in the file that its own tools read, and Bazel takes it from there:

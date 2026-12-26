@@ -9,6 +9,6 @@ filegroup(
 
 cargo_crate(
     crate = crate_data(),
-    test_data = ["//upheap/crates:sources"],
+    test_data = {"labels": ["//upheap/crates:sources"]},
     deps = all_crate_deps,
 )

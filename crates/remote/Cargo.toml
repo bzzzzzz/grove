@@ -12,43 +12,34 @@ name = "grove_remote"
 [[bin]]
 name = "grove-share"
 path = "src/bin/grove-share.rs"
-required-features = ["net"]
 
 [[bin]]
 name = "grove-remote"
 path = "src/bin/grove-remote.rs"
-required-features = ["net"]
-
-[features]
-default = ["net"]
-# Without it there is only what `grove` hands to `grove-remote`.
-net = [
-    "dep:axum", "dep:clap", "dep:futures-util", "dep:grove-home", "dep:grove-local", "dep:qrcode", "dep:reqwest", "dep:rpassword", "dep:sha2",
-    "dep:subtle", "dep:tar", "dep:tempfile", "dep:tokio", "dep:tokio-util", "dep:toml", "dep:toml_edit",
-    "dep:webbrowser", "dep:thiserror",
-]
 
 [dependencies]
-axum = { workspace = true, optional = true }
-clap = { workspace = true, optional = true }
-futures-util = { version = "0.3", default-features = false, optional = true }
-grove-home = { workspace = true, optional = true }
-grove-local = { workspace = true, features = ["http"], optional = true }
-qrcode = { version = "0.15", default-features = false, features = ["std"], optional = true }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "stream"], optional = true }
-rpassword = { workspace = true, optional = true }
+axum = { workspace = true }
+clap = { workspace = true }
+futures-util = { version = "0.3", default-features = false }
+grove-elsewhere = { workspace = true }
+grove-home = { workspace = true }
+grove-local = { workspace = true }
+grove-pages = { workspace = true }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "stream"] }
+rpassword = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true, optional = true }
-subtle = { workspace = true, optional = true }
-tar = { version = "0.4", default-features = false, optional = true }
-tempfile = { workspace = true, optional = true }
-thiserror = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["io-util", "sync", "time"], optional = true }
-tokio-util = { version = "0.7", features = ["io", "io-util"], optional = true }
-toml = { workspace = true, optional = true }
-toml_edit = { workspace = true, optional = true }
-webbrowser = { workspace = true, optional = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+tar = { version = "0.4", default-features = false }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io", "io-util"] }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+webbrowser = { workspace = true }
 
 [dev-dependencies]
 googletest = { workspace = true }

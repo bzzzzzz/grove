@@ -2,7 +2,7 @@
 
 use super::{Failure, capture};
 use crate::api::{self, ANSWERS, About, Captured, Notices, PagePath, Ran, Refusal, Rows, Run};
-use crate::command::{CaptureOptions, Command};
+use grove_elsewhere::command::{CaptureOptions, Command};
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url, redirect};
 use serde::de::DeserializeOwned;
 use std::path::PathBuf;
@@ -237,7 +237,7 @@ impl Server {
             .timeout(Duration::from_secs(20))
             .json(&page);
         let found: PagePath = self.ask(request, false).await?;
-        let path: grove_local::app_path::AppPath = found
+        let path: grove_pages::app_path::AppPath = found
             .path
             .parse()
             .map_err(|_| Failure::Said(format!("{} gave no path of a page", self.name)))?;

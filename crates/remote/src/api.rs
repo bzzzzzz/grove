@@ -1,7 +1,7 @@
 //! What passes between `grove remote` and `grove share`, under `/v1`. No address holds a name of a graph or a record, as
 //! proxies log addresses.
 
-use crate::command::{CaptureOptions, Command};
+use grove_elsewhere::command::{CaptureOptions, Command};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

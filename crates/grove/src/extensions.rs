@@ -8,8 +8,8 @@ use crate::extension::{
 use crate::plan::{NOT_ALLOWED, allows, find_problem, is_on, lists, tell_apart};
 use crate::state::{self, Running};
 use crate::{Failure, elsewhere};
-use grove_remote::REMOTE;
-use grove_remote::name::split_extension;
+use grove_elsewhere::REMOTE;
+use grove_elsewhere::name::split_extension;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

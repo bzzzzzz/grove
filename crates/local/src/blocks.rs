@@ -2,7 +2,7 @@
 //! a document's. An answer about a record sends the parts in order ([`parts`]) and a frames endpoint finds the nth
 //! `html` block from the same split ([`nth_html`]), so the app and the server number the blocks alike by construction.
 
-use crate::fences::{Fence, MAX_HTML_BYTES, top_level};
+use grove_pages::fences::{Fence, MAX_HTML_BYTES, top_level};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

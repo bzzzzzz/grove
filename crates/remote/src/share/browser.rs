@@ -21,8 +21,8 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, he
 use axum::response::{Html, IntoResponse, Response};
 use devices::Device;
 use grove_home::web::{self, Address, Listed};
-use grove_local::app_path::AppPath;
 use grove_local::{guard, shell};
+use grove_pages::app_path::AppPath;
 use qrcode::QrCode;
 use qrcode::types::Color;
 use std::collections::{BTreeMap, HashMap};

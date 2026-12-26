@@ -5,7 +5,7 @@ use crate::sign_in::{ASK_PATH, Ask, Made, SPEND_PATH};
 use crate::{Failure, config, secret};
 use api_types::waiting::WaitingDto;
 use clap::Args;
-use grove_local::app_path::AppPath;
+use grove_pages::app_path::AppPath;
 use reqwest::{Method, RequestBuilder};
 use serde::de::DeserializeOwned;
 use std::time::Duration;

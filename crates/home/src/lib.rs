@@ -12,10 +12,10 @@ mod serve;
 pub mod web;
 
 use clap::{Args, Parser, Subcommand};
-use grove_local::app_path::AppPath;
 use grove_local::config::{self, ConfigError};
 use grove_local::own_link::{self, LinkError};
 use grove_local::shell::{PORT, TABLE};
+use grove_pages::app_path::AppPath;
 use std::io::{self, Write};
 use std::path::PathBuf;
 

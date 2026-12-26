@@ -36,9 +36,9 @@ fn add(tar: &mut Builder<impl Write>, name: &str, bytes: &[u8]) -> io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::CaptureOptions;
     use crate::share;
     use googletest::prelude::*;
+    use grove_elsewhere::command::CaptureOptions;
     use std::os::unix::fs::symlink;
 
     #[gtest]

@@ -8,10 +8,12 @@ filegroup(
 )
 
 cargo_crate(
-    compile_data = ["//plugins/upheap"],
     crate = crate_data(),
     programs = ["//crates/grove:grove_bin"],
     shards = {"work_run": 4},
-    test_data = ["//plugins/upheap"],
+    test_data = {
+        "lib": ["//plugins/upheap"],
+        "plugin": ["//plugins/upheap"],
+    },
     deps = all_crate_deps,
 )

@@ -29,7 +29,7 @@ use access::Chain;
 use clap::Parser;
 use cli::{AtSignIn, Cli, Command, Turn};
 use config::{Config, ConfigError, Elsewhere, Models};
-use grove_remote::name;
+use grove_elsewhere::name;
 use serde::Serialize;
 use serde_json::json;
 use std::ffi::OsString;

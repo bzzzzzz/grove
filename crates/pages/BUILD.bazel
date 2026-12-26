@@ -1,0 +1,7 @@
+load("@crates//grove-pages:data.bzl", "all_crate_deps", "crate_data")
+load("//tools/bazel:cargo.bzl", "cargo_crate")
+
+cargo_crate(
+    crate = crate_data(),
+    deps = all_crate_deps,
+)

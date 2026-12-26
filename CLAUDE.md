@@ -30,8 +30,9 @@ document, such as a PDF), `grove` (the command-line tool), `classify` (the exten
 graph only through `grove`, with the review's web app in `crates/classify/web`), `home` (`grove-home`, which shows the
 pages of the others under one address, with its web app in `crates/home/web`, which `grove-share` holds too), `telegram`
 (`grove-telegram`), `local` (what the local web servers share: who may ask them, the embedded web app, a record's text
-and file, HTML blocks, signing in; Upheap uses it too), `remote` (`grove-share` and `grove-remote`: graphs on
-another machine) and `browse` (`grove-browse`, a local web reader of every graph, which also edits texts, with its web
+and file, HTML blocks, signing in; Upheap uses it too), `pages` (the drawn blocks of a text and the path of a page, with
+no IO, for `grove` and Upheap's `domain` too), `elsewhere` (what `grove` and `remote` agree on: the commands for a graph
+on another machine, and its names), `remote` (`grove-share` and `grove-remote`: graphs on another machine) and `browse` (`grove-browse`, a local web reader of every graph, which also edits texts, with its web
 app in `crates/browse/web`). `obsidian/` is a plugin for Obsidian in TypeScript, which only reads, and through `grove`
 too. `app/` is a Swift package, the Mac app for quick capture: `GroveCore` (no AppKit), `GroveTools` (the line to
 `grove`) and `Grove` (the app). `upheap/` is Upheap's code, its crates and a web app, moved in and

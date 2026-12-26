@@ -8,8 +8,8 @@ publish.workspace = true
 [dependencies]
 clap = { workspace = true }
 jiff = { workspace = true }
-grove-local = { workspace = true }
-grove-remote = { workspace = true }
+grove-elsewhere = { workspace = true }
+grove-pages = { workspace = true }
 notify = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }

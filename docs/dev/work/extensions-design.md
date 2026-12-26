@@ -241,7 +241,7 @@ moved there, so nobody reads half of one. Its name is a ULID and `.json`, in the
 - For one that is muted nothing is written, and the command succeeds.
 - `title` and `key` are cut to 200 characters and `body` to 500, and a control character becomes a space. An `open` or
   `reveal` of more than 4096 bytes is left out.
-- `open` is checked as `url --path` checks a page, by the same code (`crates/local`): it starts with one `/`, with no `/`
+- `open` is checked as `url --path` checks a page, by the same code (`crates/pages`): it starts with one `/`, with no `/`
   or `\` after it, and holds no control character; what an address can't hold is encoded. A wrong one, two targets, an
   empty title and a key that isn't known are refused as `invalid_notice`, with exit 2.
 - At most 100 wait: the oldest go first. One older than a day is deleted unshown, by `grove notify` or by the app.

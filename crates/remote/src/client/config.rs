@@ -2,7 +2,7 @@
 
 use super::Failure;
 use super::server::check_address;
-use crate::name::is_name;
+use grove_elsewhere::name::is_name;
 use grove_local::config::path;
 use std::collections::BTreeMap;
 use std::io::{self, Write};

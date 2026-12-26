@@ -1,11 +1,11 @@
 //! How an extension's `url` gets a one-time link from its own running server: both read one secret, which `grove secret`
 //! keeps in the Keychain. The server makes it, so the person has nothing to set up.
 
-use crate::app_path::AppPath;
 use crate::sign_in::Codes;
 use axum::Json;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use grove_pages::app_path::AppPath;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

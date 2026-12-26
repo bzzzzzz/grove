@@ -1,0 +1,16 @@
+[package]
+name = "grove-pages"
+description = "The drawn blocks of a Markdown text, and the path of a page: plain text work, with no IO."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+percent-encoding = { workspace = true }
+pulldown-cmark = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+googletest = { workspace = true }

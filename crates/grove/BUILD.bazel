@@ -4,6 +4,6 @@ load("//tools/bazel:cargo.bzl", "cargo_crate")
 cargo_crate(
     compile_data = ["//plugins/grove"],
     crate = crate_data(),
-    test_data = ["//plugins/grove"],
+    test_data = {"plugin": ["//plugins/grove"]},
     deps = all_crate_deps,
 )

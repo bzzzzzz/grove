@@ -1,9 +1,9 @@
 //! The one-time link that opens a web app signed in. The extension's command asks its server for a code, and the
 //! browser spends it: the web app has no password to sign in with.
 
-use crate::app_path::AppPath;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
+use grove_pages::app_path::AppPath;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};

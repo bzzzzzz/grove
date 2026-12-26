@@ -18,7 +18,7 @@ def cargo_crate(
         compile_data = [],
         rustc_env = {},
         programs = [],
-        test_data = [],
+        test_data = {},
         shards = {},
         test_tags = {}):
     """The library, the programs and the tests of the Cargo package in this folder.
@@ -29,7 +29,8 @@ def cargo_crate(
         compile_data: files that the sources include, and a web app to embed.
         rustc_env: variables for the compiler.
         programs: programs of other crates that the tests run. The crate's own are always there.
-        test_data: files of the repository that the tests read, besides the crate's `tests` folder.
+        test_data: files of the repository that a test reads, besides the crate's `tests` folder, by its name. Only that
+            test runs again when they change. `lib` is the tests in `src`, which may also include them.
         shards: for a test that takes long, by its name, into how many parts to split it.
         test_tags: Bazel's tags of a test, by its name.
     """
@@ -99,9 +100,9 @@ def cargo_crate(
         # A program's tests know its name by the crate's.
         _test(
             name = kind + "_test",
-            binary = dict(crate = ":" + target, crate_features = crate["crate_features"], lint_config = crate.get("lint_config"), deps = deps(normal_dev = True), rustc_env = rustc_env, compile_data = data),
+            binary = dict(crate = ":" + target, crate_features = crate["crate_features"], lint_config = crate.get("lint_config"), deps = deps(normal_dev = True), rustc_env = rustc_env, compile_data = data + test_data.get(kind, [])),
             programs = bool(beside),
-            data = test_files + test_data,
+            data = test_files + test_data.get(kind, []),
             shards = shards.get(kind, 1),
             tags = test_tags.get(kind, []),
         )
@@ -123,7 +124,7 @@ def cargo_crate(
                 **common,
             ),
             programs = bool(beside),
-            data = test_files + test_data,
+            data = test_files + test_data.get(test, []),
             shards = shards.get(test, 1),
             tags = test_tags.get(test, []),
         )
@@ -142,7 +143,7 @@ def cargo_crate(
         targets = checked,
     )
 
-    for option, tests in [("shards", shards), ("test_tags", test_tags)]:
+    for option, tests in [("shards", shards), ("test_data", test_data), ("test_tags", test_tags)]:
         for test in tests:
             if test not in names + ["lib", "bin"]:
                 fail("%s names %s, which isn't a test of this crate" % (option, test))

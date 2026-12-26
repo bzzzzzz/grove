@@ -4,7 +4,7 @@
 //! It is outside any graph, whose folder may be a copy of somebody else's: what runs on the person's computer is theirs
 //! to say. What is in an extension's table is the extension's, but for `enabled`.
 
-use grove_remote::name;
+use grove_elsewhere::name;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{self, Write};

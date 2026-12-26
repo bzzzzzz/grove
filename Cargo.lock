@@ -1173,7 +1173,7 @@ name = "domain"
 version = "0.16.0"
 dependencies = [
  "googletest",
- "grove-local",
+ "grove-pages",
  "grove-testing",
  "jiff",
  "proptest",
@@ -1589,8 +1589,8 @@ version = "0.5.0"
 dependencies = [
  "clap",
  "googletest",
- "grove-local",
- "grove-remote",
+ "grove-elsewhere",
+ "grove-pages",
  "grove-testing",
  "jiff",
  "notify",
@@ -1620,6 +1620,7 @@ dependencies = [
  "futures-util",
  "googletest",
  "grove-local",
+ "grove-pages",
  "grove-testing",
  "rust-embed",
  "serde",
@@ -1641,6 +1642,7 @@ dependencies = [
  "clap",
  "googletest",
  "grove-local",
+ "grove-pages",
  "grove-testing",
  "image",
  "percent-encoding",
@@ -1656,6 +1658,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "grove-elsewhere"
+version = "0.5.0"
+dependencies = [
+ "googletest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "grove-home"
 version = "0.5.0"
 dependencies = [
@@ -1663,6 +1674,7 @@ dependencies = [
  "clap",
  "googletest",
  "grove-local",
+ "grove-pages",
  "grove-testing",
  "rust-embed",
  "serde",
@@ -1682,6 +1694,7 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
  "googletest",
+ "grove-pages",
  "mime_guess",
  "percent-encoding",
  "pulldown-cmark",
@@ -1696,6 +1709,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "grove-pages"
+version = "0.5.0"
+dependencies = [
+ "googletest",
+ "percent-encoding",
+ "pulldown-cmark",
+ "thiserror",
+]
+
+[[package]]
 name = "grove-remote"
 version = "0.5.0"
 dependencies = [
@@ -1703,8 +1726,10 @@ dependencies = [
  "clap",
  "futures-util",
  "googletest",
+ "grove-elsewhere",
  "grove-home",
  "grove-local",
+ "grove-pages",
  "grove-testing",
  "qrcode",
  "reqwest",
@@ -1760,6 +1785,7 @@ dependencies = [
  "googletest",
  "graph",
  "grove-local",
+ "grove-pages",
  "grove-testing",
  "notify",
  "rand 0.9.5",

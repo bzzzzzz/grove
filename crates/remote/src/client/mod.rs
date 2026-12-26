@@ -8,12 +8,12 @@ mod server;
 mod state;
 
 use crate::api::{PagePath, Refusal};
-use crate::command::Handed;
 use crate::grove::Grove;
-use crate::name::{is_name, split_extension};
 use clap::{Args, Parser, Subcommand};
 use config::Servers;
-use grove_local::app_path::AppPath;
+use grove_elsewhere::command::Handed;
+use grove_elsewhere::name::{is_name, split_extension};
+use grove_pages::app_path::AppPath;
 use serde_json::{Value, json};
 use server::Server;
 use std::io::{IsTerminal, Read, Write};
@@ -174,7 +174,7 @@ pub async fn run() -> u8 {
             "run this as grove remote: GROVE_BIN is not set".to_owned(),
         )),
         // Another extension that ran it would get past what its own computer lets it do.
-        Some(_) if std::env::var("GROVE_EXTENSION").as_deref() != Ok(crate::REMOTE) => Err(Failure::refused(
+        Some(_) if std::env::var("GROVE_EXTENSION").as_deref() != Ok(grove_elsewhere::REMOTE) => Err(Failure::refused(
             "not_allowed",
             "another extension may not use what is on another computer".to_owned(),
         )),

@@ -109,7 +109,7 @@ async fn keep_pages(shared: Arc<Shared>, server: Arc<Server>, grove: Grove) {
         let problem = match asked.await {
             Ok((names, rows)) => {
                 reach.found(&server.name);
-                for extension in names.into_iter().filter(|name| crate::name::is_name(name)) {
+                for extension in names.into_iter().filter(|name| grove_elsewhere::name::is_name(name)) {
                     if !open.contains(&extension) && open_page(&shared, &server, &extension, &look).await {
                         open.insert(extension);
                     }

@@ -16,6 +16,7 @@ base64 = { workspace = true }
 clap = { workspace = true }
 futures-util = { workspace = true }
 grove-local = { workspace = true, features = ["own-link"] }
+grove-pages = { workspace = true }
 rust-embed = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

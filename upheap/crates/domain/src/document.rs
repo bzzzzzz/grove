@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use grove_local::fences::{Fence, MAX_HTML_BYTES, top_level};
+use grove_pages::fences::{Fence, MAX_HTML_BYTES, top_level};
 use pulldown_cmark::Tag;
 use sha2::{Digest, Sha256};
 

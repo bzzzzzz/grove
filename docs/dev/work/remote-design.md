@@ -51,7 +51,8 @@ Two extensions, in one crate, `crates/remote`:
   It works only through `$GROVE_BIN`.
 - **`grove remote`**, on the laptop: the only thing that talks to it. Its `serve` brings the pages and the notices.
 
-`grove` itself knows only that a graph is elsewhere, and hands the command to `grove-remote`. It has no network code.
+`grove` itself knows only that a graph is elsewhere, and hands the command to `grove-remote`. It has no network
+code: what the two agree on is in `crates/elsewhere`.
 
 As `share` is an extension, the rules there are hold as they are: a graph whose `allow` doesn't name `share` is on no
 other machine, whatever a device was given.

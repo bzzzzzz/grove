@@ -7,12 +7,12 @@ mod notices;
 mod pages;
 mod serve;
 
-use crate::SHARE;
 use crate::grove::Grove;
-use crate::name::is_name;
 #[cfg(test)]
 pub(crate) use capture::take as take_capture;
 use clap::{Parser, Subcommand};
+use grove_elsewhere::SHARE;
+use grove_elsewhere::name::is_name;
 use serde::Deserialize;
 use std::io::IsTerminal;
 use std::path::PathBuf;

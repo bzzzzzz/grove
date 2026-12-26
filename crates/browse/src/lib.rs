@@ -13,9 +13,9 @@ mod grove;
 mod serve;
 
 use clap::{Args, Parser, Subcommand};
-use grove_local::app_path::AppPath;
 use grove_local::config::{self, ConfigError};
 use grove_local::own_link;
+use grove_pages::app_path::AppPath;
 use std::io::{self, Write};
 use std::path::Path;
 

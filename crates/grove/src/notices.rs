@@ -6,9 +6,9 @@
 use crate::access::Chain;
 use crate::config::Config;
 use crate::{Failure, extension, state};
-use grove_local::app_path::AppPath;
-use grove_remote::name::split_extension;
-use grove_remote::{REMOTE, SHARE};
+use grove_elsewhere::name::split_extension;
+use grove_elsewhere::{REMOTE, SHARE};
+use grove_pages::app_path::AppPath;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};

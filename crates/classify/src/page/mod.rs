@@ -10,9 +10,9 @@ pub use serve::serve;
 
 use crate::Failure;
 use clap::Args;
-use grove_local::app_path::AppPath;
 use grove_local::config;
 use grove_local::own_link::{self, LinkError};
+use grove_pages::app_path::AppPath;
 use std::path::PathBuf;
 
 /// Which page of the review.

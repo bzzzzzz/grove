@@ -20,7 +20,8 @@ clap.workspace = true
 cli.workspace = true
 domain.workspace = true
 graph.workspace = true
-grove-local = { workspace = true, features = ["http"] }
+grove-local = { workspace = true }
+grove-pages = { workspace = true }
 notify.workspace = true
 rand.workspace = true
 reqwest.workspace = true
