@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+build = "../local/watch_web_app.rs"
 
 [[bin]]
 name = "grove-browse"
