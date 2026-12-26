@@ -1,8 +1,10 @@
 //! Resource scoping shared by the use cases: what the caller may reach is what belongs to their teams.
 
 use domain::heap::Heap;
+use domain::item::Item;
 use domain::team::Membership;
-use domain::{HeapId, TeamId};
+use domain::user::User;
+use domain::{HeapId, ItemId, TeamId, UserId};
 use store::ConnectionTrait;
 
 use crate::{Principal, ServiceError};
@@ -65,4 +67,18 @@ pub(crate) const fn ensure_active(heap: &Heap) -> Result<(), ServiceError> {
         return Err(ServiceError::HeapArchived { heap_id: heap.id });
     }
     Ok(())
+}
+
+/// The caller's own user. A caller that is gone isn't signed in any more.
+pub(crate) async fn read_caller(db: &impl ConnectionTrait, user_id: UserId) -> Result<User, ServiceError> {
+    store::users::find_user(db, user_id)
+        .await?
+        .ok_or(ServiceError::Unauthenticated)
+}
+
+/// The item `item_id`, whoever's it is: the caller of this still authorizes its heap.
+pub(crate) async fn read_item(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Item, ServiceError> {
+    store::items::find_item(db, item_id)
+        .await?
+        .ok_or(ServiceError::NotFound)
 }

@@ -1,19 +1,21 @@
 //! A new user with a team of their own and a first heap in it: what making an account makes.
 
-use domain::audit::{AuditAction, AuditField, EntityType};
+use domain::audit::{AuditAction, AuditField};
 use domain::handle::Handle;
-use domain::heap::{Heap, HeapPolicy};
-use domain::team::{Membership, Team};
+use domain::heap::Heap;
+use domain::team::Team;
 use domain::text::Name;
 use domain::user::{DisplayName, Email, User};
 use domain::validation::Field;
 use domain::{HeapId, TeamId, Timestamp, UserId, Version};
 use serde_json::json;
-use store::audit::NewAuditEntry;
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use store::{ConnectionTrait, StoreError};
 
+use crate::access::read_caller;
+use crate::audit::diff_names;
 use crate::handles::free_heap_slug;
-use crate::{Principal, ServiceError, Services};
+use crate::teams::insert_member_and_root;
+use crate::{Principal, ServiceError, Services, commit};
 
 /// Everyone's first heap, in their personal team.
 const FIRST_HEAP_NAME: &str = "Personal";
@@ -54,73 +56,24 @@ impl Services {
             created_at: now,
             version: Version::INITIAL,
         };
-        let membership = Membership {
-            team_id: team.id,
-            user_id: user.id,
-            joined_at: now,
-        };
-        let heap = Heap {
-            id: HeapId::from_uuid(self.new_id(now)),
-            team_id: team.id,
-            slug: Handle::parse(FIRST_HEAP_SLUG, Field::Slug)?,
-            name: Name::parse(FIRST_HEAP_NAME)?,
-            policy: HeapPolicy::default(),
-            tag_order: Vec::new(),
-            context: None,
-            links: Vec::new(),
-            agents_prepare: false,
-            origin_id: None,
-            archived_at: None,
-            parent_id: None,
-            archived_with_id: None,
-            version: Version::INITIAL,
-        };
+        let heap = Heap::new(
+            HeapId::from_uuid(self.new_id(now)),
+            team.id,
+            Handle::parse(FIRST_HEAP_SLUG, Field::Slug)?,
+            Name::parse(FIRST_HEAP_NAME)?,
+        );
 
         store::users::insert_user(txn, &user).await?;
         store::teams::insert_team(txn, &team).await?;
-        store::teams::insert_membership(txn, &membership).await?;
-        store::heaps::insert_heap(txn, &heap, now).await?;
-        let entry = |action, entity_type, entity_id, heap_id, diff| NewAuditEntry {
-            id: self.new_id(now),
-            team_id: team.id,
-            heap_id,
-            actor: user.id,
-            action,
-            entity_type,
-            entity_id,
-            diff,
-            run_id: None,
-            created_at: now,
-        };
-        let entries = [
-            entry(
-                AuditAction::UserRegistered,
-                EntityType::User,
-                *user.id.as_uuid(),
-                None,
-                json!({
-                    AuditField::Username.code(): user.username.as_str(),
-                    AuditField::DisplayName.code(): user.display_name.as_str(),
-                }),
-            ),
-            entry(
-                AuditAction::TeamCreated,
-                EntityType::Team,
-                *team.id.as_uuid(),
-                None,
-                json!({ AuditField::Slug.code(): team.slug.as_str(), AuditField::Name.code(): team.name.as_str() }),
-            ),
-            entry(
-                AuditAction::HeapCreated,
-                EntityType::Heap,
-                *heap.id.as_uuid(),
-                Some(heap.id),
-                json!({ AuditField::Slug.code(): heap.slug.as_str(), AuditField::Name.code(): heap.name.as_str() }),
-            ),
-        ];
-        for entry in &entries {
-            store::audit::insert_audit_entry(txn, entry).await?;
-        }
+        insert_member_and_root(txn, &team, user.id, &heap).await?;
+        let principal = Principal::outside_run(user.id);
+        let registered = json!({
+            AuditField::Username.code(): user.username.as_str(),
+            AuditField::DisplayName.code(): user.display_name.as_str(),
+        });
+        self.record_user(txn, principal, team.id, AuditAction::UserRegistered, registered, now)
+            .await?;
+        self.record_new_team(txn, principal, &team, &heap).await?;
         Ok(PersonalUser { user, team, heap })
     }
 
@@ -128,7 +81,7 @@ impl Services {
     /// Whether it had another name. Nobody can do it through the API, where that heap is fixed.
     pub async fn name_first_heap(&self, user_id: UserId, name: &str) -> Result<bool, ServiceError> {
         let name = Name::parse(name)?;
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let user = store::users::find_user(&txn, user_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
@@ -143,15 +96,8 @@ impl Services {
             Some(slug) if slug == heap.slug => slug,
             _ => free_heap_slug(&txn, team_id, &name).await?,
         };
-        let diff = json!({
-            AuditField::Name.code(): { "before": heap.name.as_str(), "after": name.as_str() },
-            AuditField::Slug.code(): { "before": heap.slug.as_str(), "after": slug.as_str() },
-        });
-        let principal = Principal {
-            user_id,
-            run: None,
-            review: None,
-        };
+        let diff = diff_names((&heap.name, &heap.slug), Some(&name), Some(&slug)).into();
+        let principal = Principal::outside_run(user_id);
         let expected = heap.version;
         let renamed = Heap { name, slug, ..heap };
         self.write_heap(
@@ -164,8 +110,18 @@ impl Services {
             self.now(),
         )
         .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         Ok(true)
+    }
+
+    /// The caller's own personal team, as [`Services::load_personal_team`].
+    pub(crate) async fn load_own_team(
+        &self,
+        db: &impl ConnectionTrait,
+        principal: Principal,
+    ) -> Result<TeamId, ServiceError> {
+        let user = read_caller(db, principal.user_id).await?;
+        self.load_personal_team(db, &user).await
     }
 
     /// The id of the user's personal team, the team their account entries are recorded in (as `UserRegistered` is).

@@ -27,6 +27,7 @@ pub mod personal_tokens;
 mod placing;
 pub mod questions;
 mod random;
+mod record;
 mod run_tokens;
 pub mod search;
 mod splitting;
@@ -40,7 +41,7 @@ pub mod work;
 use std::sync::{Arc, Mutex};
 
 use domain::{Duration, RunId, Timestamp, UserId};
-use store::DatabaseConnection;
+use store::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
 pub use clock::{Clock, SystemClock};
@@ -58,6 +59,17 @@ pub struct Principal {
     /// The run whose review the request is made in (the `Upheap-Review` header). Only the API sets it; the run stays
     /// `None`, so nothing that reads `run` changes meaning (architecture.md, Data model, Runs).
     pub review: Option<RunId>,
+}
+
+impl Principal {
+    /// `user_id` acting themselves, in no run and no review.
+    pub(crate) const fn outside_run(user_id: UserId) -> Self {
+        Self {
+            user_id,
+            run: None,
+            review: None,
+        }
+    }
 }
 
 /// Deployment settings the use cases depend on.
@@ -119,6 +131,11 @@ impl Services {
         self.clock.now()
     }
 
+    /// Begins the transaction a use case runs in. Dropped without [`commit`], it writes nothing.
+    async fn begin(&self) -> Result<DatabaseTransaction, ServiceError> {
+        Ok(self.db.begin().await.map_err(StoreError::from)?)
+    }
+
     /// A new UUIDv7 whose time part comes from the injected clock, so IDs sort with `created_at`. IDs made in the
     /// same millisecond by this process sort in the order they were made, so audit entries of one use case, and of
     /// writes in quick succession, read back in order.
@@ -127,4 +144,9 @@ impl Services {
         let ts = uuid::Timestamp::from_unix(&*self.id_context, millis / 1000, ((millis % 1000) * 1_000_000) as u32);
         Uuid::new_v7(ts)
     }
+}
+
+/// Saves what `txn` wrote.
+async fn commit(txn: DatabaseTransaction) -> Result<(), ServiceError> {
+    Ok(txn.commit().await.map_err(StoreError::from)?)
 }

@@ -5,12 +5,12 @@ use domain::item::{Item, ItemError, StateKind};
 use domain::ranking::{CURRENT_FORMULA, ItemForRanking, PlaceSide, placement_for};
 use domain::run::{RunError, RunForbidden};
 use domain::{ItemId, Timestamp, Version};
-use store::{StoreError, TransactionTrait};
 
-use crate::access::authorize_heap_write;
+use crate::access::{authorize_heap_write, read_item};
 use crate::audit::diff_placed;
+use crate::error::check_version;
 use crate::items::{ItemChildren, ItemView, build_item_view, ordered_tags};
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 impl Services {
     /// Places the item right above or below `anchor`, another item of its heap that ranks, if the item is still at
@@ -36,10 +36,8 @@ impl Services {
         if principal.run.is_some() {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
         let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         check_placeable(&item, expected)?;
 
@@ -70,7 +68,7 @@ impl Services {
         let saved = self.save_placement(&txn, &heap, principal, &item, placed, now).await?;
         let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -96,10 +94,8 @@ impl Services {
         if principal.run.is_some() {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
         let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         check_placeable(&item, expected)?;
 
@@ -115,7 +111,7 @@ impl Services {
         };
         let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -137,34 +133,26 @@ impl Services {
         now: Timestamp,
     ) -> Result<Item, ServiceError> {
         let expected = before.version;
-        let saved =
-            store::items::update_item(txn, &after, expected, now)
-                .await?
-                .ok_or(ServiceError::VersionConflict {
-                    expected,
-                    current: expected.next(),
-                })?;
-        let entry = self.item_audit_entry(
+        let saved = store::items::update_item(txn, &after, expected, now)
+            .await?
+            .ok_or(ServiceError::written_since(expected))?;
+        self.record_item(
+            txn,
             heap,
             principal,
             AuditAction::ItemPlaced,
-            &saved,
+            saved.id,
             diff_placed(before.placement, saved.placement),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok(saved)
     }
 }
 
 /// The version check and the closed check both writes of a placement start with.
 fn check_placeable(item: &Item, expected: Version) -> Result<(), ServiceError> {
-    if item.version != expected {
-        return Err(ServiceError::VersionConflict {
-            expected,
-            current: item.version,
-        });
-    }
+    check_version(item.version, expected)?;
     if item.is_closed() {
         return Err(ItemError::Closed { item_id: item.id }.into());
     }

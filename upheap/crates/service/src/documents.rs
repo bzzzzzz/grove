@@ -18,13 +18,13 @@ use domain::item::Item;
 use domain::question::last_reviewed_version;
 use domain::user::User;
 use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use store::{ConnectionTrait, StoreError};
 
-use crate::access::{authorize_heap, authorize_heap_write};
+use crate::access::{authorize_heap, authorize_heap_write, read_item};
 use crate::audit::describe_new_document_version;
 use crate::diff_budget::DiffBudget;
 use crate::items::in_run;
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// The most distinct images one version of a document may reference.
 const MAX_IMAGES: usize = 20;
@@ -122,10 +122,8 @@ impl Services {
         if images.len() > MAX_IMAGES {
             return Err(ValidationError::TooManyImages { max: MAX_IMAGES }.into());
         }
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
         let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
@@ -148,7 +146,7 @@ impl Services {
         let (document, version) = self
             .write_document_version(&txn, &heap, principal, &item, existing, &new)
             .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -211,15 +209,16 @@ impl Services {
             run_id: principal.run,
         };
         store::documents::insert_version(txn, &version, &new.source, &new.blocks).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            txn,
             heap,
             principal,
             AuditAction::DocumentPublished,
-            item,
+            item.id,
             describe_new_document_version(&document, &version),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok((document, version))
     }
 
@@ -302,10 +301,8 @@ impl Services {
     ) -> Result<ImageAddress, ServiceError> {
         let image_type = ImageType::sniff(&bytes).ok_or(ValidationError::UnsupportedImage)?;
         let address = ImageAddress::from_bytes(&bytes);
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let found = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let found = read_item(&txn, item_id).await?;
         authorize_heap_write(&txn, principal, found.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
@@ -323,7 +320,7 @@ impl Services {
         }
         let now = self.now();
         store::documents::insert_image(&txn, self.new_id(now), item_id, &address, image_type, bytes, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
         tracing::info!(item_id = %item_id, user_id = %principal.user_id, image = address.sha(), "document image uploaded");
         Ok(address)
     }
@@ -345,9 +342,7 @@ impl Services {
 
     /// Checks the caller may read the item, as reading the item does.
     pub(crate) async fn authorize_item_read(&self, principal: Principal, item_id: ItemId) -> Result<(), ServiceError> {
-        let item = store::items::find_item(&self.db, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let item = read_item(&self.db, item_id).await?;
         authorize_heap(&self.db, principal, item.heap_id).await?;
         Ok(())
     }

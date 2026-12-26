@@ -1,19 +1,19 @@
 //! Changing teams: creating and renaming them.
 
-use domain::audit::{AuditAction, AuditField, EntityType};
+use domain::audit::AuditAction;
 use domain::handle::Handle;
-use domain::heap::{Heap, HeapPolicy};
+use domain::heap::Heap;
 use domain::team::{Membership, Team};
 use domain::text::Name;
-use domain::{HeapId, TeamId, Timestamp, Version};
-use serde_json::json;
-use store::{StoreError, TransactionTrait};
+use domain::{HeapId, TeamId, Timestamp, UserId, Version};
+use store::{ConnectionTrait, StoreError};
 
 use super::{TeamDetail, load_team_detail};
-use crate::access::authorize_team;
-use crate::error::handle_taken_on_duplicate;
+use crate::access::{authorize_team, read_caller};
+use crate::audit::{describe_new_named, diff_names};
+use crate::error::{check_version, handle_taken_on_duplicate};
 use crate::handles::free_team_slug;
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// A change to a team's name and slug. `None` leaves it as it is.
 #[derive(Clone, Debug, Default)]
@@ -33,7 +33,7 @@ impl Services {
         slug: Option<Handle>,
     ) -> Result<TeamDetail, ServiceError> {
         let now = self.now();
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let slug = match slug {
             Some(slug) => slug,
             None => free_team_slug(&txn, &name).await?,
@@ -46,59 +46,21 @@ impl Services {
             created_at: now,
             version: Version::INITIAL,
         };
-        let membership = Membership {
-            team_id: team.id,
-            user_id: principal.user_id,
-            joined_at: now,
-        };
 
-        store::users::find_user(&txn, principal.user_id)
-            .await?
-            .ok_or(ServiceError::Unauthenticated)?;
+        read_caller(&txn, principal.user_id).await?;
         store::teams::insert_team(&txn, &team)
             .await
             .map_err(handle_taken_on_duplicate)?;
-        store::teams::insert_membership(&txn, &membership).await?;
-        let root = Heap {
-            id: HeapId::from_uuid(self.new_id(now)),
-            team_id: team.id,
-            slug: team.slug.clone(),
-            name: team.name.clone(),
-            policy: HeapPolicy::default(),
-            tag_order: Vec::new(),
-            context: None,
-            links: Vec::new(),
-            agents_prepare: false,
-            origin_id: None,
-            archived_at: None,
-            parent_id: None,
-            archived_with_id: None,
-            version: Version::INITIAL,
-        };
-        store::heaps::insert_heap(&txn, &root, now).await?;
-        let entries = [
-            self.team_audit_entry(
-                principal,
-                team.id,
-                AuditAction::TeamCreated,
-                EntityType::Team,
-                *team.id.as_uuid(),
-                json!({ AuditField::Slug.code(): team.slug.as_str(), AuditField::Name.code(): team.name.as_str() }),
-                now,
-            ),
-            self.heap_audit_entry(
-                principal,
-                &root,
-                AuditAction::HeapCreated,
-                json!({ AuditField::Slug.code(): root.slug.as_str(), AuditField::Name.code(): root.name.as_str() }),
-                now,
-            ),
-        ];
-        for entry in &entries {
-            store::audit::insert_audit_entry(&txn, entry).await?;
-        }
+        let root = Heap::new(
+            HeapId::from_uuid(self.new_id(now)),
+            team.id,
+            team.slug.clone(),
+            team.name.clone(),
+        );
+        insert_member_and_root(&txn, &team, principal.user_id, &root).await?;
+        self.record_new_team(&txn, principal, &team, &root).await?;
         let detail = load_team_detail(&txn, principal, team, self.now()).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(team_id = %detail.team.id, user_id = %principal.user_id, "team created");
         Ok(detail)
@@ -115,17 +77,12 @@ impl Services {
         patch: TeamPatch,
         expected: Version,
     ) -> Result<TeamDetail, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         authorize_team(&txn, principal, team_id).await?;
         let current = store::teams::find_team(&txn, team_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
-        if current.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: current.version,
-            });
-        }
+        check_version(current.version, expected)?;
         let name = patch.name.filter(|name| *name != current.name);
         let slug = patch.slug.filter(|slug| *slug != current.slug);
         if name.is_none() && slug.is_none() {
@@ -133,19 +90,7 @@ impl Services {
         }
         current.ensure_shared()?;
 
-        let mut diff = serde_json::Map::new();
-        if let Some(name) = &name {
-            diff.insert(
-                AuditField::Name.code().into(),
-                json!({ "before": current.name.as_str(), "after": name.as_str() }),
-            );
-        }
-        if let Some(slug) = &slug {
-            diff.insert(
-                AuditField::Slug.code().into(),
-                json!({ "before": current.slug.as_str(), "after": slug.as_str() }),
-            );
-        }
+        let diff = diff_names((&current.name, &current.slug), name.as_ref(), slug.as_ref());
         let renamed = Team {
             name: name.unwrap_or_else(|| current.name.clone()),
             slug: slug.unwrap_or_else(|| current.slug.clone()),
@@ -154,31 +99,44 @@ impl Services {
         let saved = store::teams::update_team(&txn, &renamed, expected)
             .await
             .map_err(handle_taken_on_duplicate)?
-            .ok_or(ServiceError::VersionConflict {
-                expected,
-                current: expected.next(),
-            })?;
+            .ok_or(ServiceError::written_since(expected))?;
         let now = self.now();
         let root = store::heaps::find_root_heap(&txn, team_id)
             .await?
             .ok_or(ServiceError::NotFound)?;
         self.follow_team_in_root(&txn, principal, root, &current, &saved, now)
             .await?;
-        let entry = self.team_audit_entry(
+        self.record_team(
+            &txn,
             principal,
             team_id,
             AuditAction::TeamUpdated,
-            EntityType::Team,
-            *team_id.as_uuid(),
             serde_json::Value::Object(diff),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         let detail = load_team_detail(&txn, principal, saved, self.now()).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(%team_id, user_id = %principal.user_id, "team updated");
         Ok(detail)
+    }
+
+    /// Records that `team` was made, with its root heap.
+    pub(crate) async fn record_new_team(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        team: &Team,
+        root: &Heap,
+    ) -> Result<(), ServiceError> {
+        let now = team.created_at;
+        let diff = describe_new_named(&team.slug, &team.name);
+        self.record_team(txn, principal, team.id, AuditAction::TeamCreated, diff, now)
+            .await?;
+        let diff = describe_new_named(&root.slug, &root.name);
+        self.record_heap(txn, principal, root, AuditAction::HeapCreated, diff, now)
+            .await
     }
 
     /// Carries the team's new name and slug to its root heap. A slug another heap of the
@@ -192,36 +150,29 @@ impl Services {
         after: &Team,
         now: Timestamp,
     ) -> Result<(), ServiceError> {
-        let mut renamed = root.clone();
-        let mut diff = serde_json::Map::new();
-        if after.name != before.name {
-            renamed.name = after.name.clone();
-            diff.insert(
-                AuditField::Name.code().into(),
-                json!({ "before": root.name.as_str(), "after": renamed.name.as_str() }),
-            );
-        }
+        let name = (after.name != before.name).then(|| after.name.clone());
+        let mut slug = None;
         if after.slug != before.slug {
-            let mut slug = after.slug.clone();
+            let mut free = after.slug.clone();
             let mut n = 1;
-            while store::heaps::find_heap_by_slug(txn, after.id, &slug)
+            while store::heaps::find_heap_by_slug(txn, after.id, &free)
                 .await?
                 .is_some_and(|holder| holder.id != root.id)
             {
                 n += 1;
-                slug = after.slug.with_suffix(n);
+                free = after.slug.with_suffix(n);
             }
-            if slug != root.slug {
-                diff.insert(
-                    AuditField::Slug.code().into(),
-                    json!({ "before": root.slug.as_str(), "after": slug.as_str() }),
-                );
-                renamed.slug = slug;
-            }
+            slug = Some(free).filter(|slug| *slug != root.slug);
         }
+        let diff = diff_names((&root.name, &root.slug), name.as_ref(), slug.as_ref());
         if diff.is_empty() {
             return Ok(());
         }
+        let renamed = Heap {
+            name: name.unwrap_or_else(|| root.name.clone()),
+            slug: slug.unwrap_or_else(|| root.slug.clone()),
+            ..root.clone()
+        };
         self.write_heap(
             txn,
             principal,
@@ -234,4 +185,20 @@ impl Services {
         .await?;
         Ok(())
     }
+}
+
+/// Gives the new `team` its member `user_id` and its heap `root`, which every other heap will be under.
+pub(crate) async fn insert_member_and_root(
+    txn: &impl ConnectionTrait,
+    team: &Team,
+    user_id: UserId,
+    root: &Heap,
+) -> Result<(), StoreError> {
+    let membership = Membership {
+        team_id: team.id,
+        user_id,
+        joined_at: team.created_at,
+    };
+    store::teams::insert_membership(txn, &membership).await?;
+    store::heaps::insert_heap(txn, root, team.created_at).await
 }

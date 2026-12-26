@@ -16,12 +16,13 @@ use domain::permission::{
 use domain::tag::{NewTag, Tag, TagName, TagOwner, TagPatch, merged_tag_order, pick_color, reach_text};
 use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
 use store::audit::NewAuditEntry;
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use store::{ConnectionTrait, StoreError};
 
 use crate::access::{authorize_heap, authorize_heap_write, authorize_team, authorize_team_write};
 use crate::audit::{describe_new_tag, diff_tags};
 use crate::auth::sha256_hex;
-use crate::{Principal, ServiceError, Services};
+use crate::error::check_version;
+use crate::{Principal, ServiceError, Services, commit};
 
 /// A tag with what the caller may do with it.
 #[derive(Debug)]
@@ -96,7 +97,7 @@ impl Services {
         heap_id: HeapId,
         fields: NewTag,
     ) -> Result<TagView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let heap = authorize_heap_write(&txn, principal, heap_id).await?;
         ensure_name_free(&txn, &heap, &fields.name, None).await?;
 
@@ -115,7 +116,8 @@ impl Services {
         store::tags::insert_tag(&txn, &tag)
             .await
             .map_err(|e| name_taken_on_duplicate(e, &tag))?;
-        let entry = self.tag_audit_entry(
+        self.record_tag(
+            &txn,
             heap.team_id,
             Some(heap_id),
             principal,
@@ -123,9 +125,9 @@ impl Services {
             &tag,
             describe_new_tag(&tag),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        )
+        .await?;
+        commit(txn).await?;
 
         tracing::info!(%heap_id, tag_id = %tag.id, user_id = %principal.user_id, "tag created");
         Ok(TagView {
@@ -146,18 +148,13 @@ impl Services {
         patch: TagPatch,
         expected: Version,
     ) -> Result<TagView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let heap = authorize_heap_write(&txn, principal, heap_id).await?;
         let current = store::tags::find_tag(&txn, tag_id)
             .await?
             .filter(|tag| tag.owner == TagOwner::Heap(heap_id))
             .ok_or(ServiceError::NotFound)?;
-        if current.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: current.version,
-            });
-        }
+        check_version(current.version, expected)?;
 
         let allowed_actions = allowed_tag_actions(&heap);
         let Some(edited) = current.apply_patch(&patch) else {
@@ -170,12 +167,10 @@ impl Services {
         let saved = store::tags::update_tag(&txn, &edited, expected)
             .await
             .map_err(|e| name_taken_on_duplicate(e, &edited))?
-            .ok_or(ServiceError::VersionConflict {
-                expected,
-                current: expected.next(),
-            })?;
+            .ok_or(ServiceError::written_since(expected))?;
         let now = self.now();
-        let entry = self.tag_audit_entry(
+        self.record_tag(
+            &txn,
             heap.team_id,
             Some(heap_id),
             principal,
@@ -183,9 +178,9 @@ impl Services {
             &saved,
             diff_tags(&current, &saved),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        )
+        .await?;
+        commit(txn).await?;
 
         tracing::info!(%heap_id, tag_id = %saved.id, user_id = %principal.user_id, version = saved.version.get(), "tag updated");
         Ok(TagView {
@@ -224,7 +219,7 @@ impl Services {
         fields: NewTag,
         confirm: Option<&str>,
     ) -> Result<TagView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let heaps = authorize_team_write(&txn, principal, team_id).await?;
         ensure_team_tag_name_free(&txn, team_id, &fields.name, None).await?;
         let reach = reach_of(&txn, &heaps, &fields.name).await?;
@@ -250,7 +245,8 @@ impl Services {
         store::tags::insert_tag(&txn, &tag)
             .await
             .map_err(|e| name_taken_on_duplicate(e, &tag))?;
-        let entry = self.tag_audit_entry(
+        self.record_tag(
+            &txn,
             team_id,
             None,
             principal,
@@ -258,12 +254,12 @@ impl Services {
             &tag,
             describe_new_tag(&tag),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         let merged = reach.entries.len();
         self.merge_heap_tags(&txn, principal, team_id, &tag, reach.entries, &heaps, now)
             .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(%team_id, tag_id = %tag.id, user_id = %principal.user_id, merged, "team tag created");
         Ok(TagView {
@@ -286,18 +282,13 @@ impl Services {
         expected: Version,
         confirm: Option<&str>,
     ) -> Result<TagView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let txn = self.begin().await?;
         let heaps = authorize_team_write(&txn, principal, team_id).await?;
         let current = store::tags::find_tag(&txn, tag_id)
             .await?
             .filter(|tag| tag.owner == TagOwner::Team(team_id))
             .ok_or(ServiceError::NotFound)?;
-        if current.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: current.version,
-            });
-        }
+        check_version(current.version, expected)?;
 
         let allowed_actions = allowed_team_tag_actions();
         let Some(edited) = current.apply_patch(&patch) else {
@@ -319,12 +310,10 @@ impl Services {
         let saved = store::tags::update_tag(&txn, &edited, expected)
             .await
             .map_err(|e| name_taken_on_duplicate(e, &edited))?
-            .ok_or(ServiceError::VersionConflict {
-                expected,
-                current: expected.next(),
-            })?;
+            .ok_or(ServiceError::written_since(expected))?;
         let now = self.now();
-        let entry = self.tag_audit_entry(
+        self.record_tag(
+            &txn,
             team_id,
             None,
             principal,
@@ -332,12 +321,12 @@ impl Services {
             &saved,
             diff_tags(&current, &saved),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         let merged = reach.entries.len();
         self.merge_heap_tags(&txn, principal, team_id, &saved, reach.entries, &heaps, now)
             .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(%team_id, tag_id = %saved.id, user_id = %principal.user_id, version = saved.version.get(), merged, "team tag updated");
         Ok(TagView {
@@ -404,17 +393,10 @@ impl Services {
             let diff = serde_json::json!({
                 AuditField::Tags.code(): { "before": ids(&item.tags), "after": ids(&tags) },
             });
+            let entity = (EntityType::Item, *item.id.as_uuid());
             let entry = NewAuditEntry {
-                id: self.new_id(now),
-                team_id,
                 heap_id: Some(item.heap_id),
-                actor: principal.user_id,
-                action: AuditAction::TagMerged,
-                entity_type: EntityType::Item,
-                entity_id: *item.id.as_uuid(),
-                diff,
-                run_id: None,
-                created_at: now,
+                ..self.new_entry(team_id, principal.user_id, AuditAction::TagMerged, entity, diff, now)
             };
             store::audit::insert_audit_entry(txn, &entry).await?;
         }
@@ -446,7 +428,8 @@ impl Services {
                 })
             })
             .collect();
-        let entry = self.tag_audit_entry(
+        self.record_tag(
+            txn,
             team_id,
             None,
             principal,
@@ -454,36 +437,9 @@ impl Services {
             team_tag,
             serde_json::json!({ AuditField::Merged.code(): listed }),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok(())
-    }
-
-    /// The audit entry of a tag write: the heap's for a heap tag, the team's alone (`heap_id` is `None`) for a
-    /// team tag.
-    #[allow(clippy::too_many_arguments)] // Every one differs between the callers.
-    fn tag_audit_entry(
-        &self,
-        team_id: TeamId,
-        heap_id: Option<HeapId>,
-        principal: Principal,
-        action: AuditAction,
-        tag: &Tag,
-        diff: serde_json::Value,
-        now: Timestamp,
-    ) -> NewAuditEntry {
-        NewAuditEntry {
-            id: self.new_id(now),
-            team_id,
-            heap_id,
-            actor: principal.user_id,
-            action,
-            entity_type: EntityType::Tag,
-            entity_id: *tag.id.as_uuid(),
-            diff,
-            run_id: None,
-            created_at: now,
-        }
     }
 }
 

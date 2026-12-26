@@ -2,15 +2,13 @@
 
 mod manage;
 
-use domain::audit::{AuditAction, EntityType};
 use domain::heap::{Heap, HeapPriority};
 use domain::permission::{HeapAction, TeamAction, allowed_heap_actions, allowed_team_actions};
 use domain::team::Team;
 use domain::{HeapId, TeamId, Timestamp, UserId};
 pub use manage::TeamPatch;
+pub(crate) use manage::insert_member_and_root;
 use store::ConnectionTrait;
-use store::audit::NewAuditEntry;
-use uuid::Uuid;
 
 use crate::access::authorize_team;
 use crate::items::{ItemOrigin, count_open_items};
@@ -135,31 +133,6 @@ impl Services {
             .await?
             .ok_or(ServiceError::NotFound)?;
         load_team_detail(&self.db, principal, team, self.now()).await
-    }
-
-    #[allow(clippy::too_many_arguments)] // Every field of the entry differs between callers.
-    pub(crate) fn team_audit_entry(
-        &self,
-        principal: Principal,
-        team_id: TeamId,
-        action: AuditAction,
-        entity_type: EntityType,
-        entity_id: Uuid,
-        diff: serde_json::Value,
-        now: Timestamp,
-    ) -> NewAuditEntry {
-        NewAuditEntry {
-            id: self.new_id(now),
-            team_id,
-            heap_id: None,
-            actor: principal.user_id,
-            action,
-            entity_type,
-            entity_id,
-            diff,
-            run_id: None,
-            created_at: now,
-        }
     }
 }
 

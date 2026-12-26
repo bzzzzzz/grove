@@ -7,13 +7,13 @@ use domain::item_move::carry_over;
 use domain::run::{RunError, RunForbidden};
 use domain::turn::TakeBackWhy;
 use domain::{HeapId, ItemId, Timestamp, Version};
-use store::{StoreError, TransactionTrait};
 
-use crate::access::{authorize_heap, ensure_active};
+use crate::access::{authorize_heap, ensure_active, read_item};
 use crate::agent_heaps::{heaps_below, holder_takes_work_from};
 use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
+use crate::error::check_version;
 use crate::items::{ItemChildren, ItemView, build_item_view, new_item_key};
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// What [`Services::move_item`] did, with the item as it is now.
 #[derive(Debug)]
@@ -69,19 +69,12 @@ impl Services {
         if principal.run.is_some() {
             return Err(RunError::Forbidden(RunForbidden::Person).into());
         }
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
         let from_heap = item.heap_id;
         let source = authorize_heap(&txn, principal, from_heap).await?;
         if to_heap == from_heap {
-            if item.version != expected {
-                return Err(ServiceError::VersionConflict {
-                    expected,
-                    current: item.version,
-                });
-            }
+            check_version(item.version, expected)?;
             drop(txn);
             return self.find_item(principal, item_id).await.map(MoveOutcome::AlreadyThere);
         }
@@ -91,12 +84,7 @@ impl Services {
             other => other?,
         };
 
-        if item.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: item.version,
-            });
-        }
+        check_version(item.version, expected)?;
         ensure_active(&source)?;
         ensure_active(&target)?;
         if item.is_closed() {
@@ -125,39 +113,36 @@ impl Services {
         };
 
         let moved = item.moved_to(to_heap, key, carried.tags);
-        let saved =
-            store::items::update_item(&txn, &moved, expected, now)
-                .await?
-                .ok_or(ServiceError::VersionConflict {
-                    expected,
-                    current: expected.next(),
-                })?;
+        let saved = store::items::update_item(&txn, &moved, expected, now)
+            .await?
+            .ok_or(ServiceError::written_since(expected))?;
         store::items::insert_former_handle(&txn, item_id, from_heap, item.key, now).await?;
         self.take_back_turns_in_made_heaps(&txn, principal, item_id, now)
             .await?;
         // Recorded in the heap the item is in after the write, so its history reads by entity across the team's heaps.
         // A move to another team also leaves an entry in the heap it left, for that team's log.
         if across_teams {
-            let left = self.item_audit_entry(
+            self.record_item(
+                &txn,
                 &source,
                 principal,
                 AuditAction::ItemMoved,
-                &saved,
+                saved.id,
                 diff_moved_out(&item),
                 now,
-            );
-            store::audit::insert_audit_entry(&txn, &left).await?;
+            )
+            .await?;
         }
         let diff = if across_teams {
             diff_moved_in(&saved)
         } else {
             diff_moved(&item, &saved)
         };
-        let entry = self.item_audit_entry(&target, principal, AuditAction::ItemMoved, &saved, diff, now);
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        self.record_item(&txn, &target, principal, AuditAction::ItemMoved, saved.id, diff, now)
+            .await?;
         let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, &target, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             item_id = %item_id,

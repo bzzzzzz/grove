@@ -14,12 +14,12 @@ use domain::run::RunLink;
 use domain::text::Context;
 use domain::validation::Field;
 use domain::{ItemId, QuestionId, Version};
-use store::{StoreError, TransactionTrait};
+use store::StoreError;
 
-use crate::access::authorize_heap_write;
+use crate::access::{authorize_heap_write, read_item};
 use crate::audit::{describe_new_question, describe_reply, describe_reply_change};
 use crate::items::{ItemChildren, ItemView, TurnOnClose, build_item_view, in_run};
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 impl Services {
     /// Asks a question or makes a request on an item. The new question is the one with the highest number in the
@@ -53,10 +53,8 @@ impl Services {
         item_id: ItemId,
         fields: NewQuestion,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
         let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
@@ -144,18 +142,19 @@ impl Services {
             None => question,
         };
         store::questions::insert_question(&txn, &question).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            &txn,
             &heap,
             principal,
             AuditAction::QuestionAsked,
-            &item,
+            item.id,
             describe_new_question(&question),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
         let children = ItemChildren::read(&txn, item.id).await?;
         let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -188,10 +187,8 @@ impl Services {
         comment: Option<Context>,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
         let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
         let questions = store::questions::list_questions(&txn, item.id).await?;
         let current = questions
@@ -216,7 +213,7 @@ impl Services {
         if current.is_same_reply(picked, comment.as_ref()) {
             let children = ItemChildren::read(&txn, item.id).await?;
             let view = build_item_view(&txn, &heap, principal.user_id, item, children, self.now()).await?;
-            txn.commit().await.map_err(StoreError::from)?;
+            commit(txn).await?;
             return Ok(view);
         }
 
@@ -229,18 +226,15 @@ impl Services {
             })?;
         let saved = store::questions::update_question(&txn, &answered, expected)
             .await?
-            .ok_or(ServiceError::VersionConflict {
-                expected,
-                current: expected.next(),
-            })?;
+            .ok_or(ServiceError::written_since(expected))?;
         let changed = current.reply.is_some();
         let (action, diff) = if changed {
             (AuditAction::ReplyChanged, describe_reply_change(current, &saved))
         } else {
             (AuditAction::QuestionAnswered, describe_reply(&saved))
         };
-        let entry = self.item_audit_entry(&heap, principal, action, &item, diff, now);
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        self.record_item(&txn, &heap, principal, action, item.id, diff, now)
+            .await?;
         let agreed_to_close = saved.kind == QuestionKind::DoneProposal
             && saved.reply.as_ref().is_some_and(|reply| reply.picked == [AGREE_PICK]);
         let item = if agreed_to_close {
@@ -250,7 +244,7 @@ impl Services {
         };
         let children = ItemChildren::read(&txn, item.id).await?;
         let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,

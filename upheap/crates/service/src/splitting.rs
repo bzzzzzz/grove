@@ -17,14 +17,13 @@ use domain::team::Team;
 use domain::text::Context;
 use domain::turn::{TakeBackWhy, TurnSource};
 use domain::{HeapId, ItemId, StepId, Timestamp, TurnId, ValidationError};
-use store::{StoreError, TransactionTrait};
 
-use crate::access::authorize_heap_write;
+use crate::access::{authorize_heap_write, read_item};
 use crate::agent_heaps::holder_takes_work_from;
 use crate::audit::{GoalMetHow, describe_new_step, describe_new_turn, describe_reached, diff_items};
 use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
 use crate::work::RunScope;
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 impl Services {
     /// Closes the note `item_id` as became, because other items were made from it. Declarative: a note that already
@@ -56,10 +55,8 @@ impl Services {
     }
 
     async fn became_item_in_txn(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let note = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let note = read_item(&txn, item_id).await?;
         let heap = &authorize_heap_write(&txn, principal, note.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
@@ -143,20 +140,18 @@ impl Services {
                 };
                 let saved = store::items::update_item(&txn, &edited, task.version, now)
                     .await?
-                    .ok_or(ServiceError::VersionConflict {
-                        expected: task.version,
-                        current: task.version.next(),
-                    })?;
+                    .ok_or(ServiceError::written_since(task.version))?;
                 let task_heap = made_heaps.iter().find(|made| made.id == task.heap_id).unwrap_or(heap);
-                let entry = self.item_audit_entry(
+                self.record_item(
+                    &txn,
                     task_heap,
                     principal,
                     AuditAction::ItemUpdated,
-                    &saved,
+                    saved.id,
                     diff_items(task, &saved),
                     now,
-                );
-                store::audit::insert_audit_entry(&txn, &entry).await?;
+                )
+                .await?;
                 let met = open_turn.filter(|turn| turn.goal_met_by(saved.stage));
                 if let Some(turn) = met {
                     if turn.source == TurnSource::GoAhead {
@@ -186,19 +181,17 @@ impl Services {
 
         let saved = store::items::update_item(&txn, &became, note.version, now)
             .await?
-            .ok_or(ServiceError::VersionConflict {
-                expected: note.version,
-                current: note.version.next(),
-            })?;
-        let entry = self.item_audit_entry(
+            .ok_or(ServiceError::written_since(note.version))?;
+        self.record_item(
+            &txn,
             heap,
             principal,
             AuditAction::ItemUpdated,
-            &saved,
+            saved.id,
             diff_items(&note, &saved),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
 
         if let Some(scope) = scope {
             let team = match made_heaps.first() {
@@ -252,15 +245,16 @@ impl Services {
                         break;
                     };
                     store::turns::insert_turn(&txn, &turn).await?;
-                    let entry = self.item_audit_entry(
+                    self.record_item(
+                        &txn,
                         heap,
                         principal,
                         AuditAction::TurnOpened,
-                        &task,
+                        task.id,
                         describe_new_turn(&turn),
                         now,
-                    );
-                    store::audit::insert_audit_entry(&txn, &entry).await?;
+                    )
+                    .await?;
                     turns_opened += 1;
                 }
             }
@@ -268,7 +262,7 @@ impl Services {
 
         let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -318,10 +312,8 @@ impl Services {
         item_id: ItemId,
         task_id: ItemId,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let note = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let note = read_item(&txn, item_id).await?;
         let heap = &authorize_heap_write(&txn, principal, note.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
@@ -388,31 +380,30 @@ impl Services {
             )
         };
         store::steps::insert_step(&txn, &step).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            &txn,
             heap,
             principal,
             AuditAction::StepAdded,
-            &task,
+            task.id,
             describe_new_step(&step),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
 
         let saved = store::items::update_item(&txn, &became, note.version, now)
             .await?
-            .ok_or(ServiceError::VersionConflict {
-                expected: note.version,
-                current: note.version.next(),
-            })?;
-        let entry = self.item_audit_entry(
+            .ok_or(ServiceError::written_since(note.version))?;
+        self.record_item(
+            &txn,
             heap,
             principal,
             AuditAction::ItemUpdated,
-            &saved,
+            saved.id,
             diff_items(&note, &saved),
             now,
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
+        )
+        .await?;
 
         if let Some(scope) = scope {
             let text = format!(
@@ -434,7 +425,7 @@ impl Services {
 
         let children = ItemChildren::read(&txn, saved.id).await?;
         let view = build_item_view(&txn, heap, principal.user_id, saved, children, now).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -462,15 +453,16 @@ impl Services {
         now: Timestamp,
     ) -> Result<(), ServiceError> {
         store::turns::end_turn(txn, &scope.turn.reached(principal.user_id, now)).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            txn,
             heap,
             principal,
             AuditAction::TurnReached,
-            note,
+            note.id,
             describe_reached(scope.turn.goal, note.stage, note.stage),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok(())
     }
 }

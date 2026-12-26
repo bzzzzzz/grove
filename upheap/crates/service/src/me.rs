@@ -1,15 +1,16 @@
 //! The signed-in user and what they can reach.
 
-use domain::audit::{AuditAction, AuditField, EntityType};
+use domain::audit::{AuditAction, AuditField};
 use domain::heap::{Heap, open_counts_with_below};
 use domain::team::Team;
 use domain::user::{DisplayName, ItemOpening, User};
 use domain::{HeapId, TeamId, Version};
 use serde_json::json;
-use store::{StoreError, TransactionTrait};
 
+use crate::access::read_caller;
+use crate::error::check_version;
 use crate::items::count_open_items;
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// The caller, their teams and each team's heaps.
 #[derive(Debug)]
@@ -41,9 +42,7 @@ pub struct HeapOverview {
 
 impl Services {
     pub async fn load_me(&self, principal: Principal) -> Result<MeView, ServiceError> {
-        let user = store::users::find_user(&self.db, principal.user_id)
-            .await?
-            .ok_or(ServiceError::Unauthenticated)?;
+        let user = read_caller(&self.db, principal.user_id).await?;
         let teams = store::teams::list_teams_for_user(&self.db, principal.user_id).await?;
         let team_ids: Vec<_> = teams.iter().map(|team| team.id).collect();
         let mut heaps = store::heaps::list_heaps_for_teams(&self.db, &team_ids).await?;
@@ -87,16 +86,9 @@ impl Services {
         display_name: DisplayName,
         expected: Version,
     ) -> Result<User, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let current = store::users::find_user(&txn, principal.user_id)
-            .await?
-            .ok_or(ServiceError::Unauthenticated)?;
-        if current.version != expected {
-            return Err(ServiceError::VersionConflict {
-                expected,
-                current: current.version,
-            });
-        }
+        let txn = self.begin().await?;
+        let current = read_caller(&txn, principal.user_id).await?;
+        check_version(current.version, expected)?;
         if current.display_name == display_name {
             return Ok(current);
         }
@@ -113,29 +105,17 @@ impl Services {
             AuditField::DisplayName.code(): { "before": current.display_name.as_str(), "after": display_name.as_str() }
         });
         for team_id in team_ids {
-            let entry = self.team_audit_entry(
-                principal,
-                team_id,
-                AuditAction::UserUpdated,
-                EntityType::User,
-                *principal.user_id.as_uuid(),
-                diff.clone(),
-                now,
-            );
-            store::audit::insert_audit_entry(&txn, &entry).await?;
+            self.record_user(&txn, principal, team_id, AuditAction::UserUpdated, diff.clone(), now)
+                .await?;
         }
         let renamed = User {
             display_name,
             ..current.clone()
         };
-        let saved =
-            store::users::update_user(&txn, &renamed, expected)
-                .await?
-                .ok_or(ServiceError::VersionConflict {
-                    expected,
-                    current: expected.next(),
-                })?;
-        txn.commit().await.map_err(StoreError::from)?;
+        let saved = store::users::update_user(&txn, &renamed, expected)
+            .await?
+            .ok_or(ServiceError::written_since(expected))?;
+        commit(txn).await?;
 
         tracing::info!(user_id = %principal.user_id, "display name changed");
         Ok(saved)
@@ -146,29 +126,25 @@ impl Services {
     /// Sets how the caller opens items from a list. Setting the way they already have succeeds and writes nothing. A
     /// change is recorded in the caller's personal team, as for the default heap.
     pub async fn set_item_opening(&self, principal: Principal, item_opening: ItemOpening) -> Result<(), ServiceError> {
-        let user = store::users::find_user(&self.db, principal.user_id)
-            .await?
-            .ok_or(ServiceError::Unauthenticated)?;
-        let personal_team = self.load_personal_team(&self.db, &user).await?;
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
+        let personal_team = self.load_own_team(&self.db, principal).await?;
+        let txn = self.begin().await?;
         let before = store::users::find_item_opening(&txn, principal.user_id).await?;
         if before == item_opening {
             return Ok(());
         }
         store::users::set_item_opening(&txn, principal.user_id, item_opening).await?;
-        let entry = self.team_audit_entry(
+        self.record_user(
+            &txn,
             principal,
             personal_team,
             AuditAction::ItemOpeningChanged,
-            EntityType::User,
-            *principal.user_id.as_uuid(),
             json!({
                 AuditField::ItemOpening.code(): { "before": before.code(), "after": item_opening.code() },
             }),
             self.now(),
-        );
-        store::audit::insert_audit_entry(&txn, &entry).await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        )
+        .await?;
+        commit(txn).await?;
         tracing::info!(user_id = %principal.user_id, item_opening = item_opening.code(), "item opening changed");
         Ok(())
     }

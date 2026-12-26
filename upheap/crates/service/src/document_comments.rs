@@ -16,13 +16,13 @@ use domain::item::Item;
 use domain::user::User;
 use domain::validation::ValidationError;
 use domain::{DocumentCommentId, DocumentVersionId, ItemId, UserId};
-use store::{ConnectionTrait, StoreError, TransactionTrait};
+use store::{ConnectionTrait, StoreError};
 
-use crate::access::authorize_heap_write;
+use crate::access::{authorize_heap_write, read_item};
 use crate::audit::describe_new_document_comment;
 use crate::documents::{load_users, read_block_texts};
 use crate::items::in_run;
-use crate::{Principal, ServiceError, Services};
+use crate::{Principal, ServiceError, Services, commit};
 
 /// A comment on a document with what a client shows beside it.
 #[derive(Debug)]
@@ -157,10 +157,8 @@ impl Services {
         body: CommentBody,
         place: impl FnOnce(Vec<DocumentVersion>, &[DocumentComment]) -> Result<Placement, ServiceError>,
     ) -> Result<AddedDocumentComment, ServiceError> {
-        let txn = self.db.begin().await.map_err(StoreError::from)?;
-        let item = store::items::find_item(&txn, item_id)
-            .await?
-            .ok_or(ServiceError::NotFound)?;
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
         let heap = authorize_heap_write(&txn, principal, item.heap_id)
             .await
             .map_err(|error| in_run(principal, error))?;
@@ -174,7 +172,7 @@ impl Services {
         let comment = self
             .write_document_comment(&txn, &heap, principal, &item, &document, &existing, placement, body)
             .await?;
-        txn.commit().await.map_err(StoreError::from)?;
+        commit(txn).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -232,15 +230,16 @@ impl Services {
             run_id: principal.run,
         };
         store::documents::insert_document_comment(txn, &comment).await?;
-        let entry = self.item_audit_entry(
+        self.record_item(
+            txn,
             heap,
             principal,
             AuditAction::DocumentCommentAdded,
-            item,
+            item.id,
             describe_new_document_comment(document, &comment, version.number),
             now,
-        );
-        store::audit::insert_audit_entry(txn, &entry).await?;
+        )
+        .await?;
         Ok(comment)
     }
 }
