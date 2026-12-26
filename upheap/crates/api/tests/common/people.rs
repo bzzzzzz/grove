@@ -39,6 +39,13 @@ pub struct TwoPeople {
     pub heap: String,
 }
 
+impl TwoPeople {
+    /// The heap as the user of `session` reads it.
+    pub async fn read(&self, session: &str) -> Result<Value> {
+        self.app.read(session, &self.app.heap_url(&self.heap).await?).await
+    }
+}
+
 pub async fn two_people() -> Result<TwoPeople> {
     let (app, admin, _) = registered().await?;
     let (team, heap) = app.shared_heap(&admin).await?;
@@ -64,4 +71,14 @@ pub fn expect_shared(heap: &Value, shared: &str) {
     expect_that!(heap["id"], eq(&json!(shared)));
     expect_that!(heap["team_slug"], eq(&json!("shared")));
     expect_that!(heap["team_name"], eq(&json!("Shared")));
+}
+
+/// Ada in a team with the heaps "Beta" and "Alpha", made in that order, so neither creation order nor ID order is the
+/// name order. Returns the app, her session and the two heaps' IDs.
+pub async fn beta_and_alpha() -> Result<(TestApp, String, String, String)> {
+    let (app, session, _) = registered().await?;
+    let (team, _) = app.shared_heap(&session).await?;
+    let beta = app.new_heap(&session, &team, json!({ "name": "Beta" })).await?;
+    let alpha = app.new_heap(&session, &team, json!({ "name": "Alpha" })).await?;
+    Ok((app, session, beta, alpha))
 }

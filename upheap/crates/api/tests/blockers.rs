@@ -398,6 +398,13 @@ async fn a_reminder_to_come_whose_blocker_is_gone_waits_after_the_ranked_rows() 
     Ok(())
 }
 
+/// The item doesn't miss its blocker, and nothing waits for the person.
+fn expect_nothing_waits(item: &Value, waiting: &Value) {
+    expect_that!(item["blocker_gone"], eq(&Value::Null));
+    expect_that!(item["waits_for_you"], eq(&json!(false)));
+    expect_that!(waiting["count"], eq(&json!(0)));
+}
+
 #[gtest]
 #[tokio::test]
 async fn unblocking_an_item_whose_blocker_is_gone_stops_it_waiting() -> Result<()> {
@@ -413,9 +420,7 @@ async fn unblocking_an_item_whose_blocker_is_gone_stops_it_waiting() -> Result<(
     // Assert
     expect_that!(unblocked.status, eq(StatusCode::OK));
     expect_that!(unblocked.body["state"], eq(&json!("open")));
-    expect_that!(unblocked.body["blocker_gone"], eq(&Value::Null));
-    expect_that!(unblocked.body["waits_for_you"], eq(&json!(false)));
-    expect_that!(waiting["count"], eq(&json!(0)));
+    expect_nothing_waits(&unblocked.body, &waiting);
     Ok(())
 }
 
@@ -446,9 +451,7 @@ async fn reopening_a_blocker_leaves_what_it_freed_open_and_holds_what_it_left_wa
     expect_that!(freed["state"], eq(&json!("open")));
     expect_that!(left["state"], eq(&json!("blocked")));
     expect_that!(left["blocked_by"]["state"], eq(&json!("open")));
-    expect_that!(left["blocker_gone"], eq(&Value::Null));
-    expect_that!(left["waits_for_you"], eq(&json!(false)));
-    expect_that!(waiting["count"], eq(&json!(0)));
+    expect_nothing_waits(&left, &waiting);
     Ok(())
 }
 

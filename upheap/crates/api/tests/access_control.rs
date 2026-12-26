@@ -1680,27 +1680,36 @@ impl World {
     }
 }
 
+impl World {
+    /// Calls every one of `endpoints` as each of `callers`, with the heap `archived` or not, and names the answers that
+    /// aren't the expected ones.
+    async fn mismatches(&self, endpoints: Vec<Endpoint>, callers: &[Caller], archived: bool) -> Result<Vec<String>> {
+        let mut mismatches = Vec::new();
+        for endpoint in endpoints {
+            for &caller in callers {
+                let response = self.call(&endpoint, caller, archived).await?;
+                let (got, want) = (Outcome::of(&response), expected_outcome(&endpoint, caller, archived));
+                if got != want {
+                    mismatches.push(format!(
+                        "{} {} as {caller:?}: got {got:?}, want {want:?}",
+                        endpoint.method, endpoint.path
+                    ));
+                }
+            }
+        }
+        Ok(mismatches)
+    }
+}
+
 #[gtest]
 #[tokio::test]
 async fn every_endpoint_answers_each_caller_as_the_table_says() -> Result<()> {
     // Arrange
     let world = World::build().await?;
     let callers = [Caller::Anonymous, Caller::Outsider, Caller::Owner];
-    let mut mismatches = Vec::new();
 
     // Act
-    for endpoint in endpoints() {
-        for caller in callers {
-            let response = world.call(&endpoint, caller, false).await?;
-            let (got, want) = (Outcome::of(&response), expected_outcome(&endpoint, caller, false));
-            if got != want {
-                mismatches.push(format!(
-                    "{} {} as {caller:?}: got {got:?}, want {want:?}",
-                    endpoint.method, endpoint.path
-                ));
-            }
-        }
-    }
+    let mismatches = world.mismatches(endpoints(), &callers, false).await?;
 
     // Assert
     expect_that!(mismatches, is_empty());
@@ -1714,22 +1723,11 @@ async fn archived_heaps_refuse_writes_and_allow_reads() -> Result<()> {
     let world = World::build().await?;
     let heap_endpoints = endpoints()
         .into_iter()
-        .filter(|e| matches!(e.access, Access::Heap { .. }));
-    let mut mismatches = Vec::new();
+        .filter(|e| matches!(e.access, Access::Heap { .. }))
+        .collect();
 
     // Act
-    for endpoint in heap_endpoints {
-        for caller in [Caller::Owner] {
-            let response = world.call(&endpoint, caller, true).await?;
-            let (got, want) = (Outcome::of(&response), expected_outcome(&endpoint, caller, true));
-            if got != want {
-                mismatches.push(format!(
-                    "{} {} as {caller:?}: got {got:?}, want {want:?}",
-                    endpoint.method, endpoint.path
-                ));
-            }
-        }
-    }
+    let mismatches = world.mismatches(heap_endpoints, &[Caller::Owner], true).await?;
 
     // Assert
     expect_that!(mismatches, is_empty());

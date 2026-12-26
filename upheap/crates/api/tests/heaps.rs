@@ -31,9 +31,15 @@ impl Ops {
     }
 }
 
-async fn ops() -> Result<Ops> {
+/// Ada, with her personal team. Returns the app, her session and the team's ID.
+async fn own_team() -> Result<(TestApp, String, String)> {
     let (app, session, _) = registered().await?;
     let team = app.personal_team_id(&session).await?;
+    Ok((app, session, team))
+}
+
+async fn ops() -> Result<Ops> {
+    let (app, session, team) = own_team().await?;
     let created = app
         .create_heap(&session, &team, json!({ "name": "Ops" }))
         .await?
@@ -54,8 +60,7 @@ async fn ops() -> Result<Ops> {
 #[tokio::test]
 async fn a_new_heap_is_listed_for_every_member_of_its_team() -> Result<()> {
     // Arrange
-    let (app, session, _) = registered().await?;
-    let team = app.personal_team_id(&session).await?;
+    let (app, session, team) = own_team().await?;
 
     // Act
     let created = app.create_heap(&session, &team, json!({ "name": "Ops" })).await?;
@@ -160,10 +165,6 @@ fn version_after(heap: &Value) -> Result<Value> {
 }
 
 impl TwoPeople {
-    async fn read(&self, session: &str) -> Result<Value> {
-        self.app.read(session, &self.app.heap_url(&self.heap).await?).await
-    }
-
     /// `PATCH` on the heap as `session`, with `version` in `If-Match`.
     async fn patch_as(&self, session: &str, version: &Value, body: Value) -> Result<TestResponse> {
         let path = self.app.heap_url(&self.heap).await?;

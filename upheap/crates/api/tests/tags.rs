@@ -184,9 +184,10 @@ async fn tags_from_another_heap_are_refused() -> Result<()> {
 
     // Assert
     for response in [&on_create, &on_edit, &unknown] {
-        expect_that!(response.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-        expect_that!(response.body["code"], eq(&json!("tag_not_in_heap")));
-        expect_that!(response.body["field"], eq(&json!("tag_ids")));
+        expect_that!(
+            field_refusal(response),
+            eq((StatusCode::UNPROCESSABLE_ENTITY, "tag_not_in_heap", "tag_ids"))
+        );
     }
     Ok(())
 }
@@ -232,10 +233,7 @@ async fn closed_items_keep_their_tags_until_reopened() -> Result<()> {
 
     // Act
     let retag = t.patch(&done.body["version"], json!({ "tag_ids": [] })).await?;
-    let closed = t
-        .app
-        .read(&t.session, &format!("{}/items/closed", t.app.heap_url(&t.heap).await?))
-        .await?;
+    let closed = t.app.closed_items(&t.session, &t.heap).await?;
 
     // Assert
     expect_that!(retag.status, eq(StatusCode::CONFLICT));
@@ -306,13 +304,19 @@ async fn a_new_tag_gets_a_colour_a_given_one_is_kept_and_items_carry_it() -> Res
     Ok(())
 }
 
+/// The tag "infra" in a person's heap. Returns the app, the session, the heap's ID, the path of its tags and the tag.
+async fn infra_tag() -> Result<(TestApp, String, String, String, TestResponse)> {
+    let (app, session, heap) = registered().await?;
+    let path = tags_path(&app, &heap).await?;
+    let tag = app.create_tag(&session, &heap, "infra").await?;
+    Ok((app, session, heap, path, tag))
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_colour_outside_the_palette_is_refused() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let path = tags_path(&app, &heap).await?;
-    let tag = app.create_tag(&session, &heap, "infra").await?;
+    let (app, session, heap, path, tag) = infra_tag().await?;
 
     // Act
     let created = app
@@ -371,9 +375,7 @@ async fn changing_a_colour_bumps_the_version_and_shows_in_the_history() -> Resul
 #[tokio::test]
 async fn a_field_the_tag_requests_do_not_have_is_refused_and_nothing_is_saved() -> Result<()> {
     // Arrange
-    let (app, session, heap) = registered().await?;
-    let tags = tags_path(&app, &heap).await?;
-    let tag = app.create_tag(&session, &heap, "infra").await?;
+    let (app, session, heap, tags, tag) = infra_tag().await?;
 
     // Act
     let created = app

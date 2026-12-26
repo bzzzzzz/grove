@@ -5,7 +5,10 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestResponse, World, actions, allowed_actions, code, diff_of, id_of, registered, texts, world};
+use common::{
+    CSRF, TestResponse, World, actions, allowed_actions, code, diff_of, id_of, refusal, texts, two_people, with_fields,
+    world,
+};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -13,16 +16,27 @@ use serde_json::{Value, json};
 impl World {
     /// Adds a note with `fields` and returns its key.
     async fn add(&self, title: &str, fields: Value) -> Result<String> {
-        let mut body = json!({ "title": title });
-        if let (Value::Object(body), Value::Object(fields)) = (&mut body, fields) {
-            body.extend(fields);
-        }
+        let body = with_fields(json!({ "title": title }), fields);
         self.app.new_item_key(&self.session, &self.heap, body).await
+    }
+
+    /// Adds a note with a context, then changes it as `edit` says. Returns its key.
+    async fn add_with_context(&self, edit: Value) -> Result<String> {
+        let key = self
+            .add("Rotate the certs", json!({ "description": "Why and how" }))
+            .await?;
+        self.edit(&key, edit).await?.ensure(StatusCode::OK, "edit")?;
+        Ok(key)
     }
 
     /// Adds a note with a context and sends it to an agent. Returns its key.
     async fn add_sent(&self, title: &str) -> Result<String> {
-        let key = self.add(title, json!({})).await?;
+        self.add_sent_with(title, json!({})).await
+    }
+
+    /// Adds a note with `fields` and sends it to an agent. Returns its key.
+    async fn add_sent_with(&self, title: &str, fields: Value) -> Result<String> {
+        let key = self.add(title, fields).await?;
         self.send_turn(&key).await?;
         Ok(key)
     }
@@ -46,6 +60,13 @@ impl World {
     async fn send_all_the_way(&self, key: &str) -> Result<()> {
         self.send_turn_with(key, json!({ "reach": "all_the_way", "line": "Use the new CA." }))
             .await
+    }
+
+    /// The person gives the item its context and makes it a task.
+    async fn describe_as_task(&self, key: &str) -> Result<()> {
+        let body = json!({ "description": "Rotate them before Friday", "kind": "task" });
+        self.edit(key, body).await?.ensure(StatusCode::OK, "describe")?;
+        Ok(())
     }
 
     async fn next(&self) -> Result<TestResponse> {
@@ -115,6 +136,17 @@ impl World {
         Ok(())
     }
 
+    /// In `run`, makes the item a task and adds a step.
+    async fn make_task_with_step(&self, run: &str, key: &str) -> Result<()> {
+        self.make_task_in_run(run, key)
+            .await?
+            .ensure(StatusCode::OK, "to task")?;
+        self.add_step_in_run(run, key)
+            .await?
+            .ensure(StatusCode::CREATED, "step")?;
+        Ok(())
+    }
+
     async fn reached(&self, run: &str) -> Result<TestResponse> {
         self.run_call(run, "reached", Some(json!({ "result": "Added the context" })))
             .await
@@ -143,6 +175,14 @@ impl World {
     }
 }
 
+/// A person's note "Rotate the certs" that a run of their agent holds. Returns the world, the note's key and the run.
+async fn in_a_run() -> Result<(World, String, String)> {
+    let w = world().await?;
+    let key = w.add_sent("Rotate the certs").await?;
+    let run = w.claimed().await?;
+    Ok((w, key, run))
+}
+
 #[gtest]
 #[tokio::test]
 async fn next_offers_the_highest_scored_item_and_writes_nothing() -> Result<()> {
@@ -150,8 +190,9 @@ async fn next_offers_the_highest_scored_item_and_writes_nothing() -> Result<()> 
     let w = world().await?;
     let old = w.add_sent("Water the plants").await?;
     w.app.clock.advance(Duration::from_days(1));
-    let urgent = w.add("Servers are down", json!({ "need": "critical" })).await?;
-    w.send_turn(&urgent).await?;
+    let urgent = w
+        .add_sent_with("Servers are down", json!({ "need": "critical" }))
+        .await?;
     let runs_before = w.app.count_rows("item_runs").await?;
     let audit_before = w.app.count_rows("audit_log").await?;
 
@@ -201,6 +242,13 @@ async fn only_open_unblocked_items_with_a_turn_and_no_question_are_in_the_queue(
     Ok(())
 }
 
+/// There is nothing for the agent to do, and one item waits for the person.
+fn expect_only_one_waiting(next: &TestResponse) {
+    expect_that!(next.status, eq(StatusCode::OK));
+    expect_that!(next.body["item"], eq(&Value::Null));
+    expect_that!(next.body["waiting_count"], eq(&json!(1)));
+}
+
 #[gtest]
 #[tokio::test]
 async fn next_with_nothing_to_do_says_how_many_wait_for_the_person() -> Result<()> {
@@ -219,9 +267,7 @@ async fn next_with_nothing_to_do_says_how_many_wait_for_the_person() -> Result<(
     let next = w.next().await?;
 
     // Assert
-    expect_that!(next.status, eq(StatusCode::OK));
-    expect_that!(next.body["item"], eq(&Value::Null));
-    expect_that!(next.body["waiting_count"], eq(&json!(1)));
+    expect_only_one_waiting(&next);
     let waiting = next.body["waiting"].as_array().context("waiting")?;
     expect_that!(waiting.len(), eq(1));
     expect_that!(waiting[0]["count"], eq(&json!(1)));
@@ -320,9 +366,7 @@ async fn an_item_whose_blocker_was_refused_counts_as_waiting_for_the_person() ->
     let next = w.next().await?;
 
     // Assert
-    expect_that!(next.status, eq(StatusCode::OK));
-    expect_that!(next.body["item"], eq(&Value::Null));
-    expect_that!(next.body["waiting_count"], eq(&json!(1)));
+    expect_only_one_waiting(&next);
     Ok(())
 }
 
@@ -430,8 +474,7 @@ async fn the_heaps_list_is_validated() -> Result<()> {
     expect_that!(twenty_same.status, eq(StatusCode::OK));
     expect_that!(foreign.status, eq(StatusCode::NOT_FOUND));
     expect_that!(missing.status, eq(StatusCode::NOT_FOUND));
-    expect_that!(archived.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&archived), some(eq("heap_archived")));
+    expect_that!(refusal(&archived), eq((StatusCode::CONFLICT, "heap_archived")));
     Ok(())
 }
 
@@ -440,8 +483,7 @@ async fn the_heaps_list_is_validated() -> Result<()> {
 async fn a_claim_starts_a_run_and_the_queue_moves_on() -> Result<()> {
     // Arrange: two items, the first more important.
     let w = world().await?;
-    let first = w.add("First", json!({ "need": "critical" })).await?;
-    w.send_turn(&first).await?;
+    let first = w.add_sent_with("First", json!({ "need": "critical" })).await?;
     let second = w.add_sent("Second").await?;
 
     // Act
@@ -477,13 +519,7 @@ async fn a_claim_starts_a_run_and_the_queue_moves_on() -> Result<()> {
 async fn a_golden_turn_takes_a_note_to_with_context() -> Result<()> {
     // Arrange: a heap that prepares every new note.
     let w = world().await?;
-    let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.read(&w.session, &path).await?;
-    let set = w
-        .app
-        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
-        .await?;
-    expect_that!(set.status, eq(StatusCode::OK));
+    w.prepare().await?;
     let key = w.add("Rotate the certs", json!({})).await?;
 
     // Act
@@ -502,16 +538,13 @@ async fn a_golden_turn_takes_a_note_to_with_context() -> Result<()> {
     expect_that!(reached.status, eq(StatusCode::OK));
     expect_that!(reached.body["end"], eq(&json!("reached")));
     expect_that!(reached.body["result"], eq(&json!("Added the context")));
-    expect_that!(item["stage"], eq(&json!("with_context")));
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(item["with_agent"], eq(false));
+    expect_back_at(&item, "with_context");
     expect_that!(item["next_goal"], eq(&json!("defined")));
     expect_that!(allowed_actions(&item), contains(eq(&"send_to_agent")));
     expect_that!(finished.status, eq(StatusCode::OK));
     expect_that!(finished.body["end"], eq(&json!("reached")));
     expect_that!(finished.body["cost_usd"], eq(&json!(0.31)));
-    expect_that!(again.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&again), some(eq("run_cost_recorded")));
+    expect_that!(refusal(&again), eq((StatusCode::CONFLICT, "run_cost_recorded")));
     expect_that!(again.body["title"], eq(&json!("The run's cost is already recorded.")));
     // The write and the turn's end are audited with the run; the creation and the turn's opening are not.
     let in_run: Vec<(&str, bool)> = entries
@@ -529,20 +562,54 @@ async fn a_golden_turn_takes_a_note_to_with_context() -> Result<()> {
     );
     // The stage change is bundled with the end of the turn.
     let reached_diff = w.app.audit_diffs(id_of(&item), "turn_reached").await?.remove(0);
-    expect_that!(reached_diff["goal"], eq(&json!("with_context")));
-    expect_that!(reached_diff["stage"]["before"], eq(&json!("as_written")));
-    expect_that!(reached_diff["stage"]["after"], eq(&json!("with_context")));
+    expect_reached_entry(&reached_diff, "with_context", "with_context");
     Ok(())
+}
+
+/// [`in_a_run`] with the note sent all the way.
+async fn in_a_run_sent_all_the_way() -> Result<(World, String, String)> {
+    let w = world().await?;
+    let key = w.add("Rotate the certs", json!({})).await?;
+    w.send_all_the_way(&key).await?;
+    let run = w.claimed().await?;
+    Ok((w, key, run))
+}
+
+/// A task as written that the person sent all the way. Returns the world and the task's key.
+async fn task_sent_all_the_way() -> Result<(World, String)> {
+    let w = world().await?;
+    let key = w.add("Rotate the certs", json!({ "kind": "task" })).await?;
+    w.send_all_the_way(&key).await?;
+    Ok((w, key))
+}
+
+/// The item was sent all the way and is defined now, so its turn goes on to done with the person's line.
+fn expect_goes_on_to_done(item: &Value) {
+    expect_that!(item["stage"], eq(&json!("defined")));
+    expect_that!(item["with_agent"], eq(true));
+    expect_that!(item["turn"]["goal"], eq(&json!("done")));
+    expect_that!(item["turn"]["reach"], eq(&json!("all_the_way")));
+    expect_that!(item["turn"]["line"], eq(&json!("Use the new CA.")));
+}
+
+/// The item is at `stage` and its turn is over, so it is the person's again.
+fn expect_back_at(item: &Value, stage: &str) {
+    expect_that!(item["stage"], eq(&json!(stage)));
+    expect_that!(item["turn"], eq(&Value::Null));
+    expect_that!(item["with_agent"], eq(false));
+}
+
+/// The `turn_reached` entry of a turn to `goal` that took the item from as written to `stage`.
+fn expect_reached_entry(diff: &Value, goal: &str, stage: &str) {
+    expect_that!(diff["goal"], eq(&json!(goal)));
+    expect_that!(diff["stage"], eq(&json!({ "before": "as_written", "after": stage })));
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_note_as_written_sent_all_the_way_reaches_defined_in_one_run_and_opens_the_turn_to_done() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add("Rotate the certs", json!({})).await?;
-    w.send_all_the_way(&key).await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run_sent_all_the_way().await?;
     w.make_defined(&run, &key, "The certs expire on Friday. Done when: they are rotated.")
         .await?;
 
@@ -559,11 +626,7 @@ async fn a_note_as_written_sent_all_the_way_reaches_defined_in_one_run_and_opens
     expect_that!(reached.body["end"], eq(&json!("reached")));
     // The run still describes the turn it belonged to.
     expect_that!(reached.body["item"]["goal"], eq(&json!("defined")));
-    expect_that!(item["stage"], eq(&json!("defined")));
-    expect_that!(item["with_agent"], eq(true));
-    expect_that!(item["turn"]["goal"], eq(&json!("done")));
-    expect_that!(item["turn"]["reach"], eq(&json!("all_the_way")));
-    expect_that!(item["turn"]["line"], eq(&json!("Use the new CA.")));
+    expect_goes_on_to_done(&item);
     expect_that!(item["turn"]["ended"], eq(&Value::Null));
     expect_that!(queued.body["item"]["key"], eq(&json!(key)));
     expect_that!(finished.status, eq(StatusCode::OK));
@@ -594,14 +657,10 @@ async fn a_note_as_written_sent_all_the_way_reaches_defined_in_one_run_and_opens
 async fn a_turn_sent_all_the_way_goes_on_to_defined_and_then_to_done() -> Result<()> {
     // Arrange: a note with context, sent all the way, whose first turn goes to defined.
     let w = world().await?;
-    let key = w
-        .add("Rotate the certs", json!({ "description": "Why and how" }))
-        .await?;
-    w.edit(&key, json!({ "stage": "with_context" })).await?;
+    let key = w.add_with_context(json!({ "stage": "with_context" })).await?;
     w.send_all_the_way(&key).await?;
     let run = w.claimed().await?;
-    let made_task = w.make_task_in_run(&run, &key).await?;
-    let step = w.add_step_in_run(&run, &key).await?;
+    w.make_task_with_step(&run, &key).await?;
 
     // Act
     let reached = w.reached(&run).await?;
@@ -611,13 +670,8 @@ async fn a_turn_sent_all_the_way_goes_on_to_defined_and_then_to_done() -> Result
     let still = w.get(&key).await?;
 
     // Assert
-    expect_that!(made_task.status, eq(StatusCode::OK));
-    expect_that!(step.status, eq(StatusCode::CREATED));
     expect_that!(reached.status, eq(StatusCode::OK));
-    expect_that!(item["stage"], eq(&json!("defined")));
-    expect_that!(item["turn"]["goal"], eq(&json!("done")));
-    expect_that!(item["turn"]["reach"], eq(&json!("all_the_way")));
-    expect_that!(item["turn"]["line"], eq(&json!("Use the new CA.")));
+    expect_goes_on_to_done(&item);
     // Done never passes yet, and the turn stays open.
     expect_that!(too_early.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(still["turn"]["goal"], eq(&json!("done")));
@@ -635,8 +689,7 @@ async fn a_note_sent_straight_to_defined_becomes_a_defined_task_and_goes_back_to
         .await?;
     let run = w.claimed().await?;
     let written = w.write_context(&run, &key, "Why and how").await?;
-    let made_task = w.make_task_in_run(&run, &key).await?;
-    let step = w.add_step_in_run(&run, &key).await?;
+    w.make_task_with_step(&run, &key).await?;
 
     // Act
     let reached = w.reached(&run).await?;
@@ -644,13 +697,9 @@ async fn a_note_sent_straight_to_defined_becomes_a_defined_task_and_goes_back_to
 
     // Assert
     expect_that!(written.status, eq(StatusCode::OK));
-    expect_that!(made_task.status, eq(StatusCode::OK));
-    expect_that!(step.status, eq(StatusCode::CREATED));
     expect_that!(reached.status, eq(StatusCode::OK));
     expect_that!(item["kind"], eq(&json!("task")));
-    expect_that!(item["stage"], eq(&json!("defined")));
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(item["with_agent"], eq(false));
+    expect_back_at(&item, "defined");
     expect_that!(item["state"], eq(&json!("open")));
     Ok(())
 }
@@ -659,9 +708,7 @@ async fn a_note_sent_straight_to_defined_becomes_a_defined_task_and_goes_back_to
 #[tokio::test]
 async fn a_turn_of_one_state_leaves_the_item_to_the_person_when_reached() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
     let _ = w.write_context(&run, &key, "Why and how").await?;
 
     // Act
@@ -670,8 +717,7 @@ async fn a_turn_of_one_state_leaves_the_item_to_the_person_when_reached() -> Res
 
     // Assert
     expect_that!(reached.status, eq(StatusCode::OK));
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(item["with_agent"], eq(false));
+    expect_back_at(&item, "with_context");
     Ok(())
 }
 
@@ -679,9 +725,7 @@ async fn a_turn_of_one_state_leaves_the_item_to_the_person_when_reached() -> Res
 #[tokio::test]
 async fn a_run_whose_item_was_taken_back_and_sent_again_is_over() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
     let path = w.item_path(&key).await?;
     w.app
         .delete(&w.session, &format!("{path}/turn"))
@@ -690,15 +734,9 @@ async fn a_run_whose_item_was_taken_back_and_sent_again_is_over() -> Result<()> 
     w.send_turn(&key).await?;
 
     // Act
+    let body = json!({ "body": "Use the internal CA." });
     let comment = w
-        .app
-        .send_with(
-            Method::POST,
-            &format!("{path}/comments"),
-            Some(&w.session),
-            Some(json!({ "body": "Use the internal CA." })),
-            &[CSRF, ("upheap-run", &run)],
-        )
+        .in_run(&run, Method::POST, &format!("{path}/comments"), Some(body))
         .await?;
 
     // Assert
@@ -711,16 +749,8 @@ async fn a_run_whose_item_was_taken_back_and_sent_again_is_over() -> Result<()> 
 #[tokio::test]
 async fn the_next_turn_goes_to_done_after_the_person_defined_the_task_while_the_agent_worked() -> Result<()> {
     // Arrange: a note sent all the way, which the person makes a defined task while the agent works.
-    let w = world().await?;
-    let key = w.add("Rotate the certs", json!({})).await?;
-    w.send_all_the_way(&key).await?;
-    let run = w.claimed().await?;
-    let described = w
-        .edit(
-            &key,
-            json!({ "description": "Rotate them before Friday", "kind": "task" }),
-        )
-        .await?;
+    let (w, key, run) = in_a_run_sent_all_the_way().await?;
+    w.describe_as_task(&key).await?;
     let still_open = w.get(&key).await?;
 
     // Act
@@ -730,14 +760,10 @@ async fn the_next_turn_goes_to_done_after_the_person_defined_the_task_while_the_
     let entries = w.app.audit_entries(id_of(&item)).await?;
 
     // Assert: the edit ended the turn that went to defined, and the one to done opened from the item as it is.
-    expect_that!(described.status, eq(StatusCode::OK));
     expect_that!(still_open["turn"]["goal"], eq(&json!("defined")));
     expect_that!(defined.status, eq(StatusCode::OK));
-    expect_that!(reached.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&reached), some(eq("run_over")));
-    expect_that!(item["stage"], eq(&json!("defined")));
-    expect_that!(item["turn"]["goal"], eq(&json!("done")));
-    expect_that!(item["turn"]["reach"], eq(&json!("all_the_way")));
+    expect_that!(refusal(&reached), eq((StatusCode::CONFLICT, "run_over")));
+    expect_goes_on_to_done(&item);
     expect_that!(
         actions(&entries),
         elements_are![
@@ -756,9 +782,7 @@ async fn the_next_turn_goes_to_done_after_the_person_defined_the_task_while_the_
 #[tokio::test]
 async fn a_miss_names_the_first_condition_and_leaves_the_run_live() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
 
     // Act
     let no_context = w.reached(&run).await?;
@@ -770,8 +794,10 @@ async fn a_miss_names_the_first_condition_and_leaves_the_run_live() -> Result<()
     let open_question = w.reached(&run).await?;
 
     // Assert
-    expect_that!(no_context.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&no_context), some(eq("not_reached")));
+    expect_that!(
+        refusal(&no_context),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "not_reached"))
+    );
     expect_that!(no_context.body["title"], eq(&json!("The item has no context yet.")));
     // The run is still live, so the item isn't offered again.
     expect_that!(still_live.body["item"], eq(&Value::Null));
@@ -815,10 +841,7 @@ async fn defined_needs_a_task_with_context_and_a_step() -> Result<()> {
 
 /// A note at the stage "with context" whose turn goes to defined, claimed by a run. Returns the key and the run.
 async fn note_in_a_turn_to_defined(w: &World) -> Result<(String, String)> {
-    let key = w
-        .add("Rotate the certs", json!({ "description": "Why and how" }))
-        .await?;
-    w.edit(&key, json!({ "stage": "with_context" })).await?;
+    let key = w.add_with_context(json!({ "stage": "with_context" })).await?;
     w.send_turn(&key).await?;
     let run = w.claimed().await?;
     Ok((key, run))
@@ -827,9 +850,8 @@ async fn note_in_a_turn_to_defined(w: &World) -> Result<(String, String)> {
 /// A note with a context whose turn goes to with context, claimed by a run. Returns the key and the run.
 async fn note_in_a_turn_to_with_context(w: &World) -> Result<(String, String)> {
     let key = w
-        .add("Rotate the certs", json!({ "description": "Why and how" }))
+        .add_sent_with("Rotate the certs", json!({ "description": "Why and how" }))
         .await?;
-    w.send_turn(&key).await?;
     let run = w.claimed().await?;
     Ok((key, run))
 }
@@ -840,8 +862,7 @@ async fn a_turn_to_with_context_may_report_defined_for_a_task_with_a_step() -> R
     // Arrange
     let w = world().await?;
     let (key, run) = note_in_a_turn_to_with_context(&w).await?;
-    let made_task = w.make_task_in_run(&run, &key).await?;
-    let step = w.add_step_in_run(&run, &key).await?;
+    w.make_task_with_step(&run, &key).await?;
 
     // Act
     let reached = w.reached_at(&run, "defined").await?;
@@ -849,15 +870,10 @@ async fn a_turn_to_with_context_may_report_defined_for_a_task_with_a_step() -> R
     let diff = w.app.audit_diffs(id_of(&item), "turn_reached").await?.remove(0);
 
     // Assert
-    expect_that!(made_task.status, eq(StatusCode::OK));
-    expect_that!(step.status, eq(StatusCode::CREATED));
     expect_that!(reached.status, eq(StatusCode::OK));
     expect_that!(reached.body["end"], eq(&json!("reached")));
-    expect_that!(item["stage"], eq(&json!("defined")));
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(diff["goal"], eq(&json!("with_context")));
-    expect_that!(diff["stage"]["before"], eq(&json!("as_written")));
-    expect_that!(diff["stage"]["after"], eq(&json!("defined")));
+    expect_back_at(&item, "defined");
+    expect_reached_entry(&diff, "with_context", "defined");
     Ok(())
 }
 
@@ -874,8 +890,7 @@ async fn a_reported_defined_is_checked_against_defined_and_the_run_stays_live() 
     let plain = w.reached(&run).await?;
 
     // Assert
-    expect_that!(missed.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&missed), some(eq("not_reached")));
+    expect_that!(refusal(&missed), eq((StatusCode::UNPROCESSABLE_ENTITY, "not_reached")));
     expect_that!(
         missed.body["title"],
         eq(&json!("The item is a note; a defined item is a task."))
@@ -898,8 +913,10 @@ async fn a_stage_below_the_goal_is_refused_and_the_run_stays_live() -> Result<()
     let plain = w.reached(&run).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&refused), some(eq("field_not_allowed")));
+    expect_that!(
+        refusal(&refused),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "field_not_allowed"))
+    );
     expect_that!(item["stage"], eq(&json!("with_context")));
     expect_that!(
         plain.body["title"],
@@ -914,9 +931,8 @@ async fn an_agent_neither_reaches_done_nor_closes_a_task() -> Result<()> {
     // Arrange: a defined task, whose turn goes to done.
     let w = world().await?;
     let key = w
-        .add("Rotate the certs", json!({ "description": "Why and how" }))
+        .add_with_context(json!({ "kind": "task", "stage": "defined" }))
         .await?;
-    w.edit(&key, json!({ "kind": "task", "stage": "defined" })).await?;
     w.send_turn(&key).await?;
     let run = w.claimed().await?;
 
@@ -940,8 +956,7 @@ async fn an_agent_neither_reaches_done_nor_closes_a_task() -> Result<()> {
             "A task reaches done when the person agrees to close it. Propose it with `upheap question propose-done`."
         ))
     );
-    expect_that!(done.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&done), some(eq("run_done_needs_review")));
+    expect_that!(refusal(&done), eq((StatusCode::FORBIDDEN, "run_done_needs_review")));
     expect_that!(
         done.body["title"],
         eq(&json!(
@@ -955,9 +970,7 @@ async fn an_agent_neither_reaches_done_nor_closes_a_task() -> Result<()> {
 #[tokio::test]
 async fn reached_bounds_the_result_and_the_links() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
     w.write_context(&run, &key, "Why and how").await?;
 
     // Act
@@ -1010,9 +1023,7 @@ async fn reached_bounds_the_result_and_the_links() -> Result<()> {
 #[tokio::test]
 async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
     let path = w.item_path(&key).await?;
     let version = || async { Ok::<_, anyhow::Error>(w.get(&key).await?["version"].clone()) };
 
@@ -1207,8 +1218,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
 
 /// Two items, the more important one held by a run. Returns its key, the other's key and the run.
 async fn one_of_two_in_a_run(w: &World) -> Result<(String, String, String)> {
-    let mine = w.add("Mine", json!({ "need": "critical" })).await?;
-    w.send_turn(&mine).await?;
+    let mine = w.add_sent_with("Mine", json!({ "need": "critical" })).await?;
     let other = w.add("Other", json!({})).await?;
     let run = w.claimed().await?;
     Ok((mine, other, run))
@@ -1233,8 +1243,7 @@ async fn a_run_writes_only_to_its_own_item_and_only_while_it_lasts() -> Result<(
     let reached_again = w.reached(&run).await?;
 
     // Assert
-    expect_that!(wrong_item.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&wrong_item), some(eq("run_wrong_item")));
+    expect_that!(refusal(&wrong_item), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
     expect_that!(
         wrong_item.body["title"],
         eq(&json!(format!("This run is for item {mine}.")))
@@ -1243,8 +1252,7 @@ async fn a_run_writes_only_to_its_own_item_and_only_while_it_lasts() -> Result<(
     expect_that!(unknown_run.status, eq(StatusCode::NOT_FOUND));
     expect_that!(reached.status, eq(StatusCode::OK));
     for response in [&after, &heartbeat] {
-        expect_that!(response.status, eq(StatusCode::CONFLICT));
-        expect_that!(code(response), some(eq("run_over")));
+        expect_that!(refusal(response), eq((StatusCode::CONFLICT, "run_over")));
         expect_that!(response.body["title"], eq(&json!("This run is over.")));
     }
     // Saying it again after reaching is nothing to do (Boundaries §6), not an error.
@@ -1342,8 +1350,7 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
     let states = question_states(item);
     expect_that!(states, contains(eq(&("Which CA?", "withdrawn"))));
     expect_that!(states, contains(eq(&("A question from the person", "open"))));
-    expect_that!(next_write.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&next_write), some(eq("run_over")));
+    expect_that!(refusal(&next_write), eq((StatusCode::CONFLICT, "run_over")));
     // finish records the cost only; the run keeps its end.
     expect_that!(finished.status, eq(StatusCode::OK));
     expect_that!(finished.body["end"], eq(&json!("taken_back")));
@@ -1363,9 +1370,7 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
 #[tokio::test]
 async fn a_stale_version_in_a_run_conflicts_and_passes_after_a_fresh_read() -> Result<()> {
     // Arrange: the person renames the item while the agent is about to write the context.
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
     let stale = w.get(&key).await?["version"].clone();
     w.edit(&key, json!({ "title": "Rotate all the certs" })).await?;
     let path = w.item_path(&key).await?;
@@ -1383,8 +1388,7 @@ async fn a_stale_version_in_a_run_conflicts_and_passes_after_a_fresh_read() -> R
     let fresh = w.write_context(&run, &key, "Why and how").await?;
 
     // Assert
-    expect_that!(conflict.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&conflict), some(eq("version_conflict")));
+    expect_that!(refusal(&conflict), eq((StatusCode::CONFLICT, "version_conflict")));
     expect_that!(fresh.status, eq(StatusCode::OK));
     expect_that!(fresh.body["description"], eq(&json!("Why and how")));
     Ok(())
@@ -1421,9 +1425,7 @@ async fn a_run_that_asked_ends_as_asked_and_forgives_earlier_failures() -> Resul
 #[tokio::test]
 async fn a_run_that_ends_without_a_word_fails_with_a_default_or_the_given_reason() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let _key = w.add_sent("Rotate the certs").await?;
-    let first = w.claimed().await?;
+    let (w, _, first) = in_a_run().await?;
 
     // Act
     let plain = w.finish(&first, json!({})).await?;
@@ -1447,8 +1449,10 @@ async fn a_run_that_ends_without_a_word_fails_with_a_default_or_the_given_reason
         long.body["failure"].as_str().map(|text| text.chars().count()),
         some(eq(2_000))
     );
-    expect_that!(bad_cost.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&bad_cost), some(eq("invalid_fields")));
+    expect_that!(
+        refusal(&bad_cost),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "invalid_fields"))
+    );
     expect_that!(bad_cost.body["field"], eq(&json!("cost_usd")));
     Ok(())
 }
@@ -1483,13 +1487,11 @@ async fn a_limited_run_is_no_failure_and_leaves_the_failed_runs_as_they_are() ->
 /// Sends a modest item whose run hits the usage limit, and then a better one. Returns both keys.
 async fn limited_and_better(w: &World) -> Result<(String, String)> {
     let modest = json!({ "need": "nice_to_have", "impact": "m", "effort": "m" });
-    let limited = w.add("Polish the footer", modest).await?;
-    w.send_turn(&limited).await?;
+    let limited = w.add_sent_with("Polish the footer", modest).await?;
     let run = w.claimed().await?;
     w.finish(&run, json!({ "limited": true })).await?;
     let urgent = json!({ "need": "critical", "impact": "m", "effort": "m" });
-    let better = w.add("Servers are down", urgent).await?;
-    w.send_turn(&better).await?;
+    let better = w.add_sent_with("Servers are down", urgent).await?;
     Ok((limited, better))
 }
 
@@ -1523,9 +1525,7 @@ async fn an_item_whose_latest_run_was_limited_comes_first_until_a_later_run_ends
 #[tokio::test]
 async fn a_heartbeat_keeps_a_run_live_past_the_lapse() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let _key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, _, run) = in_a_run().await?;
 
     // Act
     w.app.clock.advance(Duration::from_minutes(20));
@@ -1542,8 +1542,7 @@ async fn a_heartbeat_keeps_a_run_live_past_the_lapse() -> Result<()> {
     expect_that!(later.body["item"], eq(&Value::Null));
     expect_that!(second_beat.status, eq(StatusCode::NO_CONTENT));
     expect_that!(finished.body["end"], eq(&json!("failed")));
-    expect_that!(over.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&over), some(eq("run_over")));
+    expect_that!(refusal(&over), eq((StatusCode::CONFLICT, "run_over")));
     Ok(())
 }
 
@@ -1551,9 +1550,7 @@ async fn a_heartbeat_keeps_a_run_live_past_the_lapse() -> Result<()> {
 #[tokio::test]
 async fn a_write_in_a_run_counts_as_hearing_from_it() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
 
     // Act
     w.app.clock.advance(Duration::from_minutes(25));
@@ -1567,19 +1564,18 @@ async fn a_write_in_a_run_counts_as_hearing_from_it() -> Result<()> {
     Ok(())
 }
 
+/// The person ended the run's turn, so the run can't say it reached, and finishing it keeps how it ended.
+fn expect_run_was_taken_back(reached: &TestResponse, finished: &TestResponse) {
+    expect_that!(refusal(reached), eq((StatusCode::CONFLICT, "run_over")));
+    expect_that!(finished.body["end"], eq(&json!("taken_back")));
+}
+
 #[gtest]
 #[tokio::test]
 async fn going_past_the_goal_by_hand_ends_the_turn_and_a_late_reached_is_run_over() -> Result<()> {
     // Arrange: a note sent for context, whose person makes it a defined task while the agent works.
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
-    let described = w
-        .edit(
-            &key,
-            json!({ "description": "Rotate them before Friday", "kind": "task" }),
-        )
-        .await?;
+    let (w, key, run) = in_a_run().await?;
+    w.describe_as_task(&key).await?;
 
     // Act
     let defined = w.edit(&key, json!({ "stage": "defined" })).await?;
@@ -1589,17 +1585,11 @@ async fn going_past_the_goal_by_hand_ends_the_turn_and_a_late_reached_is_run_ove
     let entries = w.app.audit_entries(id_of(&item)).await?;
 
     // Assert
-    expect_that!(described.status, eq(StatusCode::OK));
     expect_that!(defined.status, eq(StatusCode::OK));
-    expect_that!(reached.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&reached), some(eq("run_over")));
-    expect_that!(finished.body["end"], eq(&json!("taken_back")));
-    expect_that!(item["stage"], eq(&json!("defined")));
-    expect_that!(item["turn"], eq(&Value::Null));
+    expect_run_was_taken_back(&reached, &finished);
+    expect_back_at(&item, "defined");
     let reached_diff = diff_of(&entries, "turn_reached")?;
-    expect_that!(reached_diff["goal"], eq(&json!("with_context")));
-    expect_that!(reached_diff["stage"]["before"], eq(&json!("as_written")));
-    expect_that!(reached_diff["stage"]["after"], eq(&json!("defined")));
+    expect_reached_entry(reached_diff, "with_context", "defined");
     expect_that!(reached_diff["how"], eq(&json!("stage_set")));
     Ok(())
 }
@@ -1609,11 +1599,7 @@ async fn going_past_the_goal_by_hand_ends_the_turn_and_a_late_reached_is_run_ove
 async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -> Result<()> {
     // Arrange: a heap that prepares every new item; a task is added, so a turn to defined opens.
     let w = world().await?;
-    let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.read(&w.session, &path).await?;
-    w.app
-        .patch(&w.session, &path, &heap["version"], json!({ "agents_prepare": true }))
-        .await?;
+    w.prepare().await?;
     let key = w
         .add(
             "Rotate the certs",
@@ -1642,8 +1628,7 @@ async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -
     expect_that!(opened["turn"]["goal"], eq(&json!("defined")));
     expect_that!(step.status, eq(StatusCode::CREATED));
     expect_that!(defined.status, eq(StatusCode::OK));
-    expect_that!(item["turn"], eq(&Value::Null));
-    expect_that!(item["with_agent"], eq(false));
+    expect_back_at(&item, "defined");
     expect_that!(claim.status, eq(StatusCode::OK));
     expect_that!(claim.body["run"], eq(&Value::Null));
     expect_that!(w.app.count_rows("item_runs").await?, eq(0));
@@ -1658,11 +1643,7 @@ async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -
         ]
     );
     let diff = &entries[4].1;
-    expect_that!(diff["goal"], eq(&json!("defined")));
-    expect_that!(
-        diff["stage"],
-        eq(&json!({ "before": "as_written", "after": "defined" }))
-    );
+    expect_reached_entry(diff, "defined", "defined");
     expect_that!(diff["how"], eq(&json!("stage_set")));
     // The person did it, outside any run.
     expect_that!(runs[4].1, none());
@@ -1683,9 +1664,7 @@ async fn a_task_set_to_defined_by_hand_after_agents_prepared_it_costs_no_run() -
 #[tokio::test]
 async fn a_turn_sent_all_the_way_to_defined_opens_the_one_to_done_when_set_by_hand() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add("Rotate the certs", json!({ "kind": "task" })).await?;
-    w.send_all_the_way(&key).await?;
+    let (w, key) = task_sent_all_the_way().await?;
 
     // Act
     let defined = w.edit(&key, json!({ "stage": "defined" })).await?;
@@ -1695,9 +1674,7 @@ async fn a_turn_sent_all_the_way_to_defined_opens_the_one_to_done_when_set_by_ha
 
     // Assert
     expect_that!(defined.status, eq(StatusCode::OK));
-    expect_that!(item["turn"]["goal"], eq(&json!("done")));
-    expect_that!(item["turn"]["line"], eq(&json!("Use the new CA.")));
-    expect_that!(item["with_agent"], eq(true));
+    expect_goes_on_to_done(&item);
     expect_that!(
         actions(&entries),
         elements_are![
@@ -1726,9 +1703,7 @@ fn question_states(item: &Value) -> Vec<(&str, &str)> {
 #[tokio::test]
 async fn setting_the_stage_to_the_goal_mid_run_takes_the_run_back_and_withdraws_its_questions() -> Result<()> {
     // Arrange: the agent asks a question; the person has an open question of their own.
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
     let agent = w
         .ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
         .await?;
@@ -1753,9 +1728,7 @@ async fn setting_the_stage_to_the_goal_mid_run_takes_the_run_back_and_withdraws_
     expect_that!(agent.status, eq(StatusCode::CREATED));
     expect_that!(person.status, eq(StatusCode::CREATED));
     expect_that!(set.status, eq(StatusCode::OK));
-    expect_that!(reached.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&reached), some(eq("run_over")));
-    expect_that!(finished.body["end"], eq(&json!("taken_back")));
+    expect_run_was_taken_back(&reached, &finished);
     expect_that!(item["turn"], eq(&Value::Null));
     let states = question_states(&item);
     expect_that!(states, contains(eq(&("Which CA?", "withdrawn"))));
@@ -1776,8 +1749,7 @@ async fn an_edit_that_does_not_reach_the_goal_leaves_the_turn_open() -> Result<(
     // Arrange: a note going to with context, and a task going to defined.
     let w = world().await?;
     let note = w.add_sent("A note").await?;
-    let task = w.add("A task", json!({ "kind": "task" })).await?;
-    w.send_turn(&task).await?;
+    let task = w.add_sent_with("A task", json!({ "kind": "task" })).await?;
 
     // Act
     let retitled = w.edit(&note, json!({ "description": "More about it" })).await?;
@@ -1797,8 +1769,7 @@ async fn an_edit_that_does_not_reach_the_goal_leaves_the_turn_open() -> Result<(
 async fn a_claim_ends_a_turn_already_at_its_goal_and_takes_the_next_item() -> Result<()> {
     // Arrange: two sent notes, the first more important and put at its goal behind the edit's back.
     let w = world().await?;
-    let met = w.add("Met", json!({ "need": "critical" })).await?;
-    w.send_turn(&met).await?;
+    let met = w.add_sent_with("Met", json!({ "need": "critical" })).await?;
     let other = w.add_sent("Other").await?;
     let met_id = w.get(&met).await?["id"].as_str().context("id")?.to_owned();
     w.app.set_item_stage(&met_id, "with_context").await?;
@@ -1851,9 +1822,7 @@ async fn a_claim_with_only_a_met_turn_ends_it_and_starts_nothing() -> Result<()>
 #[tokio::test]
 async fn a_claim_starts_a_run_on_the_follow_on_of_a_met_turn() -> Result<()> {
     // Arrange: a task sent all the way to defined, put at defined behind the edit's back.
-    let w = world().await?;
-    let key = w.add("Rotate the certs", json!({ "kind": "task" })).await?;
-    w.send_all_the_way(&key).await?;
+    let (w, key) = task_sent_all_the_way().await?;
     let id = w.get(&key).await?["id"].as_str().context("id")?.to_owned();
     w.app.set_item_stage(&id, "defined").await?;
 
@@ -1871,9 +1840,7 @@ async fn a_claim_starts_a_run_on_the_follow_on_of_a_met_turn() -> Result<()> {
 #[tokio::test]
 async fn a_run_hands_the_turn_back_and_it_is_no_failure() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
     let id = w.get(&key).await?["id"].as_str().context("id")?.to_owned();
 
     // Act
@@ -1908,8 +1875,7 @@ async fn a_run_hands_the_turn_back_and_it_is_no_failure() -> Result<()> {
     expect_that!(item["stage"], eq(&json!("as_written")));
     expect_that!(item["turn"], eq(&Value::Null));
     expect_that!(item["with_agent"], eq(false));
-    expect_that!(again.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&again), some(eq("run_over")));
+    expect_that!(refusal(&again), eq((StatusCode::CONFLICT, "run_over")));
     expect_that!(reached.status, eq(StatusCode::CONFLICT));
     expect_that!(finished.status, eq(StatusCode::OK));
     expect_that!(finished.body["end"], eq(&json!("handed_back")));
@@ -1942,9 +1908,7 @@ async fn a_run_hands_the_turn_back_and_it_is_no_failure() -> Result<()> {
 #[tokio::test]
 async fn a_hand_back_needs_a_reason_and_the_callers_own_run() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, _, run) = in_a_run().await?;
     let (other, _) = w.app.register("bob@example.test").await?;
 
     // Act
@@ -2026,9 +1990,7 @@ async fn two_claims_at_once_on_one_item_give_it_to_one() -> Result<()> {
 #[tokio::test]
 async fn three_lapsed_runs_make_the_turn_stuck_and_a_retry_puts_it_back() -> Result<()> {
     // Arrange: an item whose runs go quiet.
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let first = w.claimed().await?;
+    let (w, key, first) = in_a_run().await?;
 
     // Act: the run lapses, so the queue offers the item again, and a claim writes the lapse.
     w.app.clock.advance(Duration::from_minutes(30));
@@ -2094,8 +2056,7 @@ async fn three_lapsed_runs_make_the_turn_stuck_and_a_retry_puts_it_back() -> Res
     expect_that!(retried.body["with_agent"], eq(true));
     expect_that!(back.body["item"]["key"], eq(&json!(key)));
     expect_that!(back.body["item"]["failed_runs"], eq(&json!(0)));
-    expect_that!(again.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&again), some(eq("turn_not_stuck")));
+    expect_that!(refusal(&again), eq((StatusCode::CONFLICT, "turn_not_stuck")));
     let retries = entries.iter().filter(|(action, _)| action == "turn_retried").count();
     expect_that!(retries, eq(1));
     Ok(())
@@ -2121,30 +2082,29 @@ async fn retrying_a_turn_that_is_not_stuck_or_has_no_turn_is_refused() -> Result
 
     // Assert
     for response in &results {
-        expect_that!(response.status, eq(StatusCode::CONFLICT));
-        expect_that!(code(response), some(eq("turn_not_stuck")));
+        expect_that!(refusal(response), eq((StatusCode::CONFLICT, "turn_not_stuck")));
     }
     Ok(())
+}
+
+/// Ada and Bob in one shared heap, which is in Ada's agent heaps. Returns Ada's world and Bob's session.
+async fn shared_world() -> Result<(World, String)> {
+    let p = two_people().await?;
+    p.app.accept_heap(&p.admin, &p.heap).await?;
+    let w = World {
+        heap_ref: p.app.heap_ref(&p.heap).await?,
+        app: p.app,
+        session: p.admin,
+        heap: p.heap,
+    };
+    Ok((w, p.member))
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_run_belongs_to_the_user_who_claimed_it() -> Result<()> {
     // Arrange: a shared heap with a second member.
-    let (app, admin, _) = registered().await?;
-    let (member, member_heap) = app.register("bob@example.test").await?;
-    let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.me(&member).await?;
-    app.add_member(&team, me["user"]["id"].as_str().context("id")?).await?;
-    let _ = member_heap;
-    let heap_ref = app.heap_ref(&heap).await?;
-    app.accept_heap(&admin, &heap).await?;
-    let w = World {
-        app,
-        session: admin.clone(),
-        heap,
-        heap_ref,
-    };
+    let (w, member) = shared_world().await?;
     let key = w.add_sent("Rotate the certs").await?;
     let run = w.claimed().await?;
 
@@ -2167,8 +2127,7 @@ async fn a_run_belongs_to_the_user_who_claimed_it() -> Result<()> {
     // Assert
     expect_that!(by_member.status, eq(StatusCode::NOT_FOUND));
     // The run is looked at before the hold, so a run that isn't theirs is not found.
-    expect_that!(write_by_member.status, eq(StatusCode::NOT_FOUND));
-    expect_that!(write_by_member.body["code"], eq(&json!("not_found")));
+    expect_that!(refusal(&write_by_member), eq((StatusCode::NOT_FOUND, "not_found")));
     Ok(())
 }
 
@@ -2202,8 +2161,7 @@ async fn a_header_that_is_not_a_run_id_is_a_bad_request_even_on_a_read() -> Resu
         .await?;
 
     // Assert
-    expect_that!(write.status, eq(StatusCode::BAD_REQUEST));
-    expect_that!(code(&write), some(eq("invalid_header")));
+    expect_that!(refusal(&write), eq((StatusCode::BAD_REQUEST, "invalid_header")));
     expect_that!(read.status, eq(StatusCode::BAD_REQUEST));
     Ok(())
 }
@@ -2212,9 +2170,7 @@ async fn a_header_that_is_not_a_run_id_is_a_bad_request_even_on_a_read() -> Resu
 #[tokio::test]
 async fn closing_an_item_by_hand_mid_run_takes_it_back_and_ends_the_run() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
 
     // Act
     let closed = w.edit(&key, json!({ "state": "done" })).await?;
@@ -2260,8 +2216,7 @@ async fn archiving_the_heap_ends_live_runs_as_taken_back() -> Result<()> {
 
     // Assert
     expect_that!(archived.status.is_success(), eq(true), "{}", archived.body);
-    expect_that!(beat.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&beat), some(eq("run_over")));
+    expect_that!(refusal(&beat), eq((StatusCode::CONFLICT, "run_over")));
     expect_that!(finished.body["end"], eq(&json!("taken_back")));
     expect_that!(finished.body["cost_usd"], eq(&json!(0.05)));
     Ok(())
@@ -2271,9 +2226,7 @@ async fn archiving_the_heap_ends_live_runs_as_taken_back() -> Result<()> {
 #[tokio::test]
 async fn the_cost_is_set_once() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let _key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, _, run) = in_a_run().await?;
 
     // Act
     let first = w.finish(&run, json!({ "cost_usd": 0.1234567 })).await?;
@@ -2284,8 +2237,7 @@ async fn the_cost_is_set_once() -> Result<()> {
     expect_that!(first.status, eq(StatusCode::OK));
     // Kept in whole millionths of a dollar.
     expect_that!(first.body["cost_usd"], eq(&json!(0.123457)));
-    expect_that!(second.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&second), some(eq("run_cost_recorded")));
+    expect_that!(refusal(&second), eq((StatusCode::CONFLICT, "run_cost_recorded")));
     expect_that!(without.status, eq(StatusCode::OK));
     expect_that!(without.body["cost_usd"], eq(&json!(0.123457)));
     Ok(())
@@ -2343,8 +2295,7 @@ async fn a_run_comments_on_its_own_item_and_not_on_another() -> Result<()> {
     // Assert
     expect_that!(own.status, eq(StatusCode::CREATED));
     expect_that!(own.body["comments"][0]["number"], eq(&json!(1)));
-    expect_that!(wrong_item.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&wrong_item), some(eq("run_wrong_item")));
+    expect_that!(refusal(&wrong_item), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
     expect_that!(w.get(&other).await?["comments"], eq(&json!([])));
     Ok(())
 }
@@ -2353,9 +2304,7 @@ async fn a_run_comments_on_its_own_item_and_not_on_another() -> Result<()> {
 #[tokio::test]
 async fn finish_records_the_tools_times_once_and_the_item_read_returns_them() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
 
     // Act
     let finished = w
@@ -2383,9 +2332,7 @@ async fn finish_records_the_tools_times_once_and_the_item_read_returns_them() ->
 #[tokio::test]
 async fn finish_records_the_tool_and_the_model_cut_and_a_blank_tool_is_none() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
 
     // Act
     let finished = w
@@ -2417,9 +2364,7 @@ async fn finish_records_the_tool_and_the_model_cut_and_a_blank_tool_is_none() ->
 #[tokio::test]
 async fn finish_without_a_tool_or_model_leaves_them_null() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
 
     // Act
     w.finish(&run, json!({ "failure": "The tool crashed" })).await?;
@@ -2448,8 +2393,10 @@ async fn finish_without_tool_times_leaves_them_null_and_an_end_before_the_start_
 
     // Assert
     expect_that!(plain_run, not(eq(&second)));
-    expect_that!(backwards.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&backwards), some(eq("invalid_fields")));
+    expect_that!(
+        refusal(&backwards),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "invalid_fields"))
+    );
     expect_that!(backwards.body["field"], eq(&json!("tool_ended_at")));
     expect_that!(item["runs"][0]["tool_started_at"], eq(&Value::Null));
     expect_that!(item["runs"][0]["tool_ended_at"], eq(&Value::Null));
@@ -2523,9 +2470,7 @@ async fn an_item_read_lists_its_runs_newest_first_with_their_total_cost() -> Res
 #[tokio::test]
 async fn a_run_in_progress_is_listed_with_no_end_and_no_cost() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
 
     // Act
     let item = w.get(&key).await?;
@@ -2544,8 +2489,7 @@ async fn a_run_in_progress_is_listed_with_no_end_and_no_cost() -> Result<()> {
 async fn sent_in_two_heaps(w: &World) -> Result<(String, String)> {
     let garage = w.new_heap("Garage").await?;
     w.app.accept_heap(&w.session, &garage).await?;
-    let in_personal = w.add("In personal", json!({ "need": "critical" })).await?;
-    w.send_turn(&in_personal).await?;
+    w.add_sent_with("In personal", json!({ "need": "critical" })).await?;
     let note = json!({ "title": "In garage", "need": "expected" });
     let in_garage = w.app.new_item_key(&w.session, &garage, note).await?;
     w.app
@@ -2559,12 +2503,12 @@ async fn sent_in_two_heaps(w: &World) -> Result<(String, String)> {
 /// Sends an item an agent then has a go at, and another that scores a little above it. Returns both keys.
 async fn started_and_fresh(w: &World) -> Result<(String, String)> {
     let started = w
-        .add("Rotate the certs", json!({ "impact": "m", "effort": "m" }))
+        .add_sent_with("Rotate the certs", json!({ "impact": "m", "effort": "m" }))
         .await?;
-    w.send_turn(&started).await?;
     w.fail_once().await?;
-    let fresh = w.add("Tidy the logs", json!({ "impact": "l", "effort": "m" })).await?;
-    w.send_turn(&fresh).await?;
+    let fresh = w
+        .add_sent_with("Tidy the logs", json!({ "impact": "l", "effort": "m" }))
+        .await?;
     Ok((started, fresh))
 }
 
@@ -2587,6 +2531,14 @@ async fn a_heaps_priority_multiplies_its_scores_in_the_queue() -> Result<()> {
     Ok(())
 }
 
+/// `next` offers the item with `key`, which an agent has `started` or not, and the claim takes it.
+fn expect_next_is_claimed(next: &TestResponse, claimed: &TestResponse, key: &str, started: bool) {
+    expect_that!(next.body["item"]["key"], eq(&json!(key)));
+    expect_that!(next.body["item"]["started"], eq(&json!(started)));
+    expect_that!(claimed.status, eq(StatusCode::CREATED));
+    expect_that!(claimed.body["run"]["item"]["key"], eq(&json!(key)));
+}
+
 #[gtest]
 #[tokio::test]
 async fn started_work_comes_before_a_slightly_higher_scored_item() -> Result<()> {
@@ -2601,11 +2553,8 @@ async fn started_work_comes_before_a_slightly_higher_scored_item() -> Result<()>
 
     // Assert
     expect_that!(list["ranked"][0]["item"]["key"], eq(&json!(fresh)));
-    expect_that!(next.body["item"]["key"], eq(&json!(started)));
     expect_that!(next.body["item"]["runs"], eq(&json!(1)));
-    expect_that!(next.body["item"]["started"], eq(&json!(true)));
-    expect_that!(claimed.status, eq(StatusCode::CREATED));
-    expect_that!(claimed.body["run"]["item"]["key"], eq(&json!(started)));
+    expect_next_is_claimed(&next, &claimed, &started, true);
     Ok(())
 }
 
@@ -2623,19 +2572,16 @@ async fn started_work_keeps_the_boost_at_the_next_stage_of_an_all_the_way_send()
     w.make_defined(&run, &started, "The certs expire on Friday").await?;
     w.reached(&run).await?;
     w.finish(&run, json!({})).await?;
-    let fresh = w.add("Tidy the logs", json!({ "impact": "l", "effort": "m" })).await?;
-    w.send_turn(&fresh).await?;
+    w.add_sent_with("Tidy the logs", json!({ "impact": "l", "effort": "m" }))
+        .await?;
 
     // Act
     let next = w.next().await?;
     let claimed = w.claim().await?;
 
     // Assert
-    expect_that!(next.body["item"]["key"], eq(&json!(started)));
     expect_that!(next.body["item"]["runs"], eq(&json!(0)));
-    expect_that!(next.body["item"]["started"], eq(&json!(true)));
-    expect_that!(claimed.status, eq(StatusCode::CREATED));
-    expect_that!(claimed.body["run"]["item"]["key"], eq(&json!(started)));
+    expect_next_is_claimed(&next, &claimed, &started, true);
     Ok(())
 }
 
@@ -2644,31 +2590,34 @@ async fn started_work_keeps_the_boost_at_the_next_stage_of_an_all_the_way_send()
 async fn a_critical_item_passes_started_nice_to_have_work() -> Result<()> {
     // Arrange: an agent has had a go at a nice-to-have; a critical item of the same size comes in.
     let w = world().await?;
-    let started = w
-        .add(
-            "Polish the footer",
-            json!({ "need": "nice_to_have", "impact": "m", "effort": "m" }),
-        )
-        .await?;
-    w.send_turn(&started).await?;
+    w.add_sent_with(
+        "Polish the footer",
+        json!({ "need": "nice_to_have", "impact": "m", "effort": "m" }),
+    )
+    .await?;
     w.fail_once().await?;
     let critical = w
-        .add(
+        .add_sent_with(
             "Servers are down",
             json!({ "need": "critical", "impact": "m", "effort": "m" }),
         )
         .await?;
-    w.send_turn(&critical).await?;
 
     // Act
     let next = w.next().await?;
     let claimed = w.claim().await?;
 
     // Assert
-    expect_that!(next.body["item"]["key"], eq(&json!(critical)));
-    expect_that!(next.body["item"]["started"], eq(&json!(false)));
-    expect_that!(claimed.body["run"]["item"]["key"], eq(&json!(critical)));
+    expect_next_is_claimed(&next, &claimed, &critical, false);
     Ok(())
+}
+
+/// What each row of the queue has at `pointers`, in order.
+fn queued<const N: usize>(queue: &Value, pointers: [&str; N]) -> Value {
+    let rows = queue["items"].as_array().into_iter().flatten();
+    rows.map(|row| pointers.map(|pointer| row.pointer(pointer).cloned()).to_vec())
+        .map(|row| json!(row))
+        .collect()
 }
 
 #[gtest]
@@ -2676,12 +2625,12 @@ async fn a_critical_item_passes_started_nice_to_have_work() -> Result<()> {
 async fn queue_lists_every_candidate_in_the_order_next_takes_them() -> Result<()> {
     // Arrange: two sent items of different scores, and one with an open question, which waits for the person.
     let w = world().await?;
-    let lower = w.add("Tidy the logs", json!({ "impact": "m", "effort": "m" })).await?;
-    w.send_turn(&lower).await?;
-    let higher = w
-        .add("Rotate the certs", json!({ "impact": "l", "effort": "m" }))
+    let lower = w
+        .add_sent_with("Tidy the logs", json!({ "impact": "m", "effort": "m" }))
         .await?;
-    w.send_turn(&higher).await?;
+    let higher = w
+        .add_sent_with("Rotate the certs", json!({ "impact": "l", "effort": "m" }))
+        .await?;
     w.add_sent_with_a_question("Has a question").await?;
 
     // Act
@@ -2690,15 +2639,11 @@ async fn queue_lists_every_candidate_in_the_order_next_takes_them() -> Result<()
 
     // Assert
     expect_that!(queue.status, eq(StatusCode::OK));
-    let items = queue.body["items"].as_array().context("items")?;
-    expect_that!(items.len(), eq(2));
-    expect_that!(items[0]["item"]["key"], eq(&json!(higher)));
-    expect_that!(items[0]["heap_position"], eq(&json!(1)));
-    expect_that!(items[0]["heap_priority"], eq(&json!(1)));
-    expect_that!(items[1]["item"]["key"], eq(&json!(lower)));
-    expect_that!(items[1]["heap_position"], eq(&json!(2)));
-    expect_that!(items[1]["heap_priority"], eq(&json!(1)));
-    expect_that!(items[0]["item"]["key"], eq(&next.body["item"]["key"]));
+    expect_that!(
+        queued(&queue.body, ["/item/key", "/heap_position", "/heap_priority"]),
+        eq(&json!([[higher, 1, 1], [lower, 2, 1]]))
+    );
+    expect_that!(next.body["item"]["key"], eq(&json!(higher)));
     expect_that!(queue.body["waiting_count"], eq(&json!(1)));
     Ok(())
 }
@@ -2714,14 +2659,10 @@ async fn queue_puts_started_work_first_and_says_so() -> Result<()> {
     let queue = w.queue().await?;
 
     // Assert
-    let items = queue.body["items"].as_array().context("items")?;
-    expect_that!(items.len(), eq(2));
-    expect_that!(items[0]["item"]["key"], eq(&json!(started)));
-    expect_that!(items[0]["item"]["started"], eq(&json!(true)));
-    expect_that!(items[0]["heap_position"], eq(&json!(2)));
-    expect_that!(items[1]["item"]["key"], eq(&json!(fresh)));
-    expect_that!(items[1]["item"]["started"], eq(&json!(false)));
-    expect_that!(items[1]["heap_position"], eq(&json!(1)));
+    expect_that!(
+        queued(&queue.body, ["/item/key", "/item/started", "/heap_position"]),
+        eq(&json!([[started, true, 2], [fresh, false, 1]]))
+    );
     Ok(())
 }
 
@@ -2738,12 +2679,10 @@ async fn queue_orders_heaps_by_the_persons_priority() -> Result<()> {
     let queue = w.app.read(&w.session, &both).await?;
 
     // Assert
-    let items = queue["items"].as_array().context("items")?;
-    expect_that!(items.len(), eq(2));
-    expect_that!(items[0]["item"]["title"], eq(&json!("In garage")));
-    expect_that!(items[0]["heap_priority"], eq(&json!(10)));
-    expect_that!(items[1]["item"]["title"], eq(&json!("In personal")));
-    expect_that!(items[1]["heap_priority"], eq(&json!(1)));
+    expect_that!(
+        queued(&queue, ["/item/title", "/heap_priority"]),
+        eq(&json!([["In garage", 10], ["In personal", 1]]))
+    );
     Ok(())
 }
 
@@ -2761,21 +2700,18 @@ async fn queue_gives_the_position_the_heaps_list_shows() -> Result<()> {
     w.send_turn(&started).await?;
     let blocked = w.add("Renew the domain", json!({ "need": "critical" })).await?;
     w.edit(&blocked, json!({ "state": "blocked" })).await?;
-    let sent = w.add("Tidy the logs", json!({ "need": "nice_to_have" })).await?;
-    w.send_turn(&sent).await?;
+    let sent = w
+        .add_sent_with("Tidy the logs", json!({ "need": "nice_to_have" }))
+        .await?;
 
     // Act
     let queue = w.queue().await?;
 
     // Assert
-    let items = queue.body["items"].as_array().context("items")?;
-    expect_that!(items.len(), eq(2));
-    expect_that!(items[0]["item"]["key"], eq(&json!(started)));
-    expect_that!(items[0]["state"], eq(&json!("in_progress")));
-    expect_that!(items[0]["heap_position"], eq(&json!(2)));
-    expect_that!(items[1]["item"]["key"], eq(&json!(sent)));
-    expect_that!(items[1]["state"], eq(&json!("open")));
-    expect_that!(items[1]["heap_position"], eq(&json!(1)));
+    expect_that!(
+        queued(&queue.body, ["/item/key", "/state", "/heap_position"]),
+        eq(&json!([[started, "in_progress", 2], [sent, "open", 1]]))
+    );
     Ok(())
 }
 
@@ -2790,12 +2726,10 @@ async fn queue_puts_an_item_the_usage_limit_cut_off_first_and_says_so() -> Resul
     let queue = w.queue().await?;
 
     // Assert
-    let items = queue.body["items"].as_array().context("items")?;
-    expect_that!(items.len(), eq(2));
-    expect_that!(items[0]["item"]["key"], eq(&json!(limited)));
-    expect_that!(items[0]["limited"], eq(&json!(true)));
-    expect_that!(items[1]["item"]["key"], eq(&json!(better)));
-    expect_that!(items[1]["limited"], eq(&json!(false)));
+    expect_that!(
+        queued(&queue.body, ["/item/key", "/limited"]),
+        eq(&json!([[limited, true], [better, false]]))
+    );
     Ok(())
 }
 
@@ -2878,9 +2812,7 @@ async fn a_run_ends_by_watching_and_its_item_leaves_the_queue() -> Result<()> {
 #[tokio::test]
 async fn a_watch_needs_a_pull_request_address() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, _, run) = in_a_run().await?;
 
     // Act
     let mut refused = Vec::new();
@@ -2906,9 +2838,7 @@ async fn a_watch_needs_a_pull_request_address() -> Result<()> {
 #[tokio::test]
 async fn a_run_that_asked_cannot_also_watch_and_nothing_is_written() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let key = w.add_sent("Rotate the certs").await?;
-    let run = w.claimed().await?;
+    let (w, key, run) = in_a_run().await?;
     w.ask_in_run(&run, &key, json!({ "kind": "question", "text": "Which CA?" }))
         .await?
         .ensure(StatusCode::CREATED, "ask")?;
@@ -2920,8 +2850,7 @@ async fn a_run_that_asked_cannot_also_watch_and_nothing_is_written() -> Result<(
     let live = w.run_call(&run, "heartbeat", None).await?;
 
     // Assert
-    expect_that!(watched.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&watched), some(eq("watch_while_asking")));
+    expect_that!(refusal(&watched), eq((StatusCode::CONFLICT, "watch_while_asking")));
     expect_that!(w.app.count_rows("audit_log").await?, eq(audit_before));
     expect_that!(watches.body["watches"], eq(&json!([])));
     expect_that!(live.status, eq(StatusCode::NO_CONTENT));
@@ -2940,8 +2869,7 @@ async fn a_watch_after_the_run_is_over_is_refused() -> Result<()> {
     let again = w.run_call(&run, "watch", Some(json!({ "url": PR }))).await?;
 
     // Assert
-    expect_that!(again.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&again), some(eq("run_over")));
+    expect_that!(refusal(&again), eq((StatusCode::CONFLICT, "run_over")));
     Ok(())
 }
 
@@ -2983,8 +2911,7 @@ async fn the_open_watches_are_listed_and_firing_one_brings_the_item_back() -> Re
     expect_that!(item["turn"]["watch"], eq(&Value::Null));
     expect_that!(next.body["item"]["key"], eq(&json!(key)));
     expect_that!(after.body["watches"], eq(&json!([])));
-    expect_that!(again.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&again), some(eq("watch_over")));
+    expect_that!(refusal(&again), eq((StatusCode::CONFLICT, "watch_over")));
     Ok(())
 }
 
@@ -3008,8 +2935,7 @@ async fn a_watch_ends_with_its_turn_and_firing_it_then_writes_nothing() -> Resul
 
     // Assert
     expect_that!(taken.status, eq(StatusCode::OK));
-    expect_that!(fired.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&fired), some(eq("watch_over")));
+    expect_that!(refusal(&fired), eq((StatusCode::CONFLICT, "watch_over")));
     expect_that!(w.app.count_rows("item_comments").await?, eq(comments_before));
     expect_that!(listed.body["watches"], eq(&json!([])));
     Ok(())
@@ -3037,23 +2963,28 @@ async fn firing_needs_what_came() -> Result<()> {
 
 /// Ada and Bob in one shared heap, both with it in their agent heaps. `w` is Ada's world.
 async fn shared_pair() -> Result<(World, String)> {
-    let (app, ada, _) = registered().await?;
-    let (bob, _) = app.register("bob@example.test").await?;
-    let (team, heap) = app.shared_heap(&ada).await?;
-    let me = app.me(&bob).await?;
-    app.add_member(&team, me["user"]["id"].as_str().context("id")?).await?;
-    let heap_ref = app.heap_ref(&heap).await?;
-    app.accept_heap(&ada, &heap).await?;
-    app.accept_heap(&bob, &heap).await?;
-    Ok((
-        World {
-            app,
-            session: ada,
-            heap,
-            heap_ref,
-        },
-        bob,
-    ))
+    let (w, bob) = shared_world().await?;
+    w.app.accept_heap(&bob, &w.heap).await?;
+    Ok((w, bob))
+}
+
+/// [`shared_pair`], with an item that Bob sent and his run that ended by `action` with `body`.
+async fn shared_pair_with_bobs_run(action: &str, body: Value) -> Result<(World, String)> {
+    let (w, bob) = shared_pair().await?;
+    w.add_sent_as(&bob, "Bob's").await?;
+    let run = w.app.claimed(&bob, &w.heap).await?;
+    w.app
+        .post(&bob, &format!("/api/v1/work/runs/{run}/{action}"), body)
+        .await?
+        .ensure(StatusCode::OK, action)?;
+    Ok((w, bob))
+}
+
+/// How many of `rows` Ada and Bob each read at `path`.
+async fn counts_for_both(w: &World, bob: &str, path: &str, rows: &str) -> Result<[Option<usize>; 2]> {
+    let ada = w.get_as(&w.session, path).await?;
+    let bobs = w.get_as(bob, path).await?;
+    Ok([ada, bobs].map(|read| read.body[rows].as_array().map(Vec::len)))
 }
 
 impl World {
@@ -3182,22 +3113,14 @@ async fn no_heaps_named_is_all_the_agent_heaps() -> Result<()> {
 #[tokio::test]
 async fn a_loop_checks_only_the_watches_of_its_own_person() -> Result<()> {
     // Arrange: Bob's run watches a pull request on his send.
-    let (w, bob) = shared_pair().await?;
-    w.add_sent_as(&bob, "Bob's").await?;
-    let run = w.app.claimed(&bob, &w.heap).await?;
-    w.app
-        .post(&bob, &format!("/api/v1/work/runs/{run}/watch"), json!({ "url": PR }))
-        .await?
-        .ensure(StatusCode::OK, "watch")?;
+    let (w, bob) = shared_pair_with_bobs_run("watch", json!({ "url": PR })).await?;
     let path = format!("/api/v1/work/watches?heaps={}", w.heap_ref);
 
     // Act
-    let ada = w.get_as(&w.session, &path).await?;
-    let bobs = w.get_as(&bob, &path).await?;
+    let counts = counts_for_both(&w, &bob, &path, "watches").await?;
 
     // Assert
-    expect_that!(ada.body["watches"].as_array().map(Vec::len), some(eq(0)));
-    expect_that!(bobs.body["watches"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(counts, eq([Some(0), Some(1)]));
     Ok(())
 }
 
@@ -3205,24 +3128,12 @@ async fn a_loop_checks_only_the_watches_of_its_own_person() -> Result<()> {
 #[tokio::test]
 async fn the_results_are_the_runs_on_turns_the_person_opened() -> Result<()> {
     // Arrange: a run reached on Bob's send.
-    let (w, bob) = shared_pair().await?;
-    w.add_sent_as(&bob, "Bob's").await?;
-    let run = w.app.claimed(&bob, &w.heap).await?;
-    w.app
-        .post(
-            &bob,
-            &format!("/api/v1/work/runs/{run}/reached"),
-            json!({ "result": "Done" }),
-        )
-        .await?
-        .ensure(StatusCode::OK, "reached")?;
+    let (w, bob) = shared_pair_with_bobs_run("reached", json!({ "result": "Done" })).await?;
 
     // Act
-    let ada = w.get_as(&w.session, "/api/v1/me/results").await?;
-    let bobs = w.get_as(&bob, "/api/v1/me/results").await?;
+    let counts = counts_for_both(&w, &bob, "/api/v1/me/results", "rows").await?;
 
     // Assert
-    expect_that!(ada.body["rows"].as_array().map(Vec::len), some(eq(0)));
-    expect_that!(bobs.body["rows"].as_array().map(Vec::len), some(eq(1)));
+    expect_that!(counts, eq([Some(0), Some(1)]));
     Ok(())
 }

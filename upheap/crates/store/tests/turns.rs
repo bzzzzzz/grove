@@ -25,6 +25,13 @@ fn watch(url: PullRequestLink) -> Result<Watch> {
     Ok(Watch { url, since: at(1_000)? })
 }
 
+/// [`world_with_a_turn`], and a pull request for the turn to watch, which isn't stored yet.
+async fn world_with_a_turn_to_watch() -> Result<(World, Item, Turn, Watch)> {
+    let (world, item, opened) = world_with_a_turn().await?;
+    let watch = watch(PullRequestLink::parse("https://github.com/acme/app/pull/12")?)?;
+    Ok((world, item, opened, watch))
+}
+
 #[gtest]
 #[tokio::test]
 async fn an_open_turn_reads_back_as_written() -> Result<()> {
@@ -50,8 +57,7 @@ async fn an_open_turn_reads_back_as_written() -> Result<()> {
 #[tokio::test]
 async fn a_watch_is_set_and_cleared_on_an_open_turn_only() -> Result<()> {
     // Arrange
-    let (world, item, opened) = world_with_a_turn().await?;
-    let watch = watch(PullRequestLink::parse("https://github.com/acme/app/pull/12")?)?;
+    let (world, item, opened, watch) = world_with_a_turn_to_watch().await?;
 
     // Act
     let set = store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
@@ -92,8 +98,7 @@ async fn a_watch_stored_with_an_at_sign_in_its_authority_still_reads() -> Result
 #[tokio::test]
 async fn a_turn_that_ends_while_watching_keeps_no_watch() -> Result<()> {
     // Arrange
-    let (world, _, opened) = world_with_a_turn().await?;
-    let watch = watch(PullRequestLink::parse("https://github.com/acme/app/pull/12")?)?;
+    let (world, _, opened, watch) = world_with_a_turn_to_watch().await?;
     store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
 
     // Act

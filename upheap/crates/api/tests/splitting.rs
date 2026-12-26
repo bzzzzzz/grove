@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, World, code, diff_of, id_of, key_of, world};
+use common::{TestResponse, World, code, diff_of, id_of, key_of, refusal, with_fields, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -14,7 +14,93 @@ fn id(item: &Value) -> Value {
     item["id"].clone()
 }
 
+/// The body that makes a task from `note`, with the fields of `extra`.
+fn task_from(note: &Value, title: &str, extra: Value) -> Value {
+    let task = json!({
+        "title": title,
+        "need": "expected",
+        "kind": "task",
+        "origin": { "item_id": id(note), "age": "keep" },
+    });
+    with_fields(task, extra)
+}
+
+/// A world with the note "Certs are a mess", which has a context.
+async fn certs_note() -> Result<(World, Value)> {
+    let w = world().await?;
+    let note = w.add_note("Certs are a mess", "expected").await?;
+    Ok((w, note))
+}
+
+/// A world with a note of `need` in a run, sent to `reach`. Returns the world, the note and the run's ID.
+async fn note_in_a_run(need: &str, reach: &str) -> Result<(World, Value, String)> {
+    let w = world().await?;
+    let note = w.add_note("Certs are a mess", need).await?;
+    w.send_turn_reaching(key_of(&note), reach).await?;
+    let run = w.claimed().await?;
+    Ok((w, note, run))
+}
+
+/// A note sent all the way, whose run made the task "Rotate staging" from it. Returns the world, the note, the run's
+/// ID and the task.
+async fn staging_from_a_note_sent_all_the_way() -> Result<(World, Value, String, Value)> {
+    let (w, note, run) = note_in_a_run("critical", "all_the_way").await?;
+    let task = w.staging_task_in_run(&run, &note).await?;
+    Ok((w, note, run, task))
+}
+
+/// Items are made only from a note, and only from an open one.
+fn expect_only_open_notes(from_task: &TestResponse, from_closed: &TestResponse) {
+    expect_that!(refusal(from_task), eq((StatusCode::CONFLICT, "origin_not_a_note")));
+    expect_that!(refusal(from_closed), eq((StatusCode::CONFLICT, "origin_closed")));
+}
+
+/// The latest run on the note reached its goal, with `result`.
+fn expect_reached_with(note: &Value, result: &str) {
+    expect_that!(note["runs"][0]["end"], eq(&json!("reached")));
+    expect_that!(note["runs"][0]["result"], eq(&json!(result)));
+}
+
+/// The note didn't become anything: it is open and still has its turn.
+fn expect_still_in_its_turn(note: &Value) {
+    expect_that!(note["state"], eq(&json!("open")));
+    expect_that!(note["turn"].is_object(), eq(true));
+}
+
 impl World {
+    /// `task` had a turn to defined, which ended because the note it was made from became.
+    async fn expect_defined_by_became(&self, task: &Value) -> Result<()> {
+        let entries = self.app.audit_entries(id_of(task)).await?;
+        let reached = diff_of(&entries, "turn_reached")?;
+        expect_that!(reached["how"], eq(&json!("became")));
+        expect_that!(reached["goal"], eq(&json!("defined")));
+        Ok(())
+    }
+
+    /// How many turns were opened on `task`.
+    async fn turns_opened(&self, task: &Value) -> Result<usize> {
+        Ok(self.app.audit_diffs(id_of(task), "turn_opened").await?.len())
+    }
+
+    /// Adds a note and closes it as won't do.
+    async fn closed_note(&self) -> Result<Value> {
+        let note = self.add_note("Closed", "expected").await?;
+        self.edit(key_of(&note), json!({ "state": "wont_do" }))
+            .await?
+            .ensure(StatusCode::OK, "close")?;
+        Ok(note)
+    }
+
+    /// Adds an item to another heap that names `note` as its origin.
+    async fn add_elsewhere(&self, heap: &str, note: &Value, need: &str) -> Result<TestResponse> {
+        let body = json!({
+            "title": "Elsewhere",
+            "need": need,
+            "origin": { "item_id": id(note), "age": "keep" },
+        });
+        self.app.create_item(&self.session, heap, body).await
+    }
+
     async fn items_path(&self) -> Result<String> {
         Ok(format!("{}/items", self.app.heap_url(&self.heap).await?))
     }
@@ -36,50 +122,20 @@ impl World {
         Ok(set.body)
     }
 
-    /// Adds a note, sends it to an agent and claims it. Returns the note and the run's ID.
-    async fn note_in_a_run(&self, need: &str) -> Result<(Value, String)> {
-        self.note_in_a_run_reaching(need, "one").await
-    }
-
-    /// Like `note_in_a_run`, with the note's turn sent to `reach`.
-    async fn note_in_a_run_reaching(&self, need: &str, reach: &str) -> Result<(Value, String)> {
-        let note = self.add_note("Certs are a mess", need).await?;
-        self.send_turn_reaching(note["key"].as_str().context("key")?, reach)
-            .await?;
-        let run = self.claimed().await?;
-        Ok((note, run))
-    }
-
     async fn send_turn_reaching(&self, key: &str, reach: &str) -> Result<()> {
         self.send_turn_with(key, json!({ "reach": reach })).await
     }
 
     /// Makes a task from `note` as the person.
     async fn split(&self, note: &Value, title: &str, extra: Value) -> Result<TestResponse> {
-        let mut body = json!({
-            "title": title,
-            "need": "expected",
-            "kind": "task",
-            "origin": { "item_id": id(note), "age": "keep" },
-        });
-        if let (Value::Object(body), Value::Object(extra)) = (&mut body, extra) {
-            body.extend(extra);
-        }
+        let body = task_from(note, title, extra);
         self.app.post(&self.session, &self.items_path().await?, body).await
     }
 
     /// Makes a task from `note` in `run` with a context, and returns the response.
     async fn split_in_run(&self, run: &str, note: &Value, title: &str, extra: Value) -> Result<TestResponse> {
-        let mut body = json!({
-            "title": title,
-            "need": "expected",
-            "kind": "task",
-            "description": "Done when: it works.",
-            "origin": { "item_id": id(note), "age": "keep" },
-        });
-        if let (Value::Object(body), Value::Object(extra)) = (&mut body, extra) {
-            body.extend(extra);
-        }
+        let with_context = with_fields(json!({ "description": "Done when: it works." }), extra);
+        let body = task_from(note, title, with_context);
         self.in_run(run, Method::POST, &self.items_path().await?, Some(body))
             .await
     }
@@ -95,26 +151,6 @@ impl World {
             .await?
             .ensure(StatusCode::CREATED, "step")?;
         Ok(task)
-    }
-
-    /// A run on the turn of a note that made the task "Rotate staging" from it and failed, and the run that tries the
-    /// turn again. Returns the note, the task and the second run.
-    async fn split_by_a_failed_run(&self) -> Result<(Value, Value, String)> {
-        let (note, first) = self.note_in_a_run("expected").await?;
-        let made = self
-            .split_in_run(&first, &note, "Rotate staging", json!({}))
-            .await?
-            .body;
-        self.app
-            .post(
-                &self.session,
-                &format!("/api/v1/work/runs/{first}/finish"),
-                json!({ "failure": "The tool crashed" }),
-            )
-            .await?
-            .ensure(StatusCode::OK, "finish")?;
-        let second = self.claimed().await?;
-        Ok((note, made, second))
     }
 
     async fn became(&self, key: &str) -> Result<TestResponse> {
@@ -144,12 +180,36 @@ impl World {
     }
 }
 
+/// A run on the turn of a note that made the task "Rotate staging" from it and failed, and the run that tries the
+/// turn again. Returns the world, the note, the task and the second run.
+async fn split_by_a_failed_run() -> Result<(World, Value, Value, String)> {
+    let (w, note, first) = note_in_a_run("expected", "one").await?;
+    let made = w.split_in_run(&first, &note, "Rotate staging", json!({})).await?.body;
+    w.app
+        .post(
+            &w.session,
+            &format!("/api/v1/work/runs/{first}/finish"),
+            json!({ "failure": "The tool crashed" }),
+        )
+        .await?
+        .ensure(StatusCode::OK, "finish")?;
+    let second = w.claimed().await?;
+    Ok((w, note, made, second))
+}
+
+/// The note closed as became and nothing is left open on it. Returns the note.
+fn expect_became(response: TestResponse) -> Result<Value> {
+    let note = response.ensure(StatusCode::OK, "became")?.body;
+    expect_that!(note["state"], eq(&json!("became")));
+    expect_that!(note["turn"], eq(&Value::Null));
+    Ok(note)
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> {
     // Arrange: a note with a context, sent on, and claimed.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("critical").await?;
+    let (w, note, run) = note_in_a_run("critical", "one").await?;
     w.app.clock.advance(Duration::from_minutes(10));
 
     // Act: task A, then task B blocked by A, each with a step; then the note becomes.
@@ -164,7 +224,7 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
         )
         .await?;
     let b_stepped = w.add_step_in_run(&run, key_of(&b.body)).await?;
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    let became = expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert
     expect_that!(a.status, eq(StatusCode::CREATED));
@@ -174,10 +234,7 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
     expect_that!(b.body["state"], eq(&json!("blocked")));
     expect_that!(b.body["blocked_by"]["key"], eq(&a.body["key"]));
     expect_that!(a.body["origin"]["key"], eq(&note["key"]));
-    expect_that!(became.status, eq(StatusCode::OK));
-    expect_that!(became.body["state"], eq(&json!("became")));
-    expect_that!(became.body["turn"], eq(&Value::Null));
-    expect_that!(became.body["became"].as_array().map(Vec::len), some(eq(2)));
+    expect_that!(became["became"].as_array().map(Vec::len), some(eq(2)));
     // The age counts from the note's creation: its stored arrival is the note's `created_at`.
     let a_id = id_of(&a.body);
     expect_that!(
@@ -216,8 +273,7 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
 /// A note sent to `reach` and split in its run into task A, task B blocked by A (both `--from` the note) and a
 /// follow-up C (no origin), then became. Returns the world, the note and the three tasks.
 async fn split_and_became(reach: &str) -> Result<(World, Value, Value, Value, Value)> {
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run_reaching("critical", reach).await?;
+    let (w, note, run) = note_in_a_run("critical", reach).await?;
     let a = w.staging_task_in_run(&run, &note).await?;
     let b = w
         .split_in_run(
@@ -288,25 +344,16 @@ async fn a_note_sent_all_the_way_passes_its_turn_to_the_tasks_split_from_it() ->
 #[tokio::test]
 async fn became_ends_the_turn_the_person_sent_on_a_split_task_and_passes_none_on() -> Result<()> {
     // Arrange: a note sent all the way; its run makes task A, and the person sends A on, one state, before it became.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    let a = w.staging_task_in_run(&run, &note).await?;
+    let (w, note, run, a) = staging_from_a_note_sent_all_the_way().await?;
     w.send_turn(key_of(&a)).await?;
 
     // Act
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert: defined meets A's turn, so it ended as reached, and A gets no turn from the note.
-    expect_that!(became.status, eq(StatusCode::OK));
     expect_that!(w.get(key_of(&a)).await?["turn"], eq(&Value::Null));
-    let entries = w.app.audit_entries(id_of(&a)).await?;
-    let reached = diff_of(&entries, "turn_reached")?;
-    expect_that!(reached["how"], eq(&json!("became")));
-    expect_that!(reached["goal"], eq(&json!("defined")));
-    expect_that!(
-        entries.iter().filter(|(action, _)| action == "turn_opened").count(),
-        eq(1)
-    );
+    w.expect_defined_by_became(&a).await?;
+    expect_that!(w.turns_opened(&a).await?, eq(1));
     Ok(())
 }
 
@@ -315,9 +362,7 @@ async fn became_ends_the_turn_the_person_sent_on_a_split_task_and_passes_none_on
 async fn a_split_task_s_turn_to_done_stays_open_through_became() -> Result<()> {
     // Arrange: a note sent all the way; its run makes task A, which the person defines and sends on, to done, then
     // sets back to with context, so became defines it again.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    let a = w.staging_task_in_run(&run, &note).await?;
+    let (w, note, run, a) = staging_from_a_note_sent_all_the_way().await?;
     w.edit(key_of(&a), json!({ "stage": "defined" }))
         .await?
         .ensure(StatusCode::OK, "stage")?;
@@ -327,10 +372,9 @@ async fn a_split_task_s_turn_to_done_stays_open_through_became() -> Result<()> {
         .ensure(StatusCode::OK, "stage")?;
 
     // Act
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert
-    expect_that!(became.status, eq(StatusCode::OK));
     let turn = &w.get(key_of(&a)).await?["turn"];
     expect_that!(turn["reach"], eq(&json!("one")));
     expect_that!(turn["goal"], eq(&json!("done")));
@@ -341,18 +385,15 @@ async fn a_split_task_s_turn_to_done_stays_open_through_became() -> Result<()> {
 #[tokio::test]
 async fn a_split_task_the_person_started_gets_no_turn() -> Result<()> {
     // Arrange: a note sent all the way; its run makes task A, and the person starts A before it became.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    let a = w.staging_task_in_run(&run, &note).await?;
+    let (w, note, run, a) = staging_from_a_note_sent_all_the_way().await?;
     w.edit(key_of(&a), json!({ "state": "in_progress" }))
         .await?
         .ensure(StatusCode::OK, "start")?;
 
     // Act
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert
-    expect_that!(became.status, eq(StatusCode::OK));
     expect_that!(w.get(key_of(&a)).await?["turn"], eq(&Value::Null));
     Ok(())
 }
@@ -401,17 +442,25 @@ async fn a_blocker_that_became_leaves_what_it_blocks_waiting_for_the_person() ->
     Ok(())
 }
 
+/// A note that the person made two tasks from, the second blocked by the first when `chained`. Returns the world, the
+/// note and the tasks.
+async fn split_in_two(chained: bool) -> Result<(World, Value, Value, Value)> {
+    let (w, note) = certs_note().await?;
+    let a = w.split(&note, "Rotate staging", json!({})).await?.body;
+    let blocker = if chained {
+        json!({ "blocked_by": id(&a) })
+    } else {
+        json!({})
+    };
+    let b = w.split(&note, "Rotate production", blocker).await?.body;
+    Ok((w, note, a, b))
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_blocker_closed_as_wont_do_leaves_a_split_task_waiting() -> Result<()> {
     // Arrange: task B made from the note, blocked by task A made from it.
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
-    let a = w.split(&note, "Rotate staging", json!({})).await?.body;
-    let b = w
-        .split(&note, "Rotate production", json!({ "blocked_by": id(&a) }))
-        .await?
-        .body;
+    let (w, _, a, b) = split_in_two(true).await?;
 
     // Act
     let closed = w.edit(key_of(&a), json!({ "state": "wont_do" })).await?;
@@ -429,10 +478,7 @@ async fn a_blocker_closed_as_wont_do_leaves_a_split_task_waiting() -> Result<()>
 #[tokio::test]
 async fn a_note_that_became_reopens_within_the_week_and_keeps_its_links() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
-    let a = w.split(&note, "Rotate staging", json!({})).await?.body;
-    let b = w.split(&note, "Rotate production", json!({})).await?.body;
+    let (w, note, a, b) = split_in_two(false).await?;
     w.became(key_of(&note)).await?;
     w.app.clock.advance(Duration::from_days(6));
 
@@ -449,8 +495,7 @@ async fn a_note_that_became_reopens_within_the_week_and_keeps_its_links() -> Res
     expect_that!(reopened.body["became"][1]["key"], eq(&b["key"]));
     expect_that!(w.get(key_of(&a)).await?["origin"]["key"], eq(&note["key"]));
     expect_that!(closed.body["state"], eq(&json!("became")));
-    expect_that!(late.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&late), some(eq("reopen_window_expired")));
+    expect_that!(refusal(&late), eq((StatusCode::CONFLICT, "reopen_window_expired")));
     Ok(())
 }
 
@@ -458,16 +503,12 @@ async fn a_note_that_became_reopens_within_the_week_and_keeps_its_links() -> Res
 #[tokio::test]
 async fn the_closed_list_carries_what_a_note_became() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     w.split(&note, "Rotate staging", json!({})).await?;
     w.became(key_of(&note)).await?;
 
     // Act
-    let closed = w
-        .app
-        .read(&w.session, &format!("{}/closed", w.items_path().await?))
-        .await?;
+    let closed = w.app.closed_items(&w.session, &w.heap).await?;
 
     // Assert
     expect_that!(closed["items"][0]["state"], eq(&json!("became")));
@@ -483,12 +524,8 @@ async fn the_closed_list_carries_what_a_note_became() -> Result<()> {
 #[tokio::test]
 async fn became_needs_a_note_that_something_was_made_from_and_repeats_as_nothing() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
-    let task = w
-        .app
-        .new_item(&w.session, &w.heap, json!({ "title": "A task", "kind": "task" }))
-        .await?;
+    let (w, note) = certs_note().await?;
+    let task = w.task("A task").await?;
 
     // Act
     let nothing_made = w.became(key_of(&note)).await?;
@@ -498,10 +535,8 @@ async fn became_needs_a_note_that_something_was_made_from_and_repeats_as_nothing
     let again = w.became(key_of(&note)).await?;
 
     // Assert
-    expect_that!(nothing_made.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&nothing_made), some(eq("nothing_made")));
-    expect_that!(on_a_task.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&on_a_task), some(eq("became_needs_note")));
+    expect_that!(refusal(&nothing_made), eq((StatusCode::CONFLICT, "nothing_made")));
+    expect_that!(refusal(&on_a_task), eq((StatusCode::CONFLICT, "became_needs_note")));
     expect_that!(first.status, eq(StatusCode::OK));
     expect_that!(again.status, eq(StatusCode::OK));
     expect_that!(again.body["version"], eq(&first.body["version"]));
@@ -512,8 +547,7 @@ async fn became_needs_a_note_that_something_was_made_from_and_repeats_as_nothing
 #[tokio::test]
 async fn a_run_is_held_to_the_note_it_splits() -> Result<()> {
     // Arrange: a note of need "expected" in a run, and an older split task of another turn.
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     let early = w.split(&note, "Made by the person", json!({})).await?.body;
     let other = w.add_note("Another note", "expected").await?;
     w.app.clock.advance(Duration::from_minutes(1));
@@ -553,19 +587,17 @@ async fn a_run_is_held_to_the_note_it_splits() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(too_high.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&too_high), some(eq("run_need_above_origin")));
+    expect_that!(refusal(&too_high), eq((StatusCode::FORBIDDEN, "run_need_above_origin")));
     expect_that!(too_high.body["highest"], eq(&json!("expected")));
     for refused in [&blocked_by_existing, &blocked_by_earlier, &blocked_by_the_note] {
-        expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
-        expect_that!(code(refused), some(eq("run_blocker_not_made")));
+        expect_that!(refusal(refused), eq((StatusCode::FORBIDDEN, "run_blocker_not_made")));
     }
-    expect_that!(no_origin.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&no_origin), some(eq("run_add_needs_context")));
-    expect_that!(wrong_origin.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&wrong_origin), some(eq("run_wrong_item")));
-    expect_that!(reminder.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&reminder), some(eq("run_add_reminder")));
+    expect_that!(
+        refusal(&no_origin),
+        eq((StatusCode::FORBIDDEN, "run_add_needs_context"))
+    );
+    expect_that!(refusal(&wrong_origin), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
+    expect_that!(refusal(&reminder), eq((StatusCode::FORBIDDEN, "run_add_reminder")));
     Ok(())
 }
 
@@ -573,8 +605,7 @@ async fn a_run_is_held_to_the_note_it_splits() -> Result<()> {
 #[tokio::test]
 async fn became_in_a_run_waits_for_every_made_task_to_have_a_context_and_a_step() -> Result<()> {
     // Arrange: one task made without a step.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("expected").await?;
+    let (w, note, run) = note_in_a_run("expected", "one").await?;
     let task = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
 
     // Act
@@ -584,8 +615,7 @@ async fn became_in_a_run_waits_for_every_made_task_to_have_a_context_and_a_step(
     let accepted = w.became_in_run(&run, key_of(&note)).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&refused), some(eq("not_reached")));
+    expect_that!(refusal(&refused), eq((StatusCode::UNPROCESSABLE_ENTITY, "not_reached")));
     expect_that!(
         refused.body["title"],
         eq(&json!(format!(
@@ -593,8 +623,7 @@ async fn became_in_a_run_waits_for_every_made_task_to_have_a_context_and_a_step(
             key_of(&task.body)
         )))
     );
-    expect_that!(note_after["state"], eq(&json!("open")));
-    expect_that!(note_after["turn"].is_object(), eq(true));
+    expect_still_in_its_turn(&note_after);
     expect_that!(accepted.status, eq(StatusCode::OK));
     Ok(())
 }
@@ -603,8 +632,7 @@ async fn became_in_a_run_waits_for_every_made_task_to_have_a_context_and_a_step(
 #[tokio::test]
 async fn reached_after_became_is_nothing_to_do_and_a_second_became_is_run_over() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("expected").await?;
+    let (w, note, run) = note_in_a_run("expected", "one").await?;
     w.staging_task_in_run(&run, &note).await?;
     w.became_in_run(&run, key_of(&note)).await?;
 
@@ -616,8 +644,7 @@ async fn reached_after_became_is_nothing_to_do_and_a_second_became_is_run_over()
     expect_that!(reached.status, eq(StatusCode::OK));
     expect_that!(reached.body["end"], eq(&json!("reached")));
     expect_that!(reached.body["result"].as_str(), some(starts_with("Became 1 item: ")));
-    expect_that!(again.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&again), some(eq("run_over")));
+    expect_that!(refusal(&again), eq((StatusCode::CONFLICT, "run_over")));
     Ok(())
 }
 
@@ -625,14 +652,9 @@ async fn reached_after_became_is_nothing_to_do_and_a_second_became_is_run_over()
 #[tokio::test]
 async fn a_person_splits_only_an_open_note_of_the_same_heap() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
-    let task = w
-        .app
-        .new_item(&w.session, &w.heap, json!({ "title": "A task", "kind": "task" }))
-        .await?;
-    let closed = w.add_note("Closed", "expected").await?;
-    w.edit(key_of(&closed), json!({ "state": "wont_do" })).await?;
+    let (w, note) = certs_note().await?;
+    let task = w.task("A task").await?;
+    let closed = w.closed_note().await?;
 
     // Act
     let from_task = w.split(&task, "From a task", json!({})).await?;
@@ -664,14 +686,13 @@ async fn a_person_splits_only_an_open_note_of_the_same_heap() -> Result<()> {
         .await?;
 
     // Assert
-    expect_that!(from_task.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&from_task), some(eq("origin_not_a_note")));
-    expect_that!(from_closed.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&from_closed), some(eq("origin_closed")));
+    expect_only_open_notes(&from_task, &from_closed);
     expect_that!(reminder.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
     expect_that!(reminder.body["field"], eq(&json!("origin")));
-    expect_that!(stranger.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&stranger), some(eq("origin_not_in_heap")));
+    expect_that!(
+        refusal(&stranger),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "origin_not_in_heap"))
+    );
     expect_that!(fresh.status, eq(StatusCode::CREATED));
     expect_that!(w.app.item_arrives_at(id_of(&fresh.body)).await?, none());
     Ok(())
@@ -681,26 +702,17 @@ async fn a_person_splits_only_an_open_note_of_the_same_heap() -> Result<()> {
 #[tokio::test]
 async fn an_origin_in_another_heap_is_refused() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     let (_, other) = w.app.shared_heap(&w.session).await?;
 
     // Act
-    let made = w
-        .app
-        .post(
-            &w.session,
-            &format!("{}/items", w.app.heap_url(&other).await?),
-            json!({
-                "title": "Elsewhere", "need": "idea",
-                "origin": { "item_id": id(&note), "age": "keep" },
-            }),
-        )
-        .await?;
+    let made = w.add_elsewhere(&other, &note, "idea").await?;
 
     // Assert
-    expect_that!(made.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&made), some(eq("origin_not_in_heap")));
+    expect_that!(
+        refusal(&made),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "origin_not_in_heap"))
+    );
     Ok(())
 }
 
@@ -708,16 +720,14 @@ async fn an_origin_in_another_heap_is_refused() -> Result<()> {
 #[tokio::test]
 async fn a_patch_cannot_close_a_note_as_became() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     w.split(&note, "Rotate staging", json!({})).await?;
 
     // Act
     let patched = w.edit(key_of(&note), json!({ "state": "became" })).await?;
 
     // Assert
-    expect_that!(patched.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&patched), some(eq("became_needs_split")));
+    expect_that!(refusal(&patched), eq((StatusCode::CONFLICT, "became_needs_split")));
     Ok(())
 }
 
@@ -753,8 +763,7 @@ async fn in_a_prepare_heap_a_run_s_items_get_no_turn_and_a_persons_do() -> Resul
 #[tokio::test]
 async fn a_run_adds_steps_to_the_tasks_split_from_its_note_and_writes_nothing_else_on_them() -> Result<()> {
     // Arrange: a task made by the person before the turn, and one made by the run.
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     let earlier = w.split(&note, "Made earlier", json!({})).await?.body;
     w.app.clock.advance(Duration::from_minutes(5));
     w.send_turn(key_of(&note)).await?;
@@ -773,19 +782,13 @@ async fn a_run_adds_steps_to_the_tasks_split_from_its_note_and_writes_nothing_el
         )
         .await?;
     let question_on_made = w
-        .in_run(
-            &run,
-            Method::POST,
-            &format!("{}/questions", w.item_path(key_of(&made)).await?),
-            Some(json!({ "kind": "question", "text": "Which CA?" })),
-        )
+        .ask_in_run(&run, key_of(&made), json!({ "kind": "question", "text": "Which CA?" }))
         .await?;
     let question_on_note = w
-        .in_run(
+        .ask_in_run(
             &run,
-            Method::POST,
-            &format!("{}/questions", w.item_path(key_of(&note)).await?),
-            Some(json!({ "kind": "question", "text": "Which pieces?" })),
+            key_of(&note),
+            json!({ "kind": "question", "text": "Which pieces?" }),
         )
         .await?;
 
@@ -793,10 +796,11 @@ async fn a_run_adds_steps_to_the_tasks_split_from_its_note_and_writes_nothing_el
     expect_that!(step_on_made.status, eq(StatusCode::CREATED));
     // A task the person split earlier needs a step too before the note can become.
     expect_that!(step_on_earlier.status, eq(StatusCode::CREATED));
-    expect_that!(comment_on_made.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&comment_on_made), some(eq("run_wrong_item")));
-    expect_that!(question_on_made.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&question_on_made), some(eq("run_wrong_item")));
+    expect_that!(refusal(&comment_on_made), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
+    expect_that!(
+        refusal(&question_on_made),
+        eq((StatusCode::FORBIDDEN, "run_wrong_item"))
+    );
     expect_that!(question_on_note.status, eq(StatusCode::CREATED));
     Ok(())
 }
@@ -805,8 +809,7 @@ async fn a_run_adds_steps_to_the_tasks_split_from_its_note_and_writes_nothing_el
 #[tokio::test]
 async fn a_run_tried_again_blocks_on_a_task_the_failed_run_of_its_turn_made() -> Result<()> {
     // Arrange: the first run makes a task and fails; the turn is claimed again.
-    let w = world().await?;
-    let (note, made, second) = w.split_by_a_failed_run().await?;
+    let (w, note, made, second) = split_by_a_failed_run().await?;
 
     // Act
     let chained = w
@@ -823,8 +826,7 @@ async fn a_run_tried_again_blocks_on_a_task_the_failed_run_of_its_turn_made() ->
 #[tokio::test]
 async fn a_follow_up_a_run_adds_without_from_is_not_what_the_note_became() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("expected").await?;
+    let (w, note, run) = note_in_a_run("expected", "one").await?;
     let items = w.items_path().await?;
 
     // Act: a follow-up task with no origin, at a need above the note's, then became.
@@ -841,8 +843,7 @@ async fn a_follow_up_a_run_adds_without_from_is_not_what_the_note_became() -> Re
     // Assert: it links back to the note, but the note became nothing.
     expect_that!(follow_up.status, eq(StatusCode::CREATED));
     expect_that!(follow_up.body["origin"]["key"], eq(&note["key"]));
-    expect_that!(became.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&became), some(eq("nothing_made")));
+    expect_that!(refusal(&became), eq((StatusCode::CONFLICT, "nothing_made")));
     expect_that!(w.get(key_of(&note)).await?["became"], eq(&json!([])));
     Ok(())
 }
@@ -851,8 +852,7 @@ async fn a_follow_up_a_run_adds_without_from_is_not_what_the_note_became() -> Re
 #[tokio::test]
 async fn a_run_tried_again_adds_steps_to_the_tasks_the_failed_run_of_its_turn_split() -> Result<()> {
     // Arrange: the first run makes a task without its step and fails.
-    let w = world().await?;
-    let (note, made, second) = w.split_by_a_failed_run().await?;
+    let (w, note, made, second) = split_by_a_failed_run().await?;
 
     // Act
     let stepped = w.add_step_in_run(&second, key_of(&made)).await?;
@@ -883,20 +883,15 @@ async fn split_into_a_prepared_task(w: &World, run: &str, note: &Value) -> Resul
 async fn became_ends_the_prepare_turn_of_a_task_the_person_split_and_passes_the_note_s_turn_on() -> Result<()> {
     // Arrange: a note sent all the way and claimed; then the heap prepares new items, so the task the person makes
     // from the note gets a prepare turn to defined. The run adds its step.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
+    let (w, note, run) = note_in_a_run("critical", "all_the_way").await?;
     let task = split_into_a_prepared_task(&w, &run, &note).await?;
     expect_that!(task["turn"]["goal"], eq(&json!("defined")));
 
     // Act
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert: the prepare turn ended as reached, and the task has the note's turn, all the way to done.
-    expect_that!(became.status, eq(StatusCode::OK));
-    let entries = w.app.audit_entries(id_of(&task)).await?;
-    let reached = diff_of(&entries, "turn_reached")?;
-    expect_that!(reached["how"], eq(&json!("became")));
-    expect_that!(reached["goal"], eq(&json!("defined")));
+    w.expect_defined_by_became(&task).await?;
     let turn = &w.get(key_of(&task)).await?["turn"];
     expect_that!(turn["reach"], eq(&json!("all_the_way")));
     expect_that!(turn["goal"], eq(&json!("done")));
@@ -907,22 +902,14 @@ async fn became_ends_the_prepare_turn_of_a_task_the_person_split_and_passes_the_
 #[tokio::test]
 async fn became_ends_the_prepare_turn_of_a_task_the_person_split_from_a_note_sent_one_state() -> Result<()> {
     // Arrange: as above, with the note sent one state.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("critical").await?;
+    let (w, note, run) = note_in_a_run("critical", "one").await?;
     let task = split_into_a_prepared_task(&w, &run, &note).await?;
 
     // Act
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert: the prepare turn ended as reached, and no turn is left on the task.
-    expect_that!(became.status, eq(StatusCode::OK));
-    let entries = w.app.audit_entries(id_of(&task)).await?;
-    expect_that!(
-        entries
-            .iter()
-            .any(|(action, diff)| action == "turn_reached" && diff["how"] == json!("became")),
-        eq(true)
-    );
+    w.expect_defined_by_became(&task).await?;
     expect_that!(w.get(key_of(&task)).await?["turn"], eq(&Value::Null));
     Ok(())
 }
@@ -931,24 +918,17 @@ async fn became_ends_the_prepare_turn_of_a_task_the_person_split_from_a_note_sen
 #[tokio::test]
 async fn a_split_task_the_person_sent_all_the_way_goes_on_with_its_own_turn() -> Result<()> {
     // Arrange: a note sent all the way; its run makes task A, and the person sends A all the way too.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
-    let a = w.staging_task_in_run(&run, &note).await?;
+    let (w, note, run, a) = staging_from_a_note_sent_all_the_way().await?;
     w.send_turn_reaching(key_of(&a), "all_the_way").await?;
     let sent = w.get(key_of(&a)).await?["turn"].clone();
 
     // Act
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert: A's turn to defined ended as reached and its own follow-on goes to done; the note passes none on.
-    expect_that!(became.status, eq(StatusCode::OK));
     expect_that!(sent["goal"], eq(&json!("defined")));
     expect_that!(w.get(key_of(&a)).await?["turn"]["goal"], eq(&json!("done")));
-    let entries = w.app.audit_entries(id_of(&a)).await?;
-    expect_that!(
-        entries.iter().filter(|(action, _)| action == "turn_opened").count(),
-        eq(2)
-    );
+    expect_that!(w.turns_opened(&a).await?, eq(2));
     Ok(())
 }
 
@@ -996,8 +976,7 @@ impl World {
 #[tokio::test]
 async fn a_person_makes_a_note_a_step_of_a_task() -> Result<()> {
     // Arrange: a note with a context, an open turn and an open question, and a task with a step.
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     let task = w.task("Rotate the certs").await?;
     w.app
         .post(
@@ -1010,20 +989,17 @@ async fn a_person_makes_a_note_a_step_of_a_task() -> Result<()> {
     w.ask(key_of(&note)).await?;
 
     // Act
-    let moved = w.to_step(&note, &task).await?;
+    let moved = expect_became(w.to_step(&note, &task).await?)?;
 
     // Assert: the note became, naming the step and its task, and nothing is left open on it.
-    expect_that!(moved.status, eq(StatusCode::OK));
-    expect_that!(moved.body["state"], eq(&json!("became")));
-    expect_that!(moved.body["turn"], eq(&Value::Null));
-    expect_that!(moved.body["questions"][0]["state"], eq(&json!("withdrawn")));
-    expect_that!(moved.body["became"], eq(&json!([])));
-    expect_that!(moved.body["became_steps"][0]["number"], eq(&json!(2)));
-    expect_that!(moved.body["became_steps"][0]["title"], eq(&json!("Certs are a mess")));
-    expect_that!(moved.body["became_steps"][0]["state"], eq(&json!("open")));
-    expect_that!(moved.body["became_steps"][0]["task"]["key"], eq(&task["key"]));
+    expect_that!(moved["questions"][0]["state"], eq(&json!("withdrawn")));
+    expect_that!(moved["became"], eq(&json!([])));
+    expect_that!(moved["became_steps"][0]["number"], eq(&json!(2)));
+    expect_that!(moved["became_steps"][0]["title"], eq(&json!("Certs are a mess")));
+    expect_that!(moved["became_steps"][0]["state"], eq(&json!("open")));
+    expect_that!(moved["became_steps"][0]["task"]["key"], eq(&task["key"]));
     expect_that!(
-        moved.body["became_steps"][0]["task"]["heap"]["id"],
+        moved["became_steps"][0]["task"]["heap"]["id"],
         eq(&json!(w.heap.as_str()))
     );
 
@@ -1042,8 +1018,7 @@ async fn a_person_makes_a_note_a_step_of_a_task() -> Result<()> {
 #[tokio::test]
 async fn a_note_becomes_a_step_only_of_an_open_task_of_its_heap() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     let (_, other_heap) = w.app.shared_heap(&w.session).await?;
     let elsewhere = w
         .app
@@ -1066,22 +1041,21 @@ async fn a_note_becomes_a_step_only_of_an_open_task_of_its_heap() -> Result<()> 
     let from_closed = w.to_step(&closed_task, &task).await?;
 
     // Assert
-    expect_that!(in_other_heap.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&in_other_heap), some(eq("step_task_not_in_heap")));
+    expect_that!(
+        refusal(&in_other_heap),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "step_task_not_in_heap"))
+    );
     expect_that!(in_other_heap.body["field"], eq(&json!("task_id")));
-    expect_that!(unknown_task.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&unknown_task), some(eq("step_task_not_in_heap")));
-    expect_that!(to_a_note.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&to_a_note), some(eq("steps_need_task")));
-    expect_that!(to_a_closed_task.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&to_a_closed_task), some(eq("item_closed")));
-    expect_that!(from_a_task.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&from_a_task), some(eq("became_needs_note")));
+    expect_that!(
+        refusal(&unknown_task),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "step_task_not_in_heap"))
+    );
+    expect_that!(refusal(&to_a_note), eq((StatusCode::CONFLICT, "steps_need_task")));
+    expect_that!(refusal(&to_a_closed_task), eq((StatusCode::CONFLICT, "item_closed")));
+    expect_that!(refusal(&from_a_task), eq((StatusCode::CONFLICT, "became_needs_note")));
     expect_that!(first.status, eq(StatusCode::OK));
-    expect_that!(again.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&again), some(eq("item_closed")));
-    expect_that!(from_closed.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&from_closed), some(eq("became_needs_note")));
+    expect_that!(refusal(&again), eq((StatusCode::CONFLICT, "item_closed")));
+    expect_that!(refusal(&from_closed), eq((StatusCode::CONFLICT, "became_needs_note")));
     // Only the one step was added, and the refused moves left the note open.
     expect_that!(
         w.get(key_of(&task)).await?["steps"].as_array().map(Vec::len),
@@ -1095,8 +1069,7 @@ async fn a_note_becomes_a_step_only_of_an_open_task_of_its_heap() -> Result<()> 
 #[tokio::test]
 async fn a_closed_note_is_not_made_a_step() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     w.edit(key_of(&note), json!({ "state": "wont_do" })).await?;
     let task = w.task("Rotate the certs").await?;
 
@@ -1104,8 +1077,7 @@ async fn a_closed_note_is_not_made_a_step() -> Result<()> {
     let refused = w.to_step(&note, &task).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&refused), some(eq("item_closed")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "item_closed")));
     Ok(())
 }
 
@@ -1113,16 +1085,12 @@ async fn a_closed_note_is_not_made_a_step() -> Result<()> {
 #[tokio::test]
 async fn the_closed_list_and_the_step_carry_where_a_note_became_a_step() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Certs are a mess", "expected").await?;
+    let (w, note) = certs_note().await?;
     let task = w.task("Rotate the certs").await?;
     w.to_step(&note, &task).await?;
 
     // Act
-    let closed = w
-        .app
-        .read(&w.session, &format!("{}/closed", w.items_path().await?))
-        .await?;
+    let closed = w.app.closed_items(&w.session, &w.heap).await?;
 
     // Assert
     expect_that!(closed["items"][0]["became"], eq(&json!([])));
@@ -1140,25 +1108,20 @@ async fn the_closed_list_and_the_step_carry_where_a_note_became_a_step() -> Resu
 #[tokio::test]
 async fn a_run_makes_its_note_a_step_and_reaches_the_turn() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("expected").await?;
+    let (w, note, run) = note_in_a_run("expected", "one").await?;
     let task = w.task("Rotate the certs").await?;
 
     // Act
-    let moved = w.to_step_in_run(&run, &note, &task).await?;
+    expect_became(w.to_step_in_run(&run, &note, &task).await?)?;
 
     // Assert
-    expect_that!(moved.status, eq(StatusCode::OK));
-    expect_that!(moved.body["state"], eq(&json!("became")));
-    expect_that!(moved.body["turn"], eq(&Value::Null));
     let note_now = w.get(key_of(&note)).await?;
-    expect_that!(note_now["runs"][0]["end"], eq(&json!("reached")));
-    expect_that!(
-        note_now["runs"][0]["result"],
-        eq(&json!(format!(
+    expect_reached_with(
+        &note_now,
+        &format!(
             "Became step {0}.1 \"Certs are a mess\" of {0} \"Rotate the certs\"",
             key_of(&task)
-        )))
+        ),
     );
     // The task has the step, and no turn opens on it.
     let task_now = w.get(key_of(&task)).await?;
@@ -1172,8 +1135,7 @@ async fn a_run_makes_its_note_a_step_and_reaches_the_turn() -> Result<()> {
 #[tokio::test]
 async fn a_run_makes_only_its_own_note_a_step() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (_note, run) = w.note_in_a_run("expected").await?;
+    let (w, _note, run) = note_in_a_run("expected", "one").await?;
     let other = w.add_note("Another note", "expected").await?;
     let task = w.task("Rotate the certs").await?;
 
@@ -1181,8 +1143,7 @@ async fn a_run_makes_only_its_own_note_a_step() -> Result<()> {
     let refused = w.to_step_in_run(&run, &other, &task).await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&refused), some(eq("run_wrong_item")));
+    expect_that!(refusal(&refused), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
     expect_that!(w.get(key_of(&task)).await?["steps"], eq(&json!([])));
     Ok(())
 }
@@ -1191,8 +1152,7 @@ async fn a_run_makes_only_its_own_note_a_step() -> Result<()> {
 #[tokio::test]
 async fn a_run_with_an_open_question_on_its_note_does_not_make_it_a_step() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("expected").await?;
+    let (w, note, run) = note_in_a_run("expected", "one").await?;
     let task = w.task("Rotate the certs").await?;
     w.ask(key_of(&note)).await?;
 
@@ -1200,12 +1160,10 @@ async fn a_run_with_an_open_question_on_its_note_does_not_make_it_a_step() -> Re
     let refused = w.to_step_in_run(&run, &note, &task).await?;
 
     // Assert: nothing was written.
-    expect_that!(refused.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&refused), some(eq("not_reached")));
+    expect_that!(refusal(&refused), eq((StatusCode::UNPROCESSABLE_ENTITY, "not_reached")));
     expect_that!(w.get(key_of(&task)).await?["steps"], eq(&json!([])));
     let note_now = w.get(key_of(&note)).await?;
-    expect_that!(note_now["state"], eq(&json!("open")));
-    expect_that!(note_now["turn"].is_object(), eq(true));
+    expect_still_in_its_turn(&note_now);
     Ok(())
 }
 
@@ -1317,6 +1275,14 @@ impl World {
     }
 }
 
+/// The note "Move the blog" and the heap "Blog move" that the person made from it.
+async fn note_with_a_heap() -> Result<(World, Value, Value)> {
+    let w = world().await?;
+    let note = w.add_note("Move the blog", "expected").await?;
+    let heap = w.made_heap(&note, "Blog move").await?;
+    Ok((w, note, heap))
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_person_makes_a_heap_from_a_note() -> Result<()> {
@@ -1350,8 +1316,7 @@ async fn a_heap_is_made_only_from_an_open_note() -> Result<()> {
     // Arrange
     let w = world().await?;
     let task = w.task("Rotate the certs").await?;
-    let closed = w.add_note("Closed", "expected").await?;
-    w.edit(key_of(&closed), json!({ "state": "wont_do" })).await?;
+    let closed = w.closed_note().await?;
     let missing = json!({ "id": "018f0000-0000-7000-8000-000000000000" });
 
     // Act
@@ -1360,10 +1325,7 @@ async fn a_heap_is_made_only_from_an_open_note() -> Result<()> {
     let from_nothing = w.make_heap(&missing).await?;
 
     // Assert
-    expect_that!(from_task.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&from_task), some(eq("origin_not_a_note")));
-    expect_that!(from_closed.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&from_closed), some(eq("origin_closed")));
+    expect_only_open_notes(&from_task, &from_closed);
     expect_that!(from_nothing.status, eq(StatusCode::NOT_FOUND));
     Ok(())
 }
@@ -1372,9 +1334,7 @@ async fn a_heap_is_made_only_from_an_open_note() -> Result<()> {
 #[tokio::test]
 async fn items_are_added_from_the_note_to_its_heap_and_to_no_other() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Move the blog", "expected").await?;
-    let heap = w.made_heap(&note, "Blog move").await?;
+    let (w, note, heap) = note_with_a_heap().await?;
     let other_note = w.add_note("Another", "expected").await?;
     let other_heap = w.made_heap(&other_note, "Other").await?;
     let (_, unrelated) = w.app.shared_heap(&w.session).await?;
@@ -1386,26 +1346,19 @@ async fn items_are_added_from_the_note_to_its_heap_and_to_no_other() -> Result<(
     let into_another_notes_heap = w
         .add_to_heap(&other_heap, None, &note, json!({ "title": "Wrong heap" }))
         .await?;
-    let into_unrelated = w
-        .app
-        .post(
-            &w.session,
-            &format!("{}/items", w.app.heap_url(&unrelated).await?),
-            json!({
-                "title": "Elsewhere",
-                "need": "expected",
-                "origin": { "item_id": id(&note), "age": "keep" },
-            }),
-        )
-        .await?;
+    let into_unrelated = w.add_elsewhere(&unrelated, &note, "expected").await?;
 
     // Assert
     expect_that!(added.status, eq(StatusCode::CREATED));
     expect_that!(added.body["origin"]["key"], eq(&note["key"]));
-    expect_that!(into_another_notes_heap.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&into_another_notes_heap), some(eq("origin_not_in_heap")));
-    expect_that!(into_unrelated.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&into_unrelated), some(eq("origin_not_in_heap")));
+    expect_that!(
+        refusal(&into_another_notes_heap),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "origin_not_in_heap"))
+    );
+    expect_that!(
+        refusal(&into_unrelated),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "origin_not_in_heap"))
+    );
     Ok(())
 }
 
@@ -1413,30 +1366,19 @@ async fn items_are_added_from_the_note_to_its_heap_and_to_no_other() -> Result<(
 #[tokio::test]
 async fn a_person_closes_the_note_as_became_once_its_heap_has_items() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let note = w.add_note("Move the blog", "expected").await?;
-    let heap = w.made_heap(&note, "Blog move").await?;
+    let (w, note, heap) = note_with_a_heap().await?;
     let empty = w.became(key_of(&note)).await?;
     w.add_to_heap(&heap, None, &note, json!({ "title": "Move posts", "kind": "task" }))
         .await?;
 
     // Act
-    let became = w.became(key_of(&note)).await?;
-    let closed = w
-        .app
-        .read(&w.session, &format!("{}/closed", w.items_path().await?))
-        .await?;
+    let became = expect_became(w.became(key_of(&note)).await?)?;
+    let closed = w.app.closed_items(&w.session, &w.heap).await?;
 
     // Assert: a heap with no items made nothing, then it counts.
-    expect_that!(empty.status, eq(StatusCode::CONFLICT));
-    expect_that!(code(&empty), some(eq("nothing_made")));
-    expect_that!(became.status, eq(StatusCode::OK));
-    expect_that!(became.body["state"], eq(&json!("became")));
-    expect_that!(became.body["became_heaps"][0]["slug"], eq(&heap["slug"]));
-    expect_that!(
-        became.body["became_heaps"][0]["team_slug"],
-        eq(&json!(w.team_slug().await?))
-    );
+    expect_that!(refusal(&empty), eq((StatusCode::CONFLICT, "nothing_made")));
+    expect_that!(became["became_heaps"][0]["slug"], eq(&heap["slug"]));
+    expect_that!(became["became_heaps"][0]["team_slug"], eq(&json!(w.team_slug().await?)));
     expect_that!(closed["items"][0]["became_heaps"][0]["name"], eq(&json!("Blog move")));
     // A list row doesn't carry them.
     let ranked = w.app.read(&w.session, &w.items_path().await?).await?;
@@ -1448,8 +1390,7 @@ async fn a_person_closes_the_note_as_became_once_its_heap_has_items() -> Result<
 #[tokio::test]
 async fn a_run_makes_a_heap_from_its_note_with_a_context_and_only_that() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("expected").await?;
+    let (w, note, run) = note_in_a_run("expected", "one").await?;
     let other = w.add_note("Another note", "expected").await?;
     let own_heap = w.app.heap_url(&w.heap).await?;
 
@@ -1470,18 +1411,16 @@ async fn a_run_makes_a_heap_from_its_note_with_a_context_and_only_that() -> Resu
     expect_that!(made.status, eq(StatusCode::CREATED));
     expect_that!(made.body["origin"]["key"], eq(&note["key"]));
     expect_that!(made.body["context"], eq(&json!("A move.")));
-    expect_that!(another.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&another), some(eq("run_wrong_item")));
-    expect_that!(no_origin.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&no_origin), some(eq("run_forbidden")));
-    expect_that!(no_context.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&no_context), some(eq("run_add_needs_context")));
-    expect_that!(patched.status, eq(StatusCode::FORBIDDEN));
-    expect_that!(code(&patched), some(eq("run_forbidden")));
+    expect_that!(refusal(&another), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
+    expect_that!(refusal(&no_origin), eq((StatusCode::FORBIDDEN, "run_forbidden")));
+    expect_that!(
+        refusal(&no_context),
+        eq((StatusCode::FORBIDDEN, "run_add_needs_context"))
+    );
+    expect_that!(refusal(&patched), eq((StatusCode::FORBIDDEN, "run_forbidden")));
     // The run goes on: the note is still open, with its turn.
     let note_now = w.get(key_of(&note)).await?;
-    expect_that!(note_now["state"], eq(&json!("open")));
-    expect_that!(note_now["turn"].is_object(), eq(true));
+    expect_still_in_its_turn(&note_now);
     Ok(())
 }
 
@@ -1509,8 +1448,10 @@ async fn a_runs_became_checks_the_heap_made_from_its_note_and_defines_its_tasks(
 
     // Act and assert: the heap has no context.
     let no_context = w.became_in_run(&run, key_of(&note)).await?;
-    expect_that!(no_context.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
-    expect_that!(code(&no_context), some(eq("not_reached")));
+    expect_that!(
+        refusal(&no_context),
+        eq((StatusCode::UNPROCESSABLE_ENTITY, "not_reached"))
+    );
     expect_that!(
         message(&no_context),
         eq(&json!("Heap blog-move, made from this item, needs a context."))
@@ -1566,20 +1507,17 @@ async fn a_runs_became_checks_the_heap_made_from_its_note_and_defines_its_tasks(
     expect_that!(code(&no_step), some(eq("not_reached")));
     let step = w.step_in_made_heap(&run, &heap, &task.body).await?;
     expect_that!(step.status, eq(StatusCode::CREATED));
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert: reached, the result names the heap and the item left in the note's own heap.
-    expect_that!(became.status, eq(StatusCode::OK));
-    expect_that!(became.body["state"], eq(&json!("became")));
     let note_now = w.get(key_of(&note)).await?;
-    expect_that!(note_now["runs"][0]["end"], eq(&json!("reached")));
-    expect_that!(
-        note_now["runs"][0]["result"],
-        eq(&json!(format!(
+    expect_reached_with(
+        &note_now,
+        &format!(
             "Became heap {}/blog-move \"Blog move\" (2 items) and 1 item: {} \"Rotate staging\"",
             w.team_slug().await?,
             key_of(&own)
-        )))
+        ),
     );
     // The heap's task is defined and has no turn, though the note went all the way; the note's own heap's task has.
     let task_now = w.get_in(&heap, key_of(&task.body)).await?;
@@ -1595,9 +1533,7 @@ async fn a_runs_became_checks_the_heap_made_from_its_note_and_defines_its_tasks(
 #[tokio::test]
 async fn the_queue_takes_items_from_a_heap_made_from_a_note_in_a_named_heap() -> Result<()> {
     // Arrange: a task in the made heap with a go-ahead turn.
-    let w = world().await?;
-    let note = w.add_note("Move the blog", "expected").await?;
-    let heap = w.made_heap(&note, "Blog move").await?;
+    let (w, note, heap) = note_with_a_heap().await?;
     let task = w
         .add_to_heap(
             &heap,
@@ -1638,18 +1574,16 @@ async fn the_queue_takes_items_from_a_heap_made_from_a_note_in_a_named_heap() ->
 #[tokio::test]
 async fn a_runs_became_writes_a_made_heap_task_in_that_heap_s_history() -> Result<()> {
     // Arrange: a heap made from the note, with a task in it that has a context and a step, and a run on the note.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run_reaching("expected", "all_the_way").await?;
+    let (w, note, run) = note_in_a_run("expected", "all_the_way").await?;
     let heap = w.made_heap(&note, "Blog move").await?;
     let task = w.move_posts_task(&run, &note, &heap).await?;
     let step = w.step_in_made_heap(&run, &heap, &task.body).await?;
     expect_that!(step.status, eq(StatusCode::CREATED));
 
     // Act
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert: the task's stage change is in the made heap's history, and the note's close in the note's heap's.
-    expect_that!(became.status, eq(StatusCode::OK));
     let heap_id = heap["id"].as_str().context("heap id")?.to_owned();
     let entries = w.app.audit_heaps(id_of(&task.body)).await?;
     let updated: Vec<_> = entries.iter().filter(|(action, _)| action == "item_updated").collect();
@@ -1668,8 +1602,7 @@ async fn a_runs_became_writes_a_made_heap_task_in_that_heap_s_history() -> Resul
 #[tokio::test]
 async fn a_heap_the_person_archived_does_not_hold_back_a_runs_became() -> Result<()> {
     // Arrange: a heap made from the note, with nothing in it, archived by the person; a run on the note.
-    let w = world().await?;
-    let (note, run) = w.note_in_a_run("expected").await?;
+    let (w, note, run) = note_in_a_run("expected", "one").await?;
     let heap = w.made_heap(&note, "Blog move").await?;
     w.app
         .set_heap_archived(heap["id"].as_str().context("heap id")?, true)
@@ -1677,11 +1610,9 @@ async fn a_heap_the_person_archived_does_not_hold_back_a_runs_became() -> Result
     w.staging_task_in_run(&run, &note).await?;
 
     // Act
-    let became = w.became_in_run(&run, key_of(&note)).await?;
+    let became = expect_became(w.became_in_run(&run, key_of(&note)).await?)?;
 
     // Assert: it reaches, and the archived heap is still listed as made.
-    expect_that!(became.status, eq(StatusCode::OK));
-    expect_that!(became.body["state"], eq(&json!("became")));
-    expect_that!(became.body["became_heaps"][0]["slug"], eq(&heap["slug"]));
+    expect_that!(became["became_heaps"][0]["slug"], eq(&heap["slug"]));
     Ok(())
 }

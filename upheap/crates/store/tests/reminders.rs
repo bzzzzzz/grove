@@ -80,13 +80,19 @@ async fn a_task_that_was_a_reminder_keeps_the_arrival_it_was_given() -> Result<(
     Ok(())
 }
 
+/// A note, and a reminder that arrives at 5 000 ms.
+async fn world_with_a_note_and_a_reminder() -> Result<World> {
+    let w = world().await?;
+    add(&w, "k3x9b", Kind::Note, None).await?;
+    add(&w, "k3x9c", Kind::Reminder, Some(5_000)).await?;
+    Ok(w)
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_reminder_to_come_is_not_counted_and_one_that_arrived_is() -> Result<()> {
     // Arrange: a note, a reminder for later, and a task that was a reminder for later (a task counts at once).
-    let w = world().await?;
-    add(&w, "k3x9b", Kind::Note, None).await?;
-    add(&w, "k3x9c", Kind::Reminder, Some(5_000)).await?;
+    let w = world_with_a_note_and_a_reminder().await?;
     let converted = add(&w, "k3x9d", Kind::Reminder, Some(9_000)).await?;
     change(&w, &converted, to_task()).await?;
 
@@ -106,9 +112,7 @@ async fn a_reminder_to_come_is_not_counted_and_one_that_arrived_is() -> Result<(
 #[tokio::test]
 async fn non_closed_items_are_counted_with_reminders_to_come_and_without_closed_ones() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    add(&w, "k3x9b", Kind::Note, None).await?;
-    add(&w, "k3x9c", Kind::Reminder, Some(5_000)).await?;
+    let w = world_with_a_note_and_a_reminder().await?;
     let started = add(&w, "k3x9d", Kind::Note, None).await?;
     let blocked = add(&w, "k3x9e", Kind::Note, None).await?;
     let done = add(&w, "k3x9f", Kind::Note, None).await?;

@@ -407,14 +407,22 @@ async fn merge_during_an_edit(
     Ok((merged?, edited?))
 }
 
+/// The heap tag "billing", an item that has it when `tagged`, and the token to merge the tag into the team's. Returns
+/// the world, the tag's ID, the item and the token.
+async fn invoice_before_a_merge(tagged: bool) -> Result<(World, String, Value, String)> {
+    let w = world().await?;
+    let tag = w.heap_tag(&w.a, "billing").await?;
+    let tags: &[&str] = if tagged { &[&tag] } else { &[] };
+    let item = w.item(&w.a, "Invoice", tags).await?;
+    let token = w.merge_token("billing").await?;
+    Ok((w, tag, item, token))
+}
+
 #[gtest]
 #[tokio::test]
 async fn an_item_edit_and_a_merge_in_the_same_heap_both_finish() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let tag = w.heap_tag(&w.a, "billing").await?;
-    let item = w.item(&w.a, "Invoice", &[&tag]).await?;
-    let token = w.merge_token("billing").await?;
+    let (w, _, item, token) = invoice_before_a_merge(true).await?;
 
     // Act
     let (merged, edited) = merge_during_an_edit(&w, &token, &item, json!({ "title": "Invoices" })).await?;
@@ -432,10 +440,7 @@ async fn an_item_edit_and_a_merge_in_the_same_heap_both_finish() -> Result<()> {
 #[tokio::test]
 async fn an_item_edit_adding_the_tag_being_merged_never_keeps_a_merged_tag() -> Result<()> {
     // Arrange
-    let w = world().await?;
-    let tag = w.heap_tag(&w.a, "billing").await?;
-    let item = w.item(&w.a, "Invoice", &[]).await?;
-    let token = w.merge_token("billing").await?;
+    let (w, tag, item, token) = invoice_before_a_merge(false).await?;
 
     // Act
     let (merged, edited) = merge_during_an_edit(&w, &token, &item, json!({ "tag_ids": [tag] })).await?;

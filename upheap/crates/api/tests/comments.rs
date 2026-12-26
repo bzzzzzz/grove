@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, actions, allowed_actions, own_note};
+use common::{CSRF, actions, allowed_actions, own_note, refusal};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -103,8 +103,7 @@ async fn a_comment_in_an_archived_heap_is_refused() -> Result<()> {
     let item = note.get().await?;
 
     // Assert
-    expect_that!(refused.status, eq(StatusCode::CONFLICT));
-    expect_that!(refused.body["code"], eq(&json!("heap_archived")));
+    expect_that!(refusal(&refused), eq((StatusCode::CONFLICT, "heap_archived")));
     expect_that!(allowed_actions(&item), not(contains(eq(&"comment"))));
     Ok(())
 }
@@ -140,8 +139,7 @@ async fn an_unknown_field_or_a_missing_body_is_an_invalid_body() -> Result<()> {
     let missing = note.comment(json!({})).await?;
 
     // Assert
-    expect_that!(unknown.status, eq(StatusCode::BAD_REQUEST));
-    expect_that!(unknown.body["code"], eq(&json!("invalid_body")));
+    expect_that!(refusal(&unknown), eq((StatusCode::BAD_REQUEST, "invalid_body")));
     expect_that!(missing.status, eq(StatusCode::BAD_REQUEST));
     Ok(())
 }
@@ -161,8 +159,7 @@ async fn an_item_has_at_most_two_hundred_comments() -> Result<()> {
     let item = note.get().await?;
 
     // Assert
-    expect_that!(one_more.status, eq(StatusCode::CONFLICT));
-    expect_that!(one_more.body["code"], eq(&json!("too_many_comments")));
+    expect_that!(refusal(&one_more), eq((StatusCode::CONFLICT, "too_many_comments")));
     expect_that!(item["comments"].as_array().map(Vec::len), some(eq(200)));
     Ok(())
 }

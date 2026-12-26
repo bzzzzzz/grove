@@ -10,10 +10,6 @@ use googletest::prelude::*;
 use serde_json::{Value, json};
 
 impl TwoPeople {
-    async fn read(&self, session: &str) -> Result<Value> {
-        self.app.read(session, &self.app.heap_url(&self.heap).await?).await
-    }
-
     /// The priority the user of `session` reads for the heap with `heap_id`.
     async fn priority_of(&self, session: &str, heap_id: &str) -> Result<Value> {
         let url = self.app.heap_url(heap_id).await?;

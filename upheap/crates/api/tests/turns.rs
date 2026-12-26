@@ -540,9 +540,7 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
     let with_row = app.listed_item(&session, &heap, &with).await?;
     let waiting_row = app.listed_item(&session, &heap, &waiting).await?;
     let without_row = app.listed_item(&session, &heap, &without).await?;
-    let closed_list = app
-        .read(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
-        .await?;
+    let closed_list = app.closed_items(&session, &heap).await?;
     let waiting_list = app.read(&session, "/api/v1/me/waiting").await?;
 
     // Assert
