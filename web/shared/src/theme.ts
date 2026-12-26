@@ -1,9 +1,9 @@
 // The colour theme the user picked: System, the default, follows the device; Light and Dark set `data-theme` on <html>,
 // which theme.css reads. Remembered per browser, in localStorage, since it's about the screen in front of the user. The
-// inline script in each app's index.html applies it before the first paint, so it reads the app's key and sets the same
-// attribute and colour scheme; keep the two in step. Storage can be blocked or unavailable, so every read and write is
-// guarded, and then the theme is System. What's picked is read back from <html>, not storage, so the setting shows
-// what's applied even when storage couldn't keep it.
+// inline script that `keptTheme` (../vite.ts) puts in each app's index.html applies it before the first paint, so it
+// reads the app's key and sets the same attribute and colour scheme; keep the two in step. Storage can be blocked or
+// unavailable, so every read and write is guarded, and then the theme is System. What's picked is read back from
+// <html>, not storage, so the setting shows what's applied even when storage couldn't keep it.
 import { useSyncExternalStore } from "react";
 
 import { hearTheme, tellTheme } from "./shell";

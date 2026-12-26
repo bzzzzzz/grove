@@ -62,7 +62,7 @@ test("without a path it opens what was open last", async ({ page, site }) => {
   await page.goto(site.link("/browse/g/Life/People/Ann"));
   await expect(frameOf(page, "Reader").getByRole("heading", { name: "Ann", level: 1 })).toBeVisible();
 
-  await page.goto(`http://127.0.0.1:${site.ports.home}/`);
+  await page.goto(`${site.baseURL("home")}/`);
   await expect(frameOf(page, "Reader").getByRole("heading", { name: "Ann", level: 1 })).toBeVisible();
   await expect(page).toHaveURL(/People\/Ann$/);
 });
@@ -107,7 +107,7 @@ test("a page that isn't running says so, and opens once it is", async ({ page, s
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(frameOf(page, "Classifier").getByText("Life").first()).toBeVisible();
 
-  await page.goto(`http://127.0.0.1:${site.ports.home}/nothing/x`);
+  await page.goto(`${site.baseURL("home")}/nothing/x`);
   await expect(page.getByRole("alert")).toContainText("There is no page called nothing");
 });
 
@@ -123,7 +123,7 @@ test("Grove.app shows a page without loading the others again", async ({ page, s
 });
 
 test("nobody else gets in, and no other page may frame one", async ({ page, site, browser }) => {
-  const home = `http://127.0.0.1:${site.ports.home}`;
+  const home = site.baseURL("home");
   const answer = await page.goto(`${home}/browse/g/Life`);
   expect(answer?.status()).toBe(401);
   await expect(page.getByText("grove home open")).toBeVisible();
@@ -133,7 +133,7 @@ test("nobody else gets in, and no other page may frame one", async ({ page, site
   const context = await browser.newContext();
   const server = createServer((_, answer) => {
     answer.setHeader("Content-Type", "text/html");
-    answer.end(`<iframe src="http://127.0.0.1:${site.ports.browse}/g/Life/People/Ann"></iframe>`);
+    answer.end(`<iframe src="${site.baseURL("browse")}/g/Life/People/Ann"></iframe>`);
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   try {

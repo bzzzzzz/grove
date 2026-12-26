@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # Runs a web app's browser tests, against programs that Bazel built.
 #
-# Usage: e2e_test.sh <playwright> <folder of programs> <the server among them> <the browsers' folder> [<arguments>]
+# Usage: e2e_test.sh <playwright> <folder of programs> <the browsers' folder> [<arguments>]
 set -euo pipefail
 
 playwright=$PWD/$1
-programs=$(cd "$2" && pwd -P)
-export E2E_SERVER_BINARY=$programs/$3
-export GROVE_BIN=$programs/grove
-PLAYWRIGHT_BROWSERS_PATH=$(cd "$4" && pwd -P)
-export PLAYWRIGHT_BROWSERS_PATH
-shift 4
+E2E_GROVE=$(cd "$2" && pwd -P)/grove
+PLAYWRIGHT_BROWSERS_PATH=$(cd "$3" && pwd -P)
+export E2E_GROVE PLAYWRIGHT_BROWSERS_PATH
+shift 3
 
 export HOME=$TEST_TMPDIR/home
 mkdir -p "$HOME"

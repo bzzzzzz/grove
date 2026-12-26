@@ -4,15 +4,6 @@
 
 @import "@grove/web-shared/theme.css";
 
-@layer base {
-  body {
-    @apply bg-canvas text-ink antialiased;
-  }
-  :focus-visible {
-    @apply outline-2 outline-offset-2 outline-accent;
-  }
-}
-
 /* iOS zooms in on a focused field whose text is under 16 px. */
 @media (pointer: coarse) {
   select {
@@ -20,15 +11,7 @@
   }
 }
 
-/* What says that something loads shows only when that takes a while, so that a quick answer doesn't flash. */
-.late {
-  animation: late 0s 300ms both;
-}
-@keyframes late {
-  from {
-    visibility: hidden;
-  }
-}
+/* What is shown while its next state loads dims only when that takes a while, as `late` in theme.css. */
 .late-dim[aria-busy="true"] {
   opacity: 0.6;
   transition: opacity 150ms 300ms;

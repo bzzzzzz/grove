@@ -8,6 +8,5 @@ web_app(
         "//crates/home:grove-home",
         "//crates/remote:grove-share",
     ],
-    server = "grove",
     webkit = True,
 )

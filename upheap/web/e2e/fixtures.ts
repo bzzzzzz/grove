@@ -1,65 +1,43 @@
 // What the golden-path tests share: a fresh heap per test, and ways to find and add items as a user would.
-import { spawn, type ChildProcess } from "node:child_process";
-import { type Locator, type Page } from "@playwright/test";
-import { createServer } from "node:net";
-import { fileURLToPath } from "node:url";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type Locator, type Page } from "@playwright/test";
 
-import { expect, test as base } from "./csp";
-import { OWNER_TOKEN } from "./owner";
+import { test as base } from "../../../web/shared/e2e/csp";
+import { freePorts, Site } from "../../../web/shared/e2e/site";
+
+/** What `grove upheap serve` lets its one person in with. */
+const OWNER_TOKEN = "uph_e2e-owner-token";
+
+const apiHeaders = { "x-csrf-protection": "1" };
 
 type Size = "S" | "M" | "L" | "XL";
 
-/** A port nothing listens on at the moment it is asked, picked by the OS. */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      probe.close(() => resolve(port));
-    });
-  });
-}
-
-/** Waits until the server at `baseURL` answers `/readyz`, or fails when its process exits first. */
-async function waitUntilReady(baseURL: string, child: ChildProcess) {
-  for (let attempt = 0; attempt < 600; attempt++) {
-    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`the server at ${baseURL} exited`);
-    try {
-      if ((await fetch(`${baseURL}/readyz`)).ok) return;
-    } catch {
-      // Not answering yet.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+class Upheap extends Site<"upheap"> {
+  protected override get env() {
+    // The token stands in for the Keychain's.
+    return { ...super.env, USER: "ada", GROVE_UPHEAP_TOKEN: OWNER_TOKEN };
   }
-  throw new Error(`the server at ${baseURL} wasn't ready after 60 s`);
+
+  protected prepare() {
+    mkdirSync(join(this.home, "Tasks"));
+    this.grove(["init", "Tasks"]);
+    this.write(
+      ".config/typed-graph/config.toml",
+      `[upheap]\ngraph = "~/Tasks"\nfolder = "Personal"\nport = ${this.ports.upheap}\n`,
+    );
+  }
 }
 
 export const test = base.extend<{ heapPath: string; server: string }>({
   /**
-   * A server of the test's own, on a graph and a home of its own (`startServer.mjs`), so the one person the server has
+   * A server of the test's own, on a graph and a home of its own (`Upheap`), so the one person the server has
    * is the test's alone: pages that list everything of theirs (All items, Waiting for me, Agents) see only this test's
    * data, and tests run in parallel.
    */
   server: [
     // eslint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a function uses from its first parameter.
-    async ({}, use) => {
-      const port = await freePort();
-      const baseURL = `http://127.0.0.1:${port}`;
-      const child = spawn("node", [fileURLToPath(new URL("./startServer.mjs", import.meta.url))], {
-        stdio: ["ignore", "ignore", "inherit"],
-        env: { ...process.env, GROVE_UPHEAP_TOKEN: OWNER_TOKEN, E2E_PORT: String(port) },
-      });
-      try {
-        await waitUntilReady(baseURL, child);
-        await use(baseURL);
-      } finally {
-        const exited = new Promise((resolve) => child.once("exit", resolve));
-        child.kill("SIGTERM");
-        await exited;
-      }
-    },
+    async ({}, use) => new Upheap(await freePorts("upheap")).serve((site) => use(site.baseURL("upheap"))),
     { auto: true, timeout: 120_000 },
   ],
   baseURL: async ({ server }, use) => {
@@ -95,7 +73,7 @@ export const test = base.extend<{ heapPath: string; server: string }>({
   ],
 });
 
-export { expect };
+export { expect } from "@playwright/test";
 
 /** A heap's address: `/teams/{team}/heaps/{heap}`. */
 export const HEAP_URL = /\/teams\/[^/]+\/heaps\/[^/]+$/;
@@ -511,8 +489,6 @@ export async function heapTagOnNewItem(page: Page, path: string, title: string, 
   await expect(itemPane(page).getByRole("button", { name: `Remove tag ${name}` })).toBeVisible();
   await closeItem(page);
 }
-
-const apiHeaders = { "x-csrf-protection": "1" };
 
 /** Adds the heap to the account's agent heaps, so a claim that names it finds the turns the account sent there. */
 export async function addToAgentHeaps(page: Page, heapPath: string) {

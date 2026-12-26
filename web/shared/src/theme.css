@@ -1,5 +1,5 @@
 /*
- * The look the apps share: the colour and type tokens. An app's CSS imports it after `tailwindcss`.
+ * The look the apps share: the colour and type tokens, and the base styles. An app's CSS imports it after `tailwindcss`.
  */
 @import "@fontsource-variable/inter";
 
@@ -200,4 +200,23 @@
   --color-tag-grey: var(--tag-grey);
   --color-tag-grey-ink: var(--tag-grey-ink);
   --color-tag-grey-ink-hover: var(--tag-grey-ink-hover);
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+}
+
+/* What says that something loads shows only when that takes a while, so that a quick answer doesn't flash. */
+.late {
+  animation: late 0s 300ms both;
+}
+@keyframes late {
+  from {
+    visibility: hidden;
+  }
 }

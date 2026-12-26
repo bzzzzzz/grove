@@ -4,22 +4,6 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <!--
-      The theme picked under the tree (src/theme.ts, which names the key), applied before the first paint so a dark
-      choice on a light device doesn't flash light while the app loads. The server allows this script by its hash
-      (crates/local/src/web_app.rs), so it stays inline and any change to it is picked up by the next build.
-    -->
-    <script>
-      try {
-        const theme = localStorage.getItem("grove.theme");
-        if (theme === "light" || theme === "dark") {
-          document.documentElement.dataset.theme = theme;
-          document.documentElement.style.colorScheme = theme;
-        }
-      } catch {
-        // Storage is blocked or unavailable: System, which theme.css follows on its own.
-      }
-    </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <!-- What a phone's home screen shows. -->
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />

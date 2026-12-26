@@ -9,7 +9,6 @@
     "./MarkdownEditor": "./src/MarkdownEditor.tsx",
     "./LazyMarkdownEditor": "./src/LazyMarkdownEditor.tsx",
     "./MermaidDiagram": "./src/MermaidDiagram.tsx",
-    "./mermaidFrame": "./src/mermaidFrame.ts",
     "./HtmlFrame": "./src/HtmlFrame.tsx",
     "./RecordText": "./src/RecordText.tsx",
     "./Fields": "./src/Fields.tsx",
@@ -19,7 +18,8 @@
     "./fence": "./src/fence.ts",
     "./shell": "./src/shell.ts",
     "./theme": "./src/theme.ts",
-    "./theme.css": "./src/theme.css"
+    "./theme.css": "./src/theme.css",
+    "./eslint": "./eslint.js"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -35,16 +35,16 @@
     "remark-gfm": "^4.0.1"
   },
   "peerDependencies": {
-    "react": "^19.3.1"
+    "react": "catalog:"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/react": "^19.3.0",
-    "eslint": "^10.16.0",
+    "@playwright/test": "catalog:",
+    "@types/react": "catalog:",
+    "eslint": "catalog:",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
-    "prettier": "^3.9.10",
     "typescript-eslint": "^8.75.0",
-    "vite": "^8.3.7"
+    "vite": "catalog:"
   }
 }

@@ -38,12 +38,11 @@ def web_checks(name, srcs):
         tags = ["lint"],
     )
 
-def web_app(server, programs, shards = 1, webkit = False):
+def web_app(programs, shards = 1, webkit = False):
     """`dist`, the built app, which the server embeds, and its tests.
 
     Args:
-        server: the program in `programs` that the browser tests start, as E2E_SERVER_BINARY.
-        programs: the programs that the browser tests run, beside each other.
+        programs: the programs that the browser tests run, beside each other: `grove`, and the extensions it finds.
         shards: into how many parts to split the browser tests.
         webkit: whether there are tests in WebKit too, which Grove.app and a phone use. They are run by name, as
             `e2e_webkit_test`: on Linux it needs many libraries of the system.
@@ -60,7 +59,7 @@ def web_app(server, programs, shards = 1, webkit = False):
     js_library(
         name = "tests",
         srcs = tests,
-        deps = [":node_modules"],
+        deps = [":node_modules", "//web/shared:e2e"],
     )
 
     vite.vite(
@@ -108,7 +107,6 @@ def web_app(server, programs, shards = 1, webkit = False):
             args = [
                 "$(rootpath :playwright)",
                 "$(rootpath :e2e_programs)",
-                server,
                 "$(rootpath %s)" % browser,
             ] + ["--project=" + project for project in projects],
             data = [

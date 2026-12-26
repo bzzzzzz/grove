@@ -10,9 +10,18 @@ js_library(
         ["**"],
         exclude = [
             "BUILD.bazel",
+            "e2e/**",
             "node_modules/**",
         ],
     ),
+    visibility = ["//visibility:public"],
+    deps = [":node_modules"],
+)
+
+# What the apps' browser tests share, apart, so that changing it builds no app again.
+js_library(
+    name = "e2e",
+    srcs = glob(["e2e/**"]),
     visibility = ["//visibility:public"],
     deps = [":node_modules"],
 )
@@ -26,5 +35,8 @@ alias(
 
 web_checks(
     "shared",
-    [":sources"],
+    [
+        ":e2e",
+        ":sources",
+    ],
 )
