@@ -6,16 +6,17 @@ use std::collections::HashMap;
 use domain::item::{ItemSummary, Title};
 use domain::step::{Step, StepNumber, StepProgress, StepState};
 use domain::text::Context;
-use domain::{ItemId, RunId, StepId, UserId, Version};
+use domain::{ItemId, StepId, Version};
 use sea_orm::{
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, ExprTrait},
 };
 
 use crate::StoreError;
-use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db, version_to_db};
+use crate::codes::{RowReader, id_to_db, number_to_db, version_to_db};
 use crate::entities::item_steps;
+use crate::queries::{read_all, read_in, write_where};
 
 const TABLE: &str = "item_steps";
 
@@ -38,7 +39,7 @@ pub async fn shift_positions_after(
             item_steps::Column::Position,
             Expr::col(item_steps::Column::Position).add(1),
         )
-        .filter(item_steps::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(item_steps::Column::ItemId.eq(id_to_db(item_id)))
         .filter(item_steps::Column::Position.gt(position_to_db(position, item_id)?))
         .exec(db)
         .await?;
@@ -53,25 +54,21 @@ pub async fn set_position(
     id: StepId,
     position: u32,
 ) -> Result<(), StoreError> {
-    item_steps::Entity::update_many()
-        .col_expr(
-            item_steps::Column::Position,
-            Expr::value(position_to_db(position, item_id)?),
-        )
-        .filter(item_steps::Column::Id.eq(id_to_db(id.as_uuid())))
-        .exec(db)
-        .await?;
+    let row = item_steps::ActiveModel {
+        position: Set(position_to_db(position, item_id)?),
+        ..Default::default()
+    };
+    write_where(db, row, Condition::all().add(item_steps::Column::Id.eq(id_to_db(id)))).await?;
     Ok(())
 }
 
 /// The steps of `item_id` in position order.
 pub async fn list_steps(db: &impl ConnectionTrait, item_id: ItemId) -> Result<Vec<Step>, StoreError> {
     let query = item_steps::Entity::find()
-        .filter(item_steps::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+        .filter(item_steps::Column::ItemId.eq(id_to_db(item_id)))
         .order_by_asc(item_steps::Column::Position)
         .order_by_asc(item_steps::Column::Number);
-    let rows = query.all(db).await?;
-    rows.into_iter().map(to_step).collect()
+    read_all(db, query, to_step).await
 }
 
 /// The steps made from any of `origins` (their `origin_id` is one of them) with the task each is a step of, in
@@ -83,16 +80,15 @@ pub async fn list_steps_made_from(
     db: &impl ConnectionTrait,
     origins: &[ItemId],
 ) -> Result<Vec<(Step, ItemSummary)>, StoreError> {
-    let ids: Vec<String> = origins.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut steps = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let query =
-            item_steps::Entity::find().filter(item_steps::Column::OriginId.is_in(chunk.iter().map(String::as_str)));
-        for row in query.all(db).await? {
-            steps.push(to_step(row)?);
-        }
-    }
-    steps.sort_by_key(|step| (step.created_at, *step.id.as_uuid()));
+    let mut steps = read_in(
+        db,
+        item_steps::Entity::find(),
+        item_steps::Column::OriginId,
+        origins,
+        to_step,
+    )
+    .await?;
+    steps.sort_by_key(|step| (step.created_at, step.id));
     let tasks: HashMap<ItemId, ItemSummary> = crate::items::list_blockers(db, steps.iter().map(|step| step.item_id))
         .await?
         .into_iter()
@@ -104,10 +100,19 @@ pub async fn list_steps_made_from(
             let task = tasks
                 .get(&step.item_id)
                 .cloned()
-                .ok_or_else(|| StoreError::corrupt(TABLE, &id_to_db(step.id.as_uuid()), "its item is missing"))?;
+                .ok_or_else(|| StoreError::corrupt(TABLE, &id_to_db(step.id), "its item is missing"))?;
             Ok((step, task))
         })
         .collect()
+}
+
+/// A step row with its title only.
+#[derive(FromQueryResult)]
+struct StepTitle {
+    id: String,
+    item_id: String,
+    number: i32,
+    title: String,
 }
 
 /// The title of each step of `item_ids`, by item and step number, in one query per [`IN_LIST_CHUNK`] items. Only the
@@ -116,32 +121,19 @@ pub async fn list_step_titles(
     db: &impl ConnectionTrait,
     item_ids: &[ItemId],
 ) -> Result<HashMap<(ItemId, StepNumber), Title>, StoreError> {
-    let ids: Vec<String> = item_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut titles = HashMap::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_steps::Entity::find()
-            .select_only()
-            .columns([
-                item_steps::Column::Id,
-                item_steps::Column::ItemId,
-                item_steps::Column::Number,
-                item_steps::Column::Title,
-            ])
-            .filter(item_steps::Column::ItemId.is_in(chunk.iter().map(String::as_str)))
-            .into_tuple::<(String, String, i32, String)>()
-            .all(db)
-            .await?;
-        for (id, item_id, number, title) in rows {
-            let read = RowReader { table: TABLE, id: &id };
-            let number = u32::try_from(number)
-                .ok()
-                .and_then(StepNumber::new)
-                .ok_or_else(|| read.corrupt(format!("number {number} is not positive")))?;
-            let title = Title::parse(&title).map_err(|e| read.corrupt(e.to_string()))?;
-            titles.insert((ItemId::from_uuid(read.uuid(&item_id)?), number), title);
-        }
-    }
-    Ok(titles)
+    let query = item_steps::Entity::find().select_only().columns([
+        item_steps::Column::Id,
+        item_steps::Column::ItemId,
+        item_steps::Column::Number,
+        item_steps::Column::Title,
+    ]);
+    let titles = read_in(db, query, item_steps::Column::ItemId, item_ids, |row: StepTitle| {
+        let read = RowReader::new(TABLE, &row.id);
+        let number = read.positive("number", row.number, StepNumber::new)?;
+        let title = read.parsed(Title::parse(&row.title))?;
+        Ok(((read.id(&row.item_id)?, number), title))
+    });
+    Ok(titles.await?.into_iter().collect())
 }
 
 /// The progress of each of `item_ids`, counted in one grouped query per [`IN_LIST_CHUNK`] items, without loading
@@ -150,34 +142,26 @@ pub async fn count_step_progress(
     db: &impl ConnectionTrait,
     item_ids: &[ItemId],
 ) -> Result<HashMap<ItemId, StepProgress>, StoreError> {
-    let ids: Vec<String> = item_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
+    let query = item_steps::Entity::find()
+        .select_only()
+        .column_as(item_steps::Column::ItemId, "group_key")
+        .column_as(item_steps::Column::State, "state")
+        .column_as(item_steps::Column::Id.count(), "count")
+        .filter(item_steps::Column::State.ne(StepState::Dropped.code()))
+        .group_by(item_steps::Column::ItemId)
+        .group_by(item_steps::Column::State);
+    let groups = read_in(db, query, item_steps::Column::ItemId, item_ids, |row: StateCount| {
+        let read = RowReader::new(TABLE, &row.group_key);
+        let state = read.code("state", &row.state, StepState::from_code)?;
+        let count = usize::try_from(row.count).unwrap_or(usize::MAX);
+        Ok((read.id(&row.group_key)?, state, count))
+    });
     let mut counts: HashMap<ItemId, (usize, usize)> = HashMap::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_steps::Entity::find()
-            .select_only()
-            .column_as(item_steps::Column::ItemId, "group_key")
-            .column_as(item_steps::Column::State, "state")
-            .column_as(item_steps::Column::Id.count(), "count")
-            .filter(item_steps::Column::ItemId.is_in(chunk.iter().map(String::as_str)))
-            .filter(item_steps::Column::State.ne(StepState::Dropped.code()))
-            .group_by(item_steps::Column::ItemId)
-            .group_by(item_steps::Column::State)
-            .into_model::<StateCount>()
-            .all(db)
-            .await?;
-        for row in rows {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.group_key,
-            };
-            let state = StepState::from_code(&row.state)
-                .ok_or_else(|| read.corrupt(format!("unknown state {:?}", row.state)))?;
-            let count = usize::try_from(row.count).unwrap_or(usize::MAX);
-            let entry = counts.entry(ItemId::from_uuid(read.uuid(&row.group_key)?)).or_default();
-            entry.1 = entry.1.saturating_add(count);
-            if state == StepState::Ticked {
-                entry.0 = entry.0.saturating_add(count);
-            }
+    for (item_id, state, count) in groups.await? {
+        let entry = counts.entry(item_id).or_default();
+        entry.1 = entry.1.saturating_add(count);
+        if state == StepState::Ticked {
+            entry.0 = entry.0.saturating_add(count);
         }
     }
     Ok(counts
@@ -187,21 +171,11 @@ pub async fn count_step_progress(
 }
 
 /// One group of [`count_step_progress`]'s query: an item, a step state and how many of its steps are in it.
+#[derive(FromQueryResult)]
 struct StateCount {
     group_key: String,
     state: String,
     count: i64,
-}
-
-impl sea_orm::FromQueryResult for StateCount {
-    fn from_query_result(row: &sea_orm::QueryResult, pre: &str) -> Result<Self, sea_orm::DbErr> {
-        let count = row.try_get::<i64>(pre, "count")?;
-        Ok(Self {
-            group_key: row.try_get(pre, "group_key")?,
-            state: row.try_get(pre, "state")?,
-            count,
-        })
-    }
 }
 
 /// Writes `step` if the stored row still has version `expected`, and returns it with its new version.
@@ -217,100 +191,65 @@ pub async fn update_step(
         version: expected.next(),
         ..step.clone()
     };
-    let id = id_to_db(step.id.as_uuid());
-    let result = item_steps::Entity::update_many()
-        .set(item_steps::ActiveModel {
-            position: Set(position_to_db(saved.position, saved.item_id)?),
-            title: Set(saved.title.as_str().to_owned()),
-            context: Set(saved.context.as_ref().map(|context| context.as_str().to_owned())),
-            state: Set(saved.state.code().to_owned()),
-            edited_by: Set(saved.edited_by.map(|user| id_to_db(user.as_uuid()))),
-            edited_run_id: Set(saved.edited_run_id.map(|run| id_to_db(run.as_uuid()))),
-            version: Set(version_to_db(saved.version, TABLE, &id)?),
-            ..Default::default()
-        })
-        .filter(item_steps::Column::Id.eq(id.as_str()))
-        .filter(item_steps::Column::Version.eq(version_to_db(expected, TABLE, &id)?))
-        .exec(db)
-        .await?;
-    Ok((result.rows_affected == 1).then_some(saved))
+    let id = id_to_db(step.id);
+    let unchanged = Condition::all()
+        .add(item_steps::Column::Id.eq(id.as_str()))
+        .add(item_steps::Column::Version.eq(version_to_db(expected, TABLE, &id)?));
+    let written = write_where(db, changing_to_row(&saved)?, unchanged).await?;
+    Ok(written.then_some(saved))
 }
 
 fn position_to_db(position: u32, item_id: ItemId) -> Result<i32, StoreError> {
-    i32::try_from(position).map_err(|_| StoreError::corrupt(TABLE, &id_to_db(item_id.as_uuid()), "position overflow"))
+    number_to_db(position, "position", TABLE, &id_to_db(item_id))
 }
 
-fn to_row(step: &Step) -> Result<item_steps::ActiveModel, StoreError> {
-    let id = id_to_db(step.id.as_uuid());
-    let number = i32::try_from(step.number.get()).map_err(|_| StoreError::corrupt(TABLE, &id, "number overflow"))?;
+/// The columns that change after a step is added.
+fn changing_to_row(step: &Step) -> Result<item_steps::ActiveModel, StoreError> {
     Ok(item_steps::ActiveModel {
-        version: Set(version_to_db(step.version, TABLE, &id)?),
-        id: Set(id),
-        item_id: Set(id_to_db(step.item_id.as_uuid())),
-        number: Set(number),
         position: Set(position_to_db(step.position, step.item_id)?),
         title: Set(step.title.as_str().to_owned()),
         context: Set(step.context.as_ref().map(|context| context.as_str().to_owned())),
         state: Set(step.state.code().to_owned()),
-        origin_id: Set(step.origin_id.map(|origin| id_to_db(origin.as_uuid()))),
-        created_by: Set(step.created_by.map(|user| id_to_db(user.as_uuid()))),
-        run_id: Set(step.run_id.map(|run| id_to_db(run.as_uuid()))),
-        edited_by: Set(step.edited_by.map(|user| id_to_db(user.as_uuid()))),
-        edited_run_id: Set(step.edited_run_id.map(|run| id_to_db(run.as_uuid()))),
+        edited_by: Set(step.edited_by.map(id_to_db)),
+        edited_run_id: Set(step.edited_run_id.map(id_to_db)),
+        version: Set(version_to_db(step.version, TABLE, &id_to_db(step.id))?),
+        ..Default::default()
+    })
+}
+
+fn to_row(step: &Step) -> Result<item_steps::ActiveModel, StoreError> {
+    let id = id_to_db(step.id);
+    Ok(item_steps::ActiveModel {
+        number: Set(number_to_db(step.number.get(), "number", TABLE, &id)?),
+        id: Set(id),
+        item_id: Set(id_to_db(step.item_id)),
+        origin_id: Set(step.origin_id.map(id_to_db)),
+        created_by: Set(step.created_by.map(id_to_db)),
+        run_id: Set(step.run_id.map(id_to_db)),
         created_at: Set(step.created_at.as_millis()),
+        ..changing_to_row(step)?
     })
 }
 
 fn to_step(row: item_steps::Model) -> Result<Step, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
-    let number = u32::try_from(row.number)
-        .ok()
-        .and_then(StepNumber::new)
-        .ok_or_else(|| read.corrupt(format!("number {} is not positive", row.number)))?;
-    let position =
-        u32::try_from(row.position).map_err(|_| read.corrupt(format!("position {} is negative", row.position)))?;
-    let state =
-        StepState::from_code(&row.state).ok_or_else(|| read.corrupt(format!("unknown state {:?}", row.state)))?;
-    let context = match row.context.as_deref() {
-        Some(raw) => Context::parse(raw).map_err(|e| read.corrupt(e.to_string()))?,
-        None => None,
-    };
+    let read = RowReader::new(TABLE, &row.id);
+    let number = read.positive("number", row.number, StepNumber::new)?;
+    let position = read.not_negative("position", row.position)?;
+    let state = read.code("state", &row.state, StepState::from_code)?;
+    let context = read.optional_text(row.context.as_deref(), Context::parse)?;
     Ok(Step {
-        id: StepId::from_uuid(read.uuid(&row.id)?),
-        item_id: ItemId::from_uuid(read.uuid(&row.item_id)?),
+        id: read.id(&row.id)?,
+        item_id: read.id(&row.item_id)?,
         number,
         position,
-        title: Title::parse(&row.title).map_err(|e| read.corrupt(e.to_string()))?,
+        title: read.parsed(Title::parse(&row.title))?,
         context,
         state,
-        origin_id: row
-            .origin_id
-            .as_deref()
-            .map(|raw| read.uuid(raw).map(ItemId::from_uuid))
-            .transpose()?,
-        created_by: row
-            .created_by
-            .as_deref()
-            .map(|raw| read.uuid(raw).map(UserId::from_uuid))
-            .transpose()?,
-        run_id: row
-            .run_id
-            .as_deref()
-            .map(|raw| read.uuid(raw).map(RunId::from_uuid))
-            .transpose()?,
-        edited_by: row
-            .edited_by
-            .as_deref()
-            .map(|raw| read.uuid(raw).map(UserId::from_uuid))
-            .transpose()?,
-        edited_run_id: row
-            .edited_run_id
-            .as_deref()
-            .map(|raw| read.uuid(raw).map(RunId::from_uuid))
-            .transpose()?,
+        origin_id: read.optional_id(row.origin_id.as_deref())?,
+        created_by: read.optional_id(row.created_by.as_deref())?,
+        run_id: read.optional_id(row.run_id.as_deref())?,
+        edited_by: read.optional_id(row.edited_by.as_deref())?,
+        edited_run_id: read.optional_id(row.edited_run_id.as_deref())?,
         created_at: read.timestamp(row.created_at)?,
         version: read.version(row.version)?,
     })

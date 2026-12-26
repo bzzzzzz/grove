@@ -10,7 +10,7 @@ use domain::handle::ItemKey;
 use domain::item::{
     BlockReason, Description, Due, Item, ItemState, ItemSummary, Kind, Need, Placement, Size, Stage, StateKind, Title,
 };
-use domain::{HeapId, ItemId, RunId, TagId, Timestamp, UserId, Version};
+use domain::{HeapId, ItemId, TagId, Timestamp, Version};
 use sea_orm::sea_query::{BinOper, Condition, Expr, ExprTrait, Func, Order};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, Iterable, PaginatorTrait, QueryFilter, QueryOrder,
@@ -18,8 +18,9 @@ use sea_orm::{
 };
 
 use crate::StoreError;
-use crate::codes::{GroupCount, IN_LIST_CHUNK, RowReader, id_to_db, version_to_db};
+use crate::codes::{RowReader, id_to_db, version_to_db};
 use crate::entities::{item_former_handles, item_tags, items};
+use crate::queries::{self, count_in, read_all, read_in, read_one, write_where};
 
 const TABLE: &str = "items";
 
@@ -48,13 +49,12 @@ pub async fn find_item_id_by_key(
     let row = items::Entity::find()
         .select_only()
         .column(items::Column::Id)
-        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id)))
         .filter(items::Column::Key.eq(key.as_str()))
         .into_tuple::<String>()
         .one(db)
         .await?;
-    row.map(|id| RowReader { table: TABLE, id: &id }.uuid(&id).map(ItemId::from_uuid))
-        .transpose()
+    row.map(|id| RowReader::new(TABLE, &id).id(&id)).transpose()
 }
 
 /// Records that the item `item_id` had `key` in `heap_id` before a move at `moved_at`.
@@ -66,9 +66,9 @@ pub async fn insert_former_handle(
     moved_at: Timestamp,
 ) -> Result<(), StoreError> {
     item_former_handles::Entity::insert(item_former_handles::ActiveModel {
-        id: Set(id_to_db(&uuid::Uuid::now_v7())),
-        item_id: Set(id_to_db(item_id.as_uuid())),
-        heap_id: Set(id_to_db(heap_id.as_uuid())),
+        id: Set(id_to_db(uuid::Uuid::now_v7())),
+        item_id: Set(id_to_db(item_id)),
+        heap_id: Set(id_to_db(heap_id)),
         key: Set(key.as_str().to_owned()),
         moved_at: Set(moved_at.as_millis()),
     })
@@ -87,22 +87,15 @@ pub async fn find_item_id_by_former_key(
     let row = item_former_handles::Entity::find()
         .select_only()
         .column(item_former_handles::Column::ItemId)
-        .filter(item_former_handles::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(item_former_handles::Column::HeapId.eq(id_to_db(heap_id)))
         .filter(item_former_handles::Column::Key.eq(key.as_str()))
         .order_by_desc(item_former_handles::Column::MovedAt)
         .order_by_desc(item_former_handles::Column::Id)
         .into_tuple::<String>()
         .one(db)
         .await?;
-    row.map(|id| {
-        RowReader {
-            table: "item_former_handles",
-            id: &id,
-        }
-        .uuid(&id)
-        .map(ItemId::from_uuid)
-    })
-    .transpose()
+    row.map(|id| RowReader::new("item_former_handles", &id).id(&id))
+        .transpose()
 }
 
 /// Whether an item of `heap_id` already has `key`.
@@ -111,7 +104,7 @@ pub async fn is_key_taken(db: &impl ConnectionTrait, heap_id: HeapId, key: ItemK
 }
 
 pub async fn find_item(db: &impl ConnectionTrait, id: ItemId) -> Result<Option<Item>, StoreError> {
-    let row = items::Entity::find_by_id(id_to_db(id.as_uuid())).one(db).await?;
+    let row = items::Entity::find_by_id(id_to_db(id)).one(db).await?;
     let Some(item) = row.map(to_item).transpose()? else {
         return Ok(None);
     };
@@ -128,36 +121,15 @@ pub async fn list_item_summaries(
     heap_id: HeapId,
     ids: impl IntoIterator<Item = ItemId>,
 ) -> Result<Vec<ItemSummary>, StoreError> {
-    let ids: Vec<String> = ids.into_iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut summaries = Vec::with_capacity(ids.len());
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = items::Entity::find()
-            .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
-            .filter(items::Column::Id.is_in(chunk.iter().map(String::as_str)))
-            .all(db)
-            .await?;
-        for row in rows {
-            summaries.push(ItemSummary::from(&to_item(row)?));
-        }
-    }
-    Ok(summaries)
+    let ids: Vec<ItemId> = ids.into_iter().collect();
+    let query = items::Entity::find().filter(items::Column::HeapId.eq(id_to_db(heap_id)));
+    read_in(db, query, items::Column::Id, &ids, to_summary).await
 }
 
 /// The items `ids`, in any heap and state, without their tags and values, in one query per [`IN_LIST_CHUNK`] IDs, in no
 /// particular order. Unknown IDs are left out.
 pub async fn list_items_by_ids(db: &impl ConnectionTrait, ids: &[ItemId]) -> Result<Vec<Item>, StoreError> {
-    let ids: Vec<String> = ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut found = Vec::with_capacity(ids.len());
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = items::Entity::find()
-            .filter(items::Column::Id.is_in(chunk.iter().map(String::as_str)))
-            .all(db)
-            .await?;
-        for row in rows {
-            found.push(to_item(row)?);
-        }
-    }
-    Ok(found)
+    read_in(db, items::Entity::find(), items::Column::Id, ids, to_item).await
 }
 
 /// The summaries of the blockers `ids`, in whichever heap each is now, in no particular order.
@@ -168,18 +140,8 @@ pub async fn list_blockers(
     db: &impl ConnectionTrait,
     ids: impl IntoIterator<Item = ItemId>,
 ) -> Result<Vec<ItemSummary>, StoreError> {
-    let ids: Vec<String> = ids.into_iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut summaries = Vec::with_capacity(ids.len());
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = items::Entity::find()
-            .filter(items::Column::Id.is_in(chunk.iter().map(String::as_str)))
-            .all(db)
-            .await?;
-        for row in rows {
-            summaries.push(ItemSummary::from(&to_item(row)?));
-        }
-    }
-    Ok(summaries)
+    let ids: Vec<ItemId> = ids.into_iter().collect();
+    read_in(db, items::Entity::find(), items::Column::Id, &ids, to_summary).await
 }
 
 /// Every blocked item of `heap_ids` with a blocker picked, oldest first, without its description, tags and values. With
@@ -190,22 +152,12 @@ pub async fn list_blocked_items_with_blocker(
     db: &impl ConnectionTrait,
     heap_ids: &[HeapId],
 ) -> Result<Vec<Item>, StoreError> {
-    let ids: Vec<String> = heap_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut items = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = find_without_description()
-            .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
-            .filter(items::Column::State.eq(StateKind::Blocked.code()))
-            .filter(items::Column::BlockedByItemId.is_not_null())
-            .order_by_asc(items::Column::CreatedAt)
-            .order_by_asc(items::Column::Id)
-            .all(db)
-            .await?;
-        for row in rows {
-            items.push(to_item(row)?);
-        }
-    }
-    Ok(items)
+    let query = find_without_description()
+        .filter(items::Column::State.eq(StateKind::Blocked.code()))
+        .filter(items::Column::BlockedByItemId.is_not_null())
+        .order_by_asc(items::Column::CreatedAt)
+        .order_by_asc(items::Column::Id);
+    read_in(db, query, items::Column::HeapId, heap_ids, to_item).await
 }
 
 /// The item `id` of `heap_id`, without its tags, or `None` when the heap has no such item.
@@ -214,12 +166,8 @@ pub async fn find_item_summary(
     heap_id: HeapId,
     id: ItemId,
 ) -> Result<Option<ItemSummary>, StoreError> {
-    items::Entity::find_by_id(id_to_db(id.as_uuid()))
-        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
-        .one(db)
-        .await?
-        .map(|row| to_item(row).map(|item| ItemSummary::from(&item)))
-        .transpose()
+    let query = items::Entity::find_by_id(id_to_db(id)).filter(items::Column::HeapId.eq(id_to_db(heap_id)));
+    read_one(db, query, to_summary).await
 }
 
 /// The blocking edges of `heap_id`: each blocked item with the item it waits for.
@@ -234,7 +182,7 @@ pub async fn list_blocking_edges(
     let rows = items::Entity::find()
         .select_only()
         .columns([items::Column::Id, items::Column::BlockedByItemId])
-        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id)))
         .filter(items::Column::BlockedByItemId.is_not_null())
         .into_tuple::<(String, String)>()
         .all(db)
@@ -242,10 +190,7 @@ pub async fn list_blocking_edges(
     rows.iter()
         .map(|(id, blocker)| {
             let read = RowReader { table: TABLE, id };
-            Ok((
-                ItemId::from_uuid(read.uuid(id)?),
-                ItemId::from_uuid(read.uuid(blocker)?),
-            ))
+            Ok((read.id(id)?, read.id(blocker)?))
         })
         .collect()
 }
@@ -256,16 +201,12 @@ pub async fn list_items_blocked_by(
     heap_id: HeapId,
     blocker: ItemId,
 ) -> Result<Vec<Item>, StoreError> {
-    let mut items = items::Entity::find()
-        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
-        .filter(items::Column::BlockedByItemId.eq(id_to_db(blocker.as_uuid())))
+    let query = items::Entity::find()
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id)))
+        .filter(items::Column::BlockedByItemId.eq(id_to_db(blocker)))
         .order_by_asc(items::Column::CreatedAt)
-        .order_by_asc(items::Column::Id)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_item)
-        .collect::<Result<Vec<_>, _>>()?;
+        .order_by_asc(items::Column::Id);
+    let mut items = read_all(db, query, to_item).await?;
     attach_tags(db, &mut items).await?;
     Ok(items)
 }
@@ -276,19 +217,9 @@ pub async fn list_items_blocked_by(
 /// Size assumption: a split makes a handful of items from a note, and the callers pass one note or one page of
 /// closed items (at most 200), so the result is small. A note split into thousands would want paging here.
 pub async fn list_items_made_from(db: &impl ConnectionTrait, origins: &[ItemId]) -> Result<Vec<Item>, StoreError> {
-    let ids: Vec<String> = origins.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut items = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let query = items::Entity::find()
-            .filter(items::Column::OriginId.is_in(chunk.iter().map(String::as_str)))
-            .filter(items::Column::MadeInSplit.eq(true))
-            .order_by_asc(items::Column::CreatedAt)
-            .order_by_asc(items::Column::Id);
-        for row in query.all(db).await? {
-            items.push(to_item(row)?);
-        }
-    }
-    items.sort_by_key(|item| (item.created_at, *item.id.as_uuid()));
+    let query = items::Entity::find().filter(items::Column::MadeInSplit.eq(true));
+    let mut items = read_in(db, query, items::Column::OriginId, origins, to_item).await?;
+    items.sort_by_key(|item| (item.created_at, item.id));
     attach_tags(db, &mut items).await?;
     Ok(items)
 }
@@ -302,16 +233,11 @@ pub async fn list_items_in_states(
     states: &[StateKind],
 ) -> Result<Vec<Item>, StoreError> {
     let query = find_without_description()
-        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id)))
         .filter(items::Column::State.is_in(states.iter().map(|s| s.code())))
         .order_by_asc(items::Column::CreatedAt)
         .order_by_asc(items::Column::Id);
-    let mut items = query
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_item)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut items = read_all(db, query, to_item).await?;
     attach_tags(db, &mut items).await?;
     Ok(items)
 }
@@ -328,7 +254,7 @@ fn find_without_description() -> Select<items::Entity> {
 /// How many items of `heap_id` aren't closed: reminders to come count, unlike in [`count_items_by_heap`].
 pub async fn count_non_closed_items(db: &impl ConnectionTrait, heap_id: HeapId) -> Result<u64, StoreError> {
     Ok(items::Entity::find()
-        .filter(items::Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(items::Column::HeapId.eq(id_to_db(heap_id)))
         .filter(items::Column::State.is_in(StateKind::OPEN.iter().map(|s| s.code())))
         .count(db)
         .await?)
@@ -343,33 +269,14 @@ pub async fn count_items_by_heap(
     states: &[StateKind],
     now: Timestamp,
 ) -> Result<HashMap<HeapId, u32>, StoreError> {
-    let ids: Vec<String> = heap_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut counts = HashMap::with_capacity(ids.len());
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = items::Entity::find()
-            .select_only()
-            .column_as(items::Column::HeapId, "group_key")
-            .column_as(items::Column::Id.count(), "count")
-            .filter(items::Column::HeapId.is_in(chunk.iter().map(String::as_str)))
-            .filter(items::Column::State.is_in(states.iter().map(|s| s.code())))
-            .filter(
-                Condition::any()
-                    .add(items::Column::Kind.ne(Kind::Reminder.code()))
-                    .add(items::Column::ArrivesAt.lte(now.as_millis())),
-            )
-            .group_by(items::Column::HeapId)
-            .into_model::<GroupCount>()
-            .all(db)
-            .await?;
-        for row in rows {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.group_key,
-            };
-            counts.insert(HeapId::from_uuid(read.uuid(&row.group_key)?), row.count);
-        }
-    }
-    Ok(counts)
+    let query = items::Entity::find()
+        .filter(items::Column::State.is_in(states.iter().map(|s| s.code())))
+        .filter(
+            Condition::any()
+                .add(items::Column::Kind.ne(Kind::Reminder.code()))
+                .add(items::Column::ArrivesAt.lte(now.as_millis())),
+        );
+    count_in(db, TABLE, query, items::Column::HeapId, items::Column::Id, heap_ids).await
 }
 
 /// Up to `limit` closed items of `heap_id`, most recently closed first, starting after `after`.
@@ -393,34 +300,21 @@ pub async fn list_closed_items_of_heaps(
     after: Option<ClosedCursor>,
     limit: u64,
 ) -> Result<Vec<Item>, StoreError> {
-    if heap_ids.is_empty() {
-        return Ok(Vec::new());
+    let mut query = find_without_description().filter(items::Column::ClosedAt.is_not_null());
+    if let Some(cursor) = after {
+        let closed_at = cursor.closed_at.as_millis();
+        query = query.filter(queries::after(
+            items::Column::ClosedAt,
+            closed_at,
+            items::Column::Id,
+            cursor.id,
+        ));
     }
-    let mut items = Vec::new();
-    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
-        let mut query = find_without_description()
-            .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
-            .filter(items::Column::ClosedAt.is_not_null());
-        if let Some(cursor) = after {
-            let closed_at = cursor.closed_at.as_millis();
-            query = query.filter(
-                Condition::any().add(items::Column::ClosedAt.lt(closed_at)).add(
-                    Condition::all()
-                        .add(items::Column::ClosedAt.eq(closed_at))
-                        .add(items::Column::Id.lt(id_to_db(cursor.id.as_uuid()))),
-                ),
-            );
-        }
-        let rows = query
-            .order_by_desc(items::Column::ClosedAt)
-            .order_by_desc(items::Column::Id)
-            .limit(limit)
-            .all(db)
-            .await?;
-        for row in rows {
-            items.push(to_item(row)?);
-        }
-    }
+    let query = query
+        .order_by_desc(items::Column::ClosedAt)
+        .order_by_desc(items::Column::Id)
+        .limit(limit);
+    let mut items = read_in(db, query, items::Column::HeapId, heap_ids, to_item).await?;
     items.sort_by(|a, b| {
         b.state
             .closed_at()
@@ -460,30 +354,21 @@ pub async fn search_items(
     if let Some(key) = key {
         matches = matches.add(items::Column::Key.eq(key.as_str()));
     }
-    let mut found = Vec::new();
-    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
-        let mut query = find_without_description()
-            .filter(items::Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
-            .filter(matches.clone());
-        if let Some(key) = key {
-            query = query.order_by_asc(Into::<Expr>::into(
-                Expr::case(items::Column::Key.eq(key.as_str()), 0).finally(1),
-            ));
-        }
-        let rows = query
-            .order_by_asc(Into::<Expr>::into(
-                Expr::case(Expr::col(items::Column::ClosedAt).is_null(), 0).finally(1),
-            ))
-            .order_by(items::Column::ClosedAt, Order::Desc)
-            .order_by_desc(items::Column::CreatedAt)
-            .order_by_desc(items::Column::Id)
-            .limit(limit)
-            .all(db)
-            .await?;
-        for row in rows {
-            found.push(to_item(row)?);
-        }
+    let mut query = find_without_description().filter(matches);
+    if let Some(key) = key {
+        query = query.order_by_asc(Into::<Expr>::into(
+            Expr::case(items::Column::Key.eq(key.as_str()), 0).finally(1),
+        ));
     }
+    let query = query
+        .order_by_asc(Into::<Expr>::into(
+            Expr::case(Expr::col(items::Column::ClosedAt).is_null(), 0).finally(1),
+        ))
+        .order_by(items::Column::ClosedAt, Order::Desc)
+        .order_by_desc(items::Column::CreatedAt)
+        .order_by_desc(items::Column::Id)
+        .limit(limit);
+    let mut found = read_in(db, query, items::Column::HeapId, heap_ids, to_item).await?;
     found.sort_by(|a, b| {
         let not_key = |item: &Item| key.is_none_or(|key| item.key != key);
         not_key(a)
@@ -529,14 +414,11 @@ pub async fn update_item(
     };
     let mut row = to_row(&saved)?;
     row.id = sea_orm::ActiveValue::NotSet;
-    let id = id_to_db(item.id.as_uuid());
-    let result = items::Entity::update_many()
-        .set(row)
-        .filter(items::Column::Id.eq(id.as_str()))
-        .filter(items::Column::Version.eq(version_to_db(expected, TABLE, &id)?))
-        .exec(db)
-        .await?;
-    if result.rows_affected != 1 {
+    let id = id_to_db(item.id);
+    let unchanged = Condition::all()
+        .add(items::Column::Id.eq(id.as_str()))
+        .add(items::Column::Version.eq(version_to_db(expected, TABLE, &id)?));
+    if !write_where(db, row, unchanged).await? {
         return Ok(None);
     }
     sync_tags(db, item.id, &item.tags, now).await?;
@@ -549,26 +431,17 @@ pub async fn list_active_tag_links(
     db: &impl ConnectionTrait,
     tag_ids: &[TagId],
 ) -> Result<Vec<(ItemId, TagId)>, StoreError> {
-    let ids: Vec<String> = tag_ids.iter().map(|id| id_to_db(id.as_uuid())).collect();
-    let mut links = Vec::new();
-    for chunk in ids.chunks(IN_LIST_CHUNK) {
-        let rows = item_tags::Entity::find()
-            .filter(item_tags::Column::TagId.is_in(chunk.iter().map(String::as_str)))
-            .filter(item_tags::Column::RemovedAt.is_null())
-            .all(db)
-            .await?;
-        for row in rows {
-            let read = RowReader {
-                table: "item_tags",
-                id: &row.item_id,
-            };
-            links.push((
-                ItemId::from_uuid(read.uuid(&row.item_id)?),
-                TagId::from_uuid(read.uuid(&row.tag_id)?),
-            ));
-        }
-    }
-    Ok(links)
+    read_in(db, active_tag_links(), item_tags::Column::TagId, tag_ids, to_tag_link).await
+}
+
+/// The links between items and tags that haven't been removed.
+fn active_tag_links() -> Select<item_tags::Entity> {
+    item_tags::Entity::find().filter(item_tags::Column::RemovedAt.is_null())
+}
+
+fn to_tag_link(row: item_tags::Model) -> Result<(ItemId, TagId), StoreError> {
+    let read = RowReader::new("item_tags", &row.item_id);
+    Ok((read.id(&row.item_id)?, read.id(&row.tag_id)?))
 }
 
 /// Makes the item's active tags exactly `tags`: adds the missing ones and marks the others removed.
@@ -581,11 +454,11 @@ async fn sync_tags(
     let mut current = [(item_id, BTreeSet::new())];
     load_active_tags(db, &mut current).await?;
     let [(_, current)] = current;
-    let removed: Vec<String> = current.difference(tags).map(|id| id_to_db(id.as_uuid())).collect();
+    let removed: Vec<String> = current.difference(tags).map(|id| id_to_db(*id)).collect();
     if !removed.is_empty() {
         item_tags::Entity::update_many()
             .col_expr(item_tags::Column::RemovedAt, now.as_millis().into())
-            .filter(item_tags::Column::ItemId.eq(id_to_db(item_id.as_uuid())))
+            .filter(item_tags::Column::ItemId.eq(id_to_db(item_id)))
             .filter(item_tags::Column::TagId.is_in(removed))
             .exec(db)
             .await?;
@@ -601,9 +474,9 @@ async fn add_tags(
     tags: &BTreeSet<TagId>,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let item = id_to_db(item_id.as_uuid());
+    let item = id_to_db(item_id);
     for tag_id in tags {
-        let tag = id_to_db(tag_id.as_uuid());
+        let tag = id_to_db(*tag_id);
         let restored = item_tags::Entity::update_many()
             .col_expr(item_tags::Column::AddedAt, now.as_millis().into())
             .col_expr(item_tags::Column::RemovedAt, Option::<i64>::None.into())
@@ -637,38 +510,23 @@ async fn attach_tags(db: &impl ConnectionTrait, items: &mut [Item]) -> Result<()
 
 /// Fills each `(item, set)` pair with the item's tags that haven't been removed.
 async fn load_active_tags(db: &impl ConnectionTrait, sets: &mut [(ItemId, BTreeSet<TagId>)]) -> Result<(), StoreError> {
-    let index: HashMap<String, usize> = sets
-        .iter()
-        .enumerate()
-        .map(|(i, (id, _))| (id_to_db(id.as_uuid()), i))
-        .collect();
-    let keys: Vec<&String> = index.keys().collect();
-    for chunk in keys.chunks(IN_LIST_CHUNK) {
-        let rows = item_tags::Entity::find()
-            .filter(item_tags::Column::ItemId.is_in(chunk.iter().map(|k| k.as_str())))
-            .filter(item_tags::Column::RemovedAt.is_null())
-            .all(db)
-            .await?;
-        for row in rows {
-            let read = RowReader {
-                table: "item_tags",
-                id: &row.item_id,
-            };
-            let tag_id = TagId::from_uuid(read.uuid(&row.tag_id)?);
-            if let Some(&i) = index.get(&row.item_id) {
-                sets[i].1.insert(tag_id);
-            }
+    let index: HashMap<ItemId, usize> = sets.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
+    let ids: Vec<ItemId> = index.keys().copied().collect();
+    let links = read_in(db, active_tag_links(), item_tags::Column::ItemId, &ids, to_tag_link).await?;
+    for (item_id, tag_id) in links {
+        if let Some(&i) = index.get(&item_id) {
+            sets[i].1.insert(tag_id);
         }
     }
     Ok(())
 }
 
 fn to_row(item: &Item) -> Result<items::ActiveModel, StoreError> {
-    let id = id_to_db(item.id.as_uuid());
+    let id = id_to_db(item.id);
     Ok(items::ActiveModel {
         version: Set(version_to_db(item.version, TABLE, &id)?),
         id: Set(id),
-        heap_id: Set(id_to_db(item.heap_id.as_uuid())),
+        heap_id: Set(id_to_db(item.heap_id)),
         key: Set(item.key.as_str().to_owned()),
         title: Set(item.title.as_str().to_owned()),
         description: Set(item.description.as_ref().map(|d| d.as_str().to_owned())),
@@ -683,50 +541,44 @@ fn to_row(item: &Item) -> Result<items::ActiveModel, StoreError> {
         arrives_at: Set(item.arrives_at.map(Timestamp::as_millis)),
         placement: Set(item.placement.map(Placement::get)),
         created_at: Set(item.created_at.as_millis()),
-        created_by: Set(item.created_by.map(|id| id_to_db(id.as_uuid()))),
+        created_by: Set(item.created_by.map(id_to_db)),
         closed_at: Set(item.state.closed_at().map(Timestamp::as_millis)),
-        closed_by: Set(item.state.closed_by().map(|id| id_to_db(id.as_uuid()))),
-        blocked_by_item_id: Set(item.blocked_by().map(|id| id_to_db(id.as_uuid()))),
+        closed_by: Set(item.state.closed_by().map(id_to_db)),
+        blocked_by_item_id: Set(item.blocked_by().map(id_to_db)),
         blocked_reason: Set(item.blocked_reason().map(|reason| reason.as_str().to_owned())),
-        origin_id: Set(item.origin_id.map(|id| id_to_db(id.as_uuid()))),
-        created_run_id: Set(item.created_run_id.map(|id| id_to_db(id.as_uuid()))),
+        origin_id: Set(item.origin_id.map(id_to_db)),
+        created_run_id: Set(item.created_run_id.map(id_to_db)),
         made_in_split: Set(item.made_in_split),
     })
 }
 
+fn to_summary(row: items::Model) -> Result<ItemSummary, StoreError> {
+    to_item(row).map(|item| ItemSummary::from(&item))
+}
+
 fn to_item(row: items::Model) -> Result<Item, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
-    let kind =
-        StateKind::from_code(&row.state).ok_or_else(|| read.corrupt(format!("unknown state {:?}", row.state)))?;
-    let blocked_by = row
-        .blocked_by_item_id
-        .as_deref()
-        .map(|raw| read.uuid(raw).map(ItemId::from_uuid))
-        .transpose()?;
+    let read = RowReader::new(TABLE, &row.id);
+    let kind = read.code("state", &row.state, StateKind::from_code)?;
+    let blocked_by = read.optional_id(row.blocked_by_item_id.as_deref())?;
     let blocked_reason = row
         .blocked_reason
         .as_deref()
-        .map(|raw| BlockReason::parse(raw).map_err(|e| read.corrupt(e.to_string())))
+        .map(|raw| read.parsed(BlockReason::parse(raw)))
         .transpose()?;
-    let user = |raw: Option<&str>| raw.map(|raw| read.uuid(raw).map(UserId::from_uuid)).transpose();
-    let closed_by = user(row.closed_by.as_deref())?;
-    let state = ItemState::from_parts(
+    let closed_by = read.optional_id(row.closed_by.as_deref())?;
+    let state = read.parsed(ItemState::from_parts(
         kind,
         read.optional_timestamp(row.closed_at)?,
         closed_by,
         blocked_by,
         blocked_reason,
-    )
-    .map_err(|e| read.corrupt(e.to_string()))?;
-    let item_kind = Kind::from_code(&row.kind).ok_or_else(|| read.corrupt(format!("unknown kind {:?}", row.kind)))?;
-    let stage = Stage::from_code(&row.stage).ok_or_else(|| read.corrupt(format!("unknown stage {:?}", row.stage)))?;
+    ))?;
+    let item_kind = read.code("kind", &row.kind, Kind::from_code)?;
+    let stage = read.code("stage", &row.stage, Stage::from_code)?;
     if !item_kind.allows(stage) {
         return Err(read.corrupt(format!("a {} can't be at stage {}", item_kind.code(), stage.code())));
     }
-    let need = Need::from_code(&row.need).ok_or_else(|| read.corrupt(format!("unknown need {:?}", row.need)))?;
+    let need = read.code("need", &row.need, Need::from_code)?;
     let due = match (row.due_at, row.due_firm) {
         (None, None) => None,
         (Some(at), Some(firm)) => Some(Due {
@@ -743,19 +595,13 @@ fn to_item(row: items::Model) -> Result<Item, StoreError> {
         .placement
         .map(|raw| Placement::new(raw).ok_or_else(|| read.corrupt(format!("invalid placement {raw}"))))
         .transpose()?;
-    let size = |raw: Option<String>| {
-        raw.map(|r| Size::from_code(&r).ok_or_else(|| read.corrupt(format!("unknown size {r:?}"))))
-            .transpose()
-    };
-    let description = match row.description.as_deref() {
-        Some(raw) => Description::parse(raw).map_err(|e| read.corrupt(e.to_string()))?,
-        None => None,
-    };
+    let size = |raw: Option<String>| raw.map(|r| read.code("size", &r, Size::from_code)).transpose();
+    let description = read.optional_text(row.description.as_deref(), Description::parse)?;
     Ok(Item {
-        id: ItemId::from_uuid(read.uuid(&row.id)?),
-        heap_id: HeapId::from_uuid(read.uuid(&row.heap_id)?),
+        id: read.id(&row.id)?,
+        heap_id: read.id(&row.heap_id)?,
         key: read.item_key(&row.key)?,
-        title: Title::parse(&row.title).map_err(|e| read.corrupt(e.to_string()))?,
+        title: read.parsed(Title::parse(&row.title))?,
         description,
         state,
         kind: item_kind,
@@ -768,17 +614,9 @@ fn to_item(row: items::Model) -> Result<Item, StoreError> {
         // Filled in by `attach_tags`; the row alone doesn't hold them.
         tags: BTreeSet::new(),
         created_at: read.timestamp(row.created_at)?,
-        created_by: user(row.created_by.as_deref())?,
-        origin_id: row
-            .origin_id
-            .as_deref()
-            .map(|raw| read.uuid(raw).map(ItemId::from_uuid))
-            .transpose()?,
-        created_run_id: row
-            .created_run_id
-            .as_deref()
-            .map(|raw| read.uuid(raw).map(RunId::from_uuid))
-            .transpose()?,
+        created_by: read.optional_id(row.created_by.as_deref())?,
+        origin_id: read.optional_id(row.origin_id.as_deref())?,
+        created_run_id: read.optional_id(row.created_run_id.as_deref())?,
         made_in_split: row.made_in_split,
         placement,
         version: read.version(row.version)?,

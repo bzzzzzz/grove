@@ -10,8 +10,9 @@ use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
 use crate::StoreError;
-use crate::codes::{IN_LIST_CHUNK, RowReader, id_to_db};
+use crate::codes::{RowReader, id_to_db};
 use crate::entities::heap_priorities::{self, Column};
+use crate::queries::read_in;
 
 const TABLE: &str = "heap_priorities";
 
@@ -22,23 +23,13 @@ pub async fn list_heap_priorities(
     user_id: UserId,
     heap_ids: &[HeapId],
 ) -> Result<HashMap<HeapId, HeapPriority>, StoreError> {
-    let mut found = HashMap::new();
-    for chunk in heap_ids.chunks(IN_LIST_CHUNK) {
-        let rows = heap_priorities::Entity::find()
-            .filter(Column::UserId.eq(id_to_db(user_id.as_uuid())))
-            .filter(Column::HeapId.is_in(chunk.iter().map(|id| id_to_db(id.as_uuid()))))
-            .all(db)
-            .await?;
-        for row in rows {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.heap_id,
-            };
-            let priority = HeapPriority::parse(i64::from(row.priority)).map_err(|e| read.corrupt(e.to_string()))?;
-            found.insert(HeapId::from_uuid(read.uuid(&row.heap_id)?), priority);
-        }
-    }
-    Ok(found)
+    let query = heap_priorities::Entity::find().filter(Column::UserId.eq(id_to_db(user_id)));
+    let found = read_in(db, query, Column::HeapId, heap_ids, |row: heap_priorities::Model| {
+        let read = RowReader::new(TABLE, &row.heap_id);
+        let priority = read.parsed(HeapPriority::parse(i64::from(row.priority)))?;
+        Ok((read.id(&row.heap_id)?, priority))
+    });
+    Ok(found.await?.into_iter().collect())
 }
 
 /// Gives `to` every priority set for `from`, one row per person, written at `now`. People with no row for `from`
@@ -55,13 +46,13 @@ pub async fn copy_heap_priorities(
     // Well under SQLite's bind-parameter limit at 4 columns a row.
     const CHUNK: usize = 1000;
     let rows: Vec<heap_priorities::ActiveModel> = heap_priorities::Entity::find()
-        .filter(Column::HeapId.eq(id_to_db(from.as_uuid())))
+        .filter(Column::HeapId.eq(id_to_db(from)))
         .all(db)
         .await?
         .into_iter()
         .map(|row| heap_priorities::ActiveModel {
             user_id: Set(row.user_id),
-            heap_id: Set(id_to_db(to.as_uuid())),
+            heap_id: Set(id_to_db(to)),
             priority: Set(row.priority),
             updated_at: Set(now.as_millis()),
         })
@@ -83,8 +74,8 @@ pub async fn upsert_heap_priority(
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let row = heap_priorities::ActiveModel {
-        user_id: Set(id_to_db(user_id.as_uuid())),
-        heap_id: Set(id_to_db(heap_id.as_uuid())),
+        user_id: Set(id_to_db(user_id)),
+        heap_id: Set(id_to_db(heap_id)),
         priority: Set(i16::from(priority.get())),
         updated_at: Set(now.as_millis()),
     };

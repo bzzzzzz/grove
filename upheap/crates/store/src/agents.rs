@@ -35,8 +35,8 @@ pub async fn find_or_insert_agent(
         return Ok(id);
     }
     let row = agents::ActiveModel {
-        id: Set(id_to_db(new_id.as_uuid())),
-        user_id: Set(id_to_db(user_id.as_uuid())),
+        id: Set(id_to_db(new_id)),
+        user_id: Set(id_to_db(user_id)),
         name: Set(name.as_str().to_owned()),
         created_at: Set(now.as_millis()),
         last_claim_at: Set(None),
@@ -56,7 +56,7 @@ pub async fn has_live_agent(db: &impl ConnectionTrait, user_id: UserId, name: &D
 /// How many agents of `user_id` are not removed.
 pub async fn count_live_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<usize, StoreError> {
     let count = agents::Entity::find()
-        .filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())))
+        .filter(agents::Column::UserId.eq(id_to_db(user_id)))
         .filter(agents::Column::RemovedAt.is_null())
         .count(db)
         .await?;
@@ -67,7 +67,7 @@ pub async fn count_live_agents(db: &impl ConnectionTrait, user_id: UserId) -> Re
 pub async fn set_last_claim_at(db: &impl ConnectionTrait, agent_id: AgentId, now: Timestamp) -> Result<(), StoreError> {
     agents::Entity::update_many()
         .col_expr(agents::Column::LastClaimAt, Expr::value(now.as_millis()))
-        .filter(agents::Column::Id.eq(id_to_db(agent_id.as_uuid())))
+        .filter(agents::Column::Id.eq(id_to_db(agent_id)))
         .exec(db)
         .await?;
     Ok(())
@@ -92,24 +92,20 @@ async fn find_agent_row(
     name: &str,
 ) -> Result<Option<agents::Model>, StoreError> {
     let query = agents::Entity::find()
-        .filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())))
+        .filter(agents::Column::UserId.eq(id_to_db(user_id)))
         .filter(agents::Column::Name.eq(name));
     Ok(query.one(db).await?)
 }
 
 fn row_agent_id(row: &agents::Model) -> Result<AgentId, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
-    Ok(AgentId::from_uuid(read.uuid(&row.id)?))
+    RowReader::new(TABLE, &row.id).id(&row.id)
 }
 
 /// Marks the agent removed at `now`. Returns whether it changed: false when it already was.
 pub async fn remove_agent(db: &impl ConnectionTrait, agent_id: AgentId, now: Timestamp) -> Result<bool, StoreError> {
     let result = agents::Entity::update_many()
         .col_expr(agents::Column::RemovedAt, Expr::value(now.as_millis()))
-        .filter(agents::Column::Id.eq(id_to_db(agent_id.as_uuid())))
+        .filter(agents::Column::Id.eq(id_to_db(agent_id)))
         .filter(agents::Column::RemovedAt.is_null())
         .exec(db)
         .await?;
@@ -119,7 +115,7 @@ pub async fn remove_agent(db: &impl ConnectionTrait, agent_id: AgentId, now: Tim
 /// `user_id`'s agents that are not removed, ordered by name then id. Reads them all at once: a person runs loops on a few hosts.
 pub async fn list_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<Vec<Agent>, StoreError> {
     agents::Entity::find()
-        .filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())))
+        .filter(agents::Column::UserId.eq(id_to_db(user_id)))
         .filter(agents::Column::RemovedAt.is_null())
         .order_by_asc(agents::Column::Name)
         .order_by_asc(agents::Column::Id)
@@ -127,13 +123,10 @@ pub async fn list_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<V
         .await?
         .into_iter()
         .map(|row| {
-            let read = RowReader {
-                table: TABLE,
-                id: &row.id,
-            };
+            let read = RowReader::new(TABLE, &row.id);
             Ok(Agent {
-                id: AgentId::from_uuid(read.uuid(&row.id)?),
-                user_id: UserId::from_uuid(read.uuid(&row.user_id)?),
+                id: read.id(&row.id)?,
+                user_id: read.id(&row.user_id)?,
                 name: DeviceName::parse(&row.name)
                     .ok()
                     .flatten()
@@ -148,14 +141,14 @@ pub async fn list_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<V
 /// The heaps in `agent_id`'s own set. As [`list_all_own_heaps`], they are read all at once, and the order is not
 /// defined.
 pub async fn list_own_heaps(db: &impl ConnectionTrait, agent_id: AgentId) -> Result<Vec<HeapId>, StoreError> {
-    read_own_heaps(db, vec![id_to_db(agent_id.as_uuid())]).await
+    read_own_heaps(db, vec![id_to_db(agent_id)]).await
 }
 
 /// The heaps in the own sets of all of `user_id`'s agents; a heap in two sets comes twice. The order is not defined.
 ///
 /// Reads them all at once: a person has a few agents, each with a few heaps, tens of rows at most.
 pub async fn list_all_own_heaps(db: &impl ConnectionTrait, user_id: UserId) -> Result<Vec<HeapId>, StoreError> {
-    let query = agents::Entity::find().filter(agents::Column::UserId.eq(id_to_db(user_id.as_uuid())));
+    let query = agents::Entity::find().filter(agents::Column::UserId.eq(id_to_db(user_id)));
     let agent_ids: Vec<String> = query.all(db).await?.into_iter().map(|row| row.id).collect();
     if agent_ids.is_empty() {
         return Ok(Vec::new());
@@ -171,13 +164,7 @@ async fn read_own_heaps(db: &impl ConnectionTrait, agent_ids: Vec<String>) -> Re
         .all(db)
         .await?
         .into_iter()
-        .map(|row| {
-            let read = RowReader {
-                table: "agent_own_heaps",
-                id: &row.agent_id,
-            };
-            Ok(HeapId::from_uuid(read.uuid(&row.heap_id)?))
-        })
+        .map(|row| RowReader::new("agent_own_heaps", &row.agent_id).id(&row.heap_id))
         .collect()
 }
 
@@ -190,7 +177,7 @@ pub async fn add_own_heap(
     now: Timestamp,
 ) -> Result<bool, StoreError> {
     use agent_own_heaps::Column;
-    let (agent, heap) = (id_to_db(agent_id.as_uuid()), id_to_db(heap_id.as_uuid()));
+    let (agent, heap) = (id_to_db(agent_id), id_to_db(heap_id));
     let stored = agent_own_heaps::Entity::find_by_id((agent.clone(), heap.clone()))
         .one(db)
         .await?;
@@ -229,8 +216,8 @@ pub async fn remove_own_heap(
     use agent_own_heaps::Column;
     let result = agent_own_heaps::Entity::update_many()
         .col_expr(Column::RemovedAt, now.as_millis().into())
-        .filter(Column::AgentId.eq(id_to_db(agent_id.as_uuid())))
-        .filter(Column::HeapId.eq(id_to_db(heap_id.as_uuid())))
+        .filter(Column::AgentId.eq(id_to_db(agent_id)))
+        .filter(Column::HeapId.eq(id_to_db(heap_id)))
         .filter(Column::RemovedAt.is_null())
         .exec(db)
         .await?;

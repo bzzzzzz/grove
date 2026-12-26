@@ -11,6 +11,7 @@ use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, Pagin
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
 use crate::entities::personal_tokens;
+use crate::queries::{read_all, read_one};
 
 const TABLE: &str = "personal_tokens";
 
@@ -41,8 +42,8 @@ pub struct PersonalToken {
 
 pub async fn insert_personal_token(db: &impl ConnectionTrait, token: &NewPersonalToken<'_>) -> Result<(), StoreError> {
     let row = personal_tokens::ActiveModel {
-        id: Set(id_to_db(token.id.as_uuid())),
-        user_id: Set(id_to_db(token.user_id.as_uuid())),
+        id: Set(id_to_db(token.id)),
+        user_id: Set(id_to_db(token.user_id)),
         name: Set(token.name.to_owned()),
         token_hash: Set(token.token_hash.to_owned()),
         created_at: Set(token.created_at.as_millis()),
@@ -59,11 +60,12 @@ pub async fn find_personal_token_by_hash(
     db: &impl ConnectionTrait,
     token_hash: &str,
 ) -> Result<Option<PersonalToken>, StoreError> {
-    let row = personal_tokens::Entity::find()
-        .filter(personal_tokens::Column::TokenHash.eq(token_hash))
-        .one(db)
-        .await?;
-    row.map(to_token).transpose()
+    read_one(
+        db,
+        personal_tokens::Entity::find().filter(personal_tokens::Column::TokenHash.eq(token_hash)),
+        to_token,
+    )
+    .await
 }
 
 /// The token, whatever its state.
@@ -71,10 +73,7 @@ pub async fn find_personal_token(
     db: &impl ConnectionTrait,
     id: PersonalTokenId,
 ) -> Result<Option<PersonalToken>, StoreError> {
-    let row = personal_tokens::Entity::find_by_id(id_to_db(id.as_uuid()))
-        .one(db)
-        .await?;
-    row.map(to_token).transpose()
+    read_one(db, personal_tokens::Entity::find_by_id(id_to_db(id)), to_token).await
 }
 
 /// The user's live tokens at `now`, newest first. A user has a handful, so the list isn't paged. It reads
@@ -84,17 +83,13 @@ pub async fn list_live_personal_tokens(
     user_id: UserId,
     now: Timestamp,
 ) -> Result<Vec<PersonalToken>, StoreError> {
-    personal_tokens::Entity::find()
-        .filter(personal_tokens::Column::UserId.eq(id_to_db(user_id.as_uuid())))
+    let query = personal_tokens::Entity::find()
+        .filter(personal_tokens::Column::UserId.eq(id_to_db(user_id)))
         .filter(is_live(now))
         .order_by_desc(personal_tokens::Column::CreatedAt)
         // Ids sort by when they were made, so this settles ties.
-        .order_by_desc(personal_tokens::Column::Id)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(to_token)
-        .collect()
+        .order_by_desc(personal_tokens::Column::Id);
+    read_all(db, query, to_token).await
 }
 
 /// How many live tokens the user has at `now`.
@@ -104,7 +99,7 @@ pub async fn count_live_personal_tokens(
     now: Timestamp,
 ) -> Result<u64, StoreError> {
     let count = personal_tokens::Entity::find()
-        .filter(personal_tokens::Column::UserId.eq(id_to_db(user_id.as_uuid())))
+        .filter(personal_tokens::Column::UserId.eq(id_to_db(user_id)))
         .filter(is_live(now))
         .count(db)
         .await?;
@@ -119,7 +114,7 @@ pub async fn revoke_personal_token(
 ) -> Result<bool, StoreError> {
     let result = personal_tokens::Entity::update_many()
         .col_expr(personal_tokens::Column::RevokedAt, now.as_millis().into())
-        .filter(personal_tokens::Column::Id.eq(id_to_db(id.as_uuid())))
+        .filter(personal_tokens::Column::Id.eq(id_to_db(id)))
         .filter(personal_tokens::Column::RevokedAt.is_null())
         .exec(db)
         .await?;
@@ -136,7 +131,7 @@ pub async fn touch_personal_token(
     let stale_before = now.checked_sub(LAST_USED_PRECISION).unwrap_or(Timestamp::EPOCH);
     personal_tokens::Entity::update_many()
         .col_expr(personal_tokens::Column::LastUsedAt, now.as_millis().into())
-        .filter(personal_tokens::Column::Id.eq(id_to_db(id.as_uuid())))
+        .filter(personal_tokens::Column::Id.eq(id_to_db(id)))
         .filter(
             Condition::any()
                 .add(personal_tokens::Column::LastUsedAt.is_null())
@@ -157,13 +152,10 @@ fn is_live(now: Timestamp) -> Condition {
 }
 
 fn to_token(row: personal_tokens::Model) -> Result<PersonalToken, StoreError> {
-    let read = RowReader {
-        table: TABLE,
-        id: &row.id,
-    };
+    let read = RowReader::new(TABLE, &row.id);
     Ok(PersonalToken {
-        id: PersonalTokenId::from_uuid(read.uuid(&row.id)?),
-        user_id: UserId::from_uuid(read.uuid(&row.user_id)?),
+        id: read.id(&row.id)?,
+        user_id: read.id(&row.user_id)?,
         name: row.name,
         token_hash: row.token_hash,
         created_at: read.timestamp(row.created_at)?,

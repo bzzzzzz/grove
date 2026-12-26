@@ -6,7 +6,7 @@ use domain::tag::{Tag, TagOwner};
 use domain::{ItemId, TeamId, Timestamp, UserId};
 use serde_json::Value;
 use store::ConnectionTrait;
-use store::audit::{NewAuditEntry, insert_audit_entry};
+use store::audit::{AuditEntry, insert_audit_entry};
 use uuid::Uuid;
 
 use crate::{Principal, ServiceError, Services};
@@ -25,7 +25,7 @@ impl Services {
         now: Timestamp,
     ) -> Result<(), ServiceError> {
         let entity = (EntityType::Item, *item_id.as_uuid());
-        let entry = NewAuditEntry {
+        let entry = AuditEntry {
             heap_id: Some(heap.id),
             run_id: principal.run,
             ..self.new_entry(heap.team_id, principal.user_id, action, entity, diff, now)
@@ -44,7 +44,7 @@ impl Services {
         now: Timestamp,
     ) -> Result<(), ServiceError> {
         let entity = (EntityType::Heap, *heap.id.as_uuid());
-        let entry = NewAuditEntry {
+        let entry = AuditEntry {
             heap_id: Some(heap.id),
             ..self.new_entry(heap.team_id, principal.user_id, action, entity, diff, now)
         };
@@ -64,7 +64,7 @@ impl Services {
         now: Timestamp,
     ) -> Result<(), ServiceError> {
         let entity = (EntityType::Tag, *tag.id.as_uuid());
-        let entry = NewAuditEntry {
+        let entry = AuditEntry {
             heap_id: match tag.owner {
                 TagOwner::Heap(heap_id) => Some(heap_id),
                 TagOwner::Team(_) => None,
@@ -113,8 +113,8 @@ impl Services {
         (entity_type, entity_id): (EntityType, Uuid),
         diff: Value,
         now: Timestamp,
-    ) -> NewAuditEntry {
-        NewAuditEntry {
+    ) -> AuditEntry {
+        AuditEntry {
             id: self.new_id(now),
             team_id,
             heap_id: None,

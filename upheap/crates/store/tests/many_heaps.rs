@@ -13,7 +13,7 @@ use domain::item::{Item, ItemState};
 use domain::{HeapId, ItemId, TeamId, UserId};
 use googletest::prelude::*;
 use store::DatabaseConnection;
-use store::audit::{AuditCursor, AuditQuery, AuditScope, NewAuditEntry};
+use store::audit::{AuditCursor, AuditEntry, AuditQuery, AuditScope};
 use uuid::Uuid;
 
 const HEAPS: usize = 2_000;
@@ -122,7 +122,7 @@ async fn the_closed_list_over_more_heaps_than_one_chunk_keeps_the_most_recent_ac
 
 /// Records an entry of `action` about a new entity in `heap_id` at `created_at`, and returns its ID.
 async fn add_entry(f: &Fixture, heap_id: HeapId, action: AuditAction, created_at: i64) -> Result<Uuid> {
-    let entry = NewAuditEntry {
+    let entry = AuditEntry {
         id: Uuid::now_v7(),
         team_id: f.team,
         heap_id: Some(heap_id),

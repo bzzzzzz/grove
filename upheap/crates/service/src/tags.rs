@@ -15,7 +15,7 @@ use domain::permission::{
 };
 use domain::tag::{NewTag, Tag, TagName, TagOwner, TagPatch, merged_tag_order, pick_color, reach_text};
 use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
-use store::audit::NewAuditEntry;
+use store::audit::AuditEntry;
 use store::{ConnectionTrait, StoreError};
 
 use crate::access::{authorize_heap, authorize_heap_write, authorize_team, authorize_team_write};
@@ -360,7 +360,7 @@ impl Services {
                 AuditField::Tags.code(): { "before": ids(&item.tags), "after": ids(&tags) },
             });
             let entity = (EntityType::Item, *item.id.as_uuid());
-            let entry = NewAuditEntry {
+            let entry = AuditEntry {
                 heap_id: Some(item.heap_id),
                 ..self.new_entry(team_id, principal.user_id, AuditAction::TagMerged, entity, diff, now)
             };
