@@ -4,8 +4,8 @@ mod common;
 
 use anyhow::Result;
 use common::{
-    HEAP, TestServer, TestUser, expect_outside_refused, expect_unreadable, file, in_a_run_beside, with_item,
-    with_item_in_a_run,
+    HEAP, Outcome, RunBesideAFile, TestServer, TestUser, expect_outside_refused, expect_texts, expect_unknown_item,
+    expect_unreadable, file, in_a_run_beside, with_item, with_item_in_a_run,
 };
 use googletest::prelude::*;
 use serde_json::Value;
@@ -101,8 +101,7 @@ async fn a_blank_comment_is_the_servers_refusal_and_an_unknown_item_points_to_th
     // Assert
     expect_that!(blank.exited(3), eq(true));
     expect_that!(blank.stderr, contains_substring("body"));
-    expect_that!(unknown.exited(4), eq(true));
-    expect_that!(unknown.stderr, contains_substring("upheap item list"));
+    expect_unknown_item(&unknown);
     Ok(())
 }
 
@@ -249,6 +248,13 @@ async fn item_show_has_no_comments_section_for_an_item_without_comments() -> Res
     Ok(())
 }
 
+/// Checks that a comment from the file `path`, outside the run's working directory, is refused. Returns what it said.
+async fn expect_comment_refused(run: &RunBesideAFile, path: &str) -> Outcome {
+    let refused = run.cli.run(&["comment", "add", &run.item, "--file", path]).await;
+    expect_outside_refused(&refused, path);
+    refused
+}
+
 #[gtest]
 #[tokio::test]
 async fn in_a_run_a_file_outside_the_working_directory_is_refused_and_nothing_is_added() -> Result<()> {
@@ -256,13 +262,9 @@ async fn in_a_run_a_file_outside_the_working_directory_is_refused_and_nothing_is
     let run = in_a_run_beside("secret.txt", SECRET).await?;
 
     // Act
-    let refused = run
-        .cli
-        .run(&["comment", "add", &run.item, "--file", &run.outside])
-        .await;
+    let refused = expect_comment_refused(&run, &run.outside).await;
 
     // Assert
-    expect_outside_refused(&refused, &run.outside);
     expect_that!(refused.stderr, contains_substring("--file names"));
     expect_no_comments(&run.server, &run.ada, &run.item).await
 }
@@ -286,13 +288,13 @@ async fn in_a_run_a_file_under_the_working_directory_or_stdin_is_added() -> Resu
     let from_stdin = cli.run(&["comment", "add", &item, "--file", "-", "-q"]).await;
 
     // Assert
-    expect_that!(relative.exited(0), eq(true));
-    expect_that!(by_path.exited(0), eq(true));
-    expect_that!(from_stdin.exited(0), eq(true));
     let read = server.read_item(&ada, HEAP, &item).await?;
-    expect_that!(read["comments"][0]["body"], eq("From a subfolder"));
-    expect_that!(read["comments"][1]["body"], eq("From a subfolder"));
-    expect_that!(read["comments"][2]["body"], eq("From stdin"));
+    expect_texts(
+        &[&relative, &by_path, &from_stdin],
+        &read,
+        ("comments", "body"),
+        &["From a subfolder", "From a subfolder", "From stdin"],
+    );
     Ok(())
 }
 
@@ -302,14 +304,8 @@ async fn in_a_run_a_parent_directory_escape_is_refused() -> Result<()> {
     // Arrange
     let run = in_a_run_beside("secret.txt", SECRET).await?;
 
-    // Act
-    let refused = run
-        .cli
-        .run(&["comment", "add", &run.item, "--file", "../secret.txt"])
-        .await;
-
-    // Assert
-    expect_outside_refused(&refused, "../secret.txt");
+    // Act, assert
+    expect_comment_refused(&run, "../secret.txt").await;
     Ok(())
 }
 
@@ -321,10 +317,9 @@ async fn in_a_run_a_symlink_to_a_file_outside_the_working_directory_is_refused()
     std::os::unix::fs::symlink(&run.outside, run.work.join("link.txt"))?;
 
     // Act
-    let refused = run.cli.run(&["comment", "add", &run.item, "--file", "link.txt"]).await;
+    expect_comment_refused(&run, "link.txt").await;
 
     // Assert
-    expect_outside_refused(&refused, "link.txt");
     expect_no_comments(&run.server, &run.ada, &run.item).await
 }
 

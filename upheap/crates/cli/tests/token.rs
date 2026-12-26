@@ -172,23 +172,29 @@ async fn with_a_token_and_no_server_the_setup_error_comes_first() -> Result<()> 
     Ok(())
 }
 
+/// Checks that a command sent to another server with a flag is refused before the request, and returns what it said.
+async fn expect_other_server_refused(cli: &TestCli) -> Result<Outcome> {
+    let other = OtherServer::listen()?;
+    let listed = cli.run(&["item", "list", "--server", &other.url]).await;
+    expect_that!(listed.exited(2), eq(true));
+    expect_that!(other.was_reached(), eq(false));
+    Ok(listed)
+}
+
 #[gtest]
 #[tokio::test]
 async fn the_token_never_goes_to_another_server_named_by_flag() -> Result<()> {
     // Arrange
     let (_server, _ada, cli, _) = with_personal_token("90_days").await?;
-    let other = OtherServer::listen()?;
 
     // Act
-    let listed = cli.run(&["item", "list", "--server", &other.url]).await;
+    let listed = expect_other_server_refused(&cli).await?;
 
     // Assert
-    expect_that!(listed.exited(2), eq(true));
     expect_that!(
         listed.stderr,
         contains_substring("isn't the server UPHEAP_TOKEN is for")
     );
-    expect_that!(other.was_reached(), eq(false));
     Ok(())
 }
 
@@ -213,14 +219,9 @@ async fn a_flag_naming_the_tokens_own_server_is_fine() -> Result<()> {
 async fn with_a_token_and_no_server_set_a_flag_is_refused() -> Result<()> {
     // Arrange
     let (_server, cli) = with_a_token_and_no_server().await?;
-    let other = OtherServer::listen()?;
 
-    // Act
-    let listed = cli.run(&["item", "list", "--server", &other.url]).await;
-
-    // Assert
-    expect_that!(listed.exited(2), eq(true));
-    expect_that!(other.was_reached(), eq(false));
+    // Act, assert
+    expect_other_server_refused(&cli).await?;
     Ok(())
 }
 

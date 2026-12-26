@@ -5,7 +5,10 @@ mod common;
 
 use anyhow::Result;
 use cli::ToolReport;
-use common::{HEAP, ONCE, StandIn, TestCli, TestServer, TestUser, ada_in_an_empty_heap, cli_in_heap, key, lines_with};
+use common::{
+    HEAP, ONCE, StandIn, TestCli, TestServer, TestUser, ada_in_an_empty_heap, add_house, cli_in_heap, key, lines_with,
+    with_personal_as_default,
+};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -20,13 +23,6 @@ async fn host(server: &TestServer, ada: &TestUser, name: &str) -> Result<TestCli
     let mut cli = TestCli::signed_in(server, ada).await?;
     cli.env.hostname = Some(name.to_owned());
     Ok(cli)
-}
-
-async fn add_house(server: &TestServer, ada: &TestUser) -> Result<()> {
-    server
-        .send(ada, "POST", "/teams/ada/heaps", Some(json!({ "name": "House" })))
-        .await?;
-    Ok(())
 }
 
 /// Puts `heap` among the own heaps of the agent called `name`.
@@ -102,8 +98,7 @@ async fn a_loop_with_no_heap_adds_the_default_heap_to_the_hosts_working_set() ->
     let ada = server.register("ada", "Ada").await?;
     add_house(&server, &ada).await?;
     let mut cli = cli_in_heap(&server, &ada).await?;
-    cli.env.heap = None;
-    cli.run(&["heap", "use", "personal"]).await;
+    with_personal_as_default(&mut cli).await;
 
     // Act: first with no heaps of its own, then with House as its own.
     let fresh = cli.run_work(ONCE, &idle_agent()).await;

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use cli::ToolStart;
-use common::{HEAP, ONCE, Outcome, StandIn, TestCli, TestServer, TestUser, change_heap, cli_in_heap};
+use common::{HEAP, ONCE, Outcome, StandIn, TestCli, TestServer, TestUser, change_heap, cli_in_heap, taken};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -250,7 +250,7 @@ async fn an_agent_in_a_run_given_one_heap_is_refused_a_team_tag_rename_naming_th
 
     // Assert
     expect_that!(ran.exited(0), eq(true));
-    let outcomes = std::mem::take(&mut *outcomes.lock().map_err(|_| anyhow::anyhow!("poisoned"))?);
+    let outcomes = taken(&outcomes)?;
     expect_that!(outcomes[0].exited(3), eq(true));
     expect_that!(
         outcomes[0].stderr,

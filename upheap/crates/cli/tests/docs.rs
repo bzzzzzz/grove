@@ -4,8 +4,8 @@ mod common;
 
 use anyhow::Result;
 use common::{
-    HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, expect_outside_refused, file, in_a_run_beside, key,
-    with_item,
+    HEAP, Outcome, TestCli, TestServer, ada_with_items, cli_in_heap, expect_outside_refused, expect_unknown_item, file,
+    in_a_run_beside, key, with_item,
 };
 use googletest::prelude::*;
 use serde_json::Value;
@@ -82,11 +82,9 @@ async fn doc_add_without_a_heading_or_a_title_fails_before_any_request() -> Resu
     let path = file(&dir, "plan.md", "## Not a title\n\ntext\n")?;
 
     // Act
-    let outcome = cli.run(&["doc", "add", &item, "--file", &path]).await;
+    expect_publish_refused(&cli, &item, &path, "has no `# ` heading").await;
 
     // Assert
-    expect_that!(outcome.exited(2), eq(true));
-    expect_that!(outcome.stderr, contains_substring("has no `# ` heading"));
     let read = server.read_item(&ada, HEAP, &item).await?;
     expect_that!(read["documents"].as_array().map(Vec::len), some(eq(0)));
     Ok(())
@@ -189,8 +187,7 @@ async fn doc_list_and_item_show_list_the_documents_with_their_latest_title() -> 
         shown.stdout,
         contains_substring(format!("\nDocuments\n  {item}.d1  Rotate the certs, again  v2  Ada"))
     );
-    expect_that!(unknown.exited(4), eq(true));
-    expect_that!(unknown.stderr, contains_substring("upheap item list"));
+    expect_unknown_item(&unknown);
     Ok(())
 }
 
@@ -248,6 +245,14 @@ async fn doc_add_uploads_the_local_images_and_names_them_by_address() -> Result<
     Ok(())
 }
 
+/// Checks that publishing the file `path` on `item` is a usage error that says `says`, and returns all it said.
+async fn expect_publish_refused(cli: &TestCli, item: &str, path: &str, says: &str) -> Outcome {
+    let added = cli.run(&["doc", "add", item, "--file", path]).await;
+    expect_that!(added.exited(2), eq(true), "{says}");
+    expect_that!(added.stderr, contains_substring(says));
+    added
+}
+
 #[gtest]
 #[tokio::test]
 async fn a_missing_image_file_is_a_usage_error_before_anything_is_published() -> Result<()> {
@@ -255,11 +260,9 @@ async fn a_missing_image_file_is_a_usage_error_before_anything_is_published() ->
     let (_server, cli, item, dir, path) = with_plan(&[], "# Plan\n\n![a](./gone.png)\n").await?;
 
     // Act
-    let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
+    let added = expect_publish_refused(&cli, &item, &path, "./gone.png").await;
 
     // Assert
-    expect_that!(added.exited(2), eq(true));
-    expect_that!(added.stderr, contains_substring("./gone.png"));
     expect_that!(
         added.stderr,
         contains_substring(dir.path().join("./gone.png").display().to_string())
@@ -275,12 +278,8 @@ async fn a_file_that_is_not_an_image_is_refused_by_the_server_naming_the_path() 
     let svg: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
     let (_server, cli, item, _dir, path) = with_plan(&[("a.svg", svg)], "# Plan\n\n![a](a.svg)\n").await?;
 
-    // Act
-    let added = cli.run(&["doc", "add", &item, "--file", &path]).await;
-
-    // Assert
-    expect_that!(added.exited(2), eq(true));
-    expect_that!(added.stderr, contains_substring("`a.svg`"));
+    // Act, assert
+    expect_publish_refused(&cli, &item, &path, "`a.svg`").await;
     Ok(())
 }
 

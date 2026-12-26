@@ -114,13 +114,18 @@ impl Home {
         self.post_as(TOKEN, path, body).await
     }
 
-    async fn post_as(&self, token: &str, path: &str, body: Value) -> Result<Value> {
-        let response = client()
+    /// Posts `body`, and returns the answer whatever its status.
+    async fn try_post(&self, token: &str, path: &str, body: Value) -> Result<reqwest::Response> {
+        Ok(client()
             .post(self.url(path))
             .bearer_auth(token)
             .json(&body)
             .send()
-            .await?;
+            .await?)
+    }
+
+    async fn post_as(&self, token: &str, path: &str, body: Value) -> Result<Value> {
+        let response = self.try_post(token, path, body).await?;
         let status = response.status();
         let text = response.text().await?;
         ensure!(status.is_success(), "POST {path}: {status} {text}");
@@ -148,16 +153,34 @@ impl Running {
     }
 }
 
+/// The path of the items in the heap "Chores".
+const CHORES: &str = "/api/v1/teams/ada/heaps/chores/items";
+
 /// Makes the heap "Chores" and an item in it, and returns the item's key.
 async fn add_chore(home: &Home) -> Result<String> {
     home.post("/api/v1/teams/ada/heaps", json!({"name": "Chores"})).await?;
     let item = home
         .post(
-            "/api/v1/teams/ada/heaps/chores/items",
+            CHORES,
             json!({"title": "Water the plants", "need": "expected", "description": "Twice a week."}),
         )
         .await?;
     Ok(item["key"].as_str().context("a key")?.to_owned())
+}
+
+/// A server running on a new home with a chore ([`add_chore`]). Returns the item's key.
+async fn served_with_a_chore() -> Result<(Home, Running, String)> {
+    let home = Home::new()?;
+    let server = home.serve().await?;
+    let key = add_chore(&home).await?;
+    Ok((home, server, key))
+}
+
+/// Checks that the server and the chore's file both have `text` in the description.
+async fn expect_described(home: &Home, key: &str, text: &str) -> Result<()> {
+    expect_that!(description(home, key).await?, contains_substring(text));
+    expect_that!(fs::read_to_string(item_file(home))?, contains_substring(text));
+    Ok(())
 }
 
 fn item_file(home: &Home) -> PathBuf {
@@ -188,10 +211,7 @@ async fn the_owner_and_one_personal_team_are_there() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn what_is_made_is_in_the_graph_and_is_still_there_after_a_restart() -> Result<()> {
-    let home = Home::new()?;
-    let server = home.serve().await?;
-
-    let key = add_chore(&home).await?;
+    let (home, server, key) = served_with_a_chore().await?;
 
     // Written before the answer came.
     expect_that!(home.graph().join("Personal/Chores").is_dir(), eq(true));
@@ -211,13 +231,9 @@ async fn what_is_made_is_in_the_graph_and_is_still_there_after_a_restart() -> Re
 #[gtest]
 #[tokio::test]
 async fn a_file_edited_on_disk_is_read_again() -> Result<()> {
-    let home = Home::new()?;
-    let _server = home.serve().await?;
-    let key = add_chore(&home).await?;
+    let (home, _server, key) = served_with_a_chore().await?;
 
-    let file = item_file(&home);
-    let text = fs::read_to_string(&file)?;
-    fs::write(&file, text.replace("Twice a week.", "Every other day."))?;
+    edit_description(&home, "Twice a week.", "Every other day.")?;
 
     let until = Instant::now() + Duration::from_secs(10);
     let mut said = description(&home, &key).await?;
@@ -366,9 +382,7 @@ async fn a_link_leads_only_to_the_app() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn status_counts_what_waits_for_the_owner() -> Result<()> {
-    let home = Home::new()?;
-    let _server = home.serve().await?;
-    let key = add_chore(&home).await?;
+    let (home, _server, key) = served_with_a_chore().await?;
     let status = || -> Result<Value> { Ok(serde_json::from_slice(&run(&home, &["status"])?.stdout)?) };
 
     let before = status()?;
@@ -548,13 +562,14 @@ async fn a_token_made_for_a_worker_outlives_the_server_until_it_is_revoked() -> 
     Ok(())
 }
 
+/// What a request to add an item with `title` sends.
+fn chore(title: &str) -> Value {
+    json!({"title": title, "need": "expected"})
+}
+
 /// Adds an item with `title` to "Chores".
 async fn add_to_chores(home: &Home, title: &str) -> Result<Value> {
-    home.post(
-        "/api/v1/teams/ada/heaps/chores/items",
-        json!({"title": title, "need": "expected"}),
-    )
-    .await
+    home.post(CHORES, chore(title)).await
 }
 
 fn edit_description(home: &Home, from: &str, to: &str) -> Result<()> {
@@ -567,18 +582,12 @@ fn edit_description(home: &Home, from: &str, to: &str) -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn an_edit_made_just_before_a_change_is_kept() -> Result<()> {
-    let home = Home::new()?;
-    let _server = home.serve().await?;
-    let key = add_chore(&home).await?;
+    let (home, _server, key) = served_with_a_chore().await?;
 
     edit_description(&home, "Twice a week.", "Every other day.")?;
     add_to_chores(&home, "Feed the cat").await?;
 
-    expect_that!(description(&home, &key).await?, contains_substring("Every other day."));
-    expect_that!(
-        fs::read_to_string(item_file(&home))?,
-        contains_substring("Every other day.")
-    );
+    expect_described(&home, &key, "Every other day.").await?;
     expect_that!(home.graph().join("Personal/Chores/Feed the cat.md").is_file(), eq(true));
     Ok(())
 }
@@ -586,9 +595,7 @@ async fn an_edit_made_just_before_a_change_is_kept() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn an_edit_made_just_after_a_change_is_picked_up_and_kept() -> Result<()> {
-    let home = Home::new()?;
-    let _server = home.serve().await?;
-    let key = add_chore(&home).await?;
+    let (home, _server, key) = served_with_a_chore().await?;
 
     add_to_chores(&home, "Feed the cat").await?;
     edit_description(&home, "Twice a week.", "Every other day.")?;
@@ -598,11 +605,7 @@ async fn an_edit_made_just_after_a_change_is_picked_up_and_kept() -> Result<()> 
     }
     add_to_chores(&home, "Walk the dog").await?;
 
-    expect_that!(description(&home, &key).await?, contains_substring("Every other day."));
-    expect_that!(
-        fs::read_to_string(item_file(&home))?,
-        contains_substring("Every other day.")
-    );
+    expect_described(&home, &key, "Every other day.").await?;
     Ok(())
 }
 
@@ -610,26 +613,19 @@ async fn an_edit_made_just_after_a_change_is_picked_up_and_kept() -> Result<()> 
 #[tokio::test]
 async fn a_change_that_cannot_be_written_is_refused_and_not_kept() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let home = Home::new()?;
-    let _server = home.serve().await?;
-    add_chore(&home).await?;
+    let (home, _server, _key) = served_with_a_chore().await?;
     // `grove apply` can't take its lock in a folder it can't write, and so changes nothing.
     let folder = home.graph().join(".typed-graph");
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555))?;
 
-    let refused = client()
-        .post(home.url("/api/v1/teams/ada/heaps/chores/items"))
-        .bearer_auth(TOKEN)
-        .json(&json!({"title": "Feed the cat", "need": "expected"}))
-        .send()
-        .await?;
+    let refused = home.try_post(TOKEN, CHORES, chore("Feed the cat")).await?;
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
 
     expect_that!(refused.status().as_u16(), eq(503));
     let problem: Value = refused.json().await?;
     expect_that!(problem["code"].as_str(), some(eq("graph_not_written")));
     expect_that!(problem["request_id"].as_str(), some(not(eq(""))));
-    let items = home.get("/api/v1/teams/ada/heaps/chores/items").await?.to_string();
+    let items = home.get(CHORES).await?.to_string();
     expect_that!(items, not(contains_substring("Feed the cat")));
     Ok(())
 }
@@ -647,7 +643,7 @@ async fn a_change_that_landed_although_the_write_said_it_failed_is_answered_as_m
 
     expect_that!(made["title"].as_str(), some(eq("Feed the cat")));
     expect_that!(home.graph().join("Personal/Chores/Feed the cat.md").is_file(), eq(true));
-    let items = home.get("/api/v1/teams/ada/heaps/chores/items").await?.to_string();
+    let items = home.get(CHORES).await?.to_string();
     expect_that!(items, contains_substring("Feed the cat"));
     Ok(())
 }
@@ -657,18 +653,11 @@ async fn a_change_that_landed_although_the_write_said_it_failed_is_answered_as_m
 async fn a_write_interrupted_after_its_journal_is_unsure_until_the_graph_can_be_read_and_then_consistent() -> Result<()>
 {
     use std::os::unix::fs::PermissionsExt;
-    let home = Home::new()?;
-    let _server = home.serve().await?;
-    add_chore(&home).await?;
+    let (home, _server, _key) = served_with_a_chore().await?;
     let folder = home.graph().join("Personal/Chores");
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555))?;
 
-    let refused = client()
-        .post(home.url("/api/v1/teams/ada/heaps/chores/items"))
-        .bearer_auth(TOKEN)
-        .json(&json!({"title": "Feed the cat", "need": "expected"}))
-        .send()
-        .await?;
+    let refused = home.try_post(TOKEN, CHORES, chore("Feed the cat")).await?;
     let read = client().get(home.url("/api/v1/me")).bearer_auth(TOKEN).send().await?;
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
 
@@ -681,7 +670,7 @@ async fn a_write_interrupted_after_its_journal_is_unsure_until_the_graph_can_be_
     expect_that!(read.status().as_u16(), eq(503));
     // The next change starts from the graph, in which `grove` finished the write.
     add_to_chores(&home, "Walk the dog").await?;
-    let items = home.get("/api/v1/teams/ada/heaps/chores/items").await?.to_string();
+    let items = home.get(CHORES).await?.to_string();
     expect_that!(items, contains_substring("Walk the dog"));
     // `grove` finished the write: the graph and the database both hold the item the 503 spoke of.
     expect_that!(items, contains_substring("Feed the cat"));
@@ -926,9 +915,7 @@ async fn an_agents_question_is_told_and_the_owners_own_is_not() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn failed_runs_are_told_until_the_item_is_stuck_and_a_stopped_one_is_not() -> Result<()> {
-    let home = Home::new()?;
-    let _server = home.serve().await?;
-    let key = add_chore(&home).await?;
+    let (home, _server, key) = served_with_a_chore().await?;
     let (first, _) = start_run(&home, &key).await?;
     let finish = |run: String, failure: &'static str| {
         let home = &home;
@@ -956,9 +943,7 @@ async fn failed_runs_are_told_until_the_item_is_stuck_and_a_stopped_one_is_not()
 #[gtest]
 #[tokio::test]
 async fn an_item_stuck_by_the_persons_own_stop_is_not_told() -> Result<()> {
-    let home = Home::new()?;
-    let _server = home.serve().await?;
-    let key = add_chore(&home).await?;
+    let (home, _server, key) = served_with_a_chore().await?;
     let (mut run, _) = start_run(&home, &key).await?;
     for failure in ["No network", "No network", "Stopped by the person."] {
         home.post(&format!("/api/v1/work/runs/{run}/finish"), json!({"failure": failure}))

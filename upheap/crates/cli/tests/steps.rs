@@ -4,7 +4,8 @@ mod common;
 
 use anyhow::Result;
 use common::{
-    HEAP, Outcome, TestCli, TestServer, TestUser, add_step, cli_in_heap, expect_unreadable, file, key, with_task,
+    HEAP, Outcome, TestCli, TestServer, TestUser, add_step, cli_in_heap, expect_texts, expect_unreadable, file, key,
+    show_item, with_task,
 };
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -160,11 +161,13 @@ async fn step_add_reads_the_context_from_a_file_or_stdin() -> Result<()> {
         .await;
 
     // Assert
-    expect_that!(from_file.exited(0), eq(true));
-    expect_that!(from_stdin.exited(0), eq(true));
     let read = server.read_item(&ada, HEAP, &task).await?;
-    expect_that!(read["steps"][0]["context"], eq("Use the blue stack"));
-    expect_that!(read["steps"][1]["context"], eq("From stdin\nsecond line"));
+    expect_texts(
+        &[&from_file, &from_stdin],
+        &read,
+        ("steps", "context"),
+        &["Use the blue stack", "From stdin\nsecond line"],
+    );
     expect_unreadable(&missing, "/nonexistent/context.txt", "--context-file");
     Ok(())
 }
@@ -382,8 +385,7 @@ async fn item_show_lists_the_steps_with_their_marks_and_contexts() -> Result<()>
     cli.run(&["step", "drop", &format!("{task}.3")]).await;
 
     // Act
-    let shown = cli.run(&["item", "show", &task]).await;
-    let json = cli.run(&["item", "show", &task, "--json"]).await;
+    let (shown, body) = show_item(&cli, &task).await?;
 
     // Assert
     expect_that!(
@@ -397,7 +399,6 @@ async fn item_show_lists_the_steps_with_their_marks_and_contexts() -> Result<()>
              [-] {task}.3  Email ops  dropped\n"
         ))
     );
-    let body: Value = serde_json::from_str(&json.stdout)?;
     expect_that!(body["step_progress"], eq(&json!({ "ticked": 1, "total": 2 })));
     Ok(())
 }
