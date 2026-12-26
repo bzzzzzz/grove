@@ -79,7 +79,7 @@ fn file(extension: &str, name: &str) -> Option<PathBuf> {
         Some(program) => program == FILES,
         None => !cfg!(target_os = "macos"),
     };
-    let home = std::env::home_dir().unwrap_or_default();
+    let home = grove_person::home();
     has_none.then(|| home.join(format!(".config/typed-graph/secrets/grove-{extension}.{name}")))
 }
 
@@ -92,11 +92,7 @@ fn write_file(file: &std::path::Path, secret: &str) -> io::Result<()> {
     let folder = file.parent().unwrap_or(file);
     fs::create_dir_all(folder)?;
     fs::set_permissions(folder, Permissions::from_mode(0o700))?;
-    // Its mode is 0600.
-    let mut new = tempfile::NamedTempFile::new_in(folder)?;
-    new.write_all(secret.as_bytes())?;
-    new.persist(file).map_err(|e| e.error)?;
-    Ok(())
+    grove_person::write_whole(file, secret.as_bytes())
 }
 
 fn delete(extension: &str, name: &str) -> Result<(), Failure> {

@@ -13,18 +13,20 @@ use crate::question::INBOX;
 use crate::run::Outcome;
 use crate::{Failure, agent, review, run, status};
 use axum::extract::{Path as UrlPath, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use grove_local::answer::{Refused, guard_headers, plain_page};
 use grove_local::graph_limit::GraphLimit;
 use grove_local::guard::Guard;
-use grove_local::own_link::{self, ASK_PATH, Ask, SPEND_PATH};
+use grove_local::own_link::{self, ASK_PATH, Ask, SPEND_PATH, Spent};
 use grove_local::record_file::FileError;
+use grove_local::server::listen;
 use grove_local::session::{self, Sessions};
 use grove_local::shell;
-use grove_local::sign_in::{Codes, land, refused};
+use grove_local::sign_in::Codes;
 use grove_local::web_app::WebApp;
 use grove_local::{asked_by_frame, html_block};
 use grove_pages::app_path::AppPath;
@@ -35,7 +37,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
 
@@ -83,9 +84,7 @@ pub fn serve() -> Result<(), Failure> {
     let runtime = tokio::runtime::Runtime::new().map_err(|source| failed("the server can't start", source))?;
     let copies = thumbnail::folder_of_copies();
     let served = runtime.block_on(async {
-        let listener = TcpListener::bind(("127.0.0.1", port))
-            .await
-            .map_err(|source| failed(&format!("can't listen on 127.0.0.1:{port}"), source))?;
+        let listener = listen(port).await.map_err(Failure::Page)?;
         // With the port taken, so that of two servers only one makes a secret.
         let secret = own_link::read_or_make_secret(&grove).map_err(|error| Failure::Page(error.to_string()))?;
         // The same, so that none is emptied under a server that uses it.
@@ -163,11 +162,11 @@ async fn admit(State(shared): App, request: Request, next: Next) -> Response {
         _ => path == SPEND_PATH || path == "/apple-touch-icon.png" || path.starts_with("/assets/"),
     };
     let mut response = if !shared.own_pages.admits(method, request.uri(), request.headers()) {
-        Refused {
-            status: StatusCode::FORBIDDEN,
-            code: "forbidden",
-            message: "Only the review's own pages may ask it.".to_owned(),
-        }
+        Refused::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the review's own pages may ask it.",
+        )
         .into_response()
     } else if needs_no_session {
         next.run(request).await
@@ -175,63 +174,18 @@ async fn admit(State(shared): App, request: Request, next: Next) -> Response {
         match shared.sessions.check(method, request.headers(), Instant::now()) {
             Ok(()) => next.run(request).await,
             Err(session::Refusal::SignedOut) if !path.starts_with("/api/") => signed_out(),
-            Err(refusal) => {
-                let (status, code) = match refusal {
-                    session::Refusal::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
-                    session::Refusal::NoCsrfHeader => (StatusCode::FORBIDDEN, "forbidden"),
-                };
-                let message = refusal.to_string();
-                Refused { status, code, message }.into_response()
-            }
+            Err(refusal) => Refused::from(refusal).into_response(),
         }
     };
-    let headers = response.headers_mut();
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     // What is said of a record is kept nowhere.
-    headers
-        .entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("no-store"));
+    guard_headers(response.headers_mut());
     response
 }
 
 fn signed_out() -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        [
-            (header::CONTENT_SECURITY_POLICY, shell::framed("default-src 'none'")),
-            (header::REFERRER_POLICY, "no-referrer".to_owned()),
-        ],
-        Html(
-            "<!doctype html><title>Classifier</title><p>You are signed out. Open the page from Grove's menu, or run \
-             <code>grove classify open</code>.",
-        ),
-    )
-        .into_response()
-}
-
-/// Why a request isn't answered, as `{code, message}`.
-#[derive(Debug)]
-pub struct Refused {
-    pub status: StatusCode,
-    pub code: &'static str,
-    pub message: String,
-}
-
-impl Refused {
-    pub fn missing(message: &str) -> Refused {
-        Refused {
-            status: StatusCode::NOT_FOUND,
-            code: "not_found",
-            message: message.to_owned(),
-        }
-    }
-}
-
-impl IntoResponse for Refused {
-    fn into_response(self) -> Response {
-        let said = json!({"code": self.code, "message": self.message});
-        (self.status, Json(said)).into_response()
-    }
+    let said = "You are signed out. Open the page from Grove's menu, or run <code>grove classify open</code>.";
+    let policy = shell::framed("default-src 'none'");
+    plain_page(StatusCode::UNAUTHORIZED, "Classifier", said, Some(&policy))
 }
 
 impl From<Failure> for Refused {
@@ -249,21 +203,16 @@ impl From<Failure> for Refused {
                 (StatusCode::BAD_GATEWAY, "failed")
             }
         };
-        Refused {
-            status,
-            code,
-            message: say(failure),
-        }
+        Refused::new(status, code, say(failure))
     }
 }
 
-impl From<FileError> for Refused {
-    fn from(error: FileError) -> Refused {
-        if let FileError::Io(source) = &error {
-            log(&format!("a record's file can't be read: {}", source.kind()));
-        }
-        Refused::missing(&format!("{error}."))
+pub fn unreadable(error: impl Into<FileError>) -> Refused {
+    let error = error.into();
+    if let FileError::Io(source) = &error {
+        log(&format!("a record's file can't be read: {}", source.kind()));
     }
+    Refused::missing(format!("{error}."))
 }
 
 /// A failure as a sentence for the person.
@@ -280,11 +229,11 @@ type Answer = Result<Response, Refused>;
 async fn beside<T: Send + 'static>(work: impl FnOnce() -> Result<T, Refused> + Send + 'static) -> Result<T, Refused> {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| {
         log("a request failed");
-        Err(Refused {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            code: "failed",
-            message: "Something went wrong.".to_owned(),
-        })
+        Err(Refused::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "failed",
+            "Something went wrong.",
+        ))
     })
 }
 
@@ -292,19 +241,14 @@ async fn make_code(State(shared): App, headers: HeaderMap, Json(ask): Json<Ask>)
     own_link::answer(&shared.codes, &shared.secret, &headers, &ask)
 }
 
-#[derive(Deserialize)]
-struct Spent {
-    #[serde(default)]
-    code: String,
-}
-
-/// Spends a code: starts a session and goes to the page the code was made for.
 async fn spend_code(State(shared): App, Query(spent): Query<Spent>) -> Response {
-    let now = Instant::now();
-    match shared.codes.spend(&spent.code, now) {
-        Some(path) => land(shared.sessions.start(now), &path),
-        None => refused("Classifier", "grove classify open"),
-    }
+    own_link::spend(
+        &shared.codes,
+        &shared.sessions,
+        &spent,
+        "Classifier",
+        "grove classify open",
+    )
 }
 
 async fn web_app(State(shared): App, uri: Uri, request: HeaderMap) -> Response {
@@ -361,21 +305,16 @@ fn find_graph(shared: &Shared, limit: &GraphLimit, name: &str) -> Result<Tg, Ref
     let graph = graph::list_graphs(&shared.grove)?
         .into_iter()
         .find(|graph| graph.name == name && limit.admits(name))
-        .ok_or_else(|| Refused {
-            status: StatusCode::NOT_FOUND,
-            code: "unknown_graph",
-            message: format!(
+        .ok_or_else(|| {
+            let message = format!(
                 "The classifier isn't on for a graph named {name}. If you run it there by hand, grove classify review \
                  goes over it in Terminal."
-            ),
+            );
+            Refused::new(StatusCode::NOT_FOUND, "unknown_graph", message)
         })?;
     match graph.problem {
         None => Ok(open(shared, graph.root)),
-        Some(message) => Err(Refused {
-            status: StatusCode::CONFLICT,
-            code: "unusable",
-            message,
-        }),
+        Some(message) => Err(Refused::new(StatusCode::CONFLICT, "unusable", message)),
     }
 }
 

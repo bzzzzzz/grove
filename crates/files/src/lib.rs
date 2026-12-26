@@ -51,11 +51,8 @@ pub struct Written {
 /// `apply` before it reads. A dry run writes nothing and takes no lock. The edits that change nothing write nothing.
 /// When the settings say `commit`, the files it changed are then committed, still under the lock; a commit that
 /// can't be made leaves the files written and says why in `uncommitted`.
-pub fn apply(root: &Path, edits: &[Edit], options: &ApplyOptions) -> Result<Written, ApplyError> {
-    apply_with(root, edits, options, &mut Hashes::default())
-}
-
-/// The same, hashing only the blobs whose hash isn't known, and learning those.
+///
+/// It hashes only the blobs whose hash isn't known, and learns those.
 pub fn apply_with(
     root: &Path,
     edits: &[Edit],

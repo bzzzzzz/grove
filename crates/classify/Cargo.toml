@@ -8,9 +8,9 @@ publish.workspace = true
 [dependencies]
 axum = { workspace = true }
 clap = { workspace = true }
-grove-local = { workspace = true, features = ["own-link"] }
+grove-local = { workspace = true }
 grove-pages = { workspace = true }
-percent-encoding = { workspace = true }
+grove-person = { workspace = true }
 rust-embed = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -18,7 +18,6 @@ tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 toml = { workspace = true }
-ureq = { workspace = true }
 webbrowser = { workspace = true }
 
 [dev-dependencies]
@@ -26,3 +25,4 @@ base64 = { workspace = true }
 image = { workspace = true }
 googletest = { workspace = true }
 grove-testing = { workspace = true }
+ureq = { workspace = true }

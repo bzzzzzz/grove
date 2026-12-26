@@ -26,13 +26,13 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use domain::Duration as DomainDuration;
 use graph::{GraphError, Grove, Records};
+use grove_local::server::{listen, start_log, stopped};
 use service::auth::{NewAccount, TokenSecret};
 use service::{Services, Settings, SystemClock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 use store::DatabaseConnection;
-use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 /// What the owner's token is named in their list of tokens.
@@ -65,9 +65,9 @@ enum Written {
 }
 
 pub async fn serve() -> Result<(), Failure> {
-    let home = std::env::home_dir().unwrap_or_default();
-    let path = config::path(&home);
-    let served = config::read_served(&config::read(&path)?, &path, &home)?;
+    let home = grove_person::home();
+    let path = grove_person::config::path(&home);
+    let served = config::read_served(&grove_person::config::read(&path)?, &path, &home)?;
     let graph = served.graph;
     if !graph.join("graph.toml").is_file() {
         return Err(Failure::Said(format!(
@@ -79,7 +79,7 @@ pub async fn serve() -> Result<(), Failure> {
     let token = secret::token()?
         .ok_or_else(|| Failure::Said("There is no token in the Keychain. Run grove upheap setup.".to_owned()))?;
     let grove = Grove::new(secret::grove()?, &graph);
-    init_tracing();
+    start_log("grove_upheap");
 
     let db = store::open().await?;
     let base_url = format!("http://127.0.0.1:{}", served.port);
@@ -140,13 +140,11 @@ pub async fn serve() -> Result<(), Failure> {
         // The last is asked first.
         .layer(middleware::from_fn_with_state(inside, outside::keep_out));
 
-    let listener = TcpListener::bind(("127.0.0.1", served.port))
-        .await
-        .map_err(|source| Failure::Said(format!("can't listen on 127.0.0.1:{}: {source}", served.port)))?;
+    let listener = listen(served.port).await.map_err(Failure::Said)?;
     tracing::info!("serving Upheap from {} on {base_url}", graph.display());
     tokio::spawn(read_when_changed(Arc::clone(&server), watched));
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(stopped())
         .await
         .map_err(|source| Failure::Said(format!("the server failed: {source}")))?;
 
@@ -386,45 +384,6 @@ async fn read_when_changed(server: Arc<Server>, mut watched: watch::Watched) {
         while watched.changes.try_recv().is_ok() {}
         let _turn = server.turn.lock().await;
         server.catch_up().await;
-    }
-}
-
-/// The log is one line at the start and the errors: what the service prints, and no content of the graph. It is set by
-/// `RUST_LOG` when that is set.
-fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,grove_upheap=info"));
-    // The service puts the time on each line it prints.
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .without_time()
-        .with_ansi(false)
-        .with_target(false)
-        .init();
-}
-
-/// Resolves on SIGTERM or Ctrl-C. In-flight requests then drain before the server stops.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::warn!(%error, "can't listen for Ctrl-C");
-            std::future::pending::<()>().await;
-        }
-    };
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "can't listen for SIGTERM");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
     }
 }
 

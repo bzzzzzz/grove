@@ -14,7 +14,7 @@ path = "src/main.rs"
 [dependencies]
 api.workspace = true
 api-types.workspace = true
-axum = { workspace = true, features = ["http1", "tokio"] }
+axum.workspace = true
 clap.workspace = true
 # The command line's own config file, which `setup` points at the server.
 cli.workspace = true
@@ -22,22 +22,19 @@ domain.workspace = true
 graph.workspace = true
 grove-local = { workspace = true }
 grove-pages = { workspace = true }
+grove-person = { workspace = true }
 notify.workspace = true
-rand.workspace = true
 reqwest.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 service.workspace = true
 store.workspace = true
-tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 toml.workspace = true
 toml_edit.workspace = true
-tower-http = { workspace = true, features = ["set-header"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
 uuid.workspace = true
 webbrowser.workspace = true
 
@@ -45,7 +42,7 @@ webbrowser.workspace = true
 anyhow.workspace = true
 googletest.workspace = true
 grove-testing.workspace = true
-tower.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

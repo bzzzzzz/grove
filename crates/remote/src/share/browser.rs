@@ -10,8 +10,8 @@
 //!   which each says itself (`shell::reframe`).
 
 use super::pages::{self, asset, pass};
-use super::serve::{App, Refused};
-use super::{Failure, devices, extensions, home};
+use super::serve::{App, invalid};
+use super::{Failure, devices, extensions};
 use crate::api::{ANSWERS, PATH};
 use axum::Json;
 use axum::body::{Body, to_bytes};
@@ -21,8 +21,11 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, he
 use axum::response::{Html, IntoResponse, Response};
 use devices::Device;
 use grove_home::web::{self, Address, Listed};
+use grove_local::answer::{Refused, guard_headers};
+use grove_local::session::cookies;
 use grove_local::{guard, shell};
 use grove_pages::app_path::AppPath;
+use grove_person::home;
 use qrcode::QrCode;
 use qrcode::types::Color;
 use std::collections::{BTreeMap, HashMap};
@@ -135,7 +138,7 @@ pub fn qr_code(link: &str) -> String {
 pub async fn answer(State(app): State<Arc<App>>, request: Request) -> Response {
     let mut answer = match respond(&app, request).await {
         Ok(answer) => answer,
-        Err(refused) => say(refused.status(), refused.message()),
+        Err(refused) => say(refused.status, &refused.message),
     };
     // It tells `grove remote` who answers, and is nothing to a browser.
     answer.headers_mut().remove(ANSWERS);
@@ -210,12 +213,7 @@ fn device_of(headers: &HeaderMap) -> Option<Device> {
     let devices = devices::read(&home())
         .inspect_err(|error| println!("the devices can't be read: {}", error.kind()))
         .ok()?;
-    let token = headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))?;
+    let token = cookies(headers, COOKIE).next()?;
     devices::find_browser(devices, token, SystemTime::now())
 }
 
@@ -272,7 +270,7 @@ fn ask_to_open(parts: &Parts) -> Response {
 /// Names the path for `pages`, which takes it from a header.
 fn set_path(parts: &mut Parts) -> Result<(), Refused> {
     let path = parts.uri.path_and_query().map_or("/", |path| path.as_str());
-    let path = HeaderValue::from_str(path).map_err(|_| Refused::invalid("That is no address of a page."))?;
+    let path = HeaderValue::from_str(path).map_err(|_| invalid("That is no address of a page."))?;
     parts.headers.insert(PATH, path);
     Ok(())
 }
@@ -363,7 +361,7 @@ async fn sign_in(
         return Ok(now);
     }
     let link = pages::link(app, extension, &AppPath::default()).await?;
-    let path = HeaderValue::from_str(&link.path).map_err(|_| Refused::invalid("The page gave no link."))?;
+    let path = HeaderValue::from_str(&link.path).map_err(|_| invalid("The page gave no link."))?;
     let mut request = Request::new(Body::empty());
     request.headers_mut().insert(PATH, path);
     let mut answer = pass(app, extension, graphs, request).await?;
@@ -398,11 +396,7 @@ async fn own_page(app: &App, device: &Device, parts: &Parts) -> Result<Response,
         let sources = format!("{}:*", without_port(address));
         web::app(&sources).answer(&parts.uri, &parts.headers)
     };
-    let headers = answer.headers_mut();
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers
-        .entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("no-store"));
+    guard_headers(answer.headers_mut());
     Ok(answer)
 }
 
@@ -417,7 +411,7 @@ async fn find_page(app: &App, extension: &str, address: &str, asked: &Uri) -> Re
     let path = Query::<web::Ask>::try_from_uri(asked)
         .ok()
         .and_then(|Query(ask)| ask.path.parse::<AppPath>().ok())
-        .ok_or_else(|| Refused::invalid("That is no path of a page."))?;
+        .ok_or_else(|| invalid("That is no path of a page."))?;
     // Asked each time, as it may have moved.
     pages::link(app, extension, &AppPath::default()).await?;
     let port = app.ports.get(extension).ok_or_else(|| {

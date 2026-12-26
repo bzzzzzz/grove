@@ -25,7 +25,7 @@ pub struct Page {
 
 /// The port the page is served on: `[classify]`'s, or 4872.
 fn port() -> Result<u16, Failure> {
-    let home = std::env::home_dir().unwrap_or_default();
+    let home = grove_person::home();
     config::port(&home, "classify", 4872).map_err(|error| Failure::Page(error.to_string()))
 }
 

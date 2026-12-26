@@ -5,9 +5,10 @@
 //! to say. What is in an extension's table is the extension's, but for `enabled`.
 
 use grove_elsewhere::name;
+pub use grove_person::config::path;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value, value};
 
@@ -104,10 +105,8 @@ pub enum ConfigError {
     NoGraphs { path: PathBuf },
     #[error("{path}: the root {root:?} is neither a full path nor one that starts with ~/")]
     Root { path: PathBuf, root: PathBuf },
-}
-
-pub fn path(home: &Path) -> PathBuf {
-    home.join(".config/typed-graph/config.toml")
+    #[error(transparent)]
+    Written(#[from] grove_person::Fault),
 }
 
 /// What is in the file; nothing when there is none.
@@ -330,21 +329,7 @@ pub fn write(home: &Path, change: &Change) -> Result<(), ConfigError> {
     if changed == text {
         return Ok(());
     }
-    // A configuration kept elsewhere and linked here stays a link.
-    let real = path.canonicalize().unwrap_or_else(|_| path.clone());
-    let folder = real.parent().unwrap_or(home).to_path_buf();
-    let io = |source| ConfigError::Io {
-        path: path.clone(),
-        source,
-    };
-    std::fs::create_dir_all(&folder).map_err(io)?;
-    let mut new = tempfile::NamedTempFile::new_in(&folder).map_err(io)?;
-    new.write_all(changed.as_bytes()).map_err(io)?;
-    if let Ok(old) = std::fs::metadata(&real) {
-        new.as_file().set_permissions(old.permissions()).map_err(io)?;
-    }
-    new.persist(&real).map_err(|e| io(e.error))?;
-    Ok(())
+    Ok(grove_person::config::write(&path, &changed)?)
 }
 
 fn edit(text: &str, change: &Change, path: &Path) -> Result<String, ConfigError> {

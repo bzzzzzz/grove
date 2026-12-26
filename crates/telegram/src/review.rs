@@ -9,7 +9,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
@@ -169,20 +168,7 @@ pub fn is_at(item: &Item, path: &str) -> bool {
 
 /// What `grove classify` printed for `args` in the graph, or why not in a sentence.
 fn classify(grove: &Path, root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = Command::new(grove)
-        .arg("--graph")
-        .arg(root)
-        .arg("classify")
-        .args(args)
-        .output()
-        .map_err(|error| format!("cannot run {}: {error}", grove.display()))?;
-    if output.status.success() {
-        return Ok(output.stdout);
-    }
-    let said = String::from_utf8_lossy(&output.stderr);
-    let said = said.trim();
-    let said = said.strip_prefix("grove classify: ").unwrap_or(said);
-    Err(said.strip_prefix("grove: ").unwrap_or(said).to_owned())
+    crate::serve::run(grove, root, "classify", args)
 }
 
 /// What is to go over in the graph, in the order of the review.

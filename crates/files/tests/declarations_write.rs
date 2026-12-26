@@ -1,28 +1,21 @@
 //! `apply` writing declarations to a `.tree.toml`.
 
+mod common;
+
+use common::{apply, put};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
 use tempfile::TempDir;
 use typed_graph_core::{Applied, ApplyOptions, Edit};
-use typed_graph_files::{ApplyError, apply};
+use typed_graph_files::ApplyError;
 
 const TREE: &str = "# the schema\n[type.note] # a note\ncontent = \"blob\" # kept\n\n[type.note.fields.due]\n# when\nkind = \"date\"\n";
 
 fn graph(files: &[(&str, &str)]) -> TempDir {
-    let dir = TempDir::new().expect("a temp dir");
+    let dir = common::graph(files);
     put(dir.path(), "graph.toml", "format = \"0.1\"\n# the graph\n");
-    for (path, content) in files {
-        put(dir.path(), path, content);
-    }
     dir
-}
-
-fn put(root: &Path, path: &str, content: &str) {
-    let full = root.join(path);
-    fs::create_dir_all(full.parent().expect("a parent")).expect("created folders");
-    fs::write(full, content).expect("written file");
 }
 
 fn read(dir: &TempDir, path: &str) -> String {
@@ -30,8 +23,7 @@ fn read(dir: &TempDir, path: &str) -> String {
 }
 
 fn run(dir: &TempDir, edits: Value) -> std::result::Result<Applied, ApplyError> {
-    let edits: Vec<Edit> = serde_json::from_value(edits).expect("valid edits");
-    apply(dir.path(), &edits, &ApplyOptions::default()).map(|written| written.applied)
+    apply(dir.path(), &common::edits(edits), &ApplyOptions::default()).map(|written| written.applied)
 }
 
 fn at(path: &str) -> Value {

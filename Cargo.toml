@@ -2,7 +2,7 @@
 # features and their versions from here and from Cargo.lock, so a dependency is still added here, with `cargo add`. Cargo
 # itself is for that and for editors: it doesn't know the web apps that some programs embed, nor what a test needs.
 [workspace]
-members = ["crates/ask", "crates/browse", "crates/classify", "crates/contents", "crates/core", "crates/elsewhere", "crates/files", "crates/grove", "crates/home", "crates/local", "crates/pages", "crates/remote", "crates/telegram", "crates/testing", "upheap/crates/api", "upheap/crates/api-types", "upheap/crates/cli", "upheap/crates/domain", "upheap/crates/graph", "upheap/crates/grove-upheap", "upheap/crates/service", "upheap/crates/store"]
+members = ["crates/ask", "crates/browse", "crates/classify", "crates/contents", "crates/core", "crates/elsewhere", "crates/files", "crates/grove", "crates/home", "crates/local", "crates/pages", "crates/person", "crates/remote", "crates/telegram", "crates/testing", "upheap/crates/api", "upheap/crates/api-types", "upheap/crates/cli", "upheap/crates/domain", "upheap/crates/graph", "upheap/crates/grove-upheap", "upheap/crates/service", "upheap/crates/store"]
 resolver = "3"
 
 [workspace.package]
@@ -47,7 +47,7 @@ tokio = { version = "1.54.1", features = ["fs", "macros", "net", "process", "rt-
 toml = { version = "1.2.3", features = ["preserve_order"] }
 toml_edit = "0.25.22"
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ulid = "3.0.0"
 unicode-general-category = "1.1.0"
 unicode-normalization = "0.1.26"
@@ -59,6 +59,7 @@ grove-elsewhere = { path = "crates/elsewhere" }
 grove-home = { path = "crates/home" }
 grove-local = { path = "crates/local" }
 grove-pages = { path = "crates/pages" }
+grove-person = { path = "crates/person" }
 grove-testing = { path = "crates/testing" }
 typed-graph-ask = { path = "crates/ask" }
 typed-graph-contents = { path = "crates/contents" }
@@ -93,7 +94,7 @@ similar = { version = "2", default-features = false, features = ["text"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tower = "0.5"
 # `api` adds `trace` and `timeout`.
-tower-http = { version = "0.6", features = ["request-id", "util"] }
+tower-http = { version = "0.6", features = ["request-id"] }
 utoipa = { version = "5", features = ["uuid"] }
 utoipa-axum = "0.2"
 uuid = { version = "1", features = ["v7", "serde"] }

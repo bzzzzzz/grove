@@ -42,7 +42,7 @@ pub enum Unmade {
 
 /// The folder of the copies that pictures are made of. In the person's home, so that no other account can put one there.
 pub fn folder_of_copies() -> PathBuf {
-    let home = std::env::home_dir().unwrap_or_default();
+    let home = grove_person::home();
     home.join(".local/state/typed-graph/classify-pictures")
 }
 

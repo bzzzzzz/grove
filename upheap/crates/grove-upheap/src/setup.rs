@@ -1,15 +1,15 @@
 //! `grove upheap setup`: the graph, the owner's token, the configuration, and the command line pointed at the server.
 
 use crate::{Failure, config, secret};
-use rand::RngCore;
+use grove_person::{Fault, config as person_config};
 use std::path::Path;
 use std::process::Command;
 
 pub async fn setup(graph: &str, folder: Option<String>, port: Option<u16>) -> Result<(), Failure> {
-    let home = std::env::home_dir().unwrap_or_default();
-    let path = config::path(&home);
-    let text = config::read(&path)?;
-    let root = config::expand(graph, &home, &path)?;
+    let home = grove_person::home();
+    let path = person_config::path(&home);
+    let text = person_config::read(&path)?;
+    let root = person_config::expand("graph", graph, &home, &path)?;
     let port = port
         .or(config::named_port(&text, &path)?)
         .unwrap_or(config::DEFAULT_PORT);
@@ -36,8 +36,14 @@ pub async fn setup(graph: &str, folder: Option<String>, port: Option<u16>) -> Re
         println!("The token is kept in the Keychain.");
     }
     // As it is now: the Keychain may have waited for the person.
-    let configured = config::with_served(&config::read(&path)?, &path, graph, folder.as_deref(), Some(port))?;
-    config::write(&path, &configured)?;
+    let configured = config::with_served(
+        &person_config::read(&path)?,
+        &path,
+        graph,
+        folder.as_deref(),
+        Some(port),
+    )?;
+    person_config::write(&path, &configured)?;
     println!("The graph is {}, and the configuration says so.", root.display());
     if let Some(folder) = &folder {
         println!("The tasks are in its folder {folder}.");
@@ -63,10 +69,7 @@ fn check_free(root: &Path, folder: &str, grove: &Path) -> Result<(), Failure> {
         .arg(root)
         .args(["get", folder])
         .output()
-        .map_err(|source| Failure::Program {
-            program: grove.display().to_string(),
-            source,
-        })?;
+        .map_err(|source| Fault::program(grove, source))?;
     let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
     // Nothing has the name, or what has it is found by an alias and is elsewhere.
     let is_there = output.status.success() && record["path"].as_str().is_some_and(|path| !path.contains('/'));
@@ -84,7 +87,7 @@ fn make_graph(root: &Path, grove: &Path) -> Result<(), Failure> {
     if root.join("graph.toml").is_file() {
         return Ok(());
     }
-    let io = |source| Failure::Io {
+    let io = |source| Fault::Io {
         path: root.to_path_buf(),
         source,
     };
@@ -98,16 +101,13 @@ fn make_graph(root: &Path, grove: &Path) -> Result<(), Failure> {
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir_all(root).map_err(io)?,
-        Err(source) => return Err(io(source)),
+        Err(source) => return Err(io(source).into()),
     }
     let output = Command::new(grove)
         .arg("init")
         .arg(root)
         .output()
-        .map_err(|source| Failure::Program {
-            program: grove.display().to_string(),
-            source,
-        })?;
+        .map_err(|source| Fault::program(grove, source))?;
     if output.status.success() {
         return Ok(());
     }
@@ -119,10 +119,11 @@ fn make_graph(root: &Path, grove: &Path) -> Result<(), Failure> {
 
 /// 32 random bytes in hexadecimal, with what makes the server take it for a personal token.
 fn new_token() -> String {
-    let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{}{hex}", domain::personal_token::PERSONAL_TOKEN_PREFIX)
+    format!(
+        "{}{}",
+        domain::personal_token::PERSONAL_TOKEN_PREFIX,
+        grove_local::random_secret()
+    )
 }
 
 #[cfg(test)]

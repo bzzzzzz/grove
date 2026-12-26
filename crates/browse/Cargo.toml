@@ -15,15 +15,15 @@ axum = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true }
 futures-util = { workspace = true }
-grove-local = { workspace = true, features = ["own-link"] }
+grove-local = { workspace = true }
 grove-pages = { workspace = true }
+grove-person = { workspace = true }
 rust-embed = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "sync"] }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
 webbrowser = { workspace = true }
 
 [dev-dependencies]

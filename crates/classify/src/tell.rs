@@ -6,7 +6,7 @@
 
 use crate::graph::{Record, Tg, list_graphs};
 use crate::run::{Outcome, waiting};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use grove_local::graph_limit::record_path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -14,9 +14,6 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-/// What stays as it is in a part of an address's path.
-const PLAIN: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// How long an outcome is of interest, as `grove capture` has it too.
 const WITHIN: Duration = Duration::from_secs(3 * 24 * 3600);
@@ -106,13 +103,7 @@ fn name_of(grove: &Tg) -> String {
 
 fn notice(grove: &Tg, outcome: Outcome, came_as: &str, record: &Record, why: &str) -> Value {
     let graph = name_of(grove);
-    let review = || {
-        let parts = ["g", &graph].into_iter().chain(record.path.split('/'));
-        let path: String = parts
-            .map(|part| format!("/{}", utf8_percent_encode(part, PLAIN)))
-            .collect();
-        json!(path)
-    };
+    let review = || json!(record_path(&graph, record.path.split('/')));
     match outcome {
         Outcome::Filed | Outcome::Left => json!({
             "title": format!("Filed in {graph}"),

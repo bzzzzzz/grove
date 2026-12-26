@@ -1,8 +1,17 @@
-//! Where a test finds the programs it runs and the repository's files.
+//! What the tests share: where a test finds the programs it runs and the repository's files, how it runs them, and a
+//! small server in the place of another.
 //!
 //! Neither path is known when a test is compiled by Bazel, which builds in one folder, runs in another and shares what it
 //! built between computers. So they are asked for when the test runs: `tools/bazel/cargo_test.sh` names them, and without
 //! it they are where Cargo has them.
+
+mod http;
+mod process;
+
+pub use http::{Request, answer, read_request};
+pub use process::{
+    Answer, Killed, Running, describe, free_port, free_port_below, make_executable, run_with, wait_for, wait_until,
+};
 
 use std::env;
 use std::path::{Path, PathBuf};

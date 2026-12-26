@@ -1,15 +1,15 @@
 //! The browsers that were let in, in a file only the person can read, with a hash in place of each one's secret. So one
 //! stays in when the server is started again, and a bookmark goes on working.
 
-use grove_local::random_secret;
-use sha2::{Digest, Sha256};
+use grove_local::session::cookies;
+use grove_local::{hash, random_secret, seconds};
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue};
 
 /// How long a browser is let in, from when it spent its link.
 const GOOD_FOR: Duration = Duration::from_secs(90 * 24 * 60 * 60);
@@ -20,17 +20,6 @@ pub struct Browsers {
     cookie: String,
     /// The hash of each secret, and till when it is good, in seconds since 1970.
     let_in: Mutex<BTreeMap<String, u64>>,
-}
-
-fn seconds(at: SystemTime) -> u64 {
-    at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
-}
-
-fn hash(secret: &str) -> String {
-    Sha256::digest(secret)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 impl Browsers {
@@ -55,15 +44,7 @@ impl Browsers {
     /// The secret that the request comes with, when it is good.
     fn find<'a>(&self, request: &'a HeaderMap, now: SystemTime) -> Option<&'a str> {
         let let_in = self.let_in.lock().unwrap_or_else(PoisonError::into_inner);
-        request
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(';'))
-            .filter_map(|pair| pair.trim().split_once('='))
-            .filter(|(name, _)| *name == self.cookie)
-            .map(|(_, secret)| secret)
-            .find(|secret| let_in.get(&hash(secret)).is_some_and(|till| *till > seconds(now)))
+        cookies(request, &self.cookie).find(|secret| let_in.get(&hash(secret)).is_some_and(|till| *till > seconds(now)))
     }
 
     /// Lets the browser that sent `request` in from now on, and returns the `Set-Cookie` that says so. One that is in
@@ -86,21 +67,15 @@ impl Browsers {
         HeaderValue::try_from(cookie).map_err(io::Error::other)
     }
 
-    /// In one step, so nobody reads half of it. The mode of a new temporary file is 0600.
     fn write(&self, let_in: &BTreeMap<String, u64>) -> io::Result<()> {
-        let folder = self.file.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(folder)?;
-        let mut new = tempfile::NamedTempFile::new_in(folder)?;
-        serde_json::to_writer(&mut new, let_in)?;
-        new.flush()?;
-        new.persist(&self.file).map_err(|error| error.error)?;
-        Ok(())
+        grove_person::write_whole(&self.file, &serde_json::to_vec(let_in)?)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::header;
     use googletest::prelude::*;
     use std::os::unix::fs::PermissionsExt;
 

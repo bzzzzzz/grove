@@ -1,9 +1,10 @@
 //! `grove telegram serve` against a Telegram that is a thread on localhost, and a graph made by `grove init`.
 
 use googletest::prelude::*;
+use grove_testing::{Request, make_executable, read_request, wait_until};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -36,24 +37,9 @@ impl Telegram {
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.expect("a connection");
-                let mut reader = BufReader::new(stream.try_clone().expect("a stream"));
-                let mut line = String::new();
-                reader.read_line(&mut line).expect("a request line");
-                let mut length = 0;
-                loop {
-                    let mut header = String::new();
-                    reader.read_line(&mut header).expect("a header");
-                    if header.trim().is_empty() {
-                        break;
-                    }
-                    if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().expect("a length");
-                    }
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).expect("a body");
+                let Request { line, body } = read_request(&stream);
                 if let Some(path) = line.strip_prefix("GET /file/bot123:secret/files/") {
-                    let id = path.trim_end_matches(" HTTP/1.1\r\n");
+                    let id = path.trim_end_matches(" HTTP/1.1");
                     kept.lock().expect("a lock").push(("download".to_owned(), json!(id)));
                     write!(
                         stream,
@@ -501,7 +487,7 @@ fn fake_grove(dir: &Path, list: &Value, step: &str) -> (PathBuf, PathBuf) {
         ),
     )
     .expect("a script");
-    Command::new("chmod").arg("+x").arg(&script).status().expect("chmod");
+    make_executable(&script);
     (script, calls)
 }
 
@@ -510,14 +496,6 @@ fn item(path: &str, choices: &Value) -> Value {
         "path": path, "state": "unsure", "description": false, "heading": format!("Inbox/a  ->  {path}"),
         "fields": {}, "why": "Two places fit.", "choices": choices, "revision": "r1", "file": "a",
     })
-}
-
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let start = Instant::now();
-    while !done() {
-        assert!(start.elapsed() < Duration::from_secs(30), "waited for {what}");
-        sleep(Duration::from_millis(50));
-    }
 }
 
 fn stop(mut bot: Child) -> String {

@@ -14,10 +14,11 @@ use config::Servers;
 use grove_elsewhere::command::Handed;
 use grove_elsewhere::name::{is_name, split_extension};
 use grove_pages::app_path::AppPath;
+use grove_person::home;
 use serde_json::{Value, json};
 use server::Server;
 use std::io::{IsTerminal, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 /// How long the other computer may take to say how it stands, before it counts as one that can't be reached. `grove`
@@ -136,49 +137,25 @@ fn describe() -> Value {
     })
 }
 
-/// Waits until this program is asked to stop.
 /// The address of another computer or of this one as it is kept, or why it isn't one to use.
 pub(crate) fn check_address(address: &str) -> Result<String, String> {
     server::check_address(address).map_err(|why| why.to_string())
 }
 
-pub(crate) async fn stopped() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let interrupted = tokio::signal::ctrl_c();
-    match signal(SignalKind::terminate()) {
-        Ok(mut terminated) => {
-            tokio::select! {
-                _ = interrupted => {}
-                _ = terminated.recv() => {}
-            }
-        }
-        Err(_) => {
-            let _ = interrupted.await;
-        }
-    }
-}
-
-fn home() -> PathBuf {
-    std::env::home_dir().unwrap_or_default()
-}
-
 /// Runs the command line and returns its exit code.
 pub async fn run() -> u8 {
-    if std::env::args().nth(1).is_some_and(|first| first == "--describe") {
-        println!("{:#}", describe());
+    if grove_person::command::is_described(describe) {
         return 0;
     }
     let command = Cli::parse().command;
-    let done = match Grove::given() {
-        None => Err(Failure::Said(
-            "run this as grove remote: GROVE_BIN is not set".to_owned(),
-        )),
+    let done = match Grove::given("grove remote") {
+        Err(fault) => Err(Failure::Said(fault.to_string())),
         // Another extension that ran it would get past what its own computer lets it do.
-        Some(_) if std::env::var("GROVE_EXTENSION").as_deref() != Ok(grove_elsewhere::REMOTE) => Err(Failure::refused(
+        Ok(_) if std::env::var("GROVE_EXTENSION").as_deref() != Ok(grove_elsewhere::REMOTE) => Err(Failure::refused(
             "not_allowed",
             "another extension may not use what is on another computer".to_owned(),
         )),
-        Some(grove) => execute(command, &grove).await,
+        Ok(grove) => execute(command, &grove).await,
     };
     done.unwrap_or_else(Failure::report)
 }

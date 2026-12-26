@@ -2,49 +2,16 @@
 //! Here only the `[upheap]` table.
 
 use crate::Failure;
+use grove_person::Fault;
+use grove_person::config::{expand, parse, set_up};
 use serde::Deserialize;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use toml_edit::{DocumentMut, Item, Table, value};
+use toml_edit::value;
 
 pub const DEFAULT_GRAPH: &str = "~/Documents/Tasks";
 pub const DEFAULT_PORT: u16 = 4870;
 /// The folder of the graph that the tasks are in, which is the heap every other is under.
 pub const DEFAULT_FOLDER: &str = "Tasks";
-
-pub fn path(home: &Path) -> PathBuf {
-    home.join(".config/typed-graph/config.toml")
-}
-
-/// What is in the file; nothing when there is none. A link that leads nowhere is an error, as its file is only missing.
-pub fn read(path: &Path) -> Result<String, Failure> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => Ok(String::new()),
-        Err(source) => Err(Failure::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
-}
-
-/// Replaces the file in one step, so nobody reads half of it. One that is a link stays a link.
-pub fn write(path: &Path, text: &str) -> Result<(), Failure> {
-    let failed = |source| Failure::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let folder = real.parent().unwrap_or(Path::new("/"));
-    std::fs::create_dir_all(folder).map_err(failed)?;
-    let mut new = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
-    new.write_all(text.as_bytes()).map_err(failed)?;
-    if let Ok(old) = std::fs::metadata(&real) {
-        new.as_file().set_permissions(old.permissions()).map_err(failed)?;
-    }
-    new.persist(&real).map_err(|e| failed(e.error))?;
-    Ok(())
-}
 
 /// Other tables are other programs'. Keys of `[upheap]` that aren't known are ignored, so a newer setup can add one
 /// without stopping an older server.
@@ -69,16 +36,9 @@ pub struct Served {
     pub port: u16,
 }
 
-fn parse(text: &str, path: &Path) -> Result<File, Failure> {
-    toml::from_str(text).map_err(|source| Failure::Config {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
 /// The graph and the port, with `~/` in the graph taken as `home`.
 pub fn read_served(text: &str, path: &Path, home: &Path) -> Result<Served, Failure> {
-    let table = parse(text, path)?.upheap.ok_or_else(|| {
+    let table = parse::<File>(text, path)?.upheap.ok_or_else(|| {
         Failure::Said(format!(
             "{}: there is no [upheap]. Run grove upheap setup.",
             path.display()
@@ -94,20 +54,20 @@ pub fn read_served(text: &str, path: &Path, home: &Path) -> Result<Served, Failu
         check_folder(folder)?;
     }
     Ok(Served {
-        graph: expand(&graph, home, path)?,
+        graph: expand("graph", &graph, home, path)?,
         folder: table.folder,
         port: table.port.unwrap_or(DEFAULT_PORT),
     })
 }
 
 /// The port `[upheap]` names, if it does.
-pub fn named_port(text: &str, path: &Path) -> Result<Option<u16>, Failure> {
-    Ok(parse(text, path)?.upheap.and_then(|table| table.port))
+pub fn named_port(text: &str, path: &Path) -> Result<Option<u16>, Fault> {
+    Ok(parse::<File>(text, path)?.upheap.and_then(|table| table.port))
 }
 
 /// The folder `[upheap]` names, or the default when it names no graph yet, so that a graph that is in use keeps its own.
-pub fn named_folder(text: &str, path: &Path) -> Result<Option<String>, Failure> {
-    let table = parse(text, path)?.upheap;
+pub fn named_folder(text: &str, path: &Path) -> Result<Option<String>, Fault> {
+    let table = parse::<File>(text, path)?.upheap;
     let is_new = table.as_ref().is_none_or(|table| table.graph.is_none());
     Ok(table
         .and_then(|table| table.folder)
@@ -124,23 +84,6 @@ pub fn check_folder(folder: &str) -> Result<(), Failure> {
     )))
 }
 
-/// A root is a full path, or starts with `~/`.
-pub fn expand(root: &str, home: &Path, path: &Path) -> Result<PathBuf, Failure> {
-    let root = Path::new(root);
-    let full = match root.strip_prefix("~") {
-        Ok(below_home) => home.join(below_home),
-        Err(_) => root.to_path_buf(),
-    };
-    if full.is_absolute() {
-        Ok(full)
-    } else {
-        Err(Failure::ConfigFault {
-            path: path.to_path_buf(),
-            fault: format!("the graph {root:?} is neither a full path nor one that starts with ~/"),
-        })
-    }
-}
-
 /// The configuration with `graph` in `[upheap]`, and `folder` and `port` too when one is given; the rest as it was.
 pub fn with_served(
     text: &str,
@@ -148,29 +91,16 @@ pub fn with_served(
     graph: &str,
     folder: Option<&str>,
     port: Option<u16>,
-) -> Result<String, Failure> {
-    let fault = |what: String| Failure::ConfigFault {
-        path: path.to_path_buf(),
-        fault: what,
-    };
-    let mut document: DocumentMut = text
-        .parse()
-        .map_err(|source: toml_edit::TomlError| fault(source.to_string()))?;
-    let table = document
-        .entry("upheap")
-        .or_insert_with(|| Item::Table(Table::new()))
-        .as_table_mut()
-        .ok_or_else(|| fault("upheap is not a table".to_owned()))?;
-    table["graph"] = value(graph);
-    if let Some(folder) = folder {
-        table["folder"] = value(folder);
-    }
-    // Who sets it up means to use it.
-    table.remove("enabled");
-    if let Some(port) = port {
-        table["port"] = value(i64::from(port));
-    }
-    Ok(document.to_string())
+) -> Result<String, Fault> {
+    set_up(text, path, "upheap", |table| {
+        table["graph"] = value(graph);
+        if let Some(folder) = folder {
+            table["folder"] = value(folder);
+        }
+        if let Some(port) = port {
+            table["port"] = value(i64::from(port));
+        }
+    })
 }
 
 #[cfg(test)]

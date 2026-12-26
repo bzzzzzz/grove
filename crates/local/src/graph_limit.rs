@@ -19,6 +19,15 @@ pub fn encode_part(name: &str) -> String {
     utf8_percent_encode(name, PLAIN).to_string()
 }
 
+/// The path of a record in a page that has it under its graph, by the names on the way to it.
+pub fn record_path<T: AsRef<str>>(graph: &str, names: impl IntoIterator<Item = T>) -> String {
+    let below: String = names
+        .into_iter()
+        .map(|name| format!("/{}", encode_part(name.as_ref())))
+        .collect();
+    format!("/g/{}{below}", encode_part(graph))
+}
+
 pub fn encode_graphs(names: &[String]) -> String {
     let names: Vec<_> = names.iter().map(|name| encode_part(name)).collect();
     names.join(",")

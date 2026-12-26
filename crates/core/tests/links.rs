@@ -1,35 +1,12 @@
 //! Stored links, text links and inverses, through the public API.
 
+mod common;
+
+use common::{note, record, text, typed, with_field};
 use googletest::prelude::*;
 use indexmap::IndexMap;
 use serde_json::json;
-use typed_graph_core::{BlobInfo, Declarations, FieldDecl, FieldKind, FieldValue, Graph, RecordInput, Ref, TypeDecl};
-
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
-
-fn note(home: usize, name: &str, text: &str) -> RecordInput {
-    let blob = BlobInfo {
-        media_type: "text/markdown".into(),
-        extension: "md".into(),
-        size: 0,
-        hash: String::new(),
-    };
-    RecordInput {
-        blob: Some(blob),
-        text: Some(text.to_owned()),
-        ..record(home, name)
-    }
-}
-
-fn text(value: &str) -> FieldValue {
-    FieldValue::Text(value.into())
-}
+use typed_graph_core::{Declarations, FieldDecl, FieldKind, FieldValue, Graph, RecordInput, Ref, TypeDecl};
 
 fn root(declares: Option<Declarations>) -> RecordInput {
     RecordInput {
@@ -37,16 +14,6 @@ fn root(declares: Option<Declarations>) -> RecordInput {
         declares,
         ..Default::default()
     }
-}
-
-fn with_field(mut input: RecordInput, name: &str, value: FieldValue) -> RecordInput {
-    input.fields.insert(name.to_owned(), value);
-    input
-}
-
-fn typed(mut input: RecordInput, type_name: &str) -> RecordInput {
-    input.r#type = Some(type_name.to_owned());
-    input
 }
 
 /// The settings record, with the link forms it names.

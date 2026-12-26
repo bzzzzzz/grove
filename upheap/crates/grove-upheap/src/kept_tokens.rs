@@ -7,7 +7,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use domain::{PersonalTokenId, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::DatabaseConnection;
@@ -94,14 +94,8 @@ impl KeptTokens {
                 expires_at: token.expires_at.map(Timestamp::as_millis),
             })
             .collect();
-        let folder = self.file.parent().unwrap_or(&self.file);
-        std::fs::create_dir_all(folder)?;
-        // Its mode is 0600.
-        let mut new = tempfile::NamedTempFile::new_in(folder)?;
-        serde_json::to_writer(&mut new, &kept).map_err(io::Error::from)?;
-        new.flush()?;
-        new.persist(&self.file).map_err(|e| e.error)?;
-        Ok(())
+        let kept = serde_json::to_vec(&kept).map_err(io::Error::from)?;
+        Ok(grove_person::write_whole(&self.file, &kept)?)
     }
 }
 

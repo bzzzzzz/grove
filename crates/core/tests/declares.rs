@@ -1,18 +1,13 @@
 //! `apply` writing declarations, on records held in memory, through the public API.
 
+mod common;
+
+use common::{record, run};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use typed_graph_core::{
     ApplyOptions, ApplyRefusal, Declarations, Edit, FieldDecl, FieldKind, Outcome, RecordInput, apply,
 };
-
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
 
 /// A root, a `Shelf` that declares a type, a locked `Vault` and a plain `Plain`.
 fn graph() -> Vec<RecordInput> {
@@ -52,9 +47,8 @@ fn graph() -> Vec<RecordInput> {
     ]
 }
 
-fn run(edits: Value) -> std::result::Result<Outcome, ApplyRefusal> {
-    let edits: Vec<Edit> = serde_json::from_value(edits).expect("valid edits");
-    apply(graph(), &edits, &ApplyOptions::default(), &mut || "id".to_owned())
+fn run_on_graph(edits: Value) -> std::result::Result<Outcome, ApplyRefusal> {
+    run(graph(), edits)
 }
 
 fn declares_of(outcome: &Outcome, name: &str) -> Value {
@@ -137,7 +131,7 @@ fn pieces_and_lists_are_written_at_several_depths() {
     ];
 
     for (edits, expected) in cases {
-        let outcome = run(edits.clone());
+        let outcome = run_on_graph(edits.clone());
 
         expect_that!(
             outcome.as_ref().ok().map(|o| declares_of(
@@ -228,7 +222,7 @@ fn edits_that_are_refused_say_why() {
     ];
 
     for (edits, code) in cases {
-        let refusal = run(edits.clone()).err();
+        let refusal = run_on_graph(edits.clone()).err();
 
         expect_that!(
             refusal.as_ref().map(|r| r.code),
@@ -240,7 +234,7 @@ fn edits_that_are_refused_say_why() {
 
 #[gtest]
 fn what_is_absent_on_the_way_is_made_by_set_and_nothing_by_unset() -> Result<()> {
-    let outcome = run(json!([
+    let outcome = run_on_graph(json!([
         {"unset": at("Plain"), "field": "declares.types.nope.content"},
         {"remove": at("Plain"), "field": "declares.types.nope.complete", "value": "x"},
         {"unset": at("Plain"), "field": "declares.rules.match"},
@@ -253,7 +247,7 @@ fn what_is_absent_on_the_way_is_made_by_set_and_nothing_by_unset() -> Result<()>
 
 #[gtest]
 fn a_later_edit_uses_what_an_earlier_one_declared_and_create_may_declare() -> Result<()> {
-    let outcome = run(json!([
+    let outcome = run_on_graph(json!([
         {"set": at("Plain"), "field": "declares.types.t", "value": {"fields": {"n": {"kind": "number"}}}},
         {"create": {"under": at("Plain"), "name": "One", "type": "t", "fields": {"n": 3}}},
         {"create": {"under": at("root"), "name": "Made", "fields": {"declares.types.u": {"content": "none"}}}},
@@ -270,7 +264,7 @@ fn a_later_edit_uses_what_an_earlier_one_declared_and_create_may_declare() -> Re
 
 #[gtest]
 fn a_date_default_stays_a_date_and_an_invalid_one_is_refused() -> Result<()> {
-    let outcome = run(json!([{"set": at("Plain"), "field": "declares.fields.when",
+    let outcome = run_on_graph(json!([{"set": at("Plain"), "field": "declares.fields.when",
         "value": {"kind": "date", "default": "2026-02-03"}}]))
     .or_fail()?;
     let record = outcome.records.iter().find(|r| r.name == "Plain").or_fail()?;
@@ -281,7 +275,7 @@ fn a_date_default_stays_a_date_and_an_invalid_one_is_refused() -> Result<()> {
         .and_then(|f| f.default.as_ref());
 
     expect_eq!(format!("{default:?}"), "Some(Date(\"2026-02-03\"))");
-    let refused = run(json!([{"set": at("Plain"), "field": "declares.fields.when",
+    let refused = run_on_graph(json!([{"set": at("Plain"), "field": "declares.fields.when",
         "value": {"kind": "date", "default": "soon"}}]));
     expect_eq!(
         refused.err().map(|r| (r.code, r.edit)),
@@ -293,16 +287,16 @@ fn a_date_default_stays_a_date_and_an_invalid_one_is_refused() -> Result<()> {
 #[gtest]
 fn only_the_record_written_is_refused_for_an_invalid_declaration() -> Result<()> {
     // `Plain` declaring a bad `children` is refused, with the first edit that touched it.
-    let own = run(json!([
+    let own = run_on_graph(json!([
         {"set": at("root"), "field": "declares.types.note.description", "value": "x"},
         {"set": at("Plain"), "field": "declares.types.t", "value": {"children": "nowhere"}},
     ]));
     // Removing a type another record's declarations name is reported on that record.
-    let other = run(json!([{"unset": at("root"), "field": "declares.rules"},
+    let other = run_on_graph(json!([{"unset": at("root"), "field": "declares.rules"},
         {"unset": at("root"), "field": "declares.types.note"}]))
     .or_fail()?;
     // The second edit repairs the first.
-    let repaired = run(json!([
+    let repaired = run_on_graph(json!([
         {"set": at("Plain"), "field": "declares.types.t", "value": {"children": "later"}},
         {"set": at("Plain"), "field": "declares.types.later", "value": {}},
     ]));
@@ -322,10 +316,11 @@ fn only_the_record_written_is_refused_for_an_invalid_declaration() -> Result<()>
 
 #[gtest]
 fn imports_are_kept_when_something_else_changes_and_may_be_cleared() -> Result<()> {
-    let kept =
-        run(json!([{"set": at("Shelf"), "field": "declares.fields.size", "value": {"kind": "text"}}])).or_fail()?;
-    let cleared = run(json!([{"set": at("Shelf"), "field": "declares.imports", "value": []}])).or_fail()?;
-    let same = run(json!([{"set": at("Shelf"), "field": "declares.imports", "value": [{"from": "x"}]}])).or_fail()?;
+    let kept = run_on_graph(json!([{"set": at("Shelf"), "field": "declares.fields.size", "value": {"kind": "text"}}]))
+        .or_fail()?;
+    let cleared = run_on_graph(json!([{"set": at("Shelf"), "field": "declares.imports", "value": []}])).or_fail()?;
+    let same =
+        run_on_graph(json!([{"set": at("Shelf"), "field": "declares.imports", "value": [{"from": "x"}]}])).or_fail()?;
 
     expect_eq!(declares_of(&kept, "Shelf")["imports"], json!([{"from": "x"}]));
     expect_that!(declares_of(&cleared, "Shelf").get("imports"), none());
@@ -335,14 +330,15 @@ fn imports_are_kept_when_something_else_changes_and_may_be_cleared() -> Result<(
 
 #[gtest]
 fn nothing_left_is_no_declarations_and_the_same_value_is_no_change() -> Result<()> {
-    let emptied = run(json!([{"unset": at("Shelf"), "field": "declares"}])).or_fail()?;
-    let cleared = run(json!([
+    let emptied = run_on_graph(json!([{"unset": at("Shelf"), "field": "declares"}])).or_fail()?;
+    let cleared = run_on_graph(json!([
         {"unset": at("Shelf"), "field": "declares.imports"},
         {"unset": at("Shelf"), "field": "declares.fields.size"},
     ]))
     .or_fail()?;
-    let same = run(json!([{"set": at("root"), "field": "declares.types.locked", "value": {"unchangeable": true}}]))
-        .or_fail()?;
+    let same =
+        run_on_graph(json!([{"set": at("root"), "field": "declares.types.locked", "value": {"unchangeable": true}}]))
+            .or_fail()?;
 
     expect_that!(emptied.records[1].declares.is_none(), eq(true));
     expect_that!(cleared.records[1].declares.is_none(), eq(true));
@@ -352,7 +348,7 @@ fn nothing_left_is_no_declarations_and_the_same_value_is_no_change() -> Result<(
 
 #[gtest]
 fn reordering_fields_is_a_change() -> Result<()> {
-    let outcome = run(
+    let outcome = run_on_graph(
         json!([{"set": at("root"), "field": "declares.types.note.fields", "value": {
         "tags": {"kind": "text", "many": true}, "due": {"kind": "date", "default": "2026-01-01"}}}]),
     )

@@ -1,27 +1,14 @@
 //! A graph that is kept answers as one that is read anew, whatever happened to its files.
 
+mod common;
+
+use common::{graph, put};
 use googletest::prelude::*;
 use std::fs::{self, File, FileTimes};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
-use tempfile::TempDir;
 use typed_graph_core::Ref;
 use typed_graph_files::{KeptGraph, SETTLES_WITHIN};
-
-fn graph(files: &[(&str, &str)]) -> TempDir {
-    let dir = TempDir::new().expect("a temp dir");
-    write(dir.path(), "graph.toml", "format = \"0.1\"\n");
-    for (path, content) in files {
-        write(dir.path(), path, content);
-    }
-    dir
-}
-
-fn write(root: &Path, path: &str, content: &str) {
-    let full = root.join(path);
-    fs::create_dir_all(full.parent().expect("a parent")).expect("created folders");
-    fs::write(full, content).expect("written file");
-}
 
 /// The graph's paths, titles and content hashes, as the kept graph has them.
 fn seen(kept: &mut KeptGraph) -> Vec<String> {
@@ -68,21 +55,21 @@ fn every_kind_of_change_is_seen_at_the_next_use() {
     let before = fs::metadata(root.join("scan.pdf"))
         .and_then(|found| found.modified())
         .expect("a time");
-    write(&root, "scan.pdf", "54321");
+    put(&root, "scan.pdf", "54321");
     let file = File::options()
         .write(true)
         .open(root.join("scan.pdf"))
         .expect("the file");
     file.set_times(FileTimes::new().set_modified(before)).expect("set");
     expect_fresh("other bytes of the same size and time");
-    write(&root, "a.md.toml", "title = \"Named\"\n");
+    put(&root, "a.md.toml", "title = \"Named\"\n");
     expect_fresh("metadata beside a file");
     fs::rename(root.join("Old"), root.join("New")).expect("renamed");
     expect_fresh("a renamed folder");
     fs::remove_file(root.join("a.md")).expect("removed");
     expect_fresh("a removed file");
-    write(&root, ".service/settings.toml", "ignore = [\"skipped\"]\n");
-    write(&root, ".service/settings/.node.toml", "ignore = [\"skipped\"]\n");
+    put(&root, ".service/settings.toml", "ignore = [\"skipped\"]\n");
+    put(&root, ".service/settings/.node.toml", "ignore = [\"skipped\"]\n");
     expect_fresh("the settings");
 }
 
@@ -92,7 +79,7 @@ fn two_changes_at_once_are_both_seen() {
     let mut kept = KeptGraph::new(dir.path());
     for n in 0..50 {
         let digit = (n % 10).to_string();
-        write(dir.path(), "a.pdf", &digit);
+        put(dir.path(), "a.pdf", &digit);
         expect_eq!(seen(&mut kept), seen(&mut KeptGraph::new(dir.path())), "change {n}");
     }
 }

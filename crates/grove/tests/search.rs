@@ -1,29 +1,16 @@
 //! `grove search` over what files hold, and by meaning, with a small server in the place of Ollama.
 
 use googletest::prelude::*;
+use grove_testing::{Running, answer, make_executable, read_request, wait_until};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread::{sleep, spawn};
-use std::time::{Duration, Instant};
+use std::thread::spawn;
 use tempfile::TempDir;
-
-mod common;
-
-/// Stopped when dropped, so a failing test leaves nothing running.
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = Command::new("kill").arg(self.0.id().to_string()).status();
-        let _ = self.0.wait();
-    }
-}
 
 struct Home {
     folder: TempDir,
@@ -54,7 +41,7 @@ impl Home {
             "bin/grove-probe",
             "#!/bin/sh\nif [ \"$1\" = --describe ]; then echo '{\"api\": 1, \"title\": \"P\", \"about\": \"x\", \"scope\": \"graph\"}'; fi\n",
         );
-        common::make_executable(&home.path("bin/grove-probe"));
+        make_executable(&home.path("bin/grove-probe"));
         home
     }
 
@@ -100,7 +87,9 @@ impl Home {
     fn serve(&self) -> Running {
         let mut serve = self.command(&["serve"]);
         let running = Running(serve.stdout(Stdio::null()).spawn().expect("grove runs"));
-        wait(|| self.path(".local/state/typed-graph/ask.sock").exists());
+        wait_until("the service", || {
+            self.path(".local/state/typed-graph/ask.sock").exists()
+        });
         running
     }
 
@@ -120,14 +109,6 @@ fn list(folder: &Path, found: &mut Vec<PathBuf>) {
         } else {
             found.push(entry.path());
         }
-    }
-}
-
-fn wait(is_so: impl Fn() -> bool) {
-    let start = Instant::now();
-    while !is_so() {
-        assert!(start.elapsed() < Duration::from_secs(30), "it never came to that");
-        sleep(Duration::from_millis(50));
     }
 }
 
@@ -158,7 +139,8 @@ impl Ollama {
         // It ends with the test's process.
         spawn(move || {
             for stream in listener.incoming().map_while(std::result::Result::ok) {
-                let (call, asked) = receive(&stream);
+                let request = read_request(&stream);
+                let asked: Value = serde_json::from_slice(&request.body).expect("JSON");
                 let texts: Vec<&str> = asked["input"]
                     .as_array()
                     .into_iter()
@@ -169,12 +151,12 @@ impl Ollama {
                     .expect("a lock")
                     .extend(texts.iter().map(|text| (*text).to_owned()));
                 let vectors: Vec<_> = texts.iter().map(|text| vector(text)).collect();
-                let reply = if call == "/api/show" {
+                let reply = if request.path() == "/api/show" {
                     shown.clone()
                 } else {
                     json!({"embeddings": vectors})
                 };
-                send(&stream, &reply.to_string());
+                answer(&stream, 200, &reply.to_string());
             }
         });
         Ollama { port, given }
@@ -183,36 +165,6 @@ impl Ollama {
     fn given(&self) -> usize {
         self.given.lock().expect("a lock").len()
     }
-}
-
-fn receive(stream: &TcpStream) -> (String, Value) {
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line).expect("a request line");
-    let call = line.split(' ').nth(1).unwrap_or_default().to_owned();
-    let mut length = 0;
-    loop {
-        let mut header = String::new();
-        reader.read_line(&mut header).expect("a header");
-        if header.trim().is_empty() {
-            break;
-        }
-        if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
-            length = value.trim().parse().expect("a length");
-        }
-    }
-    let mut asked = vec![0; length];
-    reader.read_exact(&mut asked).expect("a body");
-    (call, serde_json::from_slice(&asked).expect("JSON"))
-}
-
-fn send(mut stream: &TcpStream, body: &str) {
-    let head = format!(
-        "HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    // Whoever asked may have gone.
-    let _ = stream.write_all(format!("{head}{body}").as_bytes());
 }
 
 const MODEL: &str = "\n[search]\nmodel = \"embeddinggemma\"\n";
@@ -243,7 +195,7 @@ fn a_document_is_found_by_what_it_holds_with_and_without_the_service() {
     expect_eq!(home.paths(&["vienna"]), [""; 0]);
     // And what isn't there any more isn't kept.
     fs::remove_file(home.path("notes/Mail/ticket.eml")).expect("removed");
-    wait(|| home.kept("texts").len() == 1);
+    wait_until("the service to read the texts", || home.kept("texts").len() == 1);
     expect_eq!(home.paths(&["prague"]), [""; 0]);
 }
 
@@ -265,7 +217,7 @@ fn what_is_kept_of_a_graph_goes_when_the_configuration_no_longer_has_it() {
 
     let _service = home.serve();
 
-    wait(|| home.kept("texts").len() == 1);
+    wait_until("the service to read the texts", || home.kept("texts").len() == 1);
     expect_eq!(home.paths(&["vienna"]), ["Mail/ticket"]);
 }
 
@@ -275,7 +227,7 @@ fn what_means_the_same_is_found_beside_what_has_the_words() {
     let home = Home::new(ollama.port, MODEL);
     let _service = home.serve();
     let is_read = || home.search(&["zzz"]).2.is_empty();
-    wait(is_read);
+    wait_until("the texts to be read", is_read);
 
     expect_eq!(home.paths(&["breakfast"]), ["~Pancakes"]);
     expect_eq!(home.paths(&["railway"]), ["~Mail/ticket"]);
@@ -288,7 +240,7 @@ fn what_means_the_same_is_found_beside_what_has_the_words() {
     let before = ollama.given();
     home.write("notes/New.md", "Another railway, which wasn't here.\n");
     home.paths(&["railway"]);
-    wait(is_read);
+    wait_until("the texts to be read", is_read);
     expect_eq!(home.paths(&["railway"]).len(), 2);
     let given = ollama.given.lock().expect("a lock");
     let passages = given[before..].iter().filter(|text| text.starts_with("title: "));

@@ -1,38 +1,18 @@
 //! The graphs `grove serve` keeps: a command asked of it says what one that reads the folder itself says.
 
-mod common;
-
-use common::make_executable;
 use googletest::prelude::*;
+use grove_testing::{Running, make_executable};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 struct Home(TempDir);
-
-/// Stopped when dropped, so a failing test leaves nothing running.
-struct Running(Child);
-
-impl Running {
-    fn stop(&mut self) {
-        if self.0.try_wait().is_ok_and(|status| status.is_none()) {
-            let _ = Command::new("kill").arg(self.0.id().to_string()).status();
-        }
-        let _ = self.0.wait();
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
 
 impl Home {
     /// With a graph `notes` that the configuration names and lets only the extension `reader` use.

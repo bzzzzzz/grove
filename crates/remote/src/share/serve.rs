@@ -5,7 +5,7 @@
 
 use super::devices::{self, Device};
 use super::pages::{self, Ports};
-use super::{Failure, Graph, browser, capture, given, graphs, home, notices};
+use super::{Failure, Graph, browser, capture, given, graphs, notices};
 use crate::api::{self, ANSWERS, About, Notices, PAGE, PagePath, Ran, Rows, Run};
 use crate::grove::Grove;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
@@ -16,14 +16,16 @@ use axum::routing::{any, get, post};
 use axum::{Extension, Json, Router};
 use futures_util::TryStreamExt;
 use grove_elsewhere::command::Command;
+use grove_local::answer::Refused;
+use grove_local::server::{listen, stopped};
 use grove_pages::app_path::AppPath;
+use grove_person::home;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_util::io::{StreamReader, SyncIoBridge};
 
@@ -63,16 +65,14 @@ pub async fn serve(grove: Grove) -> Result<(), Failure> {
         signed_in: browser::SignedIn::default(),
         turns: Semaphore::new(AT_ONCE),
     });
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .await
-        .map_err(|source| Failure::Said(format!("can't listen on 127.0.0.1:{port}: {source}")))?;
+    let listener = listen(port).await.map_err(Failure::Said)?;
     println!("serving devices on http://127.0.0.1:{port}/");
     // Not gracefully: a request for notices waits long, and what grove was asked to write it finishes by itself.
     tokio::select! {
         served = axum::serve(listener, router(app)) => {
             served.map_err(|source| Failure::Said(format!("the server failed: {source}")))
         }
-        () = crate::client::stopped() => Ok(()),
+        () = stopped() => Ok(()),
     }
 }
 
@@ -121,7 +121,7 @@ async fn admit(mut request: Request, next: Next) -> Response {
             request.extensions_mut().insert(device);
             next.run(request).await
         }
-        None => Refused::not_let_in().into_response(),
+        None => not_let_in().into_response(),
     };
     let headers = answer.headers_mut();
     headers.entry(ANSWERS).or_insert(HeaderValue::from_static("1"));
@@ -136,48 +136,17 @@ pub fn answer_of_a_page(answer: &mut Response) {
     answer.headers_mut().insert(ANSWERS, HeaderValue::from_static(PAGE));
 }
 
-/// Why a request isn't answered, as `{code, message}`.
-#[derive(Debug)]
-pub struct Refused {
-    status: StatusCode,
-    code: &'static str,
-    message: String,
+pub fn invalid(why: &str) -> Refused {
+    Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", why)
 }
 
-impl Refused {
-    pub fn new(status: StatusCode, code: &'static str, message: String) -> Refused {
-        Refused { status, code, message }
-    }
-
-    pub fn invalid(why: &str) -> Refused {
-        Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", why.to_owned())
-    }
-
-    pub fn not_let_in() -> Refused {
-        let message = "this device isn't let in".to_owned();
-        Refused::new(StatusCode::UNAUTHORIZED, "not_allowed", message)
-    }
-
-    fn failed(what: &str) -> Refused {
-        println!("{what}");
-        Refused::new(StatusCode::BAD_GATEWAY, "failed", what.to_owned())
-    }
+fn not_let_in() -> Refused {
+    Refused::new(StatusCode::UNAUTHORIZED, "not_allowed", "this device isn't let in")
 }
 
-impl IntoResponse for Refused {
-    fn into_response(self) -> Response {
-        (self.status, Json(json!({"code": self.code, "message": self.message}))).into_response()
-    }
-}
-
-impl Refused {
-    pub fn status(&self) -> StatusCode {
-        self.status
-    }
-
-    pub fn message(&self) -> &str {
-        &self.message
-    }
+fn failed(what: &str) -> Refused {
+    println!("{what}");
+    Refused::new(StatusCode::BAD_GATEWAY, "failed", what)
 }
 
 impl App {
@@ -186,7 +155,7 @@ impl App {
         // Why isn't said there: it may name what the device wasn't given.
         let listed = graphs(&self.grove)
             .await
-            .map_err(|_| Refused::failed("the graphs can't be listed"))?;
+            .map_err(|_| failed("the graphs can't be listed"))?;
         Ok(given(&listed, device).cloned().collect())
     }
 
@@ -222,8 +191,8 @@ impl App {
         });
         match running.await {
             Ok(Ok(ran)) => Ok(ran),
-            Ok(Err(error)) => Err(Refused::failed(&format!("grove can't be run: {}", error.kind()))),
-            Err(_) => Err(Refused::failed("running grove failed")),
+            Ok(Err(error)) => Err(failed(&format!("grove can't be run: {}", error.kind()))),
+            Err(_) => Err(failed("running grove failed")),
         }
     }
 }
@@ -242,7 +211,7 @@ async fn run(
     Extension(device): Extension<Device>,
     asked: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Ran>, Refused> {
-    let Json(asked) = asked.map_err(|_| Refused::invalid("the request isn't JSON, or is too long"))?;
+    let Json(asked) = asked.map_err(|_| invalid("the request isn't JSON, or is too long"))?;
     let Run { graph, command } = serde_json::from_value(asked).map_err(|_| {
         let why = "grove share there doesn't know this command, or an option of it; it may be older";
         Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "unsupported", why.to_owned())
@@ -269,15 +238,12 @@ async fn take_capture(
     let taken = match taken {
         Ok(Ok(taken)) => taken,
         Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidData => {
-            return Err(Refused::invalid(&format!("the capture isn't one: {error}")));
+            return Err(invalid(&format!("the capture isn't one: {error}")));
         }
         Ok(Err(error)) => {
-            return Err(Refused::failed(&format!(
-                "a capture didn't come whole: {}",
-                error.kind()
-            )));
+            return Err(failed(&format!("a capture didn't come whole: {}", error.kind())));
         }
-        Err(_) => return Err(Refused::failed("taking a capture in failed")),
+        Err(_) => return Err(failed("taking a capture in failed")),
     };
     let mut args = vec!["capture".into()];
     args.extend(taken.asked.options.arguments());
@@ -302,7 +268,7 @@ async fn extensions(
     Query(ask): Query<AskStatus>,
 ) -> Result<Json<Rows>, Refused> {
     let rows = super::extensions(&app.grove, ask.status).await;
-    let mut rows = rows.map_err(|_| Refused::failed("the extensions can't be listed"))?;
+    let mut rows = rows.map_err(|_| failed("the extensions can't be listed"))?;
     rows.retain(|row| super::is_shareable(row) && device.pages.iter().any(|page| row["name"] == page.as_str()));
     let graphs = app.graphs_of(&device).await?;
     for row in rows.iter_mut().filter_map(Value::as_object_mut) {
@@ -353,7 +319,7 @@ async fn wait_for_notices(
             }
             seen = Some(());
             // It may have been taken out, or given something else, since it asked.
-            device = device.look_again(&home()).ok_or_else(Refused::not_let_in)?;
+            device = device.look_again(&home()).ok_or_else(not_let_in)?;
             graphs = app.graphs_of(&device).await?;
             continue;
         }
@@ -376,10 +342,7 @@ async fn page_url(
     Json(wanted): Json<PagePath>,
 ) -> Result<Json<PagePath>, Refused> {
     check_page(&device, &extension)?;
-    let path: AppPath = wanted
-        .path
-        .parse()
-        .map_err(|_| Refused::invalid("that is no path of a page"))?;
+    let path: AppPath = wanted.path.parse().map_err(|_| invalid("that is no path of a page"))?;
     Ok(Json(pages::link(&app, &extension, &path).await?))
 }
 

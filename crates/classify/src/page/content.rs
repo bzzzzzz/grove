@@ -1,10 +1,11 @@
 //! What the page shows of a record's file.
 
-use super::serve::Refused;
+use super::serve::unreadable;
 use super::thumbnail;
 use crate::graph::{Content, Record, Tg};
 use axum::http::StatusCode;
 use axum::response::Response;
+use grove_local::answer::Refused;
 use grove_local::blocks;
 use grove_local::record_file::{self, INLINE, TextKind};
 use serde_json::{Value, json};
@@ -29,8 +30,9 @@ fn find<'a>(grove: &Tg, record: &'a Record) -> Result<Held<'a>, Refused> {
         .content
         .as_ref()
         .ok_or_else(|| Refused::missing("The record holds no file."))?;
-    let file = record_file::own_file(&grove.root, &record.path, &record.name, extension(content))?;
-    let size = fs::metadata(&file).map_err(record_file::FileError::Io)?.len();
+    let file =
+        record_file::own_file(&grove.root, &record.path, &record.name, extension(content)).map_err(unreadable)?;
+    let size = fs::metadata(&file).map_err(unreadable)?.len();
     Ok(Held { file, size, content })
 }
 
@@ -57,7 +59,7 @@ pub fn describe(grove: &Tg, path: &str) -> Result<Value, Refused> {
     let mut answer = json!({"name": name, "size": held.size, "path": record.path});
     let shown = match TextKind::of(&held.content.media_type) {
         Some(kind) if held.size <= LONGEST_TEXT => {
-            let bytes = fs::read(&held.file).map_err(record_file::FileError::Io)?;
+            let bytes = fs::read(&held.file).map_err(unreadable)?;
             let text = kind.text(&bytes);
             if kind == TextKind::Markdown {
                 answer["blocks"] = json!(blocks::parts(&text));
@@ -87,7 +89,7 @@ pub fn image(grove: &Tg, path: &str, or: Option<&str>) -> Result<Response, Refus
     if !is_image(&held) {
         return Err(Refused::missing("The record is no image that a browser shows."));
     }
-    let bytes = fs::read(&held.file).map_err(record_file::FileError::Io)?;
+    let bytes = fs::read(&held.file).map_err(unreadable)?;
     Ok(record_file::response(
         &held.content.media_type,
         &record.name,
@@ -121,15 +123,15 @@ pub fn html(grove: &Tg, path: &str, n: usize) -> Result<String, Refused> {
     if TextKind::of(&held.content.media_type) != Some(TextKind::Markdown) || held.size > LONGEST_TEXT {
         return Err(none());
     }
-    let bytes = fs::read(&held.file).map_err(record_file::FileError::Io)?;
+    let bytes = fs::read(&held.file).map_err(unreadable)?;
     let text = TextKind::Markdown.text(&bytes);
     let block = blocks::nth_html(&text, n).ok_or_else(none)?;
     if block.len() > grove_pages::fences::MAX_HTML_BYTES {
-        return Err(Refused {
-            status: StatusCode::UNPROCESSABLE_ENTITY,
-            code: "too_large",
-            message: "The HTML block holds more than 256 KB, and is shown as code.".to_owned(),
-        });
+        return Err(Refused::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "too_large",
+            "The HTML block holds more than 256 KB, and is shown as code.",
+        ));
     }
     Ok(block.to_owned())
 }

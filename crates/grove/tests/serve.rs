@@ -1,12 +1,10 @@
 //! `grove serve`: which extensions run, and when.
 
-mod common;
-
-use common::make_executable;
 use googletest::prelude::*;
+use grove_testing::{Running, make_executable};
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -17,19 +15,6 @@ const LONG_ENOUGH: Duration = Duration::from_secs(3);
 /// A home folder with a configuration, a folder of programs and some graphs.
 struct Setup {
     dir: TempDir,
-}
-
-/// Stopped when dropped, so a failing test leaves nothing running.
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        // Asked, so that it ends what it runs.
-        if self.0.try_wait().is_ok_and(|status| status.is_none()) {
-            let _ = Command::new("kill").arg(self.0.id().to_string()).status();
-        }
-        let _ = self.0.wait();
-    }
 }
 
 impl Setup {

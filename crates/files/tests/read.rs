@@ -1,27 +1,11 @@
+mod common;
+
+use common::{graph, put};
 use googletest::prelude::*;
 use std::fs;
-use std::path::Path;
 use tempfile::TempDir;
 use typed_graph_core::{FieldValue, Graph, RecordInput, Ref, Writer};
 use typed_graph_files::{ReadError, find_root, read_graph};
-
-const GRAPH: &str = "format = \"0.1\"\n";
-
-/// A graph folder holding the given files, each written with its parent folders.
-fn graph(files: &[(&str, &str)]) -> TempDir {
-    let dir = TempDir::new().expect("a temp dir");
-    write(dir.path(), "graph.toml", GRAPH);
-    for (path, content) in files {
-        write(dir.path(), path, content);
-    }
-    dir
-}
-
-fn write(root: &Path, path: &str, content: &str) {
-    let full = root.join(path);
-    fs::create_dir_all(full.parent().expect("a parent")).expect("created folders");
-    fs::write(full, content).expect("written file");
-}
 
 fn names(records: &[RecordInput]) -> Vec<&str> {
     records.iter().skip(1).map(|r| r.name.as_str()).collect()
@@ -56,11 +40,11 @@ fn no_graph_outside_one() {
 #[gtest]
 fn the_format_must_be_there_and_0() {
     let missing = TempDir::new().expect("a temp dir");
-    write(missing.path(), "graph.toml", "title = \"x\"\n");
+    put(missing.path(), "graph.toml", "title = \"x\"\n");
     let newer = TempDir::new().expect("a temp dir");
-    write(newer.path(), "graph.toml", "format = \"1.0\"\n");
+    put(newer.path(), "graph.toml", "format = \"1.0\"\n");
     let broken = TempDir::new().expect("a temp dir");
-    write(broken.path(), "graph.toml", "format = ");
+    put(broken.path(), "graph.toml", "format = ");
 
     expect_that!(
         read_graph(missing.path()),
@@ -79,7 +63,7 @@ fn the_format_must_be_there_and_0() {
 #[gtest]
 fn the_root_takes_graph_toml_without_the_format() -> Result<()> {
     let dir = TempDir::new().or_fail()?;
-    write(
+    put(
         dir.path(),
         "graph.toml",
         "format = \"0.1\"\ntitle = \"Things\"\nowner = \"me\"\n",

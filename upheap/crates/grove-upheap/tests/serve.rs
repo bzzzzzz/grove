@@ -3,13 +3,11 @@
 
 use anyhow::{Context, Result, ensure};
 use googletest::prelude::*;
+use grove_testing::{Killed, free_port, make_executable};
 use serde_json::{Value, json};
 use std::fs;
-use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const TOKEN: &str = "uph_the-owners-token-for-tests";
@@ -24,22 +22,6 @@ struct Home {
     port: u16,
     /// The `grove` the server is given, when not the real one.
     grove: Option<PathBuf>,
-}
-
-/// A port that nothing listens on, and that no other test here gets. Below those the system gives to outgoing
-/// connections, or one of them could take it before the server does.
-fn free_port() -> u16 {
-    static START: LazyLock<u64> = LazyLock::new(|| RandomState::new().build_hasher().finish() % 20_000);
-    static TAKEN: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let next = (*START + TAKEN.fetch_add(1, Ordering::Relaxed)) % 20_000;
-        let port = 10_000 + next as u16;
-        // Asked by connecting: a listener opened here could be inherited by a program another test starts just then,
-        // and would hold the port.
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            return port;
-        }
-    }
 }
 
 impl Home {
@@ -70,7 +52,6 @@ impl Home {
     /// A `grove` that is the real one, except that when `$HOME/arm` is there its next `apply` goes through and then says it
     /// failed, as a write does that is interrupted after it has landed.
     fn grove_that_fails_once_after_applying(&self) -> Result<PathBuf> {
-        use std::os::unix::fs::PermissionsExt;
         let script = self.dir.path().join("grove-flaky");
         fs::write(
             &script,
@@ -80,7 +61,7 @@ impl Home {
                 arm = self.dir.path().join("arm").display(),
             ),
         )?;
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+        make_executable(&script);
         Ok(script)
     }
 
@@ -103,10 +84,10 @@ impl Home {
         let log = self.dir.path().join(format!("log-{}", self.port));
         let out = fs::File::options().create(true).append(true).open(&log)?;
         let child = self.command()?.stdout(out.try_clone()?).stderr(out).spawn()?;
-        let mut running = Running(Some(child));
+        let mut running = Running(Killed(child));
         let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
-            if let Some(status) = running.child()?.try_wait()? {
+            if let Some(status) = running.0.0.try_wait()? {
                 anyhow::bail!("the server ended with {status}: {}", fs::read_to_string(&log)?);
             }
             if client()
@@ -154,30 +135,16 @@ fn client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// Stopped when dropped, so a failing test leaves nothing running.
-struct Running(Option<Child>);
+struct Running(Killed);
 
 impl Running {
-    fn child(&mut self) -> Result<&mut Child> {
-        self.0.as_mut().context("a child that is running")
-    }
-
     /// Asks the server to stop, as the service does, and waits for it.
     fn stop(mut self) -> Result<()> {
-        let mut child = self.0.take().context("a child")?;
+        let child = &mut self.0.0;
         Command::new("kill").args(["-TERM", &child.id().to_string()]).status()?;
         let status = child.wait()?;
         ensure!(status.success(), "the server stopped with {status}");
         Ok(())
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if let Some(child) = &mut self.0 {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
     }
 }
 
@@ -724,7 +691,6 @@ async fn a_write_interrupted_after_its_journal_is_unsure_until_the_graph_can_be_
 
 /// Runs `grove-upheap setup` in `home` as `grove` would, with a Keychain that is a file in the home.
 fn set_up(home: &std::path::Path) -> Result<std::process::Output> {
-    use std::os::unix::fs::PermissionsExt;
     let security = home.join("security");
     fs::write(
         &security,
@@ -733,7 +699,7 @@ fn set_up(home: &std::path::Path) -> Result<std::process::Output> {
          echo '[browse]' >> \"$HOME/.config/typed-graph/config.toml\"; exit; fi\n\
          [ \"$3 $5\" = 'grove-upheap token' ] && [ -e \"$item\" ] || exit 44\ncat \"$item\"\n",
     )?;
-    fs::set_permissions(&security, fs::Permissions::from_mode(0o755))?;
+    make_executable(&security);
     Ok(Command::new(grove_testing::program("grove-upheap"))
         .args(["setup", "--graph", "~/New"])
         .env("HOME", home)
@@ -1035,7 +1001,6 @@ async fn an_item_stuck_by_the_persons_own_stop_is_not_told() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn a_notice_that_cannot_be_sent_neither_fails_nor_holds_up_the_request_and_is_not_quoted() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let mut home = Home::new()?;
     let script = home.dir.path().join("grove-that-cannot-notify");
     fs::write(
@@ -1045,7 +1010,7 @@ async fn a_notice_that_cannot_be_sent_neither_fails_nor_holds_up_the_request_and
             grove_binary().display()
         ),
     )?;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+    make_executable(&script);
     home.grove = Some(script);
     let _server = home.serve().await?;
     let key = add_chore(&home).await?;

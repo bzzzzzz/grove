@@ -29,9 +29,9 @@ struct Server {
 
 impl Server {
     fn find() -> Result<Server, Failure> {
-        let home = std::env::home_dir().unwrap_or_default();
-        let path = config::path(&home);
-        let served = config::read_served(&config::read(&path)?, &path, &home)?;
+        let home = grove_person::home();
+        let path = grove_person::config::path(&home);
+        let served = config::read_served(&grove_person::config::read(&path)?, &path, &home)?;
         let token = secret::token()?
             .ok_or_else(|| Failure::Said("There is no token in the Keychain. Run grove upheap setup.".to_owned()))?;
         Ok(Server {
@@ -87,10 +87,7 @@ pub async fn url(page: &Page) -> Result<(), Failure> {
 pub async fn open(page: &Page) -> Result<(), Failure> {
     let server = Server::find()?;
     let link = server.link(page).await?;
-    webbrowser::open(&link).map_err(|source| Failure::Program {
-        program: "the browser".to_owned(),
-        source,
-    })?;
+    webbrowser::open(&link).map_err(|source| Failure::Said(format!("cannot run the browser: {source}")))?;
     // Not the link, which is spent.
     println!("Opened {}{} in the browser.", server.base, page.path);
     Ok(())
@@ -102,9 +99,9 @@ pub async fn status() -> Result<(), Failure> {
     let waiting: WaitingDto = Server::find()?
         .ask(Method::GET, "/api/v1/me/waiting", |request| request)
         .await?;
-    let home = std::env::home_dir().unwrap_or_default();
-    let path = config::path(&home);
-    let graph = config::read_served(&config::read(&path)?, &path, &home)?.graph;
+    let home = grove_person::home();
+    let path = grove_person::config::path(&home);
+    let graph = config::read_served(&grove_person::config::read(&path)?, &path, &home)?.graph;
     let line = match waiting.count {
         0 => "Nothing waits for you".to_owned(),
         1 => "1 waits for you".to_owned(),

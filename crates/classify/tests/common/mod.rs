@@ -3,14 +3,12 @@
 // Each test file uses a part of it.
 #![allow(dead_code)]
 
+use grove_testing::make_executable;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 use tempfile::TempDir;
 
 /// A graph with a capture in its inbox, and a home folder whose configuration names the agent.
@@ -30,22 +28,6 @@ if [ "$1" = -i ]; then read -r command; set -- $command
   printf %s "$8" | perl -ne 'print pack(q(H*), $_)' > "$HOME/$4.$6"; exit; fi
 [ -e "$HOME/$3.$5" ] || exit 44
 [ "$6" = -w ] && cat "$HOME/$3.$5" && echo; exit 0"#;
-
-/// A port that nothing listens on, and that no other test here gets. Below those the system gives to outgoing
-/// connections, or one of them could take it before the server does.
-pub fn free_port() -> u16 {
-    static START: LazyLock<u64> = LazyLock::new(|| RandomState::new().build_hasher().finish() % 20_000);
-    static TAKEN: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let next = (*START + TAKEN.fetch_add(1, Ordering::Relaxed)) % 20_000;
-        let port = 10_000 + next as u16;
-        // Asked by connecting: a listener opened here could be inherited by a program another test starts just then,
-        // and would hold the port.
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            return port;
-        }
-    }
-}
 
 impl Setup {
     /// `agent` is the body of the script, run by `sh` in the capture's folder.
@@ -199,17 +181,4 @@ pub fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 pub fn answer() -> Value {
     json!({"place": "Crafts/Bag Handles", "type": "template", "name": "Handle v4",
         "fields": {"material": "3 mm leather", "count": null}, "why": "It says so.", "sure": true})
-}
-
-/// Makes the file a program that can be run. A process of its own writes a copy in its place: a file this process has
-/// open for writing is also open in what other tests start meanwhile, and Linux runs no file that is.
-fn make_executable(path: &std::path::Path) {
-    let done = std::process::Command::new("/bin/sh")
-        .args([
-            "-c",
-            "cp \"$0\" \"$0.new\" && chmod 755 \"$0.new\" && mv \"$0.new\" \"$0\"",
-        ])
-        .arg(path)
-        .status();
-    assert!(done.expect("sh runs").success(), "a program");
 }

@@ -1,49 +1,18 @@
-//! Search by words, through `Graph::search`.
+//! Search by words, through `Graph::search_in`.
 
+mod common;
+
+use common::{blob, graph_of, record, search, text, with_field};
 use googletest::prelude::*;
 use std::sync::Arc;
-use typed_graph_core::{BlobInfo, FieldValue, Graph, Number, RecordInput, Ref, SearchOptions, Words};
-
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
+use typed_graph_core::{FieldValue, Graph, Number, RecordInput, Ref, SearchOptions, Words};
 
 fn note(home: usize, name: &str, text: &str) -> RecordInput {
-    RecordInput {
-        blob: Some(BlobInfo {
-            media_type: "text/plain".into(),
-            extension: "txt".into(),
-            size: 0,
-            hash: String::new(),
-        }),
-        text: Some(text.to_owned()),
-        ..record(home, name)
-    }
-}
-
-fn with(mut input: RecordInput, name: &str, value: FieldValue) -> RecordInput {
-    input.fields.insert(name.to_owned(), value);
-    input
-}
-
-fn text(value: &str) -> FieldValue {
-    FieldValue::Text(value.into())
-}
-
-fn graph(records: Vec<RecordInput>) -> Graph {
-    let root = RecordInput {
-        name: "root".into(),
-        ..Default::default()
-    };
-    Graph::load(std::iter::once(root).chain(records).collect())
+    blob(home, name, "txt", "text/plain", Some(text))
 }
 
 fn find(graph: &Graph, words: &str, options: &SearchOptions) -> Vec<String> {
-    let found = graph.search(words, options);
+    let found = search(graph, words, options);
     found.iter().map(|&idx| graph.view(idx, true).path).collect()
 }
 
@@ -65,9 +34,9 @@ fn a_word_is_found_in_the_name_title_aliases_fields_and_text_and_ranked_in_that_
         aliases: Some(vec!["Falcon".into()]),
         ..record(0, "R2")
     };
-    let graph = graph(vec![
+    let graph = graph_of(vec![
         note(0, "R4", "the falcon flew"),
-        with(record(0, "R3"), "note", text("a falcon")),
+        with_field(record(0, "R3"), "note", text("a falcon")),
         in_alias,
         record(0, "Falcon"),
         in_title,
@@ -80,8 +49,8 @@ fn a_word_is_found_in_the_name_title_aliases_fields_and_text_and_ranked_in_that_
 
 #[gtest]
 fn every_word_must_appear_and_the_words_may_be_in_different_parts() {
-    let graph = graph(vec![
-        with(record(0, "Falcon"), "stage", text("heavy")),
+    let graph = graph_of(vec![
+        with_field(record(0, "Falcon"), "stage", text("heavy")),
         record(0, "Falcon heavy"),
         record(0, "Falcon nine"),
         note(0, "Notes", "heavy lifting"),
@@ -103,10 +72,10 @@ fn fields_are_searched_in_lists_and_groups_and_by_every_value_kind() {
         .into_iter()
         .collect(),
     );
-    let graph = graph(vec![
-        with(record(0, "A"), "g", nested),
-        with(record(0, "B"), "d", FieldValue::Date("2026-03-01".into())),
-        with(record(0, "C"), "f", FieldValue::Boolean(true)),
+    let graph = graph_of(vec![
+        with_field(record(0, "A"), "g", nested),
+        with_field(record(0, "B"), "d", FieldValue::Date("2026-03-01".into())),
+        with_field(record(0, "C"), "f", FieldValue::Boolean(true)),
     ]);
 
     expect_eq!(find(&graph, "deep 42", &anywhere()), paths(&["A"]));
@@ -116,7 +85,7 @@ fn fields_are_searched_in_lists_and_groups_and_by_every_value_kind() {
 
 #[gtest]
 fn a_word_matches_inside_another_and_case_and_punctuation_do_not_matter() {
-    let graph = graph(vec![note(0, "A", "Falconry, and FALCON-like birds")]);
+    let graph = graph_of(vec![note(0, "A", "Falconry, and FALCON-like birds")]);
 
     expect_eq!(find(&graph, "falcon", &anywhere()), paths(&["A"]));
     expect_eq!(find(&graph, "falc", &anywhere()), paths(&["A"]));
@@ -127,7 +96,7 @@ fn a_word_matches_inside_another_and_case_and_punctuation_do_not_matter() {
 
 #[gtest]
 fn a_name_that_starts_with_the_word_beats_a_text_that_has_it_and_that_beats_the_inside() {
-    let graph = graph(vec![
+    let graph = graph_of(vec![
         record(0, "Viola"),
         record(0, "Olaf"),
         note(0, "Z", "ola"),
@@ -139,7 +108,7 @@ fn a_name_that_starts_with_the_word_beats_a_text_that_has_it_and_that_beats_the_
 
 #[gtest]
 fn a_word_is_found_across_latin_and_cyrillic_letters() {
-    let graph = graph(vec![
+    let graph = graph_of(vec![
         record(0, "Оладьи"),
         note(0, "Parts", "Viola strings"),
         record(0, "Toy"),
@@ -156,7 +125,7 @@ fn a_word_is_found_across_latin_and_cyrillic_letters() {
 
 #[gtest]
 fn a_text_with_no_word_matches_nothing() {
-    let graph = graph(vec![note(0, "A", "words")]);
+    let graph = graph_of(vec![note(0, "A", "words")]);
 
     expect_eq!(find(&graph, "", &anywhere()), paths(&[]));
     expect_eq!(find(&graph, " ... !! ", &anywhere()), paths(&[]));
@@ -164,10 +133,10 @@ fn a_text_with_no_word_matches_nothing() {
 
 #[gtest]
 fn ties_are_broken_by_path() {
-    let graph = graph(vec![
+    let graph = graph_of(vec![
         record(0, "Zed"),
         record(0, "Ann"),
-        with(record(0, "Mid"), "x", text("zed")),
+        with_field(record(0, "Mid"), "x", text("zed")),
     ]);
 
     expect_eq!(find(&graph, "zed ann", &anywhere()), paths(&[]));
@@ -177,9 +146,9 @@ fn ties_are_broken_by_path() {
 }
 
 fn graph_of_equals() -> Graph {
-    graph(vec![
-        with(record(0, "B2"), "x", text("same")),
-        with(record(0, "A"), "x", text("same")),
+    graph_of(vec![
+        with_field(record(0, "B2"), "x", text("same")),
+        with_field(record(0, "A"), "x", text("same")),
     ])
 }
 
@@ -187,12 +156,12 @@ fn graph_of_equals() -> Graph {
 fn types_keep_the_records_of_any_of_them_compared_by_key() {
     let typed = |name: &str, kind: &str| RecordInput {
         r#type: Some(kind.to_owned()),
-        ..with(record(0, name), "x", text("word"))
+        ..with_field(record(0, name), "x", text("word"))
     };
-    let graph = graph(vec![
+    let graph = graph_of(vec![
         typed("A", "blob"),
         typed("B", "container"),
-        with(record(0, "C"), "x", text("word")),
+        with_field(record(0, "C"), "x", text("word")),
     ]);
 
     let only = |types: &[&str]| SearchOptions {
@@ -211,12 +180,12 @@ fn types_keep_the_records_of_any_of_them_compared_by_key() {
 
 #[gtest]
 fn the_scope_limits_to_the_records_below_and_the_service_tree_is_left_out_unless_asked() {
-    let graph = graph(vec![
+    let graph = graph_of(vec![
         record(0, "Top"),
-        with(record(1, "Inner"), "x", text("needle")),
-        with(record(0, "Outer"), "x", text("needle")),
+        with_field(record(1, "Inner"), "x", text("needle")),
+        with_field(record(0, "Outer"), "x", text("needle")),
         record(0, ".service"),
-        with(record(4, "Hidden"), "x", text("needle")),
+        with_field(record(4, "Hidden"), "x", text("needle")),
     ]);
     let scope = |path: &str, service: bool| SearchOptions {
         scope: Some(graph.resolve(&Ref::parse(path)).expect("the record exists")),
@@ -246,7 +215,7 @@ fn the_scope_limits_to_the_records_below_and_the_service_tree_is_left_out_unless
 
 #[gtest]
 fn a_text_read_from_a_document_is_searched_as_the_records_own() {
-    let graph = graph(vec![record(0, "Scan"), note(0, "Note", "seen by nobody")]);
+    let graph = graph_of(vec![record(0, "Scan"), note(0, "Note", "seen by nobody")]);
     let read = Arc::new(Words::of(["The invoice for the Оладьи"]));
 
     let index = graph.index_words(|idx| (graph.view(idx, true).path == "Scan").then(|| Arc::clone(&read)));

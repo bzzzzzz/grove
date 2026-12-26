@@ -20,4 +20,5 @@ ulid = { workspace = true }
 [dev-dependencies]
 base64 = { workspace = true }
 googletest = { workspace = true }
+grove-testing = { workspace = true }
 tempfile = { workspace = true }

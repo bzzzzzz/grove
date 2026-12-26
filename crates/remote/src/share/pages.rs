@@ -1,12 +1,13 @@
 //! The pages of the extensions here: where each is served, as its own `url` says, and passing requests on to it.
 
-use super::serve::{App, Refused, answer_of_a_page};
+use super::serve::{App, answer_of_a_page, invalid};
 use crate::api::{PATH, PagePath};
 use crate::proxy;
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
+use grove_local::answer::Refused;
 use grove_local::graph_limit::{GRAPHS_HEADER, encode_graphs};
 use grove_pages::app_path::AppPath;
 use std::collections::HashMap;
@@ -95,7 +96,7 @@ pub async fn asset(app: &App, extension: &str, request: Request) -> Result<Respo
 async fn send(app: &App, extension: &str, limit: Option<HeaderValue>, request: Request) -> Result<Response, Refused> {
     let (parts, body) = request.into_parts();
     let path = proxy::text(&parts.headers, PATH).and_then(|path| path.parse::<AppPath>().ok());
-    let path = path.ok_or_else(|| Refused::invalid("the request names no path of the page"))?;
+    let path = path.ok_or_else(|| invalid("the request names no path of the page"))?;
     if app.ports.get(extension).is_none() {
         link(app, extension, &AppPath::default()).await?;
     }

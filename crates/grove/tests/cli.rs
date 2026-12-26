@@ -1,7 +1,5 @@
-mod common;
-
-use common::make_executable;
 use googletest::prelude::*;
+use grove_testing::{make_executable, run_with};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -319,18 +317,8 @@ fn empty_graph() -> TempDir {
 
 /// Runs `grove` on a graph with `input` on stdin.
 fn grove_with_input(dir: &Path, args: &[&str], input: &str) -> Output {
-    let mut child = Command::new(grove_testing::program("grove"))
-        .arg("--graph")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("grove runs");
-    // It fails when a wrong command line has ended `grove` before it read anything, and then the output says so.
-    let _ = child.stdin.take().expect("stdin is piped").write_all(input.as_bytes());
-    child.wait_with_output().expect("grove finishes")
+    let mut grove = Command::new(grove_testing::program("grove"));
+    run_with(grove.arg("--graph").arg(dir).args(args), input)
 }
 
 #[gtest]

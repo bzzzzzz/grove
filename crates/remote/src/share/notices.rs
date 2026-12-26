@@ -3,7 +3,7 @@
 use super::Graph;
 use super::devices::Device;
 use crate::api::{Notice, Notices};
-use grove_local::graph_limit::encode_part;
+use grove_local::graph_limit::record_path;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -64,14 +64,7 @@ fn show(left: Left, device: &Device, graphs: &[Graph]) -> Option<Notice> {
     let graph = match graph {
         None if has_page(&notice.extension) => None,
         None => return None,
-        Some(root) => {
-            let real = root.canonicalize().ok()?;
-            Some(
-                graphs
-                    .iter()
-                    .find(|graph| graph.root.canonicalize().is_ok_and(|root| root == real))?,
-            )
-        }
+        Some(root) => Some(graphs.iter().find(|graph| graph.is_at(&root))?),
     };
     if !has_page(&notice.extension) {
         notice.open = None;
@@ -95,9 +88,6 @@ fn in_reader(graph: &Graph, file: &Path) -> Option<String> {
             file.strip_prefix(root).ok()?.to_path_buf()
         }
     };
-    let path: String = below
-        .iter()
-        .map(|part| format!("/{}", encode_part(&part.to_string_lossy())))
-        .collect();
-    (!path.is_empty()).then(|| format!("/g/{}{path}", encode_part(&graph.name)))
+    let names = below.iter().map(|name| name.to_string_lossy());
+    (!below.as_os_str().is_empty()).then(|| record_path(&graph.name, names))
 }

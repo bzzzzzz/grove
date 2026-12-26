@@ -31,12 +31,7 @@ fn read<T: DeserializeOwned + Default>(home: &Path, name: &str) -> T {
 }
 
 fn write(home: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
-    let folder = folder(home);
-    std::fs::create_dir_all(&folder)?;
-    let mut new = tempfile::NamedTempFile::new_in(&folder)?;
-    serde_json::to_writer(&mut new, value)?;
-    new.persist(folder.join(name)).map_err(|e| e.error)?;
-    Ok(())
+    grove_person::write_whole(&folder(home).join(name), &serde_json::to_vec(value)?)
 }
 
 /// The port of each page, by its name, `classify@home`.

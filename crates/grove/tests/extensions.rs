@@ -1,15 +1,13 @@
 //! `grove extensions`, `grove secret`, and which extensions may use a graph.
 
-mod common;
-
-use common::make_executable;
 use googletest::prelude::*;
+use grove_testing::{Answer, Running, make_executable, run_with};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -18,37 +16,6 @@ const SAYS: &str = r#""api": 1, "title": "T", "about": "A""#;
 
 /// A home with the graphs Life and Papers, a copy of `grove` in `bin`, and a folder `path` that is on the PATH.
 struct Home(TempDir);
-
-struct Answer {
-    code: Option<i32>,
-    out: String,
-    err: String,
-}
-
-impl Answer {
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.out).unwrap_or_else(|e| panic!("{e}: {}{}", self.out, self.err))
-    }
-
-    /// The exit code and the code of the refusal.
-    fn refusal(&self) -> (Option<i32>, String) {
-        let refusal: Value = serde_json::from_str(&self.err).unwrap_or_default();
-        (self.code, refusal["code"].as_str().unwrap_or_default().to_owned())
-    }
-}
-
-/// Stopped when dropped, so a failing test leaves nothing running.
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        // Asked, so that it ends what it runs.
-        if self.0.try_wait().is_ok_and(|status| status.is_none()) {
-            let _ = Command::new("kill").arg(self.0.id().to_string()).status();
-        }
-        let _ = self.0.wait();
-    }
-}
 
 impl Home {
     fn new(config: &str) -> Home {
@@ -130,21 +97,7 @@ echo "$@" >> "$HOME/security-calls"
     }
 
     fn run_as(&self, args: &[&str], chain: Option<&str>, input: &str) -> Answer {
-        let mut child = self
-            .command(args, chain)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("grove runs");
-        // It may refuse without reading it.
-        let _ = child.stdin.take().expect("piped").write_all(input.as_bytes());
-        let output = child.wait_with_output().expect("grove ends");
-        Answer {
-            code: output.status.code(),
-            out: String::from_utf8_lossy(&output.stdout).into_owned(),
-            err: String::from_utf8_lossy(&output.stderr).into_owned(),
-        }
+        run_with(&mut self.command(args, chain), input).into()
     }
 
     /// What `grove extensions` says of this one.

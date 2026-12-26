@@ -29,6 +29,18 @@ pub enum Refusal {
     NoCsrfHeader,
 }
 
+/// What the request's cookies named `name` hold.
+pub fn cookies<'a>(request: &'a HeaderMap, name: &str) -> impl Iterator<Item = &'a str> {
+    request
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .filter(move |(found, _)| *found == name)
+        .map(|(_, value)| value)
+}
+
 impl Sessions {
     /// The sessions of the extension named `extension` on `port`, each good for `good_for` after it starts. The port is
     /// in the cookie's name, since a browser sends a cookie to every port of a host: two servers with one name would
@@ -63,13 +75,7 @@ impl Sessions {
             return Err(Refusal::NoCsrfHeader);
         }
         let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
-        let signed_in = request
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(';'))
-            .filter_map(|pair| pair.trim().split_once('='))
-            .any(|(name, token)| name == self.cookie && live.get(token).is_some_and(|till| *till > now));
+        let signed_in = cookies(request, &self.cookie).any(|token| live.get(token).is_some_and(|till| *till > now));
         if signed_in { Ok(()) } else { Err(Refusal::SignedOut) }
     }
 }

@@ -66,7 +66,7 @@ pub async fn serve(home: &Path, grove: &Grove) -> Result<(), Failure> {
     }
     println!("bringing the pages and notices of other computers");
     tokio::select! {
-        () = super::stopped() => Ok(()),
+        () = grove_local::server::stopped() => Ok(()),
         // None of them ends by itself.
         _ = tasks.join_next() => Err(Failure::Said("something went wrong".to_owned())),
     }

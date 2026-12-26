@@ -1,38 +1,15 @@
 //! Types, fields and values read against declarations, through the public API.
 
+mod common;
+
+use common::{blob, field, record, search, text, typed};
 use googletest::prelude::*;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use typed_graph_core::{
-    BlobInfo, BlobTypes, ByShape, ChildTypes, Content, Declarations, FieldDecl, FieldKind, FieldValue, Graph,
-    MatchRule, Number, QueryOptions, RecordInput, Ref, Rules, SearchOptions, SourceKind, TypeDecl,
+    BlobTypes, ByShape, ChildTypes, Content, Declarations, FieldDecl, FieldKind, FieldValue, Graph, MatchRule, Number,
+    QueryOptions, RecordInput, Ref, Rules, SearchOptions, SourceKind, TypeDecl,
 };
-
-fn record(home: usize, name: &str) -> RecordInput {
-    RecordInput {
-        home: Some(home),
-        name: name.to_owned(),
-        ..Default::default()
-    }
-}
-
-fn blob(home: usize, name: &str, extension: &str, media_type: &str) -> RecordInput {
-    let blob = BlobInfo {
-        media_type: media_type.into(),
-        extension: extension.into(),
-        size: 0,
-        hash: String::new(),
-    };
-    RecordInput {
-        blob: Some(blob),
-        ..record(home, name)
-    }
-}
-
-fn typed(mut input: RecordInput, type_name: &str) -> RecordInput {
-    input.r#type = Some(type_name.to_owned());
-    input
-}
 
 fn declaring(mut input: RecordInput, declares: Declarations) -> RecordInput {
     input.declares = Some(declares);
@@ -59,19 +36,11 @@ fn with_types(types: &[(&str, TypeDecl)]) -> Declarations {
     }
 }
 
-fn field(kind: FieldKind) -> FieldDecl {
-    FieldDecl::of_kind(kind)
-}
-
 fn fields(entries: &[(&str, FieldDecl)]) -> IndexMap<String, FieldDecl> {
     entries
         .iter()
         .map(|(name, decl)| ((*name).to_owned(), decl.clone()))
         .collect()
-}
-
-fn text(value: &str) -> FieldValue {
-    FieldValue::Text(value.into())
 }
 
 fn group(entries: &[(&str, FieldValue)]) -> FieldValue {
@@ -163,8 +132,8 @@ fn a_match_rule_applies_below_its_node_and_not_to_it() {
         ),
         record(0, "Fighting"),
         record(1, "Timeline"),
-        blob(0, "scan", "pdf", "application/pdf"),
-        blob(0, "pic", "png", "image/png"),
+        blob(0, "scan", "pdf", "application/pdf", None),
+        blob(0, "pic", "png", "image/png", None),
         declaring(
             record(0, "Inner"),
             Declarations {
@@ -222,9 +191,9 @@ fn the_parents_children_pick_by_shape_and_media_then_rules_children() {
         root(declares),
         typed(record(0, "P"), "p"),
         record(1, "dir"),
-        blob(1, "a", "md", "text/markdown"),
-        blob(1, "b", "txt", "text/plain"),
-        blob(1, "c", "png", "image/png"),
+        blob(1, "a", "md", "text/markdown", None),
+        blob(1, "b", "txt", "text/plain", None),
+        blob(1, "c", "png", "image/png", None),
         record(0, "Plain"),
         plain_parent,
         record(7, "viaRules"),
@@ -633,11 +602,11 @@ fn content_and_placement_warnings() {
     };
     let graph = Graph::load(vec![
         root(with_types(&[("none", none), ("md", md), ("other", named("o"))])),
-        typed(blob(0, "a", "pdf", "application/pdf"), "none"),
-        typed(blob(0, "b", "pdf", "application/pdf"), "md"),
-        typed(blob(0, "c", "md", "text/markdown"), "md"),
+        typed(blob(0, "a", "pdf", "application/pdf", None), "none"),
+        typed(blob(0, "b", "pdf", "application/pdf", None), "md"),
+        typed(blob(0, "c", "md", "text/markdown", None), "md"),
         record(0, "P"),
-        typed(blob(4, "d", "md", "text/markdown"), "md"),
+        typed(blob(4, "d", "md", "text/markdown", None), "md"),
     ]);
 
     expect_eq!(codes(&graph, "a"), vec!["unexpected_content"]);
@@ -724,7 +693,7 @@ fn only_the_built_in_replaces_gives_the_inverse_replaced_by() -> Result<()> {
         graph.query("where replaced_by is set", &options).or_fail()?,
         Vec::<usize>::new()
     );
-    expect_eq!(graph.search("Old", &SearchOptions::default()).len(), 2);
+    expect_eq!(search(&graph, "Old", &SearchOptions::default()).len(), 2);
     Ok(())
 }
 

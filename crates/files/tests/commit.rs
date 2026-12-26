@@ -1,15 +1,18 @@
 //! The `commit` setting: an `apply` as one git commit, on repositories made in temp folders.
 
+mod common;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use common::{apply, edits, put};
 use googletest::prelude::*;
+use grove_testing::make_executable;
 use serde_json::{Value, json};
-use std::fs;
 use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
-use typed_graph_core::{ApplyOptions, Edit};
-use typed_graph_files::{Capture, Hashes, Written, apply, capture};
+use typed_graph_core::ApplyOptions;
+use typed_graph_files::{Capture, Hashes, Written, capture};
 
 /// A repository whose own config holds an identity, so nothing of the person's is read or changed.
 fn repository() -> TempDir {
@@ -36,12 +39,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("UTF-8")
 }
 
-fn put(root: &Path, path: &str, content: &str) {
-    let full = root.join(path);
-    fs::create_dir_all(full.parent().expect("a parent")).expect("created folders");
-    fs::write(full, content).expect("written file");
-}
-
 /// The graph's files in `at` (`""` for the root), the settings turning `commit` on, committed once.
 fn committed_graph(repo: &Path, at: &str, setting: &str, files: &[(&str, &str)]) {
     let prefix = if at.is_empty() { String::new() } else { format!("{at}/") };
@@ -55,10 +52,6 @@ fn committed_graph(repo: &Path, at: &str, setting: &str, files: &[(&str, &str)])
 }
 
 const ON: &str = "commit = true\n";
-
-fn edits(value: Value) -> Vec<Edit> {
-    serde_json::from_value(value).expect("valid edits")
-}
 
 fn run(root: &Path, value: Value, options: &ApplyOptions) -> Written {
     apply(root, &edits(value), options).expect("applied")
@@ -347,17 +340,4 @@ fn a_capture_is_committed_once_it_is_filed() {
     expect_that!(before, starts_with("Start"));
     expect_eq!(filed.uncommitted, None);
     expect_that!(log(), contains_substring("Books/scan.pdf\nBooks/scan.pdf.toml"));
-}
-
-/// Makes the file a program that can be run. A process of its own writes a copy in its place: a file this process has
-/// open for writing is also open in what other tests start meanwhile, and Linux runs no file that is.
-fn make_executable(path: &std::path::Path) {
-    let done = std::process::Command::new("/bin/sh")
-        .args([
-            "-c",
-            "cp \"$0\" \"$0.new\" && chmod 755 \"$0.new\" && mv \"$0.new\" \"$0\"",
-        ])
-        .arg(path)
-        .status();
-    assert!(done.expect("sh runs").success(), "a program");
 }

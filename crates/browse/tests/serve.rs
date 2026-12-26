@@ -3,15 +3,13 @@
 //! browser, or a page on another site, would.
 
 use googletest::prelude::*;
+use grove_testing::{Killed, free_port};
 use serde_json::{Value, json};
 use std::fs;
-use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn grove() -> PathBuf {
@@ -37,22 +35,6 @@ const BLOCKS: &str = "+++\nstatus = \"x\"\n+++\n# Blocks\n\n````md\n```html\n<p>
 
 /// The start of a PNG, which is all the reader looks at: it sends the bytes as they are.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
-
-/// A port that nothing listens on, and that no other test here gets. Below those the system gives to outgoing
-/// connections, or one of them could take it before the server does.
-fn free_port() -> u16 {
-    static START: LazyLock<u64> = LazyLock::new(|| RandomState::new().build_hasher().finish() % 20_000);
-    static TAKEN: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let next = (*START + TAKEN.fetch_add(1, Ordering::Relaxed)) % 20_000;
-        let port = 10_000 + next as u16;
-        // Asked by connecting: a listener opened here could be inherited by a program another test starts just then,
-        // and would hold the port.
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            return port;
-        }
-    }
-}
 
 impl Home {
     fn new() -> Home {
@@ -111,10 +93,13 @@ impl Home {
             .stderr(out)
             .spawn()
             .expect("the server runs");
-        let mut running = Running { child, log };
+        let mut running = Running {
+            server: Killed(child),
+            log,
+        };
         let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
-            if let Some(status) = running.child.try_wait().expect("a status") {
+            if let Some(status) = running.server.0.try_wait().expect("a status") {
                 panic!("the server ended with {status}: {}", running.log());
             }
             if TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
@@ -224,22 +209,14 @@ fn unchunk(mut body: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Stopped when dropped, so a failing test leaves nothing running.
 struct Running {
-    child: Child,
+    server: Killed,
     log: PathBuf,
 }
 
 impl Running {
     fn log(&self) -> String {
         fs::read_to_string(&self.log).unwrap_or_default()
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -1037,7 +1014,7 @@ fn a_page_is_told_of_each_change_and_leaves_nothing_running() {
     let mut stream = open();
     read_until(&mut stream, ": watching");
     let asked = Instant::now();
-    let _ = Command::new("kill").arg(server.child.id().to_string()).status();
-    server.child.wait().expect("it ends");
+    let _ = Command::new("kill").arg(server.server.0.id().to_string()).status();
+    server.server.0.wait().expect("it ends");
     expect_that!(asked.elapsed(), lt(Duration::from_secs(3)));
 }

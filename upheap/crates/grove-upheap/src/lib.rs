@@ -22,8 +22,7 @@ mod sign_in;
 mod watch;
 
 use clap::{Parser, Subcommand};
-use std::io::{self, Write};
-use std::path::PathBuf;
+use grove_person::{Fault, command};
 
 /// Upheap's server on a graph, for one person. Run it as `grove upheap`.
 #[derive(Debug, Parser)]
@@ -64,14 +63,8 @@ enum Command {
 enum Failure {
     #[error("{0}")]
     Said(String),
-    #[error("{path}: {source}")]
-    Config { path: PathBuf, source: toml::de::Error },
-    #[error("{path}: {fault}")]
-    ConfigFault { path: PathBuf, fault: String },
-    #[error("{path}: {source}")]
-    Io { path: PathBuf, source: io::Error },
-    #[error("cannot run {program}: {source}")]
-    Program { program: String, source: io::Error },
+    #[error(transparent)]
+    Person(#[from] Fault),
     #[error("{}", serve::loggable(.0))]
     Graph(#[from] graph::GraphError),
     #[error(transparent)]
@@ -112,9 +105,7 @@ fn describe() -> serde_json::Value {
 
 /// Runs the command line and returns its exit code: 0 done, 1 anything that stopped it, 2 a wrong command line.
 pub async fn run() -> u8 {
-    // No command for a person.
-    if std::env::args().nth(1).is_some_and(|first| first == "--describe") {
-        println!("{:#}", describe());
+    if command::is_described(describe) {
         return 0;
     }
     let done = match Cli::parse().command {
@@ -125,12 +116,5 @@ pub async fn run() -> u8 {
         Command::Status => ask::status().await,
         Command::Openapi => openapi(),
     };
-    match done {
-        Ok(()) => 0,
-        Err(failure) => {
-            // Nowhere to report a failure to print the error.
-            let _ = writeln!(io::stderr(), "grove upheap: {failure}");
-            1
-        }
-    }
+    command::end("grove upheap", done)
 }

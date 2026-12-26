@@ -6,9 +6,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::{Output, Setup, answer};
 use googletest::prelude::*;
+use grove_testing::read_request;
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -72,32 +72,10 @@ impl Ollama {
 }
 
 fn reply(stream: &TcpStream, status: u16, body: &Value) -> (String, Value) {
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line).expect("a request line");
-    let call = line.split(' ').nth(1).unwrap_or_default().to_owned();
-    let mut length = 0;
-    loop {
-        let mut header = String::new();
-        reader.read_line(&mut header).expect("a header");
-        if header.trim().is_empty() {
-            break;
-        }
-        if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
-            length = value.trim().parse().expect("a length");
-        }
-    }
-    let mut asked = vec![0; length];
-    reader.read_exact(&mut asked).expect("a body");
-    let body = body.to_string();
-    let mut stream = stream;
-    write!(
-        stream,
-        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
-    .expect("a reply");
-    (call, serde_json::from_slice(&asked).expect("JSON"))
+    let asked = read_request(stream);
+    grove_testing::answer(stream, status, &body.to_string());
+    let question = serde_json::from_slice(&asked.body).expect("JSON");
+    (asked.path().to_owned(), question)
 }
 
 fn copy(setup: &Setup, file: &str) {
