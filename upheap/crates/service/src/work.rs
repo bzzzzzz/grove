@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use domain::audit::AuditAction;
-use domain::comment::{Comment, CommentBody};
+use domain::comment::{Comment, CommentBody, MAX_OTHER_ITEMS};
 use domain::device_name::DeviceName;
 use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPriority};
@@ -27,11 +27,13 @@ use domain::{HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, Validatio
 use store::{ConnectionTrait, DatabaseTransaction};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_active, load_items, read_heap, read_item, read_team};
-use crate::agent_heaps::{with_made_heaps, working_set};
+use crate::agent_heaps::{with_made_heaps, working_set, working_set_of};
 use crate::audit::{GoalMetHow, describe_hand_back, describe_reached, describe_watch};
 use crate::auth::TokenSecret;
 use crate::item_writes::{count_live_steps, count_open_questions, move_to_stage};
 use crate::items::{CommentView, OpenRanking, build_comment_views, rank_open_items};
+use crate::sight::Sight;
+use crate::suggestions::contexts_above;
 use crate::waiting::list_gone_blockers;
 use crate::{Principal, ServiceError, Services, commit};
 
@@ -234,8 +236,13 @@ impl Services {
             .await?;
         // The loop claimed, so the agent is heard whether or not a run starts. In a transaction of its own, so it stays
         // when the claim fails.
-        let agent_id = match &agent {
-            Some(name) => {
+        let agent_id = match (principal.worker(), &agent) {
+            // A worker claims as itself, whatever it says.
+            (Some(id), _) => {
+                store::agents::set_last_claim_at(&self.db, id, self.now()).await?;
+                Some(id)
+            }
+            (None, Some(name)) => {
                 let now = self.now();
                 let stamp = self.begin().await?;
                 let id = self
@@ -245,7 +252,7 @@ impl Services {
                 commit(stamp).await?;
                 Some(id)
             }
-            None => None,
+            (None, None) => None,
         };
         let txn = self.begin().await?;
         // Read again, as the heaps were chosen before the transaction.
@@ -330,6 +337,7 @@ impl Services {
             )
         };
         store::runs::insert_run(&txn, &run).await?;
+        let saw = contexts_above(&txn, &work.heap).await?;
         commit(txn).await?;
         work.runs += 1;
         work.started = true;
@@ -342,7 +350,7 @@ impl Services {
             agent_id = agent_id.map(|id| id.to_string()),
             "run started"
         );
-        let run_token = Some(self.issue_run_token(run.id));
+        let run_token = Some(self.issue_run_token(principal, run.id, saw)?);
         Ok(ClaimView {
             run: Some(RunView { run, work }),
             run_token,
@@ -625,6 +633,13 @@ impl Services {
             .ok_or(ServiceError::NotFound)?;
         let item = read_item(&txn, turn.item_id).await?;
         let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        if let Some(agent_id) = principal.worker() {
+            // It sees more heaps than it takes work from.
+            let own = working_set_of(&txn, principal.user_id, Some(agent_id)).await?;
+            if !own.iter().any(|one| one.id == heap.id) {
+                return Err(ServiceError::NotFound);
+            }
+        }
         let watch = store::turns::find_open_turn(&txn, item.id)
             .await?
             .filter(|open| open.id == turn_id)
@@ -814,7 +829,7 @@ impl Services {
                     .into_iter()
                     .filter(|comment| is_unshown_by(&run, comment))
                     .collect();
-                shown = build_comment_views(&txn, unshown).await?;
+                shown = build_comment_views(&txn, principal, run.item_id, unshown).await?;
                 if highest > run.comments_shown {
                     store::runs::set_run_comments_shown(&txn, run.id, highest).await?;
                 }
@@ -936,6 +951,31 @@ impl Services {
         self.check_run_item(txn, principal, item.id, Some(item), now).await
     }
 
+    /// [`Self::check_run_write`] for a comment, which a run also adds to other items that it sees, at most
+    /// [`MAX_OTHER_ITEMS`] of them.
+    pub(crate) async fn check_run_comment(
+        &self,
+        txn: &impl ConnectionTrait,
+        principal: Principal,
+        item_id: ItemId,
+        now: Timestamp,
+    ) -> Result<(), ServiceError> {
+        let Some(run_id) = principal.run else {
+            return Ok(());
+        };
+        let (run, _) = find_own_run(txn, principal, run_id).await?;
+        self.ensure_live(txn, &run, now).await?;
+        if run.item_id != item_id {
+            let others = store::comments::list_items_commented_in_run(txn, run.id).await?;
+            let others: Vec<ItemId> = others.into_iter().filter(|id| *id != run.item_id).collect();
+            if !others.contains(&item_id) && others.len() >= MAX_OTHER_ITEMS {
+                return Err(RunError::Forbidden(RunForbidden::CommentOnMore).into());
+            }
+        }
+        store::runs::touch_run(txn, run.id, now).await?;
+        Ok(())
+    }
+
     async fn check_run_item(
         &self,
         txn: &impl ConnectionTrait,
@@ -1042,7 +1082,12 @@ impl Services {
     /// The open turn `run` belongs to, if the run is live: it hasn't ended, was heard from within the lapse, and its
     /// turn is still open. Otherwise [`RunError::Over`]. A run in an archived heap is over, as archiving took its turn
     /// back.
-    async fn ensure_live(&self, txn: &impl ConnectionTrait, run: &Run, now: Timestamp) -> Result<Turn, ServiceError> {
+    pub(crate) async fn ensure_live(
+        &self,
+        txn: &impl ConnectionTrait,
+        run: &Run,
+        now: Timestamp,
+    ) -> Result<Turn, ServiceError> {
         if !run.is_live(now) {
             return Err(RunError::Over.into());
         }
@@ -1102,7 +1147,10 @@ impl Services {
         agent: Option<&str>,
     ) -> Result<Vec<QueueHeap>, ServiceError> {
         let named = parse_heap_refs(refs)?;
-        let agent_heaps = working_set(&self.db, principal.user_id, agent).await?;
+        let agent_heaps = match principal.worker() {
+            Some(agent_id) => working_set_of(&self.db, principal.user_id, Some(agent_id)).await?,
+            None => working_set(&self.db, principal.user_id, agent).await?,
+        };
         let given = if named.is_empty() {
             agent_heaps
         } else {
@@ -1172,7 +1220,7 @@ impl Services {
             .collect();
         let questions = store::questions::list_open_questions_on_open_items(db, &heap_ids).await?;
         let with_question: HashSet<ItemId> = questions.iter().map(|(_, question)| question.item_id).collect();
-        let gone = list_gone_blockers(db, &heap_ids).await?;
+        let gone = list_gone_blockers(db, &heap_ids, &Sight::Everything).await?;
         let waiting_heap: HashMap<ItemId, HeapId> = questions
             .iter()
             .map(|(heap_id, question)| (question.item_id, *heap_id))
@@ -1368,7 +1416,8 @@ pub(crate) async fn wrong_item(db: &impl ConnectionTrait, run: &Run) -> Result<S
 }
 
 /// The run `run_id` as the caller's, with the heap of its item. Fails with [`ServiceError::NotFound`] unless the caller
-/// made the run.
+/// made the run. A worker has the runs it claimed, also in a heap that left its set since, so that it can end them. A
+/// request made in a run or its review has that run alone, and not the person's others.
 pub(crate) async fn find_own_run(
     db: &impl ConnectionTrait,
     principal: Principal,
@@ -1377,7 +1426,15 @@ pub(crate) async fn find_own_run(
     let run = store::runs::find_run(db, run_id)
         .await?
         .filter(|run| run.user_id == principal.user_id)
+        .filter(|run| principal.run.or(principal.review).is_none_or(|own| own == run.id))
         .ok_or(ServiceError::NotFound)?;
+    let mut principal = principal;
+    if let Some(agent_id) = principal.worker() {
+        if run.agent_id != Some(agent_id) {
+            return Err(ServiceError::NotFound);
+        }
+        principal.sees = crate::Sees::Everything;
+    }
     let item = read_item(db, run.item_id).await?;
     let heap = authorize_heap(db, principal, item.heap_id).await?;
     Ok((run, heap))

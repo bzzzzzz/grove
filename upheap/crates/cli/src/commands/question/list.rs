@@ -4,7 +4,8 @@
 //! One `GET /me/waiting`, and `GET /me` to check the heap `--heap` names, as the server can't filter by heap. Rows
 //! that carry no question (stuck turns, gone blockers, kinds this client doesn't know) are left out, since `question
 //! reply` can't act on them. A footer counts the gone blockers and names `item list --blocker gone`, which lists
-//! them, and another counts the rest, which the web app's Waiting for me page shows. The default heap
+//! them, and others count the rest and the changes agents suggest to heaps, which the web app's Waiting for me page
+//! shows. The default heap
 //! is not applied: the point is the view across heaps. `--json` prints the server's body, so `--heap`, which filters
 //! it here, doesn't go with it.
 
@@ -126,6 +127,25 @@ pub async fn run_list(args: ListArgs, app: &App, out: &mut Output) -> Result<(),
     if others > 0 {
         out.line(&format!(
             "Also waiting, on the web app's Waiting for me page: {others} more, such as stuck turns."
+        ))?;
+    }
+    let suggested = waiting
+        .value
+        .suggestions
+        .iter()
+        .filter(|suggestion| {
+            only.as_ref()
+                .is_none_or(|only| suggestion.heap.team_slug == only.team && suggestion.heap.slug == only.heap)
+        })
+        .count();
+    if suggested > 0 {
+        let changes = if suggested == 1 {
+            "1 change an agent suggests to a heap".to_owned()
+        } else {
+            format!("{suggested} changes agents suggest to heaps")
+        };
+        out.line(&format!(
+            "Also waiting, on the web app's Waiting for me page: {changes}."
         ))?;
     }
     let returned = waiting.value.rows.len();

@@ -11,6 +11,8 @@ use domain::text::Name;
 use domain::{HeapId, ItemId, TeamId};
 use store::ConnectionTrait;
 
+use crate::access::authorize_team;
+use crate::sight::Sight;
 use crate::{Principal, ServiceError, Services};
 
 /// How many `-2`, `-3`… suffixes are tried before a derived handle counts as taken.
@@ -37,8 +39,10 @@ impl Services {
         heap: &Handle,
     ) -> Result<HeapRef, ServiceError> {
         let team_id = resolve_team(&self.db, principal, team).await?;
+        let sight = Sight::of(&self.db, principal).await?;
         let heap = store::heaps::find_heap_by_slug(&self.db, team_id, heap)
             .await?
+            .filter(|heap| sight.has_heap(heap.id))
             .ok_or(ServiceError::NotFound)?;
         Ok(HeapRef {
             team_id,
@@ -79,9 +83,7 @@ async fn find_membership(
     let team = store::teams::find_team_by_slug(db, slug)
         .await?
         .ok_or(ServiceError::NotFound)?;
-    store::teams::find_membership(db, team.id, principal.user_id)
-        .await?
-        .ok_or(ServiceError::NotFound)
+    authorize_team(db, principal, team.id).await
 }
 
 /// A free slug for a new team called `name`: made from the name, with the first of `-2`, `-3`… that no team or

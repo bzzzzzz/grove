@@ -23,7 +23,9 @@ use domain::turn::{
 };
 use domain::user::User;
 use domain::validation::Field;
-use domain::{Duration, HeapId, ItemId, StepId, TagId, TeamId, Timestamp, TurnId, UserId, ValidationError, Version};
+use domain::{
+    Duration, HeapId, ItemId, RunId, StepId, TagId, TeamId, Timestamp, TurnId, UserId, ValidationError, Version,
+};
 use store::{ConnectionTrait, StoreError};
 
 pub use store::items::ClosedCursor;
@@ -35,6 +37,7 @@ use crate::documents::{DocumentView, build_document_views};
 use crate::error::check_version;
 use crate::heaps::WeightsChange;
 use crate::item_writes::{commit_if_in_run, commit_item_view};
+use crate::sight::{Sight, Viewable};
 use crate::work::{split_in_turn, wrong_item};
 use crate::{Principal, RandomSource, ServiceError, Services, commit, cut_page};
 
@@ -211,6 +214,8 @@ pub struct CommentView {
     pub comment: Comment,
     /// Who wrote it. `None` only if the user can't be found, which users never being deleted rules out.
     pub created_by: Option<User>,
+    /// The item whose run wrote it, when that is another one than it is on and the caller may see it.
+    pub from: Option<ItemOrigin>,
 }
 
 /// A turn of an item with the users who held and ended it.
@@ -347,7 +352,8 @@ impl Services {
         if view.children == ChildrenMode::Direct {
             return self.list_ranked_with_children(principal, heap, as_of, now, view).await;
         }
-        self.rank_heap_list(heap, as_of, now, view).await
+        let sight = Sight::of(&self.db, principal).await?;
+        self.rank_heap_list(&sight, heap, as_of, now, view).await
     }
 
     /// The time a list ranks at: `requested_as_of` unless it's in the future or more than [`MAX_AS_OF_AGE`] old, then
@@ -362,6 +368,7 @@ impl Services {
     /// worked out at.
     pub(crate) async fn rank_heap_list(
         &self,
+        sight: &Sight,
         heap: Heap,
         as_of: Timestamp,
         now: Timestamp,
@@ -369,24 +376,26 @@ impl Services {
     ) -> Result<RankedList, ServiceError> {
         let open = rank_open_items(&self.db, &heap, as_of, now).await?;
         ensure_view_in_heap(&open.tags, view)?;
-        self.show_ranking(heap, as_of, now, view, open).await
+        self.show_ranking(sight, heap, as_of, now, view, open).await
     }
 
     /// [`rank_heap_list`](Self::rank_heap_list) without checking that the view's tags belong to `heap`, for a heap ranked under the view of another.
     pub(crate) async fn rank_heap_list_unchecked(
         &self,
+        sight: &Sight,
         heap: Heap,
         as_of: Timestamp,
         now: Timestamp,
         view: &ListView,
     ) -> Result<RankedList, ServiceError> {
         let open = rank_open_items(&self.db, &heap, as_of, now).await?;
-        self.show_ranking(heap, as_of, now, view, open).await
+        self.show_ranking(sight, heap, as_of, now, view, open).await
     }
 
     /// The heap's `open` ranking, filtered, grouped and sorted as `view` says.
     async fn show_ranking(
         &self,
+        sight: &Sight,
         heap: Heap,
         as_of: Timestamp,
         now: Timestamp,
@@ -412,7 +421,7 @@ impl Services {
         };
         let mut blockers = blocker_summaries(&self.db, &items).await?;
         blockers.extend(blocker_summaries(&self.db, &to_come).await?);
-        let gone = gone_blockers(&self.db, items.iter().chain(&to_come), &blockers).await?;
+        let gone = gone_blockers(&self.db, items.iter().chain(&to_come), &blockers, sight).await?;
 
         // The agent filters need every item's open turn and questions, listed or not. Nothing waits, and no agent has
         // anything, in an archived heap, so its items need no read.
@@ -645,7 +654,7 @@ impl Services {
         let heap_tags = store::tags::list_tags(&self.db, heap_id).await?;
         let users = load_item_users(&self.db, &items).await?;
         let item_ids: Vec<ItemId> = items.iter().map(|item| item.id).collect();
-        let viewable = viewable_teams(&self.db, principal.user_id).await?;
+        let viewable = Viewable::of(&self.db, principal).await?;
         let made_items = store::items::list_items_made_from(&self.db, &item_ids).await?;
         let mut made = made_from_by_origin(&self.db, &viewable, &made_items).await?;
         let mut made_steps = made_steps_by_origin(
@@ -840,7 +849,7 @@ impl Services {
         };
         let created_by = store::users::find_user(&txn, principal.user_id).await?;
         let blocked_by = find_blocker(&txn, &item).await?;
-        let origin = find_origin(&txn, principal.user_id, &item).await?;
+        let origin = find_origin(&txn, principal, &item).await?;
         commit(txn).await?;
 
         tracing::info!(
@@ -948,7 +957,7 @@ impl Services {
     pub async fn find_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let item = read_item(&self.db, item_id).await?;
         let heap = authorize_heap(&self.db, principal, item.heap_id).await?;
-        read_item_view(&self.db, &heap, principal.user_id, item, self.now()).await
+        read_item_view(&self.db, &heap, principal, item, self.now()).await
     }
 
     /// Applies a partial edit if the item is still at version `expected`. New tags must belong to the item's
@@ -991,7 +1000,7 @@ impl Services {
             check_blocker(&txn, &current, blocker).await?;
         }
         let Some(edited) = edited else {
-            let view = read_item_view(&txn, &heap, principal.user_id, current, now).await?;
+            let view = read_item_view(&txn, &heap, principal, current, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
@@ -1209,7 +1218,7 @@ impl ItemChildren {
 /// see reads as none, as one that is gone does, so a heap's existence isn't shown to people outside it.
 async fn find_origin(
     db: &impl ConnectionTrait,
-    viewer: UserId,
+    viewer: Principal,
     item: &Item,
 ) -> Result<Option<ItemOrigin>, ServiceError> {
     let Some(origin_id) = item.origin_id else {
@@ -1221,7 +1230,7 @@ async fn find_origin(
 /// The item `item_id` with its heap and team, when it exists and `viewer` may view that heap; none otherwise.
 pub(crate) async fn find_viewable_item(
     db: &impl ConnectionTrait,
-    viewer: UserId,
+    viewer: Principal,
     item_id: ItemId,
 ) -> Result<Option<ItemOrigin>, ServiceError> {
     let Some(origin) = store::items::find_item(db, item_id).await? else {
@@ -1230,8 +1239,7 @@ pub(crate) async fn find_viewable_item(
     let Some(heap) = store::heaps::find_heap(db, origin.heap_id).await? else {
         return Ok(None);
     };
-    let may_view = store::teams::find_membership(db, heap.team_id, viewer).await?.is_some();
-    if !may_view {
+    if !Viewable::of(db, viewer).await?.has(&heap) {
         return Ok(None);
     }
     let team = read_team(db, heap.team_id).await?;
@@ -1246,7 +1254,7 @@ pub(crate) async fn find_viewable_item(
 pub(crate) async fn read_item_view(
     db: &impl ConnectionTrait,
     heap: &Heap,
-    viewer: UserId,
+    viewer: Principal,
     item: Item,
     now: Timestamp,
 ) -> Result<ItemView, ServiceError> {
@@ -1259,7 +1267,7 @@ pub(crate) async fn read_item_view(
 pub(crate) async fn build_item_view(
     db: &impl ConnectionTrait,
     heap: &Heap,
-    viewer: UserId,
+    viewer: Principal,
     item: Item,
     children: ItemChildren,
     now: Timestamp,
@@ -1287,16 +1295,18 @@ pub(crate) async fn build_item_view(
     let open_turn = turn.as_ref().map(|_| OpenTurn { stuck });
     let allowance = item_allowance(&item, heap, open_turn, latest.as_ref(), now);
     let tags = load_heap_tags(db, item.heap_id, &item.tags).await?;
+    let viewable = Viewable::of(db, viewer).await?;
     let blocker = find_blocker(db, &item).await?;
     let blocker_gone = match &blocker {
         Some(blocker) => {
             let blockers = HashMap::from([(blocker.id, blocker.clone())]);
-            gone_blockers(db, [&item], &blockers).await?.remove(&item.id)
+            gone_blockers(db, [&item], &blockers, &viewable.sight)
+                .await?
+                .remove(&item.id)
         }
         None => None,
     };
     let blocked_by = named_blocker(blocker, blocker_gone.as_ref());
-    let viewable = viewable_teams(db, viewer).await?;
     let became = made_from_by_origin(
         db,
         &viewable,
@@ -1339,7 +1349,7 @@ pub(crate) async fn build_item_view(
             continue;
         };
         let (heap, team) = heap_with_team(db, &mut heaps, note.heap_id).await?;
-        if !viewable.contains(&team.id) {
+        if !viewable.has(&heap) {
             continue;
         }
         step_origins.insert(step.number, ItemOrigin { item: note, heap, team });
@@ -1379,7 +1389,7 @@ pub(crate) async fn build_item_view(
         .map(|(run, _)| run.started_at)
         .max();
     let questions = build_question_views(db, heap, &item, questions, last_ended_run_start).await?;
-    let comments = build_comment_views(db, comments).await?;
+    let comments = build_comment_views(db, viewer, item.id, comments).await?;
     let documents = build_document_views(db, item.id).await?;
     let runs = runs.into_iter().map(|(run, goal)| ItemRunView { run, goal }).collect();
     let origin = find_origin(db, viewer, &item).await?;
@@ -1552,13 +1562,24 @@ async fn build_question_views(
 /// ([`domain::comment::MAX_COMMENTS`]) and so are the people who write them.
 pub(crate) async fn build_comment_views(
     db: &impl ConnectionTrait,
+    viewer: Principal,
+    item_id: ItemId,
     comments: Vec<Comment>,
 ) -> Result<Vec<CommentView>, ServiceError> {
     let users = load_users(db, &comments.iter().map(|comment| comment.created_by).collect()).await?;
+    let runs: BTreeSet<RunId> = comments.iter().filter_map(|comment| comment.run_id).collect();
+    let runs: Vec<RunId> = runs.into_iter().collect();
+    let mut from: HashMap<RunId, ItemOrigin> = HashMap::new();
+    for run in store::runs::list_runs_of_other_items(db, item_id, &runs).await? {
+        if let Some(origin) = find_viewable_item(db, viewer, run.item_id).await? {
+            from.insert(run.id, origin);
+        }
+    }
     Ok(comments
         .into_iter()
         .map(|comment| CommentView {
             created_by: pick_user(&users, Some(comment.created_by)),
+            from: comment.run_id.and_then(|run_id| from.get(&run_id).cloned()),
             comment,
         })
         .collect())
@@ -1722,12 +1743,13 @@ async fn find_blocker(db: &impl ConnectionTrait, item: &Item) -> Result<Option<I
 /// How the blocker of each of `items` whose blocker is gone stopped holding it, by the blocked item's ID, with the
 /// heap a moved blocker is in now. `blockers` holds their blockers by ID ([`blocker_summaries`]). A blocker in
 /// another team than the item it blocks is gone as moved whatever its state, and has no heap here
-/// ([`GoneBlocker::other_team`]); callers show no blocker for it. The heaps blockers moved to are few, as a team has
+/// ([`GoneBlocker::other_team`]); callers show no blocker for it. One in a heap out of `sight` counts the same. The heaps blockers moved to are few, as a team has
 /// few heaps, and are read once each.
 pub(crate) async fn gone_blockers<'a>(
     db: &impl ConnectionTrait,
     items: impl IntoIterator<Item = &'a Item>,
     blockers: &HashMap<ItemId, ItemSummary>,
+    sight: &Sight,
 ) -> Result<HashMap<ItemId, GoneBlocker>, ServiceError> {
     let blocked: Vec<(&Item, &ItemSummary)> = items
         .into_iter()
@@ -1758,7 +1780,7 @@ pub(crate) async fn gone_blockers<'a>(
                 ));
             }
             let (own, theirs) = (heaps.get(&item.heap_id)?, heaps.get(&blocker.heap_id)?);
-            let gone = if own.team_id == theirs.team_id {
+            let gone = if own.team_id == theirs.team_id && sight.has_heap(theirs.id) {
                 GoneBlocker {
                     how: item.blocker_gone(blocker)?,
                     moved_to: Some(theirs.clone()),
@@ -1846,21 +1868,12 @@ pub(crate) async fn blocker_summaries(
     Ok(found)
 }
 
-/// The teams `viewer` may view heaps in.
-async fn viewable_teams(db: &impl ConnectionTrait, viewer: UserId) -> Result<HashSet<TeamId>, ServiceError> {
-    Ok(store::teams::list_teams_for_user(db, viewer)
-        .await?
-        .into_iter()
-        .map(|team| team.id)
-        .collect())
-}
-
 /// `made`, the items split from other items, grouped under the item each was made from, in the order given, each with
 /// the heap it is in now and that heap's team. An item moved to a team not in `viewable` is left out. The heaps are
 /// read once each: a page has a handful of them.
 pub(crate) async fn made_from_by_origin(
     db: &impl ConnectionTrait,
-    viewable: &HashSet<TeamId>,
+    viewable: &Viewable,
     made: &[Item],
 ) -> Result<HashMap<ItemId, Vec<MadeItem>>, ServiceError> {
     let mut heaps = HashMap::new();
@@ -1870,7 +1883,7 @@ pub(crate) async fn made_from_by_origin(
             continue;
         };
         let (heap, team) = heap_with_team(db, &mut heaps, item.heap_id).await?;
-        if !viewable.contains(&team.id) {
+        if !viewable.has(&heap) {
             continue;
         }
         grouped.entry(origin).or_default().push(MadeItem {
@@ -1886,7 +1899,7 @@ pub(crate) async fn made_from_by_origin(
 /// each with the heap its task is in now and that heap's team. A task in a team not in `viewable` is left out.
 pub(crate) async fn made_steps_by_origin(
     db: &impl ConnectionTrait,
-    viewable: &HashSet<TeamId>,
+    viewable: &Viewable,
     made: &[(Step, ItemSummary)],
 ) -> Result<HashMap<ItemId, Vec<MadeStep>>, ServiceError> {
     let mut heaps = HashMap::new();
@@ -1896,7 +1909,7 @@ pub(crate) async fn made_steps_by_origin(
             continue;
         };
         let (heap, team) = heap_with_team(db, &mut heaps, task.heap_id).await?;
-        if !viewable.contains(&team.id) {
+        if !viewable.has(&heap) {
             continue;
         }
         grouped.entry(origin).or_default().push(MadeStep {
@@ -1915,7 +1928,7 @@ pub(crate) async fn made_steps_by_origin(
 /// A heap of a team not in `viewable` is left out.
 pub(crate) async fn made_heaps_by_origin(
     db: &impl ConnectionTrait,
-    viewable: &HashSet<TeamId>,
+    viewable: &Viewable,
     made: Vec<Heap>,
 ) -> Result<HashMap<ItemId, Vec<MadeHeap>>, ServiceError> {
     let mut teams: HashMap<TeamId, Team> = HashMap::new();
@@ -1924,7 +1937,7 @@ pub(crate) async fn made_heaps_by_origin(
         let Some(origin) = heap.origin_id else {
             continue;
         };
-        if !viewable.contains(&heap.team_id) {
+        if !viewable.has(&heap) {
             continue;
         }
         let team = match teams.entry(heap.team_id) {

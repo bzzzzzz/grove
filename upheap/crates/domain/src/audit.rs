@@ -16,6 +16,8 @@ coded_enum! {
         HeapArchived = "heap_archived",
         HeapUnarchived = "heap_unarchived",
         HeapParentChanged = "heap_parent_changed",
+        HeapChangeSuggested = "heap_change_suggested",
+        HeapSuggestionDismissed = "heap_suggestion_dismissed",
         HeapPriorityChanged = "heap_priority_changed",
         DefaultHeapChanged = "default_heap_changed",
         ItemOpeningChanged = "item_opening_changed",

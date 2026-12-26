@@ -43,6 +43,8 @@ pub enum ApiError {
     CsrfHeaderMissing,
     /// The `Authorization` header holds no bearer token, or one that is unknown, expired or revoked.
     BearerRejected,
+    /// A worker, or a run it claimed, asked for what isn't theirs to ask.
+    WorkerForbidden,
     NoSuchRoute,
     /// An uploaded image is over the server's limit.
     ImageTooLarge,
@@ -146,6 +148,12 @@ fn classify(err: &ApiError) -> Classified {
             "The access token is invalid, expired or revoked",
             Category::Permission,
         ),
+        ApiError::WorkerForbidden => simple(
+            StatusCode::FORBIDDEN,
+            "worker_forbidden",
+            "A worker can't do this: only the person can, with their own sign-in",
+            Category::Permission,
+        ),
         ApiError::NoSuchRoute => simple(StatusCode::NOT_FOUND, "not_found", "Not found", Category::Permission),
         ApiError::ImageTooLarge => Classified {
             field: Some(Field::Image.as_str()),
@@ -220,6 +228,11 @@ fn classify_service(err: &ServiceError) -> Classified {
             simple(StatusCode::CONFLICT, "heap_needs_parent", Category::Conflict)
         }
         ServiceError::RootHeapFixed => simple(StatusCode::CONFLICT, "root_heap_fixed", Category::Conflict),
+        ServiceError::NothingSuggested => {
+            simple(StatusCode::UNPROCESSABLE_ENTITY, "nothing_suggested", Category::Caller)
+        }
+        ServiceError::SuggestionEnded => simple(StatusCode::CONFLICT, "suggestion_ended", Category::Conflict),
+        ServiceError::SuggestionConflict => simple(StatusCode::CONFLICT, "suggestion_conflict", Category::Conflict),
         ServiceError::HeapHasDescendants { heaps } => Classified {
             descendants: Some(heaps.iter().map(HeapSummaryDto::from).collect()),
             ..simple(StatusCode::CONFLICT, "heap_has_descendants", Category::Conflict)
@@ -338,6 +351,13 @@ fn classify_service(err: &ServiceError) -> Classified {
         ServiceError::WatchOver => simple(StatusCode::CONFLICT, "watch_over", Category::Conflict),
         ServiceError::Run(RunError::CostRecorded) => {
             simple(StatusCode::CONFLICT, "run_cost_recorded", Category::Conflict)
+        }
+        ServiceError::Run(RunError::NotInRun) => simple(StatusCode::CONFLICT, "not_in_run", Category::Caller),
+        ServiceError::Run(RunError::Forbidden(RunForbidden::CommentOnMore)) => {
+            simple(StatusCode::FORBIDDEN, "run_comment_on_more", Category::Permission)
+        }
+        ServiceError::Run(RunError::Forbidden(RunForbidden::SuggestElsewhere)) => {
+            simple(StatusCode::FORBIDDEN, "run_suggest_elsewhere", Category::Permission)
         }
         // Every refusal of a run has a code of its own, and this one names the run's item in a field, so the CLI's
         // hint never has to read a message.

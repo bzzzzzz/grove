@@ -14,6 +14,9 @@ use std::fs::Permissions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+/// The version of Grove, which all its programs are released with.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Why something of the person's can't be read or kept.
 #[derive(Debug, thiserror::Error)]
 pub enum Fault {

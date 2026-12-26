@@ -24,6 +24,7 @@ mod tags;
 mod teams;
 mod turns;
 mod work;
+mod workers;
 
 use api_types::list_view::{BlockedLayoutDto, ChildrenModeDto, RemindersModeDto, SortDto, StateModeDto};
 use api_types::turns::AgentStateDto;
@@ -70,6 +71,7 @@ pub struct AppState {
         (name = "heaps", description = "Creating, renaming and archiving heaps"),
         (name = "audit", description = "The history of a heap or a team"),
         (name = "work", description = "The agent's queue and its runs. An agent writes inside a run by sending the run's ID in an `Upheap-Run` header: it may then set an item's context, make it a task, start it, change its steps, ask questions and add comments, on the run's own item only. Every other write is refused, with a code that starts with `run_`."),
+        (name = "workers", description = "Agent loops on other machines, each let in with a token of its own. With it a loop may only do what a loop does: every other request is refused with `worker_forbidden`. A run that a worker claimed reads the heap of its item, the heaps above it, those beside it and those under these; every other is to it as one that doesn't exist."),
     )
 )]
 struct ApiDoc;
@@ -88,7 +90,13 @@ impl utoipa::Modify for SessionCookieScheme {
 
 /// Routes that take `SessionUser`, the cookie only: the bearer scheme is not added to them. `the_bearer_scheme_is_offered_exactly_where_a_token_is_taken` in the access control
 /// tests fails when this list and the handlers disagree.
-const SESSION_ONLY_PATHS: &[&str] = &["/api/v1/me/personal-tokens", "/api/v1/me/personal-tokens/{id}"];
+const SESSION_ONLY_PATHS: &[&str] = &[
+    "/api/v1/me/personal-tokens",
+    "/api/v1/me/personal-tokens/{id}",
+    "/api/v1/me/worker-tokens",
+    "/api/v1/workers/waiting/{code}",
+    "/api/v1/workers/waiting/{code}/let-in",
+];
 
 /// Declares the bearer scheme, and offers it beside the session cookie wherever an operation takes the cookie,
 /// since [`extract::CurrentUser`] takes either. The paths in [`SESSION_ONLY_PATHS`] are left as they say. Run on the finished
@@ -129,7 +137,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         .merge(auth::routes())
         .merge(me::personal_tokens::routes())
         .merge(me::history::routes());
-    let v1 = v1.merge(turns::routes()).merge(work::routes());
+    let v1 = v1.merge(turns::routes()).merge(work::routes()).merge(workers::routes());
     let v1 = v1
         .merge(me::routes())
         .merge(due_choices::routes())

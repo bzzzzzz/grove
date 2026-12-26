@@ -145,12 +145,18 @@ pub enum Field {
     Goal,
     /// Where an item stands with the agents, in a list filter; or the name of the agent a claim names.
     Agent,
+    /// How long a token lasts.
+    ExpiresIn,
     /// The heaps an agent asks the queue about.
     Heaps,
     /// What a run says it reached.
     Result,
     /// Why a run handed the turn back.
     Reason,
+    /// Why an agent suggests a change to a heap.
+    Why,
+    /// Why the person dismissed a suggested change.
+    Because,
     /// The links a run reached with.
     Links,
     /// What a run cost, in US dollars.
@@ -217,9 +223,12 @@ impl Field {
             Self::Reach => "reach",
             Self::Goal => "goal",
             Self::Agent => "agent",
+            Self::ExpiresIn => "expires_in",
             Self::Heaps => "heaps",
             Self::Result => "result",
             Self::Reason => "reason",
+            Self::Why => "why",
+            Self::Because => "because",
             Self::Links => "links",
             Self::CostUsd => "cost_usd",
             Self::Link => "link",

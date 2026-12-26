@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::comment::CommentNumber;
+use crate::comment::{CommentNumber, MAX_OTHER_ITEMS};
 use crate::handle::{Handle, ItemKey};
 use crate::heap::Heap;
 use crate::ids::coded_enum;
@@ -423,6 +423,9 @@ pub enum RunError {
     /// A write in a review that hasn't started, has finished, or ran past its grant.
     #[error("This review is over.")]
     ReviewOver,
+    /// A change suggested by a person, who can make it.
+    #[error("Only an agent's run suggests a change to a heap. Make it yourself with `upheap heap edit`.")]
+    NotInRun,
     /// A write in a run names an item other than the run's.
     #[error("This run is for item {key}.")]
     WrongItem { key: ItemKey },
@@ -484,6 +487,10 @@ pub enum RunForbidden {
     NeedAboveRunItem { highest: Need },
     /// A block on an item that no run of this turn made from the run's item.
     BlockerNotMade,
+    /// A comment on one more item than [`MAX_OTHER_ITEMS`] besides its own.
+    CommentOnMore,
+    /// A change suggested to a heap that is neither its item's nor above that.
+    SuggestElsewhere,
 }
 
 impl fmt::Display for RunForbidden {
@@ -507,6 +514,10 @@ impl fmt::Display for RunForbidden {
                 highest.code()
             ),
             Self::BlockerNotMade => f.write_str("An agent sets blocks only among the items it made in this turn."),
+            Self::CommentOnMore => write!(f, "A run comments on at most {MAX_OTHER_ITEMS} items besides its own."),
+            Self::SuggestElsewhere => {
+                f.write_str("A run suggests changes to the heap of its item and to the heaps above that.")
+            }
         }
     }
 }

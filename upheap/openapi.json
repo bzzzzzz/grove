@@ -367,6 +367,59 @@
         ]
       }
     },
+    "/api/v1/me/agents/{agent}/worker": {
+      "delete": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "Signs out the worker that is let in under this agent's name: its token, and those of its runs, stop working at once.\nThe agent and its heaps stay. Succeeds when no worker is.",
+        "operationId": "sign_worker_out",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "The agent's name, percent-encoded",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out, or none was let in"
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf_header_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/audit": {
       "get": {
         "tags": [
@@ -1232,7 +1285,7 @@
         "tags": [
           "me"
         ],
-        "summary": "What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is\nstuck, and the blocked items whose blocker was closed (as won't do, or as done before it could free them) or moved\nto another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the\nitem's ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance\nincluded), then by heap name, the item's position, a stuck or blocker row before the item's questions, and the\nquestion's number. Questions on reminders to come have no score and come after the rest, by the reminder's date,\nsoonest first. At most 500 rows come back; `count` is the true total. At most 200 heaps are ranked, those with your\nhighest heap priority; `heaps_left_out` says how many more had something waiting. Read-only.",
+        "summary": "What waits for the signed-in user: the open questions and requests on open items, the items whose agent turn is\nstuck, and the blocked items whose blocker was closed (as won't do, or as done before it could free them) or moved\nto another heap, in the active heaps of their teams, one row each, most important first. Rows are ordered by the\nitem's ranking score in its own heap times your priority for that heap, highest first (blockers' inheritance\nincluded), then by heap name, the item's position, a stuck or blocker row before the item's questions, and the\nquestion's number. Questions on reminders to come have no score and come after the rest, by the reminder's date,\nsoonest first. At most 500 rows come back; `count` is the true total. At most 200 heaps are ranked, those with your\nhighest heap priority; `heaps_left_out` says how many more had something waiting. `suggestions` has the changes to\nheaps that agents suggest. Read-only.",
         "operationId": "get_waiting",
         "parameters": [
           {
@@ -1261,6 +1314,179 @@
           },
           "401": {
             "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/worker-tokens": {
+      "get": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "How long a token for a worker's environment may last. Takes the session cookie only.",
+        "operationId": "list_expiries",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerTokenExpiries"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "Makes a token for the environment of a worker that has to start with nobody there. It does only what an agent loop\ndoes, and always ends. A worker of that name is signed out. Takes the session cookie only.",
+        "operationId": "make_token",
+        "parameters": [
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerTokenMake"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerTokenMade"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`: no session cookie, or the request carried a bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf_header_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`too_many_agents`: the name is new and you have 50",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`field_empty` or `invalid_fields` (`field` `name` or `expires_in`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/run": {
+      "get": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "The run whose token the request carries: whether it still lets the agent in, for a server that opens something else to\nruns. `404` for a caller with another credential.",
+        "operationId": "get_run",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`: the run is over",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller isn't a run",
             "content": {
               "application/json": {
                 "schema": {
@@ -6304,6 +6530,407 @@
         ]
       }
     },
+    "/api/v1/teams/{team}/heaps/{heap}/suggestions": {
+      "get": {
+        "tags": [
+          "heaps"
+        ],
+        "summary": "The changes to the heap that agents suggest and that wait for you, and the last ones you dismissed.",
+        "operationId": "list_suggestions",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeapSuggestionList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "heaps"
+        ],
+        "summary": "Suggests a change to the heap's context and links, in a run or its review (`Upheap-Run`, `Upheap-Review` or a run's\ntoken): for the heap of the run's item or one above it. The person accepts, edits or dismisses it, and the item\ndoesn't wait for that. A run and a review have one each for a heap: a second replaces the first while that waits.",
+        "operationId": "suggest_change",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestHeapChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeapSuggestion"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`run_suggest_elsewhere`: the heap is neither the item's nor above it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_in_run`, `run_over`, `review_over` or `heap_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, or `nothing_suggested`: the heap already says that",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/suggestions/{suggestion}/accept": {
+      "post": {
+        "tags": [
+          "heaps"
+        ],
+        "summary": "Accepts a suggestion: the heap gets the change, together with what you changed elsewhere in it since. With `edited`\nit gets that instead, and the heap's `version` goes in `If-Match`. Answers with the heap.",
+        "operationId": "accept_suggestion",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "suggestion",
+            "in": "path",
+            "description": "The suggestion's ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The heap's `version`, with `edited` only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptSuggestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Heap"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`suggestion_ended`, `suggestion_conflict` (the same part has changed since: send it `edited`), `version_conflict` or `heap_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "`version_required`, with `edited`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/teams/{team}/heaps/{heap}/suggestions/{suggestion}/dismiss": {
+      "post": {
+        "tags": [
+          "heaps"
+        ],
+        "summary": "Dismisses a suggestion. `because` is shown to the runs that come after it in this heap and under it.",
+        "operationId": "dismiss_suggestion",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "path",
+            "description": "The team's slug.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "my-team"
+          },
+          {
+            "name": "heap",
+            "in": "path",
+            "description": "The heap's slug, unique within the team.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "backlog"
+          },
+          {
+            "name": "suggestion",
+            "in": "path",
+            "description": "The suggestion's ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissSuggestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`suggestion_ended` or `heap_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A too long `because`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/teams/{team}/heaps/{heap}/tags": {
       "get": {
         "tags": [
@@ -8260,10 +8887,418 @@
           }
         ]
       }
+    },
+    "/api/v1/worker": {
+      "get": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "The worker whose token the request carries. `404` for any other caller.",
+        "operationId": "get_worker",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Worker"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller isn't a worker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "Says which version of `upheap` the worker runs, and which sign-ins its machine lost. `404` for any other caller.",
+        "operationId": "report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Kept"
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller isn't a worker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "Signs the worker itself out, as it stops: its token stops working. `404` for any other caller.",
+        "operationId": "leave",
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller isn't a worker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workers/join": {
+      "post": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "Asks to let a worker in: gives a code for the person and a secret to ask with. Needs no sign-in, and lets nobody in:\nthe person has to bring the code. At most five workers wait at a time, for ten minutes each.",
+        "operationId": "join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerJoin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerAsked"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf_header_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`field_empty` or `invalid_fields` (`field` `name`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: five workers wait already; `Retry-After` says when to try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workers/join/wait": {
+      "post": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "Whether the worker was let in: then its token, for a few minutes. Needs only the secret. A worker asks every few seconds.",
+        "operationId": "wait_to_join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerJoinWait"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerJoined"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf_header_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The code is too old, or the token was given already: ask to join again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workers/waiting/{code}": {
+      "get": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "The worker that shows this code, before it is let in. Who else waits is never listed. Takes the session cookie only.",
+        "operationId": "show_waiting",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "description": "The code the worker shows, in any case, with or without its dash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Time-Zone",
+            "in": "header",
+            "description": "The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingWorker"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No worker waits with this code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workers/waiting/{code}/let-in": {
+      "post": {
+        "tags": [
+          "workers"
+        ],
+        "summary": "Lets in the worker that shows this code, under your agent of its name, which is made when there is none. A worker of\nthat name is signed out. One let in on another device is out once that device is. Takes the session cookie only.",
+        "operationId": "let_in",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "description": "The code the worker shows, in any case, with or without its dash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Let in"
+          },
+          "401": {
+            "description": "`unauthenticated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf_header_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No worker waits with this code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`too_many_agents`: its name is new and you have 50",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "AcceptSuggestionRequest": {
+        "type": "object",
+        "description": "Accepting a suggestion.",
+        "properties": {
+          "edited": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EditedSuggestion",
+                "description": "What the heap becomes in place of what is suggested, when you changed that. It needs the heap's `version` in\n`If-Match`."
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "AccountEvent": {
         "type": "object",
         "description": "One event in the account's history.",
@@ -8659,6 +9694,17 @@
           "name": {
             "type": "string",
             "description": "The host name the loop sends when it claims."
+          },
+          "worker": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentWorker",
+                "description": "The worker that is let in under this name; `null` when none is, as for a loop that uses your own sign-in."
+              }
+            ]
           }
         }
       },
@@ -8826,6 +9872,46 @@
           "none"
         ]
       },
+      "AgentWorker": {
+        "type": "object",
+        "description": "The worker that is let in under an agent's name.",
+        "required": [
+          "since_label",
+          "heard_label",
+          "signed_out_of"
+        ],
+        "properties": {
+          "expires_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The day its token ends, for one made for the environment; `null` for one that was let in, which ends when it\nstops or isn't heard from for 7 days."
+          },
+          "heard_label": {
+            "type": "string",
+            "description": "How long ago it was last heard from: \"just now\", \"2 days ago\"."
+          },
+          "other_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of `upheap` it runs, when it isn't this server's; `null` when it is, or isn't known."
+          },
+          "signed_out_of": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignedOutOf"
+            },
+            "description": "The sign-ins of its machine that are gone. It takes no work until they are back."
+          },
+          "since_label": {
+            "type": "string",
+            "description": "The day it was let in or its token was made: \"today\", \"3 Nov\"."
+          }
+        }
+      },
       "Agents": {
         "type": "object",
         "description": "A person's agents.",
@@ -8930,6 +10016,8 @@
           "heap_archived",
           "heap_unarchived",
           "heap_parent_changed",
+          "heap_change_suggested",
+          "heap_suggestion_dismissed",
           "heap_priority_changed",
           "default_heap_changed",
           "item_opening_changed",
@@ -9351,7 +10439,8 @@
           "body",
           "created_at",
           "created_label",
-          "run_id"
+          "run_id",
+          "from_item"
         ],
         "properties": {
           "body": {
@@ -9378,6 +10467,17 @@
             "type": "string",
             "description": "When it was added, ready to show in the request's timezone: the time (\"14:02\") for today, else the date\n(\"yesterday\", \"3 Nov\")."
           },
+          "from_item": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ItemOrigin",
+                "description": "The item whose run wrote it, when that is another item than this; `null` for the others, and when you may not\nsee it."
+              }
+            ]
+          },
           "number": {
             "type": "integer",
             "format": "int32",
@@ -9390,7 +10490,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The run an agent wrote it in, one of the item's `runs`; `null` for a comment a person wrote themselves. An\nagent's comment is the agent's, not the person's whose sign-in it used (`created_by`)."
+            "description": "The run an agent wrote it in, one of the item's `runs` or of another item's; `null` for a comment a person wrote themselves. An\nagent's comment is the agent's, not the person's whose sign-in it used (`created_by`)."
           }
         }
       },
@@ -9623,6 +10723,45 @@
           }
         },
         "additionalProperties": false
+      },
+      "DismissSuggestionRequest": {
+        "type": "object",
+        "description": "Turning a suggestion down.",
+        "properties": {
+          "because": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why, for the runs to come: at most 2,000 characters. May be left out or blank."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DismissedSuggestion": {
+        "type": "object",
+        "description": "A suggestion that the person turned down.",
+        "required": [
+          "why",
+          "dismissed_label"
+        ],
+        "properties": {
+          "because": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was dismissed, when the person said."
+          },
+          "dismissed_label": {
+            "type": "string",
+            "description": "When it was dismissed, ready to show."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it was suggested."
+          }
+        }
       },
       "Document": {
         "type": "object",
@@ -10165,6 +11304,30 @@
         },
         "additionalProperties": false
       },
+      "EditedSuggestion": {
+        "type": "object",
+        "description": "A heap's whole context and links.",
+        "required": [
+          "links"
+        ],
+        "properties": {
+          "context": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 20,000 characters, trimmed; blank or `null` clears it."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeapLink"
+            },
+            "description": "The whole list, in order."
+          }
+        },
+        "additionalProperties": false
+      },
       "Factor": {
         "type": "string",
         "enum": [
@@ -10542,6 +11705,124 @@
           }
         },
         "additionalProperties": false
+      },
+      "HeapSuggestion": {
+        "type": "object",
+        "description": "A change to a heap that an agent suggests and the person hasn't answered.",
+        "required": [
+          "id",
+          "heap",
+          "heap_version",
+          "why",
+          "created_at",
+          "created_label",
+          "conflict",
+          "lines",
+          "link_changes",
+          "links"
+        ],
+        "properties": {
+          "conflict": {
+            "type": "boolean",
+            "description": "Whether the same part of the heap has changed since the agent saw it. It then can't be accepted as it is, only\nedited."
+          },
+          "context": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The whole context to begin an edit with: as it becomes, or with a `conflict` the agent's own."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "UTC milliseconds."
+          },
+          "created_label": {
+            "type": "string",
+            "description": "When it was made, ready to show in the request's timezone: the time (\"14:02\") for today, else the date."
+          },
+          "current_context": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The heap's context as it is now."
+          },
+          "heap": {
+            "$ref": "#/components/schemas/ItemHeap"
+          },
+          "heap_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The heap's version that the rest of this is about, for `If-Match`.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ItemOrigin",
+                "description": "The item whose run suggests it; `null` when you may not see it."
+              }
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineChange"
+            },
+            "description": "The context line by line: as it is against as it becomes, or with a `conflict` what the agent changed in the\ncontext it saw. Empty when only links are suggested."
+          },
+          "link_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedLink"
+            },
+            "description": "The links it adds or gives a new address."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeapLink"
+            },
+            "description": "The whole list of links as it becomes."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why, as the agent wrote it."
+          }
+        }
+      },
+      "HeapSuggestionList": {
+        "type": "object",
+        "description": "A heap's suggestions.",
+        "required": [
+          "suggestions",
+          "dismissed"
+        ],
+        "properties": {
+          "dismissed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DismissedSuggestion"
+            },
+            "description": "The last five dismissed, newest first."
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeapSuggestion"
+            },
+            "description": "Those that wait for the person, oldest first."
+          }
+        }
       },
       "HeapSummary": {
         "type": "object",
@@ -11794,6 +13075,31 @@
           "reminder"
         ]
       },
+      "LineChange": {
+        "type": "object",
+        "description": "One line of a context.",
+        "required": [
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LineChangeKind"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "LineChangeKind": {
+        "type": "string",
+        "description": "Whether a line stays, or what happens to it.",
+        "enum": [
+          "same",
+          "added",
+          "removed"
+        ]
+      },
       "ListSort": {
         "type": "string",
         "description": "What the list is sorted by: `priority` (highest first), `due` (soonest first), `need` (most needed first),\n`effort` (smallest first) or `impact` (largest first). Items without the value come last.",
@@ -12087,6 +13393,19 @@
           }
         },
         "additionalProperties": false
+      },
+      "OwnRun": {
+        "type": "object",
+        "description": "The run a request with a run's token is made in.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "PersonalToken": {
         "type": "object",
@@ -13383,6 +14702,15 @@
         },
         "additionalProperties": false
       },
+      "SignedOutOf": {
+        "type": "string",
+        "description": "A sign-in of a worker's machine that is gone. More can join.",
+        "enum": [
+          "github",
+          "claude",
+          "copilot"
+        ]
+      },
       "Size": {
         "type": "string",
         "description": "Effort or impact.",
@@ -13589,6 +14917,57 @@
           "ticked",
           "dropped"
         ]
+      },
+      "SuggestHeapChangeRequest": {
+        "type": "object",
+        "description": "A change to suggest: a new context, links, or both.",
+        "required": [
+          "why"
+        ],
+        "properties": {
+          "context": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The heap's whole new context, at most 20,000 characters, trimmed. Leave it out, or blank, to keep the context."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeapLink"
+            },
+            "description": "Links to add. One with the name of a link that is there gives that a new address."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why, for the person: 1 to 2,000 characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SuggestedLink": {
+        "type": "object",
+        "description": "A link that is suggested.",
+        "required": [
+          "name",
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "was": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the link of this name had when it was suggested; `null` for a new link."
+          }
+        }
       },
       "Tag": {
         "type": "object",
@@ -14068,6 +15447,7 @@
         "required": [
           "count",
           "rows",
+          "suggestions",
           "heaps_left_out"
         ],
         "properties": {
@@ -14089,6 +15469,13 @@
               "$ref": "#/components/schemas/WaitingRow"
             },
             "description": "Ordered by the item's score in its own heap times your priority for that heap, highest first; ties by heap\nname, then the item's position in its heap, a stuck or blocker row before the item's questions, then the\nquestion's number.\nQuestions on reminders to come have no score and come after the rest, by the reminder's date, soonest first."
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeapSuggestion"
+            },
+            "description": "The changes to your active heaps that agents suggest, oldest first. No item waits for them, so they aren't in\n`count`."
           }
         }
       },
@@ -14341,6 +15728,41 @@
           }
         }
       },
+      "WaitingWorker": {
+        "type": "object",
+        "description": "A worker that waits to be let in, as the person is asked about it.",
+        "required": [
+          "name",
+          "asked_label",
+          "heaps",
+          "reaches_everything",
+          "replaces"
+        ],
+        "properties": {
+          "asked_label": {
+            "type": "string",
+            "description": "How long ago it asked: \"just now\", \"3 minutes ago\"."
+          },
+          "heaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemHeap"
+            },
+            "description": "The heaps it takes work from once it is in, by name: those of the agent of its name, or your default set."
+          },
+          "name": {
+            "type": "string"
+          },
+          "reaches_everything": {
+            "type": "boolean",
+            "description": "Whether its runs may read all of your heaps, as those it works in are at the top."
+          },
+          "replaces": {
+            "type": "boolean",
+            "description": "Whether a worker of its name is let in now, which is signed out by this."
+          }
+        }
+      },
       "Watch": {
         "type": "object",
         "description": "An open watch on an open item: the pull request its turn waits on.",
@@ -14542,6 +15964,188 @@
             "minimum": 0
           }
         }
+      },
+      "Worker": {
+        "type": "object",
+        "description": "What a worker is told about itself.",
+        "required": [
+          "name",
+          "heaps"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When its token ends, in UTC milliseconds; `null` for one that ends when it stops."
+          },
+          "heaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemHeap"
+            },
+            "description": "The heaps it takes work from, by name."
+          },
+          "name": {
+            "type": "string",
+            "description": "The agent's name, which its runs have whatever it calls itself."
+          }
+        }
+      },
+      "WorkerAsked": {
+        "type": "object",
+        "description": "What a worker that asked shows, and asks with.",
+        "required": [
+          "code",
+          "secret",
+          "ends_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "What the person types or opens to let it in. It is shown in the open: it lets nobody in by itself.",
+            "example": "KTRW-4826"
+          },
+          "ends_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the code stops working, in UTC milliseconds."
+          },
+          "secret": {
+            "type": "string",
+            "description": "What the worker asks with whether it was let in. Only it knows this."
+          }
+        }
+      },
+      "WorkerJoin": {
+        "type": "object",
+        "description": "A worker that asks to be let in.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What the worker is called, such as its host's name: at most 64 characters, trimmed, without control characters."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of `upheap` it runs."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkerJoinWait": {
+        "type": "object",
+        "description": "A worker that asks whether it was let in.",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "The `secret` it was given when it asked."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkerJoined": {
+        "type": "object",
+        "description": "Whether a worker was let in.",
+        "properties": {
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The worker's token, `upw_` and a random value, to give as `Authorization: Bearer`. In one answer only. `null`\nwhile nobody let it in."
+          }
+        }
+      },
+      "WorkerReport": {
+        "type": "object",
+        "description": "What a worker says of its machine.",
+        "required": [
+          "signed_out_of"
+        ],
+        "properties": {
+          "signed_out_of": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignedOutOf"
+            },
+            "description": "The sign-ins that are gone. Empty when all is well."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of `upheap` it runs."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkerTokenExpiries": {
+        "type": "object",
+        "description": "The expiries a token for a worker's environment may have.",
+        "required": [
+          "expiries"
+        ],
+        "properties": {
+          "expiries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalTokenExpiry"
+            },
+            "description": "Shortest first."
+          }
+        }
+      },
+      "WorkerTokenMade": {
+        "type": "object",
+        "description": "A token just made for a worker's environment.",
+        "required": [
+          "name",
+          "secret",
+          "expires_label"
+        ],
+        "properties": {
+          "expires_label": {
+            "type": "string",
+            "description": "The day it stops working, such as \"3 Nov\"."
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string",
+            "description": "The secret, `upw_` and a random value. Shown in this response only."
+          }
+        }
+      },
+      "WorkerTokenMake": {
+        "type": "object",
+        "description": "What the person gives to make a token for a worker's environment.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "expires_in": {
+            "$ref": "#/components/schemas/PersonalTokenExpiry",
+            "description": "How long the token lasts. Defaults to `90_days`; `never` is refused."
+          },
+          "name": {
+            "type": "string",
+            "description": "What the worker is called, as in a request to join."
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {
@@ -14588,6 +16192,10 @@
     {
       "name": "work",
       "description": "The agent's queue and its runs. An agent writes inside a run by sending the run's ID in an `Upheap-Run` header: it may then set an item's context, make it a task, start it, change its steps, ask questions and add comments, on the run's own item only. Every other write is refused, with a code that starts with `run_`."
+    },
+    {
+      "name": "workers",
+      "description": "Agent loops on other machines, each let in with a token of its own. With it a loop may only do what a loop does: every other request is refused with `worker_forbidden`. A run that a worker claimed reads the heap of its item, the heaps above it, those beside it and those under these; every other is to it as one that doesn't exist."
     }
   ]
 }

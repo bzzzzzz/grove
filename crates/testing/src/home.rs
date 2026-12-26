@@ -91,6 +91,9 @@ impl Home {
             .env("HOME", self.folder())
             .env("PATH", format!("{}:{path}", self.path("bin").display()))
             .env_remove("GROVE_EXTENSION")
+            // What an agent of Upheap's is given, when it runs the tests.
+            .env_remove("GROVE_SERVER")
+            .env_remove("GROVE_TOKEN")
             .stdin(Stdio::null());
         command
     }

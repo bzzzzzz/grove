@@ -40,6 +40,10 @@ async fn small_database() -> Result<DatabaseConnection> {
         "INSERT INTO item_comments (id, item_id, number, body, created_by, created_at) VALUES ('c1', 'i1', 1, 'A comment', 'u1', 3300)",
         "INSERT INTO item_tags (item_id, tag_id, added_at) VALUES ('i1', 'g1', 3400)",
         "INSERT INTO item_documents (id, item_id, number) VALUES ('d1', 'i1', 1)",
+        "INSERT INTO item_turns (id, item_id, reach, goal, source, opened_at) VALUES ('w1', 'i1', 'one', 'done', 'sent', 3500)",
+        "INSERT INTO item_runs (id, item_id, turn_id, user_id, started_at, heard_at, from_stage) VALUES ('r1', 'i1', 'w1', 'u1', 3500, 3500, 'defined')",
+        "INSERT INTO heap_suggestions (id, heap_id, run_id, in_review, created_by, created_at, why, context, base_context, links) VALUES ('x1', 'h1', 'r1', 0, 'u1', 3600, 'It moved', 'What belongs here.\n\nNow in three.\n\nParagraphs.', 'What belongs here.', '[{\"name\":\"Docs\",\"url\":\"https://docs.example/\"}]')",
+        "INSERT INTO heap_suggestions (id, heap_id, run_id, in_review, created_by, created_at, why, context, ended_at, outcome, because) VALUES ('x2', 'h1', 'r1', 1, 'u1', 3700, 'Learned', 'Other', 3800, 'dismissed', 'No')",
     ];
     for statement in statements {
         db.execute_unprepared(statement)
@@ -286,6 +290,40 @@ async fn a_live_database_is_rebuilt_and_loses_what_pointed_at_what_the_graph_no_
     expect_that!(count(&live, "audit_log").await?, eq(0));
     expect_that!(count(&live, "sessions").await?, eq(1));
     drop(folder);
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn what_a_run_made_elsewhere_stays_when_its_item_is_deleted_in_the_graph() -> Result<()> {
+    // Arrange: a run on the second item made the first, commented on it and suggested a change to the heap.
+    let db = small_database().await?;
+    for statement in [
+        "INSERT INTO item_turns (id, item_id, reach, goal, source, opened_at) VALUES ('w9', 'i2', 'one', 'done', 'sent', 3500)",
+        "INSERT INTO item_runs (id, item_id, turn_id, user_id, started_at, heard_at, from_stage) VALUES ('r9', 'i2', 'w9', 'u1', 3500, 3500, 'defined')",
+        "UPDATE items SET created_run_id = 'r9' WHERE id = 'i1'",
+        "INSERT INTO item_comments (id, item_id, number, body, created_by, created_at, run_id) VALUES ('c9', 'i1', 9, 'See the other', 'u1', 3600, 'r9')",
+        "INSERT INTO heap_suggestions (id, heap_id, run_id, in_review, created_by, created_at, why, context) VALUES ('x9', 'h1', 'r9', 0, 'u1', 3600, 'It moved', 'New')",
+    ] {
+        db.execute_unprepared(statement)
+            .await
+            .with_context(|| statement.to_owned())?;
+    }
+    let (folder, grove) = new_graph()?;
+    write_now(&grove, &db).await?;
+    std::fs::remove_file(folder.path().join("Personal/Same title (ADA-2).md"))?;
+
+    // Act
+    let rebuilt = store::open().await?;
+    import(&grove, &rebuilt).await?;
+
+    // Assert: only the suggestions of the run that is still there.
+    expect_that!(count(&rebuilt, "items").await?, eq(count(&db, "items").await? - 1));
+    expect_that!(
+        count(&rebuilt, "item_comments").await?,
+        eq(count(&db, "item_comments").await?)
+    );
+    expect_that!(count(&rebuilt, "heap_suggestions").await?, eq(2));
     Ok(())
 }
 

@@ -274,6 +274,7 @@ pub(crate) fn to_comment_dto(view: CommentView, as_of: Timestamp, tz: &TimeZone)
         created_at: comment.created_at.as_millis(),
         created_label: describe_since(comment.created_at, as_of, tz),
         run_id: comment.run_id.map(|id| *id.as_uuid()),
+        from_item: view.from.map(to_item_origin_dto),
     }
 }
 

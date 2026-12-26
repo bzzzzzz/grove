@@ -41,6 +41,22 @@ pub async fn insert_audit_entry(db: &impl ConnectionTrait, entry: &AuditEntry) -
     Ok(())
 }
 
+/// The diffs of the changes to the heap's context and links after `since`, oldest first.
+pub async fn list_heap_context_changes(
+    db: &impl ConnectionTrait,
+    heap_id: HeapId,
+    since: Timestamp,
+) -> Result<Vec<serde_json::Value>, StoreError> {
+    let query = audit_log::Entity::find()
+        .filter(audit_log::Column::HeapId.eq(id_to_db(heap_id)))
+        .filter(audit_log::Column::Action.eq(AuditAction::HeapContextUpdated.code()))
+        .filter(audit_log::Column::CreatedAt.gt(since.as_millis()))
+        .order_by_asc(audit_log::Column::CreatedAt)
+        .order_by_asc(audit_log::Column::Id);
+    let entries = read_all(db, query, to_entry).await?;
+    Ok(entries.into_iter().map(|entry| entry.diff).collect())
+}
+
 fn to_row(entry: &AuditEntry) -> audit_log::ActiveModel {
     audit_log::ActiveModel {
         id: Set(id_to_db(entry.id)),

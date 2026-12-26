@@ -1285,7 +1285,7 @@ async fn the_tool_is_given_the_runs_own_token_beside_its_run() -> Result<()> {
     let run = idle_run(&[]).await?;
 
     // Assert
-    expect_that!(env_of(&run.start, "UPHEAP_TOKEN"), some(starts_with("uph_")));
+    expect_that!(env_of(&run.start, "UPHEAP_TOKEN"), some(starts_with("upr_")));
     expect_that!(env_of(&run.start, "UPHEAP_RUN"), some(anything()));
     Ok(())
 }
@@ -3214,7 +3214,7 @@ async fn after_a_reached_run_a_review_starts_in_an_empty_directory_and_files_a_t
     expect_that!(env_of(&review, "UPHEAP_RUN"), none());
     expect_that!(env_of(&review, "UPHEAP_HEAP"), some(eq(HEAP)));
     // The run's own token, the same one for its review.
-    expect_that!(env_of(&run, "UPHEAP_TOKEN"), some(starts_with("uph_")));
+    expect_that!(env_of(&run, "UPHEAP_TOKEN"), some(starts_with("upr_")));
     expect_that!(env_of(&review, "UPHEAP_TOKEN"), eq(env_of(&run, "UPHEAP_TOKEN")));
     expect_that!(review.brief, starts_with("You are reviewing one agent run in Upheap"));
     expect_that!(

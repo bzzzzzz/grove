@@ -10,8 +10,9 @@ pub use manage::TeamPatch;
 pub(crate) use manage::insert_member_and_root;
 use store::ConnectionTrait;
 
-use crate::access::{authorize_team, read_heap, read_team};
-use crate::items::{ItemOrigin, count_open_items};
+use crate::access::{authorize_team, read_team};
+use crate::items::{ItemOrigin, count_open_items, find_viewable_item};
+use crate::sight::Sight;
 use crate::{Principal, ServiceError, Services};
 
 /// A team as its owner sees it.
@@ -41,25 +42,24 @@ pub struct HeapView {
 pub(crate) async fn load_heap_view(
     db: &impl ConnectionTrait,
     heap: Heap,
-    user_id: UserId,
+    principal: Principal,
     now: Timestamp,
 ) -> Result<HeapView, ServiceError> {
     let open_count = count_heap_open_items(db, heap.id, now).await?;
-    let priority = load_heap_priority(db, user_id, heap.id).await?;
-    with_origin(db, to_heap_view(heap, open_count, priority)).await
+    let priority = load_heap_priority(db, principal.user_id, heap.id).await?;
+    with_origin(db, principal, to_heap_view(heap, open_count, priority)).await
 }
 
-/// `view` with the note its heap was made from. The note is in the heap's team, so whoever sees the heap sees it.
-pub(crate) async fn with_origin(db: &impl ConnectionTrait, mut view: HeapView) -> Result<HeapView, ServiceError> {
+/// `view` with the note its heap was made from, when the caller sees the heap the note is in.
+pub(crate) async fn with_origin(
+    db: &impl ConnectionTrait,
+    principal: Principal,
+    mut view: HeapView,
+) -> Result<HeapView, ServiceError> {
     let Some(origin_id) = view.heap.origin_id else {
         return Ok(view);
     };
-    let Some(item) = store::items::find_item(db, origin_id).await? else {
-        return Ok(view);
-    };
-    let heap = read_heap(db, item.heap_id).await?;
-    let team = read_team(db, heap.team_id).await?;
-    view.origin = Some(ItemOrigin { item, heap, team });
+    view.origin = find_viewable_item(db, principal, origin_id).await?;
     Ok(view)
 }
 
@@ -138,7 +138,9 @@ pub(super) async fn load_team_detail(
     now: Timestamp,
 ) -> Result<TeamDetail, ServiceError> {
     authorize_team(db, principal, team.id).await?;
-    let heaps = store::heaps::list_heaps_for_teams(db, &[team.id]).await?;
+    let sight = Sight::of(db, principal).await?;
+    let mut heaps = store::heaps::list_heaps_for_teams(db, &[team.id]).await?;
+    heaps.retain(|heap| sight.has_heap(heap.id));
     let heaps = load_heap_views(db, heaps, principal.user_id, now).await?;
     Ok(TeamDetail {
         allowed_actions: allowed_team_actions(&team),

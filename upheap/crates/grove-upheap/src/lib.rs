@@ -12,6 +12,7 @@ mod ask;
 mod assets;
 mod config;
 mod kept_tokens;
+mod kept_workers;
 mod lock;
 mod notices;
 mod outside;

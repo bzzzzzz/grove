@@ -21,6 +21,7 @@ pub mod questions;
 pub mod runs;
 pub mod sessions;
 pub mod steps;
+pub mod suggestions;
 pub mod tags;
 pub mod teams;
 pub mod turns;

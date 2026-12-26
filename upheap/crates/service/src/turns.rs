@@ -91,7 +91,7 @@ impl Services {
         let taken = self
             .take_back_open_turn(&txn, &heap, principal, item.id, TakeBackWhy::TakeBack, now)
             .await?;
-        let view = read_item_view(&txn, &heap, principal.user_id, item, now).await?;
+        let view = read_item_view(&txn, &heap, principal, item, now).await?;
         if !taken {
             // Nothing was written.
             return Ok(view);

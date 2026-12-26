@@ -39,6 +39,16 @@ pub async fn find_run(db: &impl ConnectionTrait, id: RunId) -> Result<Option<Run
     read_one(db, item_runs::Entity::find_by_id(id_to_db(id)), to_run).await
 }
 
+/// Those of `ids` that are runs of another item than `item_id`.
+pub async fn list_runs_of_other_items(
+    db: &impl ConnectionTrait,
+    item_id: ItemId,
+    ids: &[RunId],
+) -> Result<Vec<Run>, StoreError> {
+    let query = item_runs::Entity::find().filter(item_runs::Column::ItemId.ne(id_to_db(item_id)));
+    read_in(db, query, item_runs::Column::Id, ids, to_run).await
+}
+
 /// The first run of the turn `turn_id`, the one that started earliest.
 pub async fn find_earliest_run_for_turn(db: &impl ConnectionTrait, turn_id: TurnId) -> Result<Option<Run>, StoreError> {
     let query = item_runs::Entity::find()

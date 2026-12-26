@@ -6,6 +6,7 @@ mod devices;
 mod notices;
 mod pages;
 mod serve;
+mod workers;
 
 use crate::grove::Grove;
 #[cfg(test)]
@@ -78,6 +79,9 @@ struct Graph {
     name: String,
     root: PathBuf,
     usable: bool,
+    /// Whether the agents of Upheap's workers may read it.
+    #[serde(default)]
+    workers: bool,
 }
 
 impl Graph {

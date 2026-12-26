@@ -11,7 +11,7 @@
 
 use super::pages::{self, asset, pass};
 use super::serve::{App, invalid};
-use super::{Failure, devices, extensions};
+use super::{Failure, devices, extensions, workers};
 use crate::api::{ANSWERS, PATH};
 use axum::Json;
 use axum::body::{Body, to_bytes};
@@ -37,7 +37,8 @@ use std::time::{Duration, Instant, SystemTime};
 const COOKIE: &str = "__Host-grove-share";
 /// Where a link leads. No page has it: theirs are under `/api`, `/g` and such.
 const LET_IN: &str = "/let-in";
-const ASKS_AFTER: Duration = Duration::from_secs(5);
+/// How long a page that wasn't there isn't looked for again.
+pub const ASKS_AFTER: Duration = Duration::from_secs(5);
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
 /// The cookies of each page's own sign-in, by the browser's sign-in and the extension.
@@ -150,6 +151,9 @@ async fn respond(app: &App, request: Request) -> Result<Response, Refused> {
     if parts.uri.path() == LET_IN {
         return Ok(let_in(&parts, body).await);
     }
+    if workers::is_for_upheap(&parts) {
+        return workers::pass(app, parts, body).await;
+    }
     let host = parts
         .headers
         .get(header::HOST)
@@ -177,6 +181,18 @@ async fn respond(app: &App, request: Request) -> Result<Response, Refused> {
             parts.headers.remove(name);
         }
         return asset(app, &extension, Request::from_parts(parts, Body::empty())).await;
+    }
+    if parts.method == Method::GET && parts.uri.path() == workers::LET_IN_WORKER {
+        let device = device_of(&parts.headers);
+        // On the port of Upheap's page the address is that page's own.
+        let is_of_the_page = |device: &Device| {
+            let first = device.browser.as_ref().map(|browser| port_of(&browser.address));
+            port.is_some() && port != first
+        };
+        if !device.as_ref().is_some_and(is_of_the_page) {
+            let retry = device.is_none() && opens_from(&parts, "cross-site");
+            return Ok(workers::lead(app, device.as_ref(), retry).await);
+        }
     }
     let Some(device) = device_of(&parts.headers) else {
         if opens_from(&parts, "cross-site") {
@@ -268,7 +284,7 @@ fn ask_to_open(parts: &Parts) -> Response {
 }
 
 /// Names the path for `pages`, which takes it from a header.
-fn set_path(parts: &mut Parts) -> Result<(), Refused> {
+pub fn set_path(parts: &mut Parts) -> Result<(), Refused> {
     let path = parts.uri.path_and_query().map_or("/", |path| path.as_str());
     let path = HeaderValue::from_str(path).map_err(|_| invalid("That is no address of a page."))?;
     parts.headers.insert(PATH, path);
@@ -314,13 +330,13 @@ async fn page(app: &App, device: &Device, extension: &str, mut parts: Parts, bod
     }
     let again = (parts.method == Method::GET).then(|| parts.clone());
     let first = Request::from_parts(with_cookies(parts, cookies.as_ref()), body);
-    let mut answer = pass(app, extension, &graphs, first).await?;
+    let mut answer = pass(app, device, extension, &graphs, first).await?;
     if answer.status() == StatusCode::UNAUTHORIZED {
         cookies = sign_in(app, device, extension, &graphs, cookies).await?;
         // What writes isn't asked twice: the person does it again, and is signed in then.
         if let Some(again) = again {
             let again = Request::from_parts(with_cookies(again, cookies.as_ref()), Body::empty());
-            answer = pass(app, extension, &graphs, again).await?;
+            answer = pass(app, device, extension, &graphs, again).await?;
         }
     }
     app.signed_in.keep(device, extension, false, answer.headers_mut());
@@ -364,7 +380,7 @@ async fn sign_in(
     let path = HeaderValue::from_str(&link.path).map_err(|_| invalid("The page gave no link."))?;
     let mut request = Request::new(Body::empty());
     request.headers_mut().insert(PATH, path);
-    let mut answer = pass(app, extension, graphs, request).await?;
+    let mut answer = pass(app, device, extension, graphs, request).await?;
     app.signed_in.keep(device, extension, true, answer.headers_mut());
     Ok(app.signed_in.get(device, extension))
 }
@@ -401,7 +417,7 @@ async fn own_page(app: &App, device: &Device, parts: &Parts) -> Result<Response,
 }
 
 /// An address that `check_address` let through, whose path is empty, without its port.
-fn without_port(address: &str) -> &str {
+pub fn without_port(address: &str) -> &str {
     let suffix = format!(":{}", port_of(address));
     address.strip_suffix(&suffix).unwrap_or(address)
 }
@@ -522,14 +538,26 @@ fn say(status: StatusCode, what: &str) -> Response {
 }
 
 fn html(status: StatusCode, body: &str) -> Response {
+    page_of(status, body, "")
+}
+
+/// A page with a script of its own, which nothing else on it may be.
+pub fn html_with_script(status: StatusCode, body: &str, script: &str) -> Response {
+    let nonce = grove_local::random_secret();
+    let body = format!("{body}<script nonce=\"{nonce}\">{script}</script>");
+    page_of(status, &body, &format!("script-src 'nonce-{nonce}'; "))
+}
+
+fn page_of(status: StatusCode, body: &str, scripts: &str) -> Response {
+    let policy = format!(
+        "default-src 'none'; {scripts}img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; \
+         frame-ancestors 'none'"
+    );
     let headers = [
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-        ),
+        (header::CACHE_CONTROL, "no-store".to_owned()),
+        (header::REFERRER_POLICY, "no-referrer".to_owned()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+        (header::CONTENT_SECURITY_POLICY, policy),
     ];
     let page = format!(
         "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Grove</title>\

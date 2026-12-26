@@ -9,11 +9,13 @@ use domain::user::User;
 use domain::{HeapId, ItemId, TeamId, UserId};
 use store::{ConnectionTrait, StoreError};
 
+use crate::sight::Sight;
 use crate::{Principal, ServiceError};
 
 /// Resolves `heap_id` to its team and checks the heap is in a team of the caller.
 ///
-/// A heap of another team gets [`ServiceError::NotFound`], exactly like a missing heap, so IDs can't be probed.
+/// A heap of another team, or one the caller doesn't see ([`crate::Sees`]), gets [`ServiceError::NotFound`], exactly like
+/// a missing heap, so IDs can't be probed.
 pub(crate) async fn authorize_heap(
     db: &impl ConnectionTrait,
     principal: Principal,
@@ -21,6 +23,9 @@ pub(crate) async fn authorize_heap(
 ) -> Result<Heap, ServiceError> {
     let heap = read_heap(db, heap_id).await?;
     authorize_team(db, principal, heap.team_id).await?;
+    if !Sight::of(db, principal).await?.has_heap(heap.id) {
+        return Err(ServiceError::NotFound);
+    }
     Ok(heap)
 }
 
@@ -56,9 +61,13 @@ pub(crate) async fn authorize_team(
     principal: Principal,
     team_id: TeamId,
 ) -> Result<Membership, ServiceError> {
-    store::teams::find_membership(db, team_id, principal.user_id)
+    let membership = store::teams::find_membership(db, team_id, principal.user_id)
         .await?
-        .ok_or(ServiceError::NotFound)
+        .ok_or(ServiceError::NotFound)?;
+    if !Sight::of(db, principal).await?.has_team(team_id) {
+        return Err(ServiceError::NotFound);
+    }
+    Ok(membership)
 }
 
 /// Writes to an archived heap are refused for everyone.

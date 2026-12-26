@@ -234,7 +234,7 @@ async fn task_added_elsewhere() -> Result<(Held, String, String)> {
 
 #[gtest]
 #[tokio::test]
-async fn a_run_adds_steps_to_what_it_added_and_nothing_else_there() -> Result<()> {
+async fn a_run_adds_steps_and_comments_to_what_it_added_and_nothing_else() -> Result<()> {
     // Arrange
     let s = held().await?;
     let path = s.added_task(&s.heap).await?;
@@ -254,7 +254,7 @@ async fn a_run_adds_steps_to_what_it_added_and_nothing_else_there() -> Result<()
 
     // Assert
     expect_that!(refusal(&patch), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
-    expect_that!(refusal(&comment), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
+    expect_that!(comment.status, eq(StatusCode::CREATED));
     expect_that!(refusal(&other_step), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! What is answered to another computer. The server listens on 127.0.0.1 only, and the owner may put something in front
 //! of it that gives it an address, for a worker elsewhere (docs/user/upheap/tokens.md). Through that, only the API is
-//! there, and only for who holds a token: never for a cookie, and never for a link that signs in to the web app.
+//! there, and only for who holds a token: never for a cookie, and never for a link that signs in to the web app. Without
+//! one a worker may ask to be let in, which the person does with a code.
 //!
 //! It keeps a page on another site that rebinds its name to 127.0.0.1 out too: it names its own host and has no token.
 
@@ -13,6 +14,8 @@ use axum::http::uri::Authority;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use domain::worker::WORKER_TOKEN_PREFIX;
+use grove_local::devices::DEVICES_HEADER;
 use grove_local::graph_limit::GraphLimit;
 use serde::Deserialize;
 use service::{ServiceError, Services};
@@ -21,6 +24,13 @@ use std::process::Stdio;
 
 /// What a proxy on this computer adds, also one that names the server's own address as the host.
 const OF_A_PROXY: [&str; 5] = ["forwarded", "via", "x-forwarded-for", "x-forwarded-host", "x-real-ip"];
+
+/// What makes a token, which would let in whoever has it after `grove share remove`. A worker let in from a device is out
+/// once the device is, so that isn't among them.
+const MAKES_TOKENS: [&str; 2] = [TOKENS_PATH, "/api/v1/me/worker-tokens"];
+
+/// What a worker asks before it has a token.
+const JOINS: [&str; 2] = ["/api/v1/workers/join", "/api/v1/workers/join/wait"];
 
 #[derive(Clone)]
 pub struct Inside {
@@ -40,9 +50,9 @@ pub async fn keep_out(State(inside): State<Inside>, mut request: Request, next: 
                    ~/.config/typed-graph/config.toml and give it with grove share add --graph.";
         return (StatusCode::FORBIDDEN, why).into_response();
     }
-    if limit.is_set() && request.method() == Method::POST && request.uri().path().starts_with(TOKENS_PATH) {
-        // It would let in whoever has it after grove share remove.
-        let title = "A token is made on the computer that runs Upheap: open its Account page there.";
+    let makes_token = MAKES_TOKENS.iter().any(|path| request.uri().path().starts_with(path));
+    if limit.is_set() && request.method() == Method::POST && makes_token {
+        let title = "A token is made on the computer that runs Upheap: open Upheap there.";
         let problem = serde_json::json!({"code": "forbidden", "title": title, "status": 403});
         let kind = [(header::CONTENT_TYPE, "application/problem+json")];
         return (StatusCode::FORBIDDEN, kind, Json(problem)).into_response();
@@ -55,12 +65,31 @@ pub async fn keep_out(State(inside): State<Inside>, mut request: Request, next: 
     if !path.starts_with("/api/v1/") || path == ASK_PATH {
         return ApiError::NoSuchRoute.into_response();
     }
+    if request.method() == Method::POST && JOINS.contains(&path) {
+        for name in [header::COOKIE, header::AUTHORIZATION] {
+            request.headers_mut().remove(name);
+        }
+        return next.run(request).await;
+    }
     let Some(token) = crate::sign_in::bearer(request.headers()) else {
         return ApiError::BearerRejected.into_response();
     };
     let services = &inside.services;
+    // Only after the token was read, and only against its own worker: anybody can send the header.
+    let devices = request
+        .headers()
+        .get(DEVICES_HEADER)
+        .and_then(|devices| devices.to_str().ok());
+    if let Some(devices) = devices {
+        let devices: Vec<_> = devices.split(',').map(str::trim).collect();
+        if services.sign_out_without_device(&token, &devices) {
+            return ApiError::BearerRejected.into_response();
+        }
+    }
     let known = if services.is_run_token(&token) {
         services.authenticate_run_token(&token).await
+    } else if token.expose().starts_with(WORKER_TOKEN_PREFIX) {
+        services.authenticate_worker_token(&token).await
     } else {
         services.authenticate_personal_token(&token).await
     };

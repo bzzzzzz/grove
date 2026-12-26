@@ -1,30 +1,32 @@
 import { linkClass, Markdown } from "@grove/web-shared/Markdown";
 import { Link, Outlet } from "@tanstack/react-router";
-import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { Fragment, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { ToggleButton, ToggleButtonGroup, type Key } from "react-aria-components";
 
 import { heapOf, ApiProblem, type HeapRef } from "../api/client";
-import type { Heap, HeapLink } from "../api/schema";
+import type { Heap } from "../api/schema";
 import { useDefaultHeap, useHeap, useSetHeapPriority, useUpdateHeap } from "../api/queries/heaps";
 import { useMe } from "../api/queries/me";
+import { useHeapSuggestions } from "../api/queries/suggestions";
 import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { HistoryDisclosure } from "../components/AuditHistory";
-import { compactButtonClass, textButtonClass } from "../components/buttons";
+import { compactButtonClass } from "../components/buttons";
 import { choiceButtonClass } from "../components/ChoiceButtons";
 import { NotLoaded } from "../components/ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import { heapsUnder, treeOrder } from "../components/heapTree";
+import { LinkRows, linkRows, linksOf, type LinkRow } from "../components/LinkRows";
 import { NameForm } from "../components/NameForm";
 import { NewHeapLink } from "../components/NewHeapLink";
 import { PopoverSheet } from "../components/PopoverSheet";
 import { failedToast } from "../components/itemProblems";
 import { ProblemText, problemMessage } from "../components/ProblemText";
-import { cardClass, cardTitleClass, inputClass, nameFormClasses, settingLabelClass } from "./settingsForm";
+import { cardClass, cardTitleClass, nameFormClasses, settingLabelClass } from "./settingsForm";
 import { Saving, SavingButton } from "../components/Saving";
 import { SheetChoice } from "../components/Sheet";
+import { Suggestions } from "../components/Suggestions";
 import { Switch } from "../components/Switch";
-import { useFocusAfterRender } from "../components/useFocusAfterRender";
 import { useToast } from "../components/UndoToast";
 import { pageTitleClass } from "../components/sectionHeading";
 import { useEditing, useReturnFocus } from "../components/useConfirmation";
@@ -483,6 +485,7 @@ function DefaultHeapCard({ team, heap, canSet }: { team: string; heap: Heap; can
  */
 export function HeapContextSettings({ heap: heapRef }: { heap: HeapRef }) {
   const heap = useHeap(heapRef);
+  const suggestions = useHeapSuggestions(heapRef);
   // A failed refetch keeps the data; the error shows only without it.
   if (!heap.data) return <NotLoaded error={heap.error} />;
   const data = heap.data;
@@ -501,14 +504,12 @@ export function HeapContextSettings({ heap: heapRef }: { heap: HeapRef }) {
           </Link>
         </p>
       )}
+      <Suggestions suggestions={suggestions} />
       <HeapLinksCard team={heapRef.team} heap={data} canEdit={data.allowed_actions.includes("edit_links")} />
       <HeapContextCard team={heapRef.team} heap={data} canEdit={data.allowed_actions.includes("edit_context")} />
     </div>
   );
 }
-
-/** A link being edited: the heap's link with an ID of its own, so a row keeps its place in the form as others move. */
-type LinkRow = HeapLink & { id: number };
 
 /**
  * The heap's named links: a list to read, with an Edit button that turns the card into a form of rows (ux.md, Heap
@@ -518,11 +519,7 @@ type LinkRow = HeapLink & { id: number };
 function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canEdit: boolean }) {
   const update = useUpdateHeap(team);
   const [rows, setRows] = useState<LinkRow[] | null>(null);
-  const nextId = useRef(0);
-  const addButton = useRef<HTMLButtonElement>(null);
-  const focusAfterRender = useFocusAfterRender();
   const { ref: editButton, returnFocus } = useReturnFocus<HTMLButtonElement>(rows !== null);
-  const nameInput = (id: number) => () => document.querySelector<HTMLInputElement>(`[data-link-name="${id}"]`);
 
   const close = () => {
     returnFocus();
@@ -531,36 +528,12 @@ function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canE
   };
   const edit = () => {
     update.reset();
-    const copied = heap.links.map((link) => ({ ...link, id: nextId.current++ }));
-    setRows(copied);
-    if (copied.length === 0) focusAfterRender(() => addButton.current);
-  };
-  const change = (id: number, field: "name" | "url", value: string) =>
-    setRows((current) => current?.map((row) => (row.id === id ? { ...row, [field]: value } : row)) ?? null);
-  const move = (index: number, by: -1 | 1) =>
-    setRows((current) => {
-      if (!current) return current;
-      const next = [...current];
-      const [moved] = next.splice(index, 1);
-      if (moved) next.splice(index + by, 0, moved);
-      return next;
-    });
-  const add = () => {
-    const id = nextId.current++;
-    setRows((current) => [...(current ?? []), { id, name: "", url: "" }]);
-    focusAfterRender(nameInput(id));
-  };
-  const remove = (index: number) => {
-    if (!rows) return;
-    // The focus goes to the row that takes its place, else the one before it, else "Add a link".
-    const neighbour = rows[index + 1] ?? rows[index - 1];
-    setRows(rows.filter((_, at) => at !== index));
-    focusAfterRender(neighbour ? nameInput(neighbour.id) : () => addButton.current);
+    setRows(linkRows(heap.links));
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!rows) return;
-    update.mutate({ heap, patch: { links: rows.map(({ name, url }) => ({ name, url })) } }, { onSuccess: close });
+    update.mutate({ heap, patch: { links: linksOf(rows) } }, { onSuccess: close });
   };
 
   return (
@@ -570,57 +543,7 @@ function HeapLinksCard({ team, heap, canEdit }: { team: string; heap: Heap; canE
       </h2>
       {rows ? (
         <form onSubmit={submit} className="mt-3 flex flex-col gap-2">
-          {rows.map((row, index) => (
-            <div key={row.id} className="flex flex-wrap items-center gap-2">
-              <input
-                aria-label={`Link ${index + 1} name`}
-                data-link-name={row.id}
-                value={row.name}
-                maxLength={200}
-                onChange={(e) => change(row.id, "name", e.target.value)}
-                className={`${inputClass} max-sm:basis-full sm:flex-1`}
-              />
-              <input
-                aria-label={`Link ${index + 1} address`}
-                inputMode="url"
-                value={row.url}
-                maxLength={2000}
-                placeholder="https://…"
-                onChange={(e) => change(row.id, "url", e.target.value)}
-                className={`${inputClass} max-sm:basis-full sm:flex-[2]`}
-              />
-              <button
-                type="button"
-                disabled={index === 0}
-                onClick={() => move(index, -1)}
-                aria-label={`Move link ${index + 1} up`}
-                className={compactButtonClass.icon}
-              >
-                <ArrowUp aria-hidden="true" className="size-4" />
-              </button>
-              <button
-                type="button"
-                disabled={index === rows.length - 1}
-                onClick={() => move(index, 1)}
-                aria-label={`Move link ${index + 1} down`}
-                className={compactButtonClass.icon}
-              >
-                <ArrowDown aria-hidden="true" className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => remove(index)}
-                aria-label={`Remove link ${index + 1}`}
-                className={compactButtonClass.icon}
-              >
-                <X aria-hidden="true" className="size-4" />
-              </button>
-            </div>
-          ))}
-          <button ref={addButton} type="button" onClick={add} className={`${textButtonClass} gap-2`}>
-            <Plus aria-hidden="true" className="size-4" />
-            Add a link
-          </button>
+          <LinkRows rows={rows} onChange={setRows} autoFocus />
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <SaveOrCancel pending={update.isPending} onCancel={close} />
             {update.error instanceof ApiProblem && update.error.code === "version_conflict" ? (

@@ -11,6 +11,7 @@
 
 use crate::config;
 use crate::kept_tokens::{self, KeptTokens};
+use crate::kept_workers::{self, KeptWorkers};
 use crate::lock;
 use crate::notices::Notices;
 use crate::outside;
@@ -119,6 +120,9 @@ pub async fn serve() -> Result<(), Failure> {
         .await
         .map_err(|error| Failure::Said(format!("the tokens made before can't be read: {error}")))?;
     let tokens = Arc::new(KeptTokens::new(&home, db.clone(), owner, own));
+    let workers = KeptWorkers::load(&home, services.clone(), owner)
+        .map_err(|error| Failure::Said(format!("the workers let in before can't be read: {error}")))?;
+    let workers = Arc::new(workers);
 
     // Watched after the import, and anything that came between is found by the snapshot.
     let watched = watch::watch(&graph).map_err(|source| Failure::Said(format!("can't watch the graph: {source}")))?;
@@ -137,6 +141,7 @@ pub async fn serve() -> Result<(), Failure> {
     };
     let app = assets::app(app)
         .layer(middleware::from_fn_with_state((tokens, services), kept_tokens::keep))
+        .layer(middleware::from_fn_with_state(Arc::clone(&workers), kept_workers::keep))
         .layer(middleware::from_fn_with_state(state, write_back))
         // The last is asked first.
         .layer(middleware::from_fn_with_state(inside, outside::keep_out));
@@ -144,6 +149,7 @@ pub async fn serve() -> Result<(), Failure> {
     let listener = listen(served.port).await.map_err(Failure::Said)?;
     tracing::info!("serving Upheap from {} on {base_url}", graph.display());
     tokio::spawn(read_when_changed(Arc::clone(&server), watched));
+    tokio::spawn(kept_workers::keep_now_and_then(workers));
     axum::serve(listener, app)
         .with_graceful_shutdown(stopped())
         .await
@@ -317,6 +323,9 @@ async fn write_back(
         }
         return next.run(request).await;
     }
+    if leaves_graph(request.uri().path()) {
+        return next.run(request).await;
+    }
     let asked = request.headers().get("x-request-id").cloned();
     let _turn = server.turn.lock().await;
     if !server.catch_up().await {
@@ -338,6 +347,18 @@ async fn write_back(
         Written::NotKept => refusal(Refusal::NotKept, response.headers().get("x-request-id")),
         Written::Unsure => refusal(Refusal::Unsure, response.headers().get("x-request-id")),
     }
+}
+
+/// Whether what a request to `path` changes is only in this server's memory. A worker that waits to be let in asks every
+/// few seconds, and nothing of that is in the graph.
+fn leaves_graph(path: &str) -> bool {
+    let path = path.strip_prefix("/api/v1").unwrap_or_default();
+    path == "/worker"
+        || path == "/workers/join"
+        || path == "/workers/join/wait"
+        || path
+            .strip_prefix("/me/agents/")
+            .is_some_and(|rest| rest.ends_with("/worker"))
 }
 
 enum Refusal {

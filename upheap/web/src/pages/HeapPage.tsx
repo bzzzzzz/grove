@@ -45,6 +45,7 @@ import {
 } from "../components/listView";
 import { Kbd } from "../components/Kbd";
 import { useListKeys } from "../components/listKeys";
+import { SuggestionsLink } from "../components/SuggestionsLink";
 import { HeapNotFound } from "../components/NotFound";
 import { RequestId } from "../components/RequestId";
 import { MatchCount } from "../components/MatchCount";
@@ -461,6 +462,7 @@ function ListPage({
         )}
 
         <MatchCount search={search} shown={shown} />
+        <SuggestionsLink heapRef={heapRef} />
 
         {/* While another view loads, the previous one stays on screen, dimmed. */}
         <div aria-busy={list.isPlaceholderData} className={list.isPlaceholderData ? "opacity-60" : undefined}>

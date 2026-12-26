@@ -80,6 +80,15 @@ pub enum ServiceError {
         "The team's root heap follows the team: it can't be renamed or archived on its own; rename the team instead"
     )]
     RootHeapFixed,
+    /// Suggesting a change to a heap that has it already.
+    #[error("the heap's context and links already say that")]
+    NothingSuggested,
+    /// Answering a suggested change that was accepted, dismissed or replaced.
+    #[error("This suggestion was already answered.")]
+    SuggestionEnded,
+    /// Accepting a suggested change as it is after the person changed the same part of the heap.
+    #[error("The same part of the heap has changed since. Edit the suggestion, then accept it.")]
+    SuggestionConflict,
     /// Unarchiving a heap whose parent is still archived.
     #[error("The heap this one is under is archived; unarchive that one first")]
     HeapParentArchived,

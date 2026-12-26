@@ -607,10 +607,10 @@ export async function openSwitcher(page: Page) {
   return heaps;
 }
 
-/** Opens the Filters panel: Filters on a tablet or wide screen, Filters & sort on a phone. */
+/** Opens the Filters panel: Filters, or on a phone Filters & sort where the list has a sort. */
 export async function openFilters(page: Page) {
   await page.getByRole("button", { name: /^Filters/ }).click();
-  const panel = page.getByRole("dialog", { name: isPhone(page) ? "Filters & sort" : "Filters" });
+  const panel = page.getByRole("dialog", { name: /^Filters/ });
   await expect(panel).toBeVisible();
   return panel;
 }

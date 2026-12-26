@@ -527,7 +527,7 @@ Handles`). Never a doc in `docs/dev/work/`: it goes once the work is built.
 #### Signing in
 
 1. **A personal token,** made in the web app or by `grove upheap setup`, in `UPHEAP_TOKEN`, or the local token kept in
-   the OS keychain. Without a keychain a command fails (exit 6) rather than writing a token to a plain file.
+   the OS keychain. An agent loop elsewhere is let in as a worker, and keeps its token in memory. Without a keychain a command fails (exit 6) rather than writing a token to a plain file.
 2. **Tokens go only where they were sent.** A plain `http://` server is refused unless it's on this machine;
    requests to this machine bypass the proxy variables; the HTTP client follows no redirects.
 3. **An entry the tool can't read doesn't lock the user out:** the command fails with a hint saying how to make a new

@@ -29,15 +29,17 @@ mod placing;
 pub mod questions;
 mod random;
 mod record;
-mod run_tokens;
 pub mod search;
+mod sight;
 mod splitting;
 pub mod steps;
+pub mod suggestions;
 pub mod tags;
 pub mod teams;
 pub mod turns;
 pub mod waiting;
 pub mod work;
+pub mod workers;
 
 use std::sync::{Arc, Mutex};
 
@@ -48,6 +50,7 @@ use uuid::Uuid;
 pub use clock::{Clock, SystemClock};
 pub use error::ServiceError;
 pub use random::{RandomSource, SystemRandom};
+pub use sight::Sees;
 pub use store::StoreError;
 
 /// The authenticated caller of a use case.
@@ -60,6 +63,8 @@ pub struct Principal {
     /// The run whose review the request is made in (the `Upheap-Review` header). Only the API sets it; the run stays
     /// `None`, so nothing that reads `run` changes meaning (architecture.md, Data model, Runs).
     pub review: Option<RunId>,
+    /// Whose reach limits what the caller sees. Only the API sets it, from the token.
+    pub sees: Sees,
 }
 
 impl Principal {
@@ -69,6 +74,7 @@ impl Principal {
             user_id,
             run: None,
             review: None,
+            sees: Sees::Everything,
         }
     }
 
@@ -110,8 +116,8 @@ pub struct Services {
     /// Bounds the document diffs running at once. A diff can take its whole budget, so half the cores leave the rest
     /// serving.
     diff_permits: Arc<tokio::sync::Semaphore>,
-    /// The live runs' tokens: the SHA-256 of each secret, and the run it belongs to. In memory only (`run_tokens.rs`).
-    run_tokens: Arc<Mutex<std::collections::HashMap<String, RunId>>>,
+    /// The workers that are let in and the live runs' tokens, in memory only (`workers.rs`).
+    workers: Arc<workers::Workers>,
 }
 
 impl Services {
@@ -131,7 +137,7 @@ impl Services {
             settings: Arc::new(settings),
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
             diff_permits,
-            run_tokens: Arc::default(),
+            workers: Arc::default(),
         }
     }
 

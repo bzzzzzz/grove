@@ -115,13 +115,17 @@ pub(crate) async fn effective_agent_heaps(
     user_id: UserId,
     stored: &[HeapId],
 ) -> Result<Vec<Heap>, ServiceError> {
-    let person = Principal::outside_run(user_id);
     let mut counted = Vec::new();
+    // Not by `authorize_heap`, whose answer for a worker is worked out from these heaps.
     for &heap_id in stored {
-        match authorize_heap(db, person, heap_id).await {
-            Ok(heap) if !heap.is_archived() => counted.push(heap),
-            Ok(_) | Err(ServiceError::NotFound) => {}
-            Err(error) => return Err(error),
+        let Some(heap) = store::heaps::find_heap(db, heap_id).await? else {
+            continue;
+        };
+        let is_member = store::teams::find_membership(db, heap.team_id, user_id)
+            .await?
+            .is_some();
+        if is_member && !heap.is_archived() {
+            counted.push(heap);
         }
     }
     with_made_heaps(db, counted).await
@@ -220,12 +224,23 @@ pub(crate) async fn working_set(
     user_id: UserId,
     agent: Option<&str>,
 ) -> Result<Vec<Heap>, ServiceError> {
-    let mut stored = Vec::new();
-    if let Some(name) = agent
-        && let Some(agent_id) = store::agents::find_agent_by_name(db, user_id, name).await?
-    {
-        stored = store::agents::list_own_heaps(db, agent_id).await?;
-    }
+    let agent_id = match agent {
+        Some(name) => store::agents::find_agent_by_name(db, user_id, name).await?,
+        None => None,
+    };
+    working_set_of(db, user_id, agent_id).await
+}
+
+/// [`working_set`] of the agent `agent_id`.
+pub(crate) async fn working_set_of(
+    db: &impl ConnectionTrait,
+    user_id: UserId,
+    agent_id: Option<AgentId>,
+) -> Result<Vec<Heap>, ServiceError> {
+    let mut stored = match agent_id {
+        Some(agent_id) => store::agents::list_own_heaps(db, agent_id).await?,
+        None => Vec::new(),
+    };
     if stored.is_empty() {
         stored = store::agent_heaps::list_agent_heaps(db, user_id).await?;
     }
@@ -502,6 +517,7 @@ impl Services {
         self.take_back_held(&txn, principal, &held, now).await?;
         let answer = held.answer(true, Vec::new());
         commit(txn).await?;
+        self.sign_out_agent(agent.id);
         tracing::info!(
             user_id = %principal.user_id,
             taken_back = answer.taken_back.len(),

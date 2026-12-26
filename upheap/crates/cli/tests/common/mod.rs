@@ -17,8 +17,8 @@ mod round_trip;
 use anyhow::{Context, Result};
 use api::AppState;
 use cli::{
-    AgentTools, Deps, Environment, HttpClients, Interrupt, PullRequestError, PullRequests, TokenStore, TokenStoreError,
-    Tool, ToolError, ToolReport, ToolStart, WorkDeps,
+    AgentTools, Deps, Environment, HttpClients, Interrupt, Machine, PullRequestError, PullRequests, SignIn, SignedIn,
+    TokenInSight, TokenStore, TokenStoreError, Tool, ToolError, ToolReport, ToolStart, WorkDeps,
 };
 use domain::Duration;
 use googletest::expect_that;
@@ -777,6 +777,8 @@ pub struct TestCli {
     pub heartbeat_check: StdDuration,
     /// The pull requests `work run` reads for its watches. A machine where `gh` isn't installed by default.
     pub pull_requests: StandInPullRequests,
+    /// What a worker asks of its machine: signed in to everything, with nothing in sight, by default.
+    pub machine: StandInMachine,
     /// Milliseconds the CLI's clock runs ahead of the real one, so a test can have the machine "sleep".
     pub clock_offset: Arc<AtomicI64>,
 }
@@ -809,6 +811,7 @@ impl TestCli {
             sweep_every: StdDuration::from_secs(60 * 60),
             heartbeat_check: StdDuration::from_millis(5),
             pull_requests: StandInPullRequests::not_installed(),
+            machine: StandInMachine::default(),
             clock_offset: Arc::new(AtomicI64::new(0)),
         })
     }
@@ -899,6 +902,7 @@ impl TestCli {
     pub fn work_deps(&self, tools: &StandIn, interrupts: UnboundedReceiver<Interrupt>) -> WorkDeps {
         WorkDeps {
             tools: Box::new(tools.clone()),
+            machine: Box::new(self.machine.clone()),
             interrupts: Box::new(move || interrupts),
             idle_wait: StdDuration::from_millis(20),
             heartbeat_every: self.heartbeat_every,
@@ -907,6 +911,9 @@ impl TestCli {
             sweep_every: self.sweep_every,
             pull_requests: Box::new(self.pull_requests.clone()),
             watch_every: StdDuration::from_secs(60 * 60),
+            join_every: StdDuration::from_millis(5),
+            worker_check: StdDuration::from_millis(20),
+            sign_in_check: StdDuration::from_millis(20),
         }
     }
 
@@ -1086,6 +1093,53 @@ impl AgentTools for StandIn {
     }
 }
 
+/// A machine for tests.
+#[derive(Clone, Default)]
+pub struct StandInMachine {
+    /// The sign-ins that are gone. A test changes them while the loop runs.
+    pub signed_out_of: Arc<Mutex<Vec<SignIn>>>,
+    /// Whether another program has the token in its environment.
+    pub token_in_sight: bool,
+}
+
+impl StandInMachine {
+    /// Signs the machine out of these, and in to the others.
+    pub fn sign_out_of(&self, sign_ins: &[SignIn]) {
+        *self
+            .signed_out_of
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = sign_ins.to_vec();
+    }
+}
+
+impl Machine for StandInMachine {
+    fn has_grove(&self) -> bool {
+        true
+    }
+
+    fn hide(&self) {}
+
+    fn token_in_sight(&self, _token: &str) -> Option<TokenInSight> {
+        self.token_in_sight.then(|| TokenInSight::InProgram {
+            program: "sh".to_owned(),
+            pid: 1,
+        })
+    }
+
+    fn signed_in(&self, sign_in: SignIn) -> Pin<Box<dyn Future<Output = SignedIn> + Send + '_>> {
+        let gone = self
+            .signed_out_of
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&sign_in);
+        Box::pin(std::future::ready(match (gone, sign_in) {
+            (true, _) => SignedIn::No,
+            (false, SignIn::GitHub) => SignedIn::As(Some("ada".to_owned())),
+            (false, SignIn::Claude) => SignedIn::As(None),
+        }))
+    }
+}
+
 type ViewResult = Result<String, PullRequestError>;
 
 /// The pull requests of a machine for tests: what `answer` says for each address plays `gh`. Keeps the
@@ -1158,6 +1212,9 @@ impl Agent {
         let mut env = self.env.clone();
         env.run = var("UPHEAP_RUN").filter(|_| in_run);
         env.review = var("UPHEAP_REVIEW").filter(|_| in_run);
+        if in_run && let Some(token) = var("UPHEAP_TOKEN") {
+            env.token = Some(token);
+        }
         env.server = var("UPHEAP_SERVER");
         env.heap = var("UPHEAP_HEAP");
         let (stdout, stderr) = (Buffer::default(), Buffer::default());
@@ -1172,6 +1229,7 @@ impl Agent {
             http: shared_http(),
             work: WorkDeps {
                 tools: Box::new(StandIn::not_installed()),
+                machine: Box::new(StandInMachine::default()),
                 interrupts: Box::new(move || no_interrupts),
                 idle_wait: StdDuration::from_millis(1),
                 heartbeat_every: StdDuration::from_millis(1),
@@ -1180,6 +1238,9 @@ impl Agent {
                 sweep_every: StdDuration::ZERO,
                 pull_requests: Box::new(StandInPullRequests::not_installed()),
                 watch_every: StdDuration::from_secs(60 * 60),
+                join_every: StdDuration::from_millis(5),
+                worker_check: StdDuration::from_millis(20),
+                sign_in_check: StdDuration::from_millis(20),
             },
         };
         // A task of its own, not polled inside the `work run` that started the agent: the two commands' futures are

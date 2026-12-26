@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::access::read_caller;
 use crate::error::check_version;
 use crate::items::count_open_items;
+use crate::sight::Sight;
 use crate::{Principal, ServiceError, Services, commit};
 
 /// The caller, their teams and each team's heaps.
@@ -43,9 +44,12 @@ pub struct HeapOverview {
 impl Services {
     pub async fn load_me(&self, principal: Principal) -> Result<MeView, ServiceError> {
         let user = read_caller(&self.db, principal.user_id).await?;
-        let teams = store::teams::list_teams_for_user(&self.db, principal.user_id).await?;
+        let sight = Sight::of(&self.db, principal).await?;
+        let mut teams = store::teams::list_teams_for_user(&self.db, principal.user_id).await?;
+        teams.retain(|team| sight.has_team(team.id));
         let team_ids: Vec<_> = teams.iter().map(|team| team.id).collect();
         let mut heaps = store::heaps::list_heaps_for_teams(&self.db, &team_ids).await?;
+        heaps.retain(|heap| sight.has_heap(heap.id));
         let heap_ids: Vec<HeapId> = heaps.iter().map(|heap| heap.id).collect();
         let open_counts = count_open_items(&self.db, &heap_ids, self.now()).await?;
 
@@ -68,7 +72,9 @@ impl Services {
             .collect();
         Ok(MeView {
             user,
-            default_heap: store::users::find_default_heap(&self.db, principal.user_id).await?,
+            default_heap: store::users::find_default_heap(&self.db, principal.user_id)
+                .await?
+                .filter(|heap| sight.has_heap(*heap)),
             item_opening: store::users::find_item_opening(&self.db, principal.user_id).await?,
             teams,
         })

@@ -1,8 +1,8 @@
 //! An item's comments. Each is its own row, written once and never changed, so adding one never touches the item's
 //! version. Comments are never deleted.
 
-use domain::ItemId;
 use domain::comment::{Comment, CommentBody, CommentNumber};
+use domain::{ItemId, RunId};
 use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::StoreError;
@@ -26,6 +26,20 @@ pub async fn list_comments(db: &impl ConnectionTrait, item_id: ItemId) -> Result
         .filter(item_comments::Column::ItemId.eq(id_to_db(item_id)))
         .order_by_asc(item_comments::Column::Number);
     read_all(db, query, to_comment).await
+}
+
+/// The items that `run_id` has commented on, each once.
+pub async fn list_items_commented_in_run(db: &impl ConnectionTrait, run_id: RunId) -> Result<Vec<ItemId>, StoreError> {
+    let query = item_comments::Entity::find()
+        .filter(item_comments::Column::RunId.eq(id_to_db(run_id)))
+        .order_by_asc(item_comments::Column::ItemId);
+    let mut items: Vec<ItemId> = read_all(db, query, to_comment)
+        .await?
+        .into_iter()
+        .map(|comment| comment.item_id)
+        .collect();
+    items.dedup();
+    Ok(items)
 }
 
 fn to_row(comment: &Comment) -> Result<item_comments::ActiveModel, StoreError> {

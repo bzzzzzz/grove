@@ -75,6 +75,8 @@ pub(super) fn remove(review_dir: &Path, worktrees: &[Worktree], run_id: &str) {
 /// Runs `git -C <clone> <args>`; whether it succeeded.
 fn git(clone: &Path, args: &[&str]) -> bool {
     Command::new("git")
+        // The loop's own token is nothing for the hooks and helpers that git runs.
+        .env_remove("UPHEAP_TOKEN")
         .arg("-C")
         .arg(clone)
         .args(args)

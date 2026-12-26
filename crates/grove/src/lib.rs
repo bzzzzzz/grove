@@ -30,7 +30,7 @@ use access::Chain;
 use clap::Parser;
 use cli::{AtSignIn, Cli, Command, Turn};
 use config::{Config, ConfigError, Elsewhere, Models};
-use grove_elsewhere::name;
+use grove_elsewhere::{GIVEN_NAME, name};
 use serde::Serialize;
 use serde_json::json;
 use std::ffi::OsString;
@@ -221,6 +221,9 @@ fn execute(cli: Cli, input: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Wr
     let home = grove_person::home();
     let chain = Chain::given();
     let (command, graph) = (cli.command, cli.graph);
+    if elsewhere::is_server_given() && !matches!(command, Command::Guide) {
+        return use_given(command, graph, &chain, input, out, err);
+    }
     match &command {
         Command::Serve { at_sign_in } => return serve(&home, at_sign_in.as_ref(), out),
         Command::Graphs { folders } => return graphs(&home, &chain, *folders, out),
@@ -364,6 +367,9 @@ struct Listed {
     /// Which models may read it, when that is said.
     #[serde(skip_serializing_if = "Option::is_none")]
     models: Option<Models>,
+    /// The agents of Upheap's workers may read it.
+    #[serde(skip_serializing_if = "is_false")]
+    workers: bool,
     /// What it holds, when that is asked for.
     #[serde(flatten)]
     holds: Option<folders::Holds>,
@@ -372,6 +378,10 @@ struct Listed {
     server: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_name: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// Prints the graphs of the configuration that the chain may use, none when there are none. Extensions run where a graph
@@ -387,9 +397,8 @@ fn graphs(home: &Path, chain: &Chain, folders: bool, out: &mut dyn Write) -> Res
         .map(|graph| {
             let mut problem = plan::find_problem(graph);
             // As `grove ask` has it: one entry for the folder that says so is enough.
-            let models = access::find_entries(&config.graphs, &graph.root)
-                .iter()
-                .find_map(|entry| entry.models);
+            let entries = access::find_entries(&config.graphs, &graph.root);
+            let models = entries.iter().find_map(|entry| entry.models);
             let mut holds = None;
             if folders && problem.is_none() && models.is_none() {
                 match folders::read(home, &graph.root) {
@@ -404,6 +413,8 @@ fn graphs(home: &Path, chain: &Chain, folders: bool, out: &mut dyn Write) -> Res
                 problem,
                 extensions: graph.extensions.clone(),
                 models,
+                // One inside it that isn't open would be read with it.
+                workers: entries.iter().all(|entry| entry.workers),
                 holds,
                 server: None,
                 remote_name: None,
@@ -418,12 +429,39 @@ fn graphs(home: &Path, chain: &Chain, folders: bool, out: &mut dyn Write) -> Res
             problem: None,
             extensions: Vec::new(),
             models: None,
+            workers: false,
             holds: None,
             server: Some(graph.server.clone()),
             remote_name: Some(graph.name.clone()),
         }));
     }
     print_json(out, &listed)
+}
+
+/// Does the command on the graphs of the computer that the environment names, which are then all there are: neither the
+/// configuration nor a folder here is looked at.
+fn use_given(
+    command: Command,
+    graph: Option<PathBuf>,
+    chain: &Chain,
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), Failure> {
+    if let Command::Graphs { .. } = command {
+        return elsewhere::print_given(chain, out);
+    }
+    let name = graph.and_then(|graph| graph.into_os_string().into_string().ok());
+    let name = name.ok_or_else(|| Failure::Denied {
+        code: "not_found",
+        message: "name a graph of the other computer with --graph; grove graphs lists them".to_owned(),
+    })?;
+    let own = name::graph_root(GIVEN_NAME, "");
+    let there = Elsewhere {
+        server: GIVEN_NAME.to_owned(),
+        name: name.strip_prefix(&own).map(str::to_owned).unwrap_or(name),
+    };
+    elsewhere::run(&there, command, chain, input, out, err)
 }
 
 fn serve(home: &Path, at_sign_in: Option<&AtSignIn>, out: &mut dyn Write) -> Result<(), Failure> {

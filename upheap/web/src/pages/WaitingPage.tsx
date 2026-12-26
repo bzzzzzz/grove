@@ -7,7 +7,7 @@ import { heapOf, type HeapRef } from "../api/client";
 import type { WaitingRow } from "../api/schema";
 import { useHeap } from "../api/queries/heaps";
 import { useItem } from "../api/queries/items";
-import { useMe, useWaiting } from "../api/queries/me";
+import { useMe, useWaiting, waitingCount } from "../api/queries/me";
 import { BlockerGoneRow, blockerGoneWord, type GoneBlocker } from "../components/BlockerGoneRow";
 import { fieldLabelClass } from "../components/buttons";
 import { ItemLink } from "../components/ItemLink";
@@ -16,6 +16,7 @@ import { kindWord, QuestionRow } from "../components/ItemQuestions";
 import { proposalSummary } from "../components/proposalSummary";
 import { useOpensFullScreen } from "../components/ItemPane";
 import { StuckRow } from "../components/StuckRow";
+import { Suggestions } from "../components/Suggestions";
 import { titleTeam } from "../components/teamName";
 import { isFocusLost, useWaitNotes, WaitNotes } from "../components/waitNotes";
 import { pageTitleClass, pageSubtitleClass } from "../components/sectionHeading";
@@ -42,7 +43,7 @@ const goneBlockerOf = (row: WaitingRow): GoneBlocker | null =>
 /**
  * Every open question across the person's heaps, every item whose agent turn is stuck, and every blocked item whose
  * blocker is gone, most important first, each answered or let go in its row (ux.md, Waiting for me). The rows are the item's open-question rows in Waits for you, with a head line
- * that says which item and heap they are on.
+ * that says which item and heap they are on. Below them are the changes agents suggest to the heaps.
  */
 export function WaitingPage() {
   const { data: me } = useMe();
@@ -76,6 +77,8 @@ export function WaitingPage() {
 
   if (!me) return null;
   const count = waiting.data?.count ?? 0;
+  const all = waitingCount(waiting.data);
+  const suggestions = waiting.data?.suggestions ?? [];
   // A person belongs to one team or several; the team's name helps only when there are several.
   const manyTeams = me.teams.length > 1;
 
@@ -86,7 +89,7 @@ export function WaitingPage() {
       </span>
       <div className="mt-6 flex flex-col gap-1">
         <h1 ref={heading} tabIndex={-1} className={`${pageTitleClass} outline-none`}>
-          Waiting for me{count > 0 && ` · ${count}`}
+          Waiting for me{all > 0 && ` · ${all}`}
         </h1>
         <p className={pageSubtitleClass}>All heaps, most important first</p>
       </div>
@@ -95,16 +98,17 @@ export function WaitingPage() {
         <Centred>Loading…</Centred>
       ) : waiting.data === undefined ? (
         <PageError error={waiting.error} />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && suggestions.length === 0 ? (
         <div className="py-16 text-center">
           <p>Nothing waits for you.</p>
           <p className="mt-1 text-[13px] text-muted">
-            Questions from agents, and work whose blocker was closed, show up here.
+            Questions from agents, the changes they suggest to your heaps, and work whose blocker was closed, show up
+            here.
           </p>
         </div>
       ) : (
         <>
-          <ul ref={list} className="flex flex-col divide-y divide-line">
+          <ul ref={list} className="flex flex-col divide-y divide-line empty:hidden">
             {rows.map((row) => {
               const gone = goneBlockerOf(row);
               const { title } = row.item;
@@ -192,6 +196,7 @@ export function WaitingPage() {
               Showing the {rows.length} most important of {count}.
             </p>
           )}
+          <Suggestions suggestions={suggestions} named />
         </>
       )}
     </main>

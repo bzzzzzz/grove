@@ -106,7 +106,7 @@ way to reach `home`.
 
 The link works once, within 10 minutes, and lets in whoever opens it. The phone is let in for 90 days, and
 `grove share link phone` prints a new link after that, or when the first was too old. `grove share remove phone` keeps it out
-at once, which is what to do when it is lost. `grove share list` says which devices are let in.
+at once, which is what to do when it is lost. Both sign out the [workers](upheap/workers.md) that were let in from it. `grove share list` says which devices are let in.
 
 - `grove share remove` is the only way out: signing out in Upheap lasts until the page is opened again.
 - A token for Upheap can't be made on the phone, nor on a laptop through `grove remote`: it would be good after the device
@@ -147,8 +147,15 @@ at once, which is what to do when it is lost. `grove share list` says which devi
 
 ## A worker on a third machine
 
-A machine that runs agents (`upheap work run`) needs Upheap and nothing of your graphs, so it doesn't use `grove remote`.
-On `home`, give Upheap's port an address too, for example at another port of Tailscale:
+A machine that runs agents (`upheap work run`) needs Upheap and nothing of your graphs, so it isn't a device here and
+doesn't use `grove remote`. It uses the same address, `https://home.example.ts.net`, and you let it in from Upheap:
+[workers.md](upheap/workers.md). To open a graph to its agents, for reading only, give its entry on `home` a line
+`workers = true`.
+
+## Upheap's own address
+
+For the `upheap` command on a machine that isn't yours to add, with a [personal token](upheap/tokens.md), give Upheap's port
+an address too, for example at another port of Tailscale:
 
 ```sh
 tailscale serve --bg --https=8443 4870
@@ -157,15 +164,12 @@ tailscale serve --bg --https=8443 4870
 Another proxy or tunnel must pass on the `Host` it was asked for, or add `X-Forwarded-For`: that is how Upheap knows that a
 request comes from outside. A plain `proxy_pass` in nginx does neither, so add `proxy_set_header Host $host;`.
 
-Through it there is only Upheap's API, and only with a token. Make one for the worker on Upheap's Account page, and on the
-worker set:
+Through it there is only Upheap's API, and only with a token. Make one on Upheap's Account page, and on the machine set:
 
 ```sh
 UPHEAP_SERVER=https://home.example.ts.net:8443
 UPHEAP_TOKEN=uph_...
 ```
-
-More on such tokens is in [tokens.md](upheap/tokens.md), and on what an agent can do in [agents.md](upheap/agents.md).
 
 ## A computer without macOS
 

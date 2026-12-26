@@ -130,6 +130,12 @@ pub enum UsageError {
     RunInRun,
     #[error("--workers {workers} runs several agents at once, and each needs a directory of its own: add --root <DIR>")]
     WorkersWithoutRoot { workers: u8 },
+    #[error("this machine's host name can't be read: give the worker a name with --name")]
+    NoWorkerName,
+    #[error("--name {name:?} can't be a worker's name")]
+    BadWorkerName { name: String },
+    #[error("a worker takes work from the heaps set for it on Upheap's Agents page: leave out --heap and UPHEAP_HEAP")]
+    HeapsOfWorker,
     #[error("work {verb} runs inside a run: set UPHEAP_RUN")]
     NeedsRun { verb: &'static str },
     #[error("{flag} {rule:?}: {reason}")]

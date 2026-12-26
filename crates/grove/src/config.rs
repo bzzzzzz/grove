@@ -4,7 +4,7 @@
 //! It is outside any graph, whose folder may be a copy of somebody else's: what runs on the person's computer is theirs
 //! to say. What is in an extension's table is the extension's, but for `enabled`.
 
-use grove_elsewhere::name;
+use grove_elsewhere::{SHARE, name};
 pub use grove_person::config::path;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -36,6 +36,8 @@ pub struct Served {
     pub allow: Option<Vec<String>>,
     /// Any may read it when this isn't said.
     pub models: Option<Models>,
+    /// The agents that Upheap's workers run may read it, from other computers.
+    pub workers: bool,
 }
 
 /// A graph on another computer: the server's name in `[remote.servers]`, and the graph's name there.
@@ -62,6 +64,8 @@ struct Entry {
     extensions: Vec<String>,
     allow: Option<Vec<String>>,
     models: Option<Models>,
+    #[serde(default)]
+    workers: bool,
 }
 
 /// Which models may read a graph. Anything else said here is an error, so a misspelt one isn't taken for any.
@@ -127,14 +131,14 @@ pub fn read_file(home: &Path) -> Result<Option<String>, ConfigError> {
 }
 
 /// The keys of a graph's entry that are `grove`'s. Any other is an extension's table.
-const GRAPH_KEYS: [&str; 6] = ["root", "server", "name", "extensions", "allow", "models"];
+const GRAPH_KEYS: [&str; 7] = ["root", "server", "name", "extensions", "allow", "models", "workers"];
 
 /// The keys of the entry of a graph elsewhere. What else is to be said of it is said where it is, and here would promise
 /// what nobody does.
 const ELSEWHERE_KEYS: [&str; 2] = ["server", "name"];
 
 /// The keys that say who may use a graph. Out of place they would say nothing, and leave it open.
-const RULES: [&str; 2] = ["allow", "models"];
+const RULES: [&str; 3] = ["allow", "models", "workers"];
 
 /// The keys that only a graph's entry has. In a table of its own it would be the entry of no graph.
 const GRAPH_ONLY: [&str; 3] = ["root", "ask", "classify"];
@@ -243,12 +247,27 @@ impl Config {
             if !root.is_absolute() {
                 return Err(ConfigError::Root { path, root });
             }
+            if entry.workers {
+                let lacks_share = |allow: &Vec<String>| !allow.iter().any(|name| name == SHARE);
+                let against = if entry.models.is_some() {
+                    Some("models = \"local\": their agents aren't models of this computer")
+                } else if entry.allow.as_ref().is_some_and(lacks_share) {
+                    Some("an allow without \"share\", through which they read it")
+                } else {
+                    None
+                };
+                if let Some(against) = against {
+                    let fault = format!("{} has workers = true, and {against}", root.display());
+                    return Err(ConfigError::Key { path, fault });
+                }
+            }
             graphs.push(Served {
                 root,
                 place,
                 extensions: entry.extensions,
                 allow: entry.allow,
                 models: entry.models,
+                workers: entry.workers,
             });
         }
         Ok(Config {
@@ -429,6 +448,15 @@ mod tests {
             (format!("{graph}allows = [\"x\"]\n"), "allows isn't a key"),
             (format!("{graph}[graphs.classify]\nallow = []\n"), "not in its classify"),
             (format!("{graph}classify.models = \"local\"\n"), "not in its classify"),
+            (format!("{graph}[upheap]\nworkers = true\n"), "not in [upheap]"),
+            (
+                format!("{graph}workers = true\nmodels = \"local\"\n"),
+                "aren't models of this computer",
+            ),
+            (
+                format!("{graph}workers = true\nallow = [\"browse\"]\n"),
+                "allow without \"share\"",
+            ),
             (
                 "[[graph]]\nroot = \"/a\"\nallow = []\n".to_owned(),
                 "[[graph]] isn't known",
@@ -448,6 +476,8 @@ mod tests {
             "{graph}allow = []\nmodels = \"local\"\nclassify.ollama = \"m\"\n[ask]\nagent = [\"x\"]\n[classify]\nollama = \"m\"\n[browse]\nport = 1\n"
         );
         expect_that!(parse(&fine), ok(anything()));
+        let opened = format!("{graph}workers = true\nallow = [\"share\"]\n");
+        expect_that!(parse(&opened), ok(anything()));
     }
 
     #[gtest]

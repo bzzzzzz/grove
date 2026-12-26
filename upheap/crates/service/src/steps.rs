@@ -10,12 +10,11 @@ use domain::step::{
 };
 use domain::{ItemId, StepId, Version};
 
-use crate::access::{authorize_heap_write, read_item};
+use crate::access::read_item;
 use crate::audit::diff_steps;
 use crate::error::check_version;
-use crate::item_writes::{commit_if_in_run, commit_item_view, in_run};
+use crate::item_writes::{authorize_heap_write_in_run, commit_if_in_run, commit_item_view};
 use crate::items::{ItemView, read_item_view};
-use crate::work::find_own_run;
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
@@ -34,20 +33,7 @@ impl Services {
         let txn = self.begin().await?;
         let item = read_item(&txn, item_id).await?;
         // The step may go on an item the run added in another heap.
-        let run_heap = match principal.run {
-            Some(run_id) => Some(find_own_run(&txn, principal, run_id).await?.1.id),
-            None => None,
-        };
-        // Only the run's own heap being archived means the run is over; another archived heap is just archived.
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| {
-                if run_heap == Some(item.heap_id) {
-                    in_run(principal, error)
-                } else {
-                    error
-                }
-            })?;
+        let heap = authorize_heap_write_in_run(&txn, principal, item.heap_id).await?;
         // A run may add steps to an item it added, as well as to its own.
         self.check_run_step_add(&txn, principal, &item, self.now()).await?;
         check_steps_editable(&item)?;
@@ -131,7 +117,7 @@ impl Services {
             }
         }
         let Some(edited) = edited else {
-            let view = read_item_view(&txn, &heap, principal.user_id, item, now).await?;
+            let view = read_item_view(&txn, &heap, principal, item, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
             return Ok(view);

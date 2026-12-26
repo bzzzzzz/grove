@@ -143,7 +143,7 @@ async fn a_token_the_server_does_not_know_exits_6_and_json_keeps_the_problem_bod
 
 #[gtest]
 #[tokio::test]
-async fn the_hint_is_the_same_in_a_run() -> Result<()> {
+async fn in_a_run_the_hint_says_that_it_is_over() -> Result<()> {
     // Arrange
     let (_server, mut cli) = with_unknown_token("uph_unknown").await?;
     cli.env.run = Some("7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned());
@@ -153,7 +153,10 @@ async fn the_hint_is_the_same_in_a_run() -> Result<()> {
 
     // Assert
     expect_that!(listed.exited(6), eq(true));
-    expect_that!(listed.stderr, ends_with(HINT));
+    expect_that!(
+        listed.stderr,
+        ends_with("hint: this run is over: stop, and don't try again\n")
+    );
     Ok(())
 }
 

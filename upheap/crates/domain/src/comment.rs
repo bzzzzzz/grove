@@ -15,6 +15,9 @@ use crate::{CommentId, ItemId, RunId, Timestamp, UserId, ValidationError};
 /// characters each. Raising this means paging comments.
 pub const MAX_COMMENTS: usize = 200;
 
+/// The most items besides its own that a run comments on, so that a confused one can't fill the list.
+pub const MAX_OTHER_ITEMS: usize = 5;
+
 number_type! {
     /// A comment's number within its item: given when it is added, never changed and never reused. A comment is named by
     /// its item's key and this number, as `k3x9a.c3`.

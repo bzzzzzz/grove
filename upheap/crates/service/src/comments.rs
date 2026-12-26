@@ -17,7 +17,7 @@ use crate::items::ItemView;
 use crate::{Principal, ServiceError, Services};
 
 impl Services {
-    /// Adds a comment to an item, open or closed. The new comment is the one with the highest number in the
+    /// Adds a comment to an item, open or closed, in a run also to another than its own. The new comment is the one with the highest number in the
     /// returned item. The item's version and `updated_at` don't change.
     ///
     /// Fails with [`CommentError::TooMany`](domain::comment::CommentError::TooMany) when the item has
@@ -29,7 +29,7 @@ impl Services {
         body: CommentBody,
     ) -> Result<ItemView, ServiceError> {
         let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
-        self.check_run_write(&txn, principal, item_id, self.now()).await?;
+        self.check_run_comment(&txn, principal, item_id, self.now()).await?;
         let now = self.now();
         let comment = self.write_comment(&txn, &heap, principal, &item, body, now).await?;
         let view = commit_item_view(txn, &heap, principal, item, now).await?;

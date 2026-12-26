@@ -16,6 +16,7 @@ pub mod log;
 mod logs;
 pub mod news;
 pub mod next;
+mod open_graphs;
 pub mod queue;
 pub mod reached;
 pub mod review_finish;
@@ -23,6 +24,7 @@ pub mod review_start;
 pub mod run;
 pub mod watch;
 mod watches;
+pub(crate) mod worker;
 mod worktrees;
 
 use api_types::common::{KindDto, StageDto};

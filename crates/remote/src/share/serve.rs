@@ -1,10 +1,12 @@
 //! `grove share serve`. Every request carries a device's token, and does only what that device was given: a computer's
-//! under `/v1`, and a browser's anywhere else (`browser`).
+//! under `/v1`, and a browser's anywhere else (`browser`). The agents of Upheap's workers have a token of their own
+//! (`workers`).
 //!
 //! The log holds the start and failures by kind: never a name of a graph, a record or a device, nor what was asked.
 
 use super::devices::{self, Device};
 use super::pages::{self, Ports};
+use super::workers::{self, Asks};
 use super::{Failure, Graph, browser, capture, given, graphs, notices};
 use crate::api::{self, ANSWERS, About, Notices, PAGE, PagePath, Ran, Rows, Run};
 use crate::grove::Grove;
@@ -17,11 +19,12 @@ use axum::{Extension, Json, Router};
 use futures_util::TryStreamExt;
 use grove_elsewhere::command::Command;
 use grove_local::answer::Refused;
+use grove_local::record_file::{TextKind, own_file};
 use grove_local::server::{listen, stopped};
 use grove_pages::app_path::AppPath;
 use grove_person::home;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::ffi::OsString;
 use std::io;
 use std::sync::Arc;
@@ -35,6 +38,9 @@ const AT_ONCE: usize = 8;
 /// The most that a command may be, which an `apply` with long texts can be.
 const LONGEST_COMMAND: usize = 64 << 20;
 
+/// How long the text of a file may take to read.
+const READS_WITHIN: Duration = Duration::from_secs(60);
+
 /// How long a request for notices waits for one, and how often it looks. Shorter than what is in front may wait.
 const WAITS_FOR: Duration = Duration::from_secs(25);
 const LOOKS_EVERY: Duration = Duration::from_millis(500);
@@ -44,6 +50,7 @@ pub struct App {
     pub http: reqwest::Client,
     pub ports: Ports,
     pub signed_in: browser::SignedIn,
+    pub looked_for_upheap: workers::Looked,
     turns: Semaphore,
 }
 
@@ -63,6 +70,7 @@ pub async fn serve(grove: Grove) -> Result<(), Failure> {
         http,
         ports: Ports::default(),
         signed_in: browser::SignedIn::default(),
+        looked_for_upheap: workers::Looked::default(),
         turns: Semaphore::new(AT_ONCE),
     });
     let listener = listen(port).await.map_err(Failure::Said)?;
@@ -96,32 +104,43 @@ fn router(app: Arc<App>) -> Router {
             }),
         )
         // Of what is above alone: a browser has a cookie in place of a token.
-        .layer(middleware::from_fn(admit))
+        .layer(middleware::from_fn_with_state(app.clone(), admit))
         .fallback(browser::answer)
         .with_state(app)
 }
 
-/// Lets in who has the token of a device, and says nothing to anybody else.
-async fn admit(mut request: Request, next: Next) -> Response {
+/// Lets in who has the token of a device, or of a run that goes on, and says nothing to anybody else.
+async fn admit(State(app): Shared, mut request: Request, next: Next) -> Response {
     let token = request
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "))
         .map(str::to_owned);
-    let device = match (token, devices::read(&home())) {
-        (Some(token), Ok(devices)) => devices::find(devices, &token),
-        (None, _) => None,
+    let asks = match (token, devices::read(&home())) {
+        (Some(token), _) if workers::is_run_token(&token) => workers::admit(&app, &token).await,
+        (Some(token), Ok(devices)) => devices::find(devices, &token).map(Asks::Device).ok_or_else(not_let_in),
+        (None, _) => Err(not_let_in()),
         (_, Err(error)) => {
             println!("the devices can't be read: {}", error.kind());
-            None
+            Err(not_let_in())
         }
     };
-    let mut answer = match device {
-        Some(device) => {
-            request.extensions_mut().insert(device);
+    let mut answer = match asks {
+        // Both look at who asks.
+        Ok(Asks::Run) if ![api::ABOUT, api::RUN].contains(&request.uri().path()) => Refused::new(
+            StatusCode::FORBIDDEN,
+            "not_allowed",
+            "a run may only read graphs here".to_owned(),
+        )
+        .into_response(),
+        Ok(asks) => {
+            if let Asks::Device(device) = &asks {
+                request.extensions_mut().insert(device.clone());
+            }
+            request.extensions_mut().insert(asks);
             next.run(request).await
         }
-        None => not_let_in().into_response(),
+        Err(refused) => refused.into_response(),
     };
     let headers = answer.headers_mut();
     headers.entry(ANSWERS).or_insert(HeaderValue::from_static("1"));
@@ -140,11 +159,11 @@ pub fn invalid(why: &str) -> Refused {
     Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", why)
 }
 
-fn not_let_in() -> Refused {
+pub fn not_let_in() -> Refused {
     Refused::new(StatusCode::UNAUTHORIZED, "not_allowed", "this device isn't let in")
 }
 
-fn failed(what: &str) -> Refused {
+pub fn failed(what: &str) -> Refused {
     println!("{what}");
     Refused::new(StatusCode::BAD_GATEWAY, "failed", what)
 }
@@ -159,27 +178,42 @@ impl App {
         Ok(given(&listed, device).cloned().collect())
     }
 
-    /// Runs `grove` on a graph of the device, to its end even when nobody waits for the answer. `needed` is dropped after
-    /// that.
+    /// The graphs that who asks may use now: a run, those the configuration opens to workers.
+    async fn graphs_for(&self, asks: &Asks) -> Result<Vec<Graph>, Refused> {
+        match asks {
+            Asks::Device(device) => self.graphs_of(device).await,
+            Asks::Run => {
+                let mut listed = graphs(&self.grove)
+                    .await
+                    .map_err(|_| failed("the graphs can't be listed"))?;
+                listed.retain(|graph| graph.usable && graph.workers);
+                Ok(listed)
+            }
+        }
+    }
+
+    /// The graph of that name, or what `grove` would say of one that isn't there. One that is and may not be used isn't
+    /// told of.
+    async fn find_graph(&self, asks: &Asks, name: &str) -> Result<Result<Graph, Ran>, Refused> {
+        let graphs = self.graphs_for(asks).await?;
+        Ok(graphs.into_iter().find(|one| one.name == name).ok_or_else(|| {
+            let whom = match asks {
+                Asks::Device(_) => "this device",
+                Asks::Run => "workers",
+            };
+            refuse(4, "not_found", &format!("there is no graph {name} for {whom}"))
+        }))
+    }
+
+    /// Runs `grove` on the graph, to its end even when nobody waits for the answer. `needed` is dropped after that.
     async fn on_graph(
         self: Arc<App>,
-        device: &Device,
-        graph: &str,
+        graph: &Graph,
         args: Vec<OsString>,
         input: Option<String>,
         needed: impl Send + 'static,
     ) -> Result<Ran, Refused> {
-        let graphs = self.graphs_of(device).await?;
-        let Some(graph) = graphs.into_iter().find(|one| one.name == graph) else {
-            // One that is there and wasn't given isn't told of.
-            let message = format!("there is no graph {graph} for this device");
-            return Ok(Ran {
-                code: 4,
-                out: String::new(),
-                err: json!({"code": "not_found", "message": message}).to_string(),
-            });
-        };
-        let all: Vec<OsString> = ["--graph".into(), graph.root.into_os_string()]
+        let all: Vec<OsString> = ["--graph".into(), graph.root.clone().into_os_string()]
             .into_iter()
             .chain(args)
             .collect();
@@ -197,18 +231,55 @@ impl App {
     }
 }
 
-async fn about(State(app): Shared, Extension(device): Extension<Device>) -> Result<Json<About>, Refused> {
-    let graphs = app.graphs_of(&device).await?;
+/// What `grove` prints when it refuses.
+fn refuse(exit: u8, code: &str, message: &str) -> Ran {
+    Ran {
+        code: exit,
+        out: String::new(),
+        err: json!({"code": code, "message": message}).to_string(),
+    }
+}
+
+impl App {
+    /// The text of the record that `grove get` printed, also of a document such as a PDF; none when it has none.
+    async fn read_text(&self, graph: &Graph, record: &Map<String, Value>) -> Option<String> {
+        let content = record.get("content")?.as_object()?;
+        let file = own_file(
+            &graph.root,
+            record.get("path")?.as_str()?,
+            record.get("name")?.as_str()?,
+            content.get("extension").and_then(Value::as_str),
+        );
+        let _turn = self.turns.acquire().await;
+        // Stopped with the wait: a broken file may keep a reader busy for good.
+        let read = self
+            .grove
+            .run_while_awaited(vec!["read-text".into(), file.ok()?.into()]);
+        let ran = tokio::time::timeout(READS_WITHIN, read).await.ok()?.ok()?;
+        let media = content.get("mediaType").and_then(Value::as_str).unwrap_or_default();
+        let text = match TextKind::of(media) {
+            Some(kind) => kind.text(ran.out.as_bytes()),
+            None => ran.out,
+        };
+        (!text.trim().is_empty()).then_some(text)
+    }
+}
+
+async fn about(State(app): Shared, Extension(asks): Extension<Asks>) -> Result<Json<About>, Refused> {
+    let graphs = app.graphs_for(&asks).await?;
     Ok(Json(About {
         api: api::API,
         graphs: graphs.into_iter().map(|graph| graph.name).collect(),
-        pages: device.pages,
+        pages: match asks {
+            Asks::Device(device) => device.pages,
+            Asks::Run => Vec::new(),
+        },
     }))
 }
 
 async fn run(
     State(app): Shared,
-    Extension(device): Extension<Device>,
+    Extension(asks): Extension<Asks>,
     asked: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Ran>, Refused> {
     let Json(asked) = asked.map_err(|_| invalid("the request isn't JSON, or is too long"))?;
@@ -216,12 +287,23 @@ async fn run(
         let why = "grove share there doesn't know this command, or an option of it; it may be older";
         Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "unsupported", why.to_owned())
     })?;
+    if matches!(asks, Asks::Run) && !command.only_reads() {
+        return Ok(Json(refuse(3, "not_allowed", "a run may only read the graphs")));
+    }
     let (args, input) = command.arguments();
     let input = input.map(str::to_owned);
-    let mut ran = app.on_graph(&device, &graph, args, input, ()).await?;
+    let graph = match app.find_graph(&asks, &graph).await? {
+        Ok(graph) => graph,
+        Err(ran) => return Ok(Json(ran)),
+    };
+    let mut ran = app.clone().on_graph(&graph, args, input, ()).await?;
     if let (Command::Get { .. }, Ok(Value::Object(mut record))) = (&command, serde_json::from_str(&ran.out)) {
         // It names a file of this computer.
         record.shift_remove("file");
+        // An agent has nothing else that shows it the text: it opens no page, and no file of this computer.
+        if let (Asks::Run, Some(text)) = (&asks, app.read_text(&graph, &record).await) {
+            record.insert("text".to_owned(), json!(text));
+        }
         ran.out = format!("{:#}\n", Value::Object(record));
     }
     Ok(Json(ran))
@@ -250,7 +332,11 @@ async fn take_capture(
     args.extend(["--".into(), taken.item.clone().into_os_string()]);
     let graph = taken.asked.graph.clone();
     // With the folder it was unpacked in, which is deleted when `taken` is dropped.
-    let ran = app.on_graph(&device, &graph, args, None, taken).await?;
+    let graph = match app.find_graph(&Asks::Device(device), &graph).await? {
+        Ok(graph) => graph,
+        Err(ran) => return Ok(Json(ran)),
+    };
+    let ran = app.on_graph(&graph, args, None, taken).await?;
     Ok(Json(ran))
 }
 
@@ -355,5 +441,5 @@ async fn page_request(
     check_page(&device, &extension)?;
     let graphs = app.graphs_of(&device).await?;
     let names: Vec<_> = graphs.into_iter().map(|graph| graph.name).collect();
-    pages::pass(&app, &extension, &names, request).await
+    pages::pass(&app, &device, &extension, &names, request).await
 }

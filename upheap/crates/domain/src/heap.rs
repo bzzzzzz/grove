@@ -230,6 +230,29 @@ pub fn open_counts_with_below(team_heaps: &[Heap], own: &HashMap<HeapId, u32>) -
     totals
 }
 
+/// The heaps a run on an item of `heap_id` may know of, itself included: every heap above it up to the root, the heaps
+/// beside it, and every heap under it and under those. `team_heaps` are all heaps of its team; empty when `heap_id` isn't
+/// one of them. A heap directly under the root has every top heap beside it, so it reaches the whole team, and so does the
+/// root.
+pub fn within_reach(heap_id: HeapId, team_heaps: &[Heap]) -> HashSet<HeapId> {
+    let parents: HashMap<HeapId, Option<HeapId>> = team_heaps.iter().map(|heap| (heap.id, heap.parent_id)).collect();
+    let Some(parent) = parents.get(&heap_id).copied() else {
+        return HashSet::new();
+    };
+    // Under the parent are the heap, those beside it, and all that is under them.
+    let from = parent.unwrap_or(heap_id);
+    let mut reached: HashSet<HeapId> = descendants(from, team_heaps).into_iter().map(|heap| heap.id).collect();
+    let mut above = Some(from);
+    while let Some(id) = above {
+        // Stored data can't hold a cycle; one would end the walk here.
+        if !reached.insert(id) {
+            break;
+        }
+        above = parents.get(&id).copied().flatten();
+    }
+    reached
+}
+
 /// A named place that may be useful for the heap's work, such as its repository or a dashboard: a one-line name of 1
 /// to 200 characters and an absolute `http` or `https` address, by the same rule as a run's links.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -487,6 +510,37 @@ mod tests {
             check_parent(Some(id(2)), &heaps[4], &heaps),
             err(eq(HeapParentError::Archived))
         );
+    }
+
+    /// Root 1 > (family 2 > presents 3), (work 4 > (website 5 > launch 6), (tools 7 > cli 8)).
+    #[gtest]
+    fn a_run_reaches_what_is_above_beside_and_under_those() {
+        let heaps = vec![
+            heap(1, "Tasks", None),
+            heap(2, "Family", Some(1)),
+            heap(3, "Presents", Some(2)),
+            heap(4, "Work", Some(1)),
+            heap(5, "Website", Some(4)),
+            heap(6, "Launch", Some(5)),
+            heap(7, "Tools", Some(4)),
+            heap(8, "CLI", Some(7)),
+        ];
+        let reach = |from: u128| {
+            let mut ids: Vec<u128> = within_reach(id(from), &heaps)
+                .iter()
+                .map(|id| id.as_uuid().as_u128())
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+
+        expect_that!(reach(5), eq(&vec![1, 4, 5, 6, 7, 8]));
+        expect_that!(reach(6), eq(&vec![1, 4, 5, 6]));
+        expect_that!(reach(3), eq(&vec![1, 2, 3]));
+        for whole in [1, 2, 4] {
+            expect_that!(reach(whole), eq(&vec![1, 2, 3, 4, 5, 6, 7, 8]), "{whole}");
+        }
+        expect_that!(reach(9), is_empty());
     }
 
     #[gtest]

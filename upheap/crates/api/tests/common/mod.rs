@@ -185,6 +185,12 @@ impl TestApp {
         Ok(())
     }
 
+    /// Empties the audit log, which a restart loses.
+    pub async fn lose_audit_log(&self) -> Result<()> {
+        self.db.execute_unprepared("DELETE FROM audit_log").await?;
+        Ok(())
+    }
+
     /// Sends a request as the app does: with the CSRF and timezone headers.
     pub async fn send(
         &self,

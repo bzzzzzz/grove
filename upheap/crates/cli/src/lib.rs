@@ -20,14 +20,14 @@ use std::ffi::OsString;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use clap::{CommandFactory, Parser, Subcommand};
 use reqwest::Url;
 
 pub use crate::agent::{
-    Access, AgentTools, Interrupt, ListenForInterrupts, PullRequestError, PullRequests, SystemTools, Tool, ToolError,
-    ToolReport, ToolStart, UsageLimit, WorkDeps,
+    Access, AgentTools, Interrupt, ListenForInterrupts, Machine, PullRequestError, PullRequests, SignIn, SignedIn,
+    SystemMachine, SystemTools, TokenInSight, Tool, ToolError, ToolReport, ToolStart, UsageLimit, WorkDeps,
 };
 pub use crate::auth::{KeychainStore, TokenStore, TokenStoreError};
 pub use crate::client::HttpClients;
@@ -144,7 +144,8 @@ impl Deps {
         UPHEAP_RUN     The run an agent writes in\n  \
         UPHEAP_REVIEW  The run whose review an agent writes in\n  \
         UPHEAP_TOKEN   A personal token made on the web app's Account page (`grove upheap open` opens it); for the\n                 \
-        local server `grove upheap setup` keeps one, which is used when this is unset"
+        local server `grove upheap setup` keeps one, which is used when this is unset. For `work run`, a\n                 \
+        worker's token from the Agents page"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -344,6 +345,8 @@ enum HeapCommand {
     Show(commands::heap::HeapNameArgs),
     /// Write or clear a heap's context
     Edit(commands::heap::edit::EditArgs),
+    /// Suggest a change to a heap's context or links, for the person to accept or not (in a run or its review)
+    Suggest(commands::heap::suggest::SuggestArgs),
     /// Change a heap's ranking weights in one save
     Weights(commands::heap::weights::WeightsArgs),
     Priority(commands::heap::priority::PriorityArgs),
@@ -456,6 +459,7 @@ impl Command {
             Self::Heap(HeapCommand::Use(args)) => &args.shared,
             Self::Heap(HeapCommand::Show(args)) => &args.shared,
             Self::Heap(HeapCommand::Edit(args)) => &args.shared,
+            Self::Heap(HeapCommand::Suggest(args)) => &args.heap.shared,
             Self::Heap(HeapCommand::Weights(args)) => &args.shared,
             Self::Heap(HeapCommand::Priority(args)) => &args.shared,
             Self::Heap(HeapCommand::Archive(args)) => &args.shared,
@@ -624,6 +628,7 @@ fn load_app(
         config,
         clock,
         http,
+        worker_token: OnceLock::new(),
     })
 }
 
@@ -706,6 +711,7 @@ async fn dispatch(command: Command, app: &App, work: WorkDeps, out: &mut Output)
         Command::Heap(HeapCommand::Use(args)) => commands::heap::use_heap::run(args, app, out).await,
         Command::Heap(HeapCommand::Show(args)) => commands::heap::show::run(args, app, out).await,
         Command::Heap(HeapCommand::Edit(args)) => commands::heap::edit::run(args, app, out).await,
+        Command::Heap(HeapCommand::Suggest(args)) => commands::heap::suggest::run(args, app, out).await,
         Command::Heap(HeapCommand::Weights(args)) => commands::heap::weights::run(args, app, out).await,
         Command::Heap(HeapCommand::Priority(args)) => commands::heap::priority::run(args, app, out).await,
         Command::Heap(HeapCommand::Archive(args)) => commands::heap::archive::run(args, app, out).await,
@@ -740,6 +746,8 @@ pub(crate) struct App {
     /// access token go stale. The wall clock, not time elapsed, which stands still while the machine sleeps.
     clock: Clock,
     http: HttpClients,
+    /// The token `work run` was given when it was let in as a worker. In memory only, until the loop stops.
+    worker_token: OnceLock<String>,
 }
 
 impl App {
@@ -798,11 +806,35 @@ impl App {
         Ok(client.in_run(self.env.run.clone()).in_review(self.env.review.clone()))
     }
 
-    /// The credential for `server`: `UPHEAP_TOKEN` when it is set, which is sent to the server the
+    /// A client of `server` with no credential, to ask to be let in.
+    pub fn connect_as_nobody(&self, server: Url) -> Result<ApiClient, CliError> {
+        let http = self.http.for_server(&server)?;
+        Ok(ApiClient::new(
+            http,
+            server,
+            Credential::Nobody,
+            self.env.time_zone.clone(),
+        ))
+    }
+
+    /// Whether there is somewhere to look for a credential for `server`.
+    pub fn has_credential_for(&self, server: &Url) -> bool {
+        credential_source(self.env.token.is_some(), server, self.env.local_server_port) != CredentialSource::Nothing
+    }
+
+    /// Uses `token` from now on: `work run` was let in as a worker, once, before anything else is asked for.
+    pub fn sign_in_as_worker(&self, token: String) {
+        let _ = self.worker_token.set(token);
+    }
+
+    /// The credential for `server`: the worker's token once `work run` was let in, else `UPHEAP_TOKEN` when it is set, which is sent to the server the
     /// environment or config file names only. Without it, for a server on this machine's loopback address, the owner's
     /// token that `grove upheap setup` keeps in the keychain, when there is one. Otherwise there is none, and the
     /// error says how to get one.
     async fn credential(&self, server: &Url) -> Result<Credential, CliError> {
+        if let Some(token) = self.worker_token.get() {
+            return Ok(Credential::Bearer(token.clone()));
+        }
         match credential_source(self.env.token.is_some(), server, self.env.local_server_port) {
             CredentialSource::Env => {
                 if let Some(token) = &self.env.token {

@@ -23,6 +23,7 @@ import { RequestId } from "../components/RequestId";
 import { Saving } from "../components/Saving";
 import { teamName, titleTeam } from "../components/teamName";
 import { useToast } from "../components/UndoToast";
+import { AddWorker, WorkerLine, WorkerSignedOut, workerSummary } from "../components/Workers";
 import { useConfirmation } from "../components/useConfirmation";
 import { useFocusAfterRender } from "../components/useFocusAfterRender";
 import { pageTitleClass, pageSubtitleClass } from "../components/sectionHeading";
@@ -59,6 +60,7 @@ export function AgentsPage() {
         <h1 className={pageTitleClass}>Agents</h1>
         <p className={pageSubtitleClass}>What agents finished, across your heaps.</p>
       </div>
+      <AddWorker />
       {hasAgents && <h2 className="text-base font-semibold">Where agents take work from</h2>}
       <HeapSetSection
         me={me}
@@ -322,9 +324,10 @@ function HeapSetSection({
             taken by agents without heaps of their own
           </span>
         )}
-        {agent && (agent.last_claim_label || (agent.last_limit && !agent.last_limit.held)) && (
+        {agent && (agent.worker || agent.last_claim_label || (agent.last_limit && !agent.last_limit.held)) && (
           <span className="text-[13px] font-normal text-muted max-sm:-mt-2 max-sm:basis-full">
             {[
+              agent.worker && workerSummary(agent.worker),
               agent.last_claim_label && `claimed ${agent.last_claim_label}`,
               agent.last_limit && !agent.last_limit.held && `hit the limit ${agent.last_limit.ago_label}`,
             ]
@@ -333,10 +336,12 @@ function HeapSetSection({
           </span>
         )}
       </Heading>
+      {agent?.worker && <WorkerSignedOut worker={agent.worker} />}
       {agent?.last_limit?.held && <HeldLine limit={agent.last_limit} />}
       {!folded &&
         (agent ? (
           <>
+            {agent.worker && <WorkerLine agent={agent} worker={agent.worker} />}
             {agent.last_limit && !agent.last_limit.held && <LastLimitLine limit={agent.last_limit} />}
             {rows || <p>No heaps of its own: it takes from Default heaps.</p>}
             <div className="flex flex-wrap items-start justify-between gap-2 max-sm:flex-col">

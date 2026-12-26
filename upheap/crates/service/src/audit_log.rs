@@ -272,7 +272,7 @@ impl Services {
         tz: &TimeZone,
     ) -> Result<AuditPage, ServiceError> {
         self.insert_user_names(&mut names, &entries).await?;
-        let runs = self.find_audit_runs(principal.user_id, &entries).await?;
+        let runs = self.find_audit_runs(principal, &entries).await?;
         Ok(present_page_off_workers(entries, next, names, runs, tz).await)
     }
 
@@ -281,7 +281,7 @@ impl Services {
     /// pages ever name many, batch the item and heap lookups.
     async fn find_audit_runs(
         &self,
-        viewer: UserId,
+        viewer: Principal,
         entries: &[AuditEntry],
     ) -> Result<HashMap<RunId, AuditRun>, ServiceError> {
         let mut runs = HashMap::new();
@@ -562,6 +562,8 @@ pub(crate) const fn describe_action(action: AuditAction, about_actor: bool) -> (
         (AuditAction::HeapArchived, _) => ("archived heap", true),
         (AuditAction::HeapUnarchived, _) => ("unarchived heap", true),
         (AuditAction::HeapParentChanged, _) => ("moved heap", true),
+        (AuditAction::HeapChangeSuggested, _) => ("suggested a change to heap", true),
+        (AuditAction::HeapSuggestionDismissed, _) => ("dismissed a suggested change to heap", true),
         (AuditAction::ItemCreated, _) => ("added item", true),
         (AuditAction::ItemUpdated, _) => ("edited item", true),
         (AuditAction::ItemMoved, _) => ("moved item", true),
@@ -611,6 +613,8 @@ const fn classify_diff(action: AuditAction) -> DiffShape {
         AuditAction::UserRegistered
         | AuditAction::TeamCreated
         | AuditAction::HeapCreated
+        | AuditAction::HeapChangeSuggested
+        | AuditAction::HeapSuggestionDismissed
         | AuditAction::ItemCreated
         | AuditAction::StepAdded
         | AuditAction::QuestionAsked

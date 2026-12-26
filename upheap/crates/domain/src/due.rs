@@ -117,6 +117,19 @@ pub fn describe_ago(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String {
     }
 }
 
+/// How long ago `at` was, for something that happens while the person looks on: "just now", "3 minutes ago",
+/// "2 hours ago" on the same day, and then as [`describe_ago`] says it.
+pub fn describe_moments_ago(at: Timestamp, as_of: Timestamp, tz: &TimeZone) -> String {
+    let counted = |count: i64, unit: &str| format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" });
+    let minutes = as_of.since(at).as_seconds_ceil() / 60;
+    match minutes {
+        ..1 => "just now".to_owned(),
+        1..60 => counted(minutes, "minute"),
+        _ if local_date(at, tz) == local_date(as_of, tz) => counted(minutes / 60, "hour"),
+        _ => describe_ago(at, as_of, tz),
+    }
+}
+
 /// Which part of the closed list an item closed at some time falls in, for a weekly review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClosedGroup {
@@ -414,6 +427,23 @@ mod tests {
         expect_that!(describe_ago(day(-61), day(0), &utc()), eq("2 months ago"));
         expect_that!(describe_ago(day(-729), day(0), &utc()), eq("24 months ago"));
         expect_that!(describe_ago(day(-730), day(0), &utc()), eq("2 years ago"));
+    }
+
+    #[gtest]
+    fn what_just_happened_is_told_in_minutes_and_hours() {
+        let before = |minutes| day(0).checked_sub(Duration::from_minutes(minutes)).expect("in range");
+
+        for (minutes, label) in [
+            (0, "just now"),
+            (1, "1 minute ago"),
+            (59, "59 minutes ago"),
+            (60, "1 hour ago"),
+            (180, "3 hours ago"),
+            (24 * 60, "yesterday"),
+        ] {
+            expect_that!(describe_moments_ago(before(minutes), day(0), &utc()), eq(label));
+        }
+        expect_that!(describe_moments_ago(day(1), day(0), &utc()), eq("just now"));
     }
 
     #[gtest]

@@ -37,7 +37,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { HeapRef } from "../api/client";
 import type { Me } from "../api/schema";
 import { useHeap } from "../api/queries/heaps";
-import { useMe, usePolledMe, useWaiting } from "../api/queries/me";
+import { useMe, usePolledMe, useWaiting, waitingCount } from "../api/queries/me";
 import { archivedParent, useArchiveHeap } from "../components/archiveHeap";
 import { AddItemDialog, OVERLAY } from "../components/AddItem";
 import { FindPalette } from "../components/FindPalette";
@@ -254,11 +254,11 @@ function NavLink({
 }
 
 /**
- * Waiting for me, with the number of questions that wait: a badge on the icon in the rail and the tabs, and on the
+ * Waiting for me, with the number of rows and suggestions that wait: a badge on the icon in the rail and the tabs, and on the
  * right in the sidebar. The count is part of the link's name, and there is none at zero.
  */
 function WaitingLink() {
-  const count = useWaiting().data?.count ?? 0;
+  const count = waitingCount(useWaiting().data);
   return (
     <Link to="/waiting" className={`${navItemClass} relative`}>
       <Inbox aria-hidden="true" className="size-5 shrink-0 lg:size-4" />

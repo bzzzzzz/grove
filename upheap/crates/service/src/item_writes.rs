@@ -7,7 +7,7 @@ use domain::question::{Question, QuestionState};
 use domain::run::{RunError, RunForbidden};
 use domain::step::{Step, StepState};
 use domain::turn::{TakeBackWhy, Turn};
-use domain::{ItemId, Timestamp, TurnId};
+use domain::{HeapId, ItemId, Timestamp, TurnId};
 use store::{ConnectionTrait, DatabaseTransaction};
 
 use crate::access::{authorize_heap_write, read_item};
@@ -35,9 +35,10 @@ impl Services {
         principal: Principal,
         item_id: ItemId,
     ) -> Result<(DatabaseTransaction, Item, Heap), ServiceError> {
-        self.begin_item_write(principal, item_id)
-            .await
-            .map_err(|error| in_run(principal, error))
+        let txn = self.begin().await?;
+        let item = read_item(&txn, item_id).await?;
+        let heap = authorize_heap_write_in_run(&txn, principal, item.heap_id).await?;
+        Ok((txn, item, heap))
     }
 
     /// Writes `after`, the new form of `before`, with its `item_updated` entry, if `before` is still the stored version.
@@ -146,7 +147,7 @@ pub(crate) async fn commit_item_view(
     item: Item,
     now: Timestamp,
 ) -> Result<ItemView, ServiceError> {
-    let view = read_item_view(&txn, heap, principal.user_id, item, now).await?;
+    let view = read_item_view(&txn, heap, principal, item, now).await?;
     commit(txn).await?;
     Ok(view)
 }
@@ -182,20 +183,32 @@ pub(crate) async fn count_live_steps(db: &impl ConnectionTrait, item_id: ItemId)
     Ok(steps.iter().filter(|step| step.state != StepState::Dropped).count())
 }
 
+/// [`authorize_heap_write`] for a write a run may make. When the heap of the run's own item was archived, its turn was
+/// taken back, so the run is over. Another archived heap is just archived.
+pub(crate) async fn authorize_heap_write_in_run(
+    db: &impl ConnectionTrait,
+    principal: Principal,
+    heap_id: HeapId,
+) -> Result<Heap, ServiceError> {
+    let error = match authorize_heap_write(db, principal, heap_id).await {
+        Err(error @ ServiceError::HeapArchived { .. }) => error,
+        other => return other,
+    };
+    if let Some(run_id) = principal.run
+        && let Some(run) = store::runs::find_run(db, run_id).await?
+        && read_item(db, run.item_id).await?.heap_id == heap_id
+    {
+        return Err(RunError::Over.into());
+    }
+    Err(error)
+}
+
 /// Refuses a write that is the person's alone when it is made in a run.
 pub(crate) fn refuse_run(principal: Principal) -> Result<(), ServiceError> {
     if principal.run.is_some() {
         return Err(RunError::Forbidden(RunForbidden::Person).into());
     }
     Ok(())
-}
-
-/// An archived heap read as a run's: its turn was taken back when the heap was archived, so the run is over.
-pub(crate) fn in_run(principal: Principal, error: ServiceError) -> ServiceError {
-    match error {
-        ServiceError::HeapArchived { .. } if principal.run.is_some() => RunError::Over.into(),
-        other => other,
-    }
 }
 
 /// Commits `txn` when the request is made in a run, so what the run's check wrote (that it was heard) is kept by a

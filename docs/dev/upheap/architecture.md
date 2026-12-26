@@ -452,7 +452,7 @@ passwords: `grove upheap setup` keeps the owner's token, and a session starts fr
    upheap open`.
 2. **Bearer tokens:** the CLI and agents send a personal token ([Personal tokens](#personal-tokens)) in an
    `Authorization: Bearer` header, and a run its run token. A bearer token resolves to the same principal a cookie
-   does. A request that carries one is authenticated by it alone, never by the cookie, and needs no CSRF header, since
+   does. A worker on another machine has a token of its own ([Workers](#workers)). A request that carries one is authenticated by it alone, never by the cookie, and needs no CSRF header, since
    CSRF is a cookie problem. Other `Authorization` schemes are ignored, as a browser adds them itself. A refusal says
    whether the token was revoked, has expired or isn't known, so the CLI can tell the person.
 3. **Account history** is the audit entries about a user in their personal team, worded by the server: their own
@@ -514,7 +514,30 @@ personal token that a person makes in the web app, or that `grove upheap setup` 
    `~/.local/state/typed-graph/upheap-tokens.json`, which only the person can read, and put back at the start.
 6. From another machine the API takes a token only, never a session cookie
    ([remote-design.md](../work/remote-design.md#upheap-for-workers)).
-7. A token can do everything its person can. A scope that narrowed it could be added later.
+7. A token can do everything its person can. What an agent loop on another machine needs is less, and has tokens of its
+   own.
+
+### Workers
+
+A worker is an agent loop with a token that does only what a loop does
+([decisions.md](decisions.md#64-a-worker-on-another-machine-shows-a-code-and-its-agents-get-less-than-it-has)).
+
+1. **What a worker may call** is one list in `crates/api/src/extract.rs`, by method and route. Every other is refused, a
+   new route too until it is listed. Its name and its heaps come from the token, whatever the request says.
+2. **What a run may see** is worked out from its item's heap at each request, by `domain::heap::within_reach`: the heaps
+   above, those beside it, and all under them. The rest is `404`, and is left out of lists, searches, blockers and links.
+   A worker sees what the runs in its heaps would. This narrows only the runs of workers: at home the agent could read the
+   person's sign-in anyway.
+3. **Asking to be let in** is in memory: a code to show and a secret to ask with, for five workers at most and ten minutes
+   each. A page that is given a code says who shows it. No answer lists who asks.
+4. **The hashes** of the workers' and the live runs' tokens are in `~/.local/state/typed-graph/upheap-workers.json`, which only
+   the person can read, so a restart ends no run. A run's token ends with the run and with its worker.
+5. **Through `grove share`** come the requests with a worker's or a run's token, marked as from outside, and nothing with a
+   personal one. It names the device a request is from and the devices there are, so a worker that was let in on a device
+   ends with it, and refuses the making of tokens from a device.
+6. **On the worker's machine** the token is in the loop's memory, and an agent gets only its run's. On Linux the loop marks
+   itself as not dumpable, so no other program of the user reads its memory or environment. A token in the environment is
+   refused where it can be read anyway: on a Mac, and when a process above has it too.
 
 ## Audit log
 

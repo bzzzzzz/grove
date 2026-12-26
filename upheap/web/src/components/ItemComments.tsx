@@ -6,6 +6,7 @@ import type { Item } from "../api/schema";
 import { useAddComment } from "../api/queries/comments";
 import { compactButtonClass, editorBoxClass, focusClass } from "./buttons";
 import { CommentCard } from "./CommentCard";
+import { ItemLink } from "./ItemLink";
 import { InlineError } from "./ErrorText";
 import { LazyMarkdownEditor } from "@grove/web-shared/LazyMarkdownEditor";
 import type { MarkdownEditorHandle } from "@grove/web-shared/MarkdownEditor";
@@ -61,6 +62,14 @@ export function ItemComments({ heapRef, item }: { heapRef: HeapRef; item: Item }
             <CommentCard
               key={comment.number}
               comment={comment}
+              note={
+                comment.from_item && (
+                  <>
+                    {" · from "}
+                    <ItemLink row={{ heap: comment.from_item.heap, item: comment.from_item }} />
+                  </>
+                )
+              }
               runAt={item.runs?.some((run) => run.id === comment.run_id) ? { ...heapRef, item: item.key } : null}
             />
           ))}

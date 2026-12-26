@@ -1,6 +1,10 @@
 //! Heaps: reading, renaming, archiving and unarchiving them. New heaps are created under their team
 //! (`POST /teams/{team}/heaps`).
 
+mod suggestions;
+
+pub(crate) use suggestions::to_suggestion_dto;
+
 use api_types::heaps::{
     AddAgentHeapQuery, ArchiveQuery, HeapActionDto, HeapDto, HeapLinkDto, HeapPatchDto, HeapPriorityRequestDto,
     HeapWeightsDto, HeapWeightsPatchDto, HeapWeightsResultDto, RemoveAgentHeapQuery,
@@ -36,6 +40,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(add_agent_heap, remove_agent_heap))
         .routes(routes!(archive_heap))
         .routes(routes!(unarchive_heap))
+        .merge(suggestions::routes())
 }
 
 pub(crate) fn to_heap_dto(view: HeapView) -> HeapDto {

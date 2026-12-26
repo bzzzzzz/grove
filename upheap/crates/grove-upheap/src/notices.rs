@@ -13,7 +13,7 @@ use domain::{HeapId, ItemId, RunId, UserId};
 use serde_json::{Value, json};
 use service::auth::TokenSecret;
 use service::waiting::{WaitingRow, WaitingSubject};
-use service::{Principal, ServiceError, Services};
+use service::{Principal, Sees, ServiceError, Services};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,7 @@ impl Notices {
                 user_id: owner,
                 run: None,
                 review: None,
+                sees: Sees::Everything,
             },
             sender,
         }

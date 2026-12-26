@@ -15,3 +15,10 @@ pub mod name;
 pub const REMOTE: &str = "remote";
 /// What the extension where the graphs are is called.
 pub const SHARE: &str = "share";
+
+/// The address of another computer whose graphs `grove` uses in place of all that the configuration names, and the token
+/// for it. Upheap's loop gives both to an agent, for as long as its run goes on.
+pub const GIVEN_SERVER: &str = "GROVE_SERVER";
+pub const GIVEN_TOKEN: &str = "GROVE_TOKEN";
+/// What that computer is called.
+pub const GIVEN_NAME: &str = "home";

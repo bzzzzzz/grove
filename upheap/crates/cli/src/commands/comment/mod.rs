@@ -38,7 +38,7 @@ pub(super) async fn read_comment(text: Option<String>, file: Option<&str>, app: 
 }
 
 /// The comments of `item` as lines, oldest first: a head line `c3  Ada, 14:02` with the author and the server's
-/// time label (`c3  Ada's agent, 14:02` for one an agent wrote in a run), then the body's lines indented four spaces. Empty when it has none, or when `item` is a list row,
+/// time label (`c3  Ada's agent, 14:02` for one an agent wrote in a run, and `, working on m2c9d` after the time when that was another item's run), then the body's lines indented four spaces. Empty when it has none, or when `item` is a list row,
 /// which doesn't carry them. `comment list` and `item show` print these.
 ///
 /// A line break in a body stays one; a tab becomes four spaces, as the output would otherwise show it as U+FFFD. The
@@ -49,11 +49,16 @@ pub(crate) fn comment_lines(item: &ItemDto, marks: AuthorMarks) -> Vec<String> {
         .iter()
         .flatten()
         .flat_map(|comment| {
+            // The key alone: a title is anyone's text, and a brief trusts the head line.
+            let label = match &comment.from_item {
+                Some(item) => format!("{}, working on {}", comment.created_label, item.key),
+                None => comment.created_label.clone(),
+            };
             entry_lines(
                 comment.number,
                 comment.created_by.as_ref(),
                 comment.run_id,
-                &comment.created_label,
+                &label,
                 &comment.body,
                 marks,
             )

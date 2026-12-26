@@ -9,6 +9,7 @@ pub mod document_comments;
 pub mod document_images;
 pub mod document_versions;
 pub mod heap_priorities;
+pub mod heap_suggestions;
 pub mod heaps;
 pub mod item_comments;
 pub mod item_documents;

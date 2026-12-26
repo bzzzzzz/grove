@@ -184,6 +184,19 @@ impl Command {
         (line.0, input)
     }
 
+    /// Whether it only reads what the graph's records say. Told of each, so a new one is thought about.
+    pub fn only_reads(&self) -> bool {
+        match self {
+            Command::Get { .. }
+            | Command::Tree { .. }
+            | Command::Describe { .. }
+            | Command::Check { .. }
+            | Command::Query { .. }
+            | Command::Search { .. } => true,
+            Command::Apply { .. } | Command::CaptureText { .. } | Command::ClassifierStatus {} => false,
+        }
+    }
+
     /// Whether it changes the graph: without an answer, it isn't known whether it was done.
     pub fn writes(&self) -> bool {
         matches!(

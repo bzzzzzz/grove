@@ -1,6 +1,6 @@
 //! The graph's records turned back into rows, and the database filled with them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use std::path::PathBuf;
 
@@ -21,7 +21,7 @@ pub async fn import(grove: &Grove, db: &DatabaseConnection) -> Result<(), GraphE
     let reading = grove.clone();
     let records = tokio::task::spawn_blocking(move || read(&reading)).await??;
     let described = describe_all(db).await?;
-    let rows = unlayout(&records, &described)?;
+    let rows = without_gone_runs(unlayout(&records, &described)?);
     // An image's bytes go from its file into its row, and are held for no longer than that.
     let files: BTreeMap<&str, PathBuf> = records
         .iter()
@@ -71,6 +71,29 @@ pub async fn import(grove: &Grove, db: &DatabaseConnection) -> Result<(), GraphE
         "database rebuilt from the graph"
     );
     Ok(())
+}
+
+/// `rows` without what points at a run that isn't there. A run goes with its item, which may be deleted in the graph,
+/// while what it made elsewhere stays: an item or a comment then no longer says which run made it, and a suggestion,
+/// which is a run's alone, goes too.
+fn without_gone_runs(mut rows: Vec<(String, Row)>) -> Vec<(String, Row)> {
+    let runs: HashSet<Value> = rows
+        .iter()
+        .filter(|(table, _)| table == "item_runs")
+        .filter_map(|(_, row)| row.get("id").cloned())
+        .collect();
+    rows.retain_mut(|(table, row)| {
+        for column in ["run_id", "created_run_id", "edited_run_id"] {
+            if row.get(column).is_some_and(|run| !run.is_null() && !runs.contains(run)) {
+                if table == "heap_suggestions" {
+                    return false;
+                }
+                row.remove(column);
+            }
+        }
+        true
+    });
+    rows
 }
 
 /// The graph doesn't carry who is in a team: with one person in the database, every team that has no member is theirs.

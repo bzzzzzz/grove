@@ -10,6 +10,11 @@ filegroup(
 cargo_crate(
     compile_data = ["//upheap/web:dist"],
     crate = crate_data(),
-    programs = ["//crates/grove:grove_bin"],
+    programs = [
+        "//crates/grove:grove_bin",
+        "//crates/remote:grove-remote",
+        "//crates/remote:grove-share",
+        "//upheap/crates/cli:upheap",
+    ],
     deps = all_crate_deps,
 )

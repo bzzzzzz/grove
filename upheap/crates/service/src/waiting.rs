@@ -14,6 +14,8 @@ use domain::{HeapId, ItemId, TeamId, Timestamp, TurnId};
 use crate::access::load_users;
 use crate::across_heaps::heaps_to_rank;
 use crate::items::{GoneBlocker, OpenRanking, QuestionView, TurnView, gone_blockers, rank_open_items, turn_views};
+use crate::sight::Sight;
+use crate::suggestions::SuggestionView;
 use crate::{Principal, ServiceError, Services};
 
 /// Most rows [`Services::list_waiting`] returns. A person waits on tens of questions, not thousands, so one
@@ -27,6 +29,9 @@ pub struct WaitingView {
     pub count: u32,
     /// The first [`MAX_WAITING_ROWS`] of them, most important first.
     pub rows: Vec<WaitingRow>,
+    /// The changes to heaps that agents suggest, oldest first. They hold up no item, so they are no rows and not in
+    /// `count`.
+    pub suggestions: Vec<SuggestionView>,
     /// How many heaps with something waiting, over
     /// [`MAX_HEAPS_PER_REQUEST`](crate::across_heaps::MAX_HEAPS_PER_REQUEST), were left out: those with the caller's
     /// lowest heap priority. Their rows are not in `rows` or `count`.
@@ -140,13 +145,16 @@ impl Services {
         principal: Principal,
         team: Option<TeamId>,
     ) -> Result<Vec<ViewableHeap>, ServiceError> {
+        let sight = Sight::of(&self.db, principal).await?;
         let teams = store::teams::list_teams_for_user(&self.db, principal.user_id).await?;
         let team_ids: Vec<_> = teams.iter().map(|team| team.id).collect();
         let team_by_id: HashMap<_, &Team> = teams.iter().map(|team| (team.id, team)).collect();
         Ok(store::heaps::list_heaps_for_teams(&self.db, &team_ids)
             .await?
             .into_iter()
-            .filter(|heap| !heap.is_archived() && team.is_none_or(|team| heap.team_id == team))
+            .filter(|heap| {
+                sight.has_heap(heap.id) && !heap.is_archived() && team.is_none_or(|team| heap.team_id == team)
+            })
             .filter_map(|heap| {
                 let team = *team_by_id.get(&heap.team_id)?;
                 Some(ViewableHeap {
@@ -176,6 +184,7 @@ impl Services {
             .map(|viewable| (viewable.heap.team_id, &viewable.team))
             .collect();
         let heap_ids: Vec<HeapId> = heaps.iter().map(|heap| heap.id).collect();
+        let suggestions = self.open_suggestions(principal, &heaps).await?;
         let mut waiting = store::questions::list_open_questions_on_open_items(&self.db, &heap_ids).await?;
         let as_of = self.now();
         // A turn with a lapsed run counts it as failed, so it can be stuck before the lapse is written.
@@ -191,11 +200,12 @@ impl Services {
             .map(|(heap_id, turn)| (heap_id, turn.counting_lapse(lapsed.contains(&turn.id))))
             .filter(|(_, turn)| turn.is_stuck())
             .collect();
-        let mut gone = list_gone_blockers(&self.db, &heap_ids).await?;
+        let mut gone = list_gone_blockers(&self.db, &heap_ids, &Sight::of(&self.db, principal).await?).await?;
         if waiting.is_empty() && stuck.is_empty() && gone.is_empty() {
             return Ok(WaitingView {
                 count: 0,
                 rows: Vec::new(),
+                suggestions,
                 heaps_left_out: 0,
             });
         }
@@ -417,6 +427,7 @@ impl Services {
         Ok(WaitingView {
             count,
             rows,
+            suggestions,
             heaps_left_out,
         })
     }
@@ -428,6 +439,7 @@ impl Services {
 pub(crate) async fn list_gone_blockers(
     db: &impl store::ConnectionTrait,
     heap_ids: &[HeapId],
+    sight: &Sight,
 ) -> Result<Vec<(Item, Option<ItemSummary>, GoneBlocker)>, ServiceError> {
     let blocked = store::items::list_blocked_items_with_blocker(db, heap_ids).await?;
     if blocked.is_empty() {
@@ -439,7 +451,7 @@ pub(crate) async fn list_gone_blockers(
             .into_iter()
             .map(|blocker| (blocker.id, blocker))
             .collect();
-    let mut gone = gone_blockers(db, &blocked, &blockers).await?;
+    let mut gone = gone_blockers(db, &blocked, &blockers, sight).await?;
     Ok(blocked
         .into_iter()
         .filter_map(|item| {

@@ -13,6 +13,7 @@ use crate::comments::CommentDto;
 use crate::common::{ItemRefDto, KindDto, StageDto, StateDto};
 use crate::turns::{GoalDto, ReachDto};
 use crate::waiting::ItemHeapDto;
+use crate::workers::AgentWorkerDto;
 
 /// An item an agent may work on: the item, its heap, and the turn it works to.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -432,6 +433,8 @@ pub struct AgentDto {
     /// The agent's last run that ended at the agent tool's usage limit; `null` if none has. It is when the agent last
     /// hit the limit, not whether it is held now: compare `resets_at` with the time.
     pub last_limit: Option<AgentLimitDto>,
+    /// The worker that is let in under this name; `null` when none is, as for a loop that uses your own sign-in.
+    pub worker: Option<AgentWorkerDto>,
 }
 
 /// A run of an agent that ended at the agent tool's usage limit.

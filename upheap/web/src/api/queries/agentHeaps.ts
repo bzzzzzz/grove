@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, unwrap, type HeapRef } from "../client";
 import type { AgentHeap, AgentHeapChange, AgentHeaps, Agents } from "../schema";
-import { acrossHeapsKey, agentHeapsKey, agentsKey, everyRankedKey, invalidateCounts } from "./keys";
+import { acrossHeapsKey, agentHeapsKey, agentsKey, everyRankedKey, invalidateCounts, POLL_INTERVAL } from "./keys";
 
 /**
  * The default set: the heaps agents without heaps of their own take work from, each with how many open turns the
@@ -13,11 +13,15 @@ export const useAgentHeaps = () =>
     queryFn: async () => unwrap(await api.GET("/api/v1/me/agent-heaps")),
   });
 
-/** The person's agents, by name, each with its own heaps. An agent is made by a claim that names it. */
+/**
+ * The person's agents, by name, each with its own heaps and the worker let in under its name. An agent is made by a
+ * claim that names it, or by letting a worker in. Fetched again every 30 s, as a worker comes and goes by itself.
+ */
 export const useAgents = () =>
   useQuery({
     queryKey: agentsKey,
     queryFn: async () => unwrap(await api.GET("/api/v1/me/agents")),
+    refetchInterval: POLL_INTERVAL,
   });
 
 /**

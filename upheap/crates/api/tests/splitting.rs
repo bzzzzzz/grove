@@ -761,7 +761,7 @@ async fn in_a_prepare_heap_a_run_s_items_get_no_turn_and_a_persons_do() -> Resul
 
 #[gtest]
 #[tokio::test]
-async fn a_run_adds_steps_to_the_tasks_split_from_its_note_and_writes_nothing_else_on_them() -> Result<()> {
+async fn a_run_adds_steps_and_comments_to_the_tasks_split_from_its_note_and_nothing_else() -> Result<()> {
     // Arrange: a task made by the person before the turn, and one made by the run.
     let (w, note) = certs_note().await?;
     let earlier = w.split(&note, "Made earlier", json!({})).await?.body;
@@ -796,7 +796,7 @@ async fn a_run_adds_steps_to_the_tasks_split_from_its_note_and_writes_nothing_el
     expect_that!(step_on_made.status, eq(StatusCode::CREATED));
     // A task the person split earlier needs a step too before the note can become.
     expect_that!(step_on_earlier.status, eq(StatusCode::CREATED));
-    expect_that!(refusal(&comment_on_made), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
+    expect_that!(comment_on_made.status, eq(StatusCode::CREATED));
     expect_that!(
         refusal(&question_on_made),
         eq((StatusCode::FORBIDDEN, "run_wrong_item"))

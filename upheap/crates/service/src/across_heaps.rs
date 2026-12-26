@@ -11,6 +11,7 @@ use domain::team::Team;
 use domain::{TeamId, Timestamp};
 
 use crate::items::{ClosedCursor, ItemView, RankedEntry, RankedList, cut_closed_page, finish_group};
+use crate::sight::Sight;
 use crate::{Principal, ServiceError, Services};
 
 /// Most rows [`Services::list_ranked_across_heaps`] returns, in all groups together. A person has tens to a few
@@ -181,6 +182,7 @@ impl Services {
         let now = self.now();
         let as_of = self.effective_as_of(requested_as_of, now);
         self.check_team_tags(team, view).await?;
+        let sight = Sight::of(&self.db, principal).await?;
         let viewable = self.list_viewable_heaps(principal, team).await?;
         let heap_ids: Vec<_> = viewable.iter().map(|viewable| viewable.heap.id).collect();
         let with_items = store::items::count_items_by_heap(&self.db, &heap_ids, &StateKind::OPEN, now).await?;
@@ -212,7 +214,9 @@ impl Services {
                 hidden_count: heap_hidden,
                 in_progress_count: heap_in_progress,
                 ..
-            } = self.rank_heap_list(viewable.heap.clone(), as_of, now, view).await?;
+            } = self
+                .rank_heap_list(&sight, viewable.heap.clone(), as_of, now, view)
+                .await?;
             let priority = priorities
                 .get(&viewable.heap.id)
                 .copied()
@@ -317,12 +321,14 @@ impl Services {
         now: Timestamp,
         view: &ListView,
     ) -> Result<RankedList, ServiceError> {
-        let parent = self.rank_heap_list(heap, as_of, now, view).await?;
+        let sight = Sight::of(&self.db, principal).await?;
+        let parent = self.rank_heap_list(&sight, heap, as_of, now, view).await?;
         let parent_heap = parent.heap.clone();
 
         let heaps: Vec<Heap> = store::heaps::list_heaps_for_teams(&self.db, &[parent.heap.team_id])
             .await?
             .into_iter()
+            .filter(|other| sight.has_heap(other.id))
             .filter(|other| {
                 other.id == parent.heap.id || (other.parent_id == Some(parent.heap.id) && !other.is_archived())
             })
@@ -350,7 +356,9 @@ impl Services {
 
         let mut lists = HashMap::from([(parent.heap.id, parent)]);
         for child in heaps.iter().filter(|child| child.id != parent_heap.id) {
-            let list = self.rank_heap_list_unchecked(child.clone(), as_of, now, view).await?;
+            let list = self
+                .rank_heap_list_unchecked(&sight, child.clone(), as_of, now, view)
+                .await?;
             lists.insert(child.id, list);
         }
 

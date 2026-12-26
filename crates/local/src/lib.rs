@@ -8,6 +8,7 @@
 //! - [`html_block`]: the page of an `html` block, for a sandboxed frame.
 //! - [`guard`]: which requests are the server's own pages'.
 //! - [`graph_limit`]: which graphs a page may show to a request that comes through `grove share`.
+//! - [`devices`]: which device asks through `grove share`, and which there are.
 //! - [`shell`]: Grove's own page, which frames the others.
 //! - [`web_app`]: the embedded web app with its headers, and the page Mermaid draws in.
 //! - [`sign_in`], [`session`]: the link that opens a page of the app signed in, and the session it starts.
@@ -18,6 +19,7 @@
 pub mod answer;
 pub mod blocks;
 pub mod config;
+pub mod devices;
 pub mod graph_limit;
 pub mod guard;
 pub mod html_block;

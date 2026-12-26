@@ -12,14 +12,16 @@ The server address and the default heap are kept in `config.toml` under the plat
 | --- | --- | --- | --- |
 | The server's address | `config.toml` | `UPHEAP_SERVER` | `--server` |
 | The heap to work in | `config.toml` | `UPHEAP_HEAP` | `--heap` |
-| A personal token | | `UPHEAP_TOKEN` | |
+| A personal token, or a worker's | | `UPHEAP_TOKEN` | |
 | The run an agent writes in | | `UPHEAP_RUN` | |
 
 A flag beats the environment, and the environment beats the file.
 
 `UPHEAP_TOKEN`, a personal token made on the web app's Account page ([tokens.md](tokens.md)), wins over the
 local server's token in the keychain: when it is set, every command uses it. It goes only to the server `UPHEAP_SERVER`
-or the file names: while it is set, a `--server` naming another one exits 2.
+or the file names: while it is set, a `--server` naming another one exits 2. For `upheap work run` alone it may be a
+worker's token ([workers.md](workers.md#one-that-starts-with-nobody-there)). Without any token, and with a server on
+another machine, `work run` asks to be let in as a worker.
 
 With `UPHEAP_RUN` set to a run's ID, every request is made inside that run
 ([agents.md](agents.md#what-a-run-may-do)), and only to `UPHEAP_SERVER`: a `--server` naming another one exits 2,
@@ -94,7 +96,7 @@ changed or deleted.
 | 3 | Refused |
 | 4 | Not signed in, not allowed, or not found (the server's `401`, `403` and `404`) |
 | 5 | The server can't be reached |
-| 6 | The local setup is broken: no keychain, no agent tool or one too old, or a `UPHEAP_TOKEN` the server refuses |
+| 6 | The local setup is broken: no keychain, no agent tool or one too old or signed out, a `UPHEAP_TOKEN` the server refuses, or a worker that was signed out |
 
 When the server refuses a token, the message says whether it was revoked, has expired or isn't one the server
 knows.

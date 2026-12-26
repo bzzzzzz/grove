@@ -55,14 +55,17 @@ impl HttpClients {
 /// What a request proves its sender with.
 #[derive(Clone)]
 pub enum Credential {
-    /// `Authorization: Bearer <token>`: a personal token.
+    /// `Authorization: Bearer <token>`: a personal token, a worker's or a run's.
     Bearer(String),
+    /// Nothing: a worker that asks to be let in. The header says that no web page made the request.
+    Nobody,
 }
 
 impl Credential {
     fn apply(&self, request: RequestBuilder) -> RequestBuilder {
         match self {
             Credential::Bearer(token) => request.bearer_auth(token),
+            Credential::Nobody => request.header("X-CSRF-Protection", "1"),
         }
     }
 }
@@ -256,6 +259,17 @@ impl ApiClient {
     ) -> Result<(), ClientError> {
         self.send_for_no_content(self.http.post(self.api_url(path)).json(body))
             .await
+    }
+
+    /// `PUT /api/v1/<path>` with `body` as JSON, for an endpoint that answers `204`.
+    pub async fn put_for_no_content(&self, path: &[&str], body: &(impl Serialize + ?Sized)) -> Result<(), ClientError> {
+        self.send_for_no_content(self.http.put(self.api_url(path)).json(body))
+            .await
+    }
+
+    /// `DELETE /api/v1/<path>`, for an endpoint that answers `204`.
+    pub async fn delete_for_no_content(&self, path: &[&str]) -> Result<(), ClientError> {
+        self.send_for_no_content(self.http.delete(self.api_url(path))).await
     }
 
     /// `PATCH /api/v1/<path>` with `body` as JSON, for the item or other row at `version`, which the server answers

@@ -20,10 +20,10 @@ use domain::user::User;
 use domain::{DocumentId, DocumentVersionId, ItemId, Timestamp, UserId, ValidationError};
 use store::{ConnectionTrait, StoreError};
 
-use crate::access::{authorize_heap, authorize_heap_write, load_users, read_item};
+use crate::access::{authorize_heap, load_users, read_item};
 use crate::audit::describe_new_document_version;
 use crate::diff_budget::DiffBudget;
-use crate::item_writes::in_run;
+use crate::item_writes::authorize_heap_write_in_run;
 use crate::{Principal, ServiceError, Services, commit};
 
 /// The most distinct images one version of a document may reference.
@@ -293,9 +293,7 @@ impl Services {
         let address = ImageAddress::from_bytes(&bytes);
         let txn = self.begin().await?;
         let found = read_item(&txn, item_id).await?;
-        authorize_heap_write(&txn, principal, found.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        authorize_heap_write_in_run(&txn, principal, found.heap_id).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         if !store::documents::has_image(&txn, item_id, address.sha()).await? {
             let (count, stored_bytes) = store::documents::measure_item_images(&txn, item_id).await?;

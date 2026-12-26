@@ -6,8 +6,8 @@ mod common;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use common::{
-    CSRF, TestResponse, World, actions, allowed_actions, code, diff_of, id_of, refusal, texts, two_people, with_fields,
-    world,
+    CSRF, TestResponse, World, actions, allowed_actions, code, diff_of, id_of, key_of, refusal, texts, two_people,
+    with_fields, world,
 };
 use domain::Duration;
 use googletest::prelude::*;
@@ -2265,7 +2265,7 @@ async fn a_stuck_item_leaves_waiting_when_it_is_closed() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
-async fn a_run_comments_on_its_own_item_and_not_on_another() -> Result<()> {
+async fn a_run_comments_on_its_own_item_and_on_another_which_says_where_it_came_from() -> Result<()> {
     // Arrange: two items; the run holds the more important one.
     let w = world().await?;
     let (mine, other, run) = one_of_two_in_a_run(&w).await?;
@@ -2280,21 +2280,84 @@ async fn a_run_comments_on_its_own_item_and_not_on_another() -> Result<()> {
             Some(json!({ "body": "Found the staging certificate." })),
         )
         .await?;
-    let wrong_item = w
+    let elsewhere = w
         .in_run_at(
             &run,
             Method::POST,
             &format!("{}/comments", w.item_path(&other).await?),
             None,
-            Some(json!({ "body": "Not mine" })),
+            Some(json!({ "body": "The CA moved" })),
         )
         .await?;
 
     // Assert
     expect_that!(own.status, eq(StatusCode::CREATED));
     expect_that!(own.body["comments"][0]["number"], eq(&json!(1)));
-    expect_that!(refusal(&wrong_item), eq((StatusCode::FORBIDDEN, "run_wrong_item")));
-    expect_that!(w.get(&other).await?["comments"], eq(&json!([])));
+    expect_that!(own.body["comments"][0]["from_item"], eq(&Value::Null));
+    expect_that!(elsewhere.status, eq(StatusCode::CREATED));
+    let comments = w.get(&other).await?["comments"].clone();
+    expect_that!(comments[0]["run_id"], eq(&json!(run)));
+    expect_that!(comments[0]["from_item"]["key"], eq(&json!(mine)));
+    expect_that!(comments[0]["from_item"]["heap"]["name"], eq("Personal"));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn a_run_comments_on_five_other_items_and_on_no_sixth() -> Result<()> {
+    // Arrange
+    let w = world().await?;
+    let (mine, first, run) = one_of_two_in_a_run(&w).await?;
+    let mut others = vec![first];
+    for n in 2..=6 {
+        others.push(key_of(&w.new_item(json!({ "title": format!("Other {n}") })).await?).to_owned());
+    }
+    let comment = async |key: &str| {
+        let path = format!("{}/comments", w.item_path(key).await?);
+        w.in_run(&run, Method::POST, &path, Some(json!({ "body": "The CA moved" })))
+            .await
+    };
+
+    // Act
+    for other in &others[..5] {
+        comment(other).await?.ensure(StatusCode::CREATED, "comment")?;
+    }
+    let sixth = comment(&others[5]).await?;
+    let again = comment(&others[0]).await?;
+    let own = comment(&mine).await?;
+
+    // Assert
+    expect_that!(refusal(&sixth), eq((StatusCode::FORBIDDEN, "run_comment_on_more")));
+    expect_that!(again.status, eq(StatusCode::CREATED));
+    expect_that!(own.status, eq(StatusCode::CREATED));
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
+async fn another_runs_comment_neither_holds_up_a_run_nor_is_shown_to_it() -> Result<()> {
+    // Arrange: two runs, each on an item of its own.
+    let w = world().await?;
+    let (_, other, run) = one_of_two_in_a_run(&w).await?;
+    w.send_turn(&other).await?;
+    let second = w.claimed().await?;
+    let path = format!("{}/comments", w.item_path(&other).await?);
+    w.in_run(&run, Method::POST, &path, Some(json!({ "body": "The CA moved" })))
+        .await?
+        .ensure(StatusCode::CREATED, "comment")?;
+
+    // Act
+    let shown = w
+        .in_run(
+            &second,
+            Method::POST,
+            &format!("/api/v1/work/runs/{second}/new-comments"),
+            None,
+        )
+        .await?;
+
+    // Assert
+    expect_that!(shown.body["comments"], eq(&json!([])));
     Ok(())
 }
 

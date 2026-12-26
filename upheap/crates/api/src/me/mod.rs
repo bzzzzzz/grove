@@ -17,14 +17,16 @@ use api_types::waiting::{
     WaitingStuckDto,
 };
 use api_types::work::{AgentDto, AgentHeapChangeDto, AgentHeapsDto, AgentLimitDto, AgentsDto};
+use api_types::workers::AgentWorkerDto;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use domain::due::{describe_ago, describe_at, describe_date, describe_until};
+use domain::due::{describe_ago, describe_at, describe_date, describe_moments_ago, describe_until};
 use domain::item::Item;
 use domain::run::{RunReached, describe_limit_window, limit_held_until};
 use domain::turn::Goal;
 use domain::user::DisplayName;
+use domain::worker::WorkerEnd;
 use domain::{RunId, TeamId, Timestamp};
 use jiff::tz::TimeZone;
 use service::across_heaps::AcrossHeapsEntry;
@@ -32,6 +34,7 @@ use service::agents::{ReachedCursor, ResultRow};
 use service::audit_log::AuditRequest;
 use service::me::{HeapOverview, MeView, TeamView};
 use service::waiting::{WaitingRow, WaitingSubject};
+use service::workers::Worker;
 use service::{Principal, ServiceError};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -43,7 +46,7 @@ use crate::dto::{
 };
 use crate::error::Problem;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, ClientTimeZone, CurrentUser, IfMatch, TimeZoneHeader};
-use crate::heaps::to_agent_heap_change_dto;
+use crate::heaps::{to_agent_heap_change_dto, to_suggestion_dto};
 use crate::{ApiError, AppState};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
@@ -227,6 +230,7 @@ async fn get_agents(
     ClientTimeZone(tz): ClientTimeZone,
 ) -> Result<Json<AgentsDto>, ApiError> {
     let agents = state.services.list_agents(principal).await?;
+    let workers = state.services.list_workers(principal);
     let as_of = state.services.now();
     Ok(Json(AgentsDto {
         agents: agents
@@ -253,9 +257,28 @@ async fn get_agents(
                         resets_label: held_until.map(|at| describe_until(at, as_of, &tz)),
                     }
                 }),
+                worker: workers
+                    .get(&view.agent.id)
+                    .map(|worker| to_agent_worker_dto(worker, as_of, &tz)),
             })
             .collect(),
     }))
+}
+
+fn to_agent_worker_dto(worker: &Worker, as_of: Timestamp, tz: &TimeZone) -> AgentWorkerDto {
+    AgentWorkerDto {
+        since_label: describe_date(worker.made_at, as_of, tz),
+        heard_label: describe_moments_ago(worker.heard_at, as_of, tz),
+        expires_label: match worker.end {
+            WorkerEnd::At(end) => Some(describe_date(end, as_of, tz)),
+            WorkerEnd::WhenIdle => None,
+        },
+        other_version: worker
+            .version
+            .clone()
+            .filter(|version| version != grove_person::VERSION),
+        signed_out_of: worker.signed_out_of.iter().copied().map(Into::into).collect(),
+    }
 }
 
 /// Removes your agent of this name (percent-encoded in the path): all its own heaps are taken out and it is no longer
@@ -290,7 +313,8 @@ async fn remove_agent(
 /// included), then by heap name, the item's position, a stuck or blocker row before the item's questions, and the
 /// question's number. Questions on reminders to come have no score and come after the rest, by the reminder's date,
 /// soonest first. At most 500 rows come back; `count` is the true total. At most 200 heaps are ranked, those with your
-/// highest heap priority; `heaps_left_out` says how many more had something waiting. Read-only.
+/// highest heap priority; `heaps_left_out` says how many more had something waiting. `suggestions` has the changes to
+/// heaps that agents suggest. Read-only.
 #[utoipa::path(get, path = "/me/waiting", tag = "me", security(("session" = [])),
     params(TimeZoneHeader),
     responses((status = 200, body = WaitingDto), (status = 401, description = "`unauthenticated`", body = Problem)))]
@@ -307,6 +331,11 @@ async fn get_waiting(
             .rows
             .into_iter()
             .map(|row| to_waiting_row_dto(row, as_of, &tz))
+            .collect(),
+        suggestions: waiting
+            .suggestions
+            .into_iter()
+            .map(|view| to_suggestion_dto(view, as_of, &tz))
             .collect(),
         heaps_left_out: waiting.heaps_left_out,
     }))

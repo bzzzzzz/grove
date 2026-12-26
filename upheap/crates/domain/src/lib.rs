@@ -25,6 +25,7 @@ pub mod question;
 pub mod ranking;
 pub mod run;
 pub mod step;
+pub mod suggestion;
 pub mod tag;
 pub mod team;
 pub mod text;
@@ -34,10 +35,11 @@ pub mod turn;
 pub mod user;
 pub mod validation;
 pub mod weight;
+pub mod worker;
 
 pub use ids::{
     AgentId, CommentId, DocumentCommentId, DocumentId, DocumentVersionId, HeapId, ItemId, PersonalTokenId, QuestionId,
-    RunId, StepId, TagId, TeamId, TurnId, UserId,
+    RunId, StepId, SuggestionId, TagId, TeamId, TurnId, UserId,
 };
 pub use time::{Duration, Timestamp};
 pub use validation::ValidationError;

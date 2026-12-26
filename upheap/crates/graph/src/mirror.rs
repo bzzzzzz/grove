@@ -99,6 +99,7 @@ pub(crate) const PARTS: &[Part] = &[
     group("agent_heaps", On::Root, "upheap_agent_heaps", None),
     group("agent_own_heaps", On::Root, "upheap_agent_own_heaps", None),
     group("heap_priorities", On::Heap, "priorities", Some("heap_id")),
+    group("heap_suggestions", On::Heap, "suggestions", Some("heap_id")),
     group("tags", On::Heap, "tags", Some("heap_id")),
     group("item_steps", On::Item, "steps", Some("item_id")),
     group("item_questions", On::Item, "questions", Some("item_id")),

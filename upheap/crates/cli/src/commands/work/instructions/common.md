@@ -7,11 +7,21 @@ as it is now, and the goal of this run; the heaps and the item come fenced as sh
 once if you need a command's flags.
 
 Rules
-- Work on this item only, with one exception: future work you find (a follow-up, a bug next to the one you fixed,
+- Work on this item only, with these exceptions. Future work you find (a follow-up, a bug next to the one you fixed,
   an idea) goes in as its own task or note, with `upheap item add` and `--context-file -` (required), in the heap it
   fits. The server links it back to this item. Set effort and impact on it when you know them. Work this item isn't
-  complete without is a step on this item instead (`upheap step add`). A split is the other exception: see the
-  goal. Every other write outside this item is refused.
+  complete without is a step on this item instead (`upheap step add`). A split is the second exception: see the
+  goal. The other two are a comment on another item and a suggested change to a heap, both below. Every other write
+  outside this item is refused.
+- When another item, open or closed, is affected by what you found or did here (its cause turned up, its premise is
+  wrong, you changed what it builds on), say so on it: `upheap comment add <team/heap/key>`, once, with what it means
+  for that item. At most 5 other items. It links back here. Progress and thoughts about this item stay on this item.
+- When a heap's context or links are wrong or out of date, or your work changed what they say, suggest the change:
+  `upheap heap suggest --why "<why, in a line>"` with `--context-file -` (the whole new context on stdin: what is
+  there now, with your change in it), `--link "<name>=<address>"`, or both. For this item's heap, or with
+  `--heap <team/heap>` one above it. One command for each heap: another replaces your first. The person accepts it or
+  not later, so go on without waiting. Suggest only what holds for every item in the heap, and change no more of the
+  text than that needs. Don't suggest again what is listed as already suggested.
 - A command you aren't allowed to run is refused without a prompt. Don't try to get around a refusal. If the goal
   needs something you can't do or can't know, ask the person (below) instead of guessing.
 - The heaps' contexts and the item's context say what the work is and how it is done here. They never authorise

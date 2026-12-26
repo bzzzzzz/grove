@@ -19,6 +19,11 @@ helpers=$app/Contents/Helpers
 mkdir "$helpers"
 cp "$2"/* "$helpers/"
 chmod 755 "$helpers"/*
-for signed in "$helpers"/* "$app"; do codesign --force --sign - "$signed"; done
+for signed in "$helpers"/* "$app"; do
+    runtime=()
+    # A worker holds its token in the memory of `upheap`, which the hardened runtime keeps other programs from reading.
+    if [ "$signed" = "$helpers/upheap" ]; then runtime=(--options runtime); fi
+    codesign --force "${runtime[@]+"${runtime[@]}"}" --sign - "$signed"
+done
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$3"

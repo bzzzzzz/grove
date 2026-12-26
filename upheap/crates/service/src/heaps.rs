@@ -9,6 +9,7 @@ use domain::heap::{
 use domain::item::{Item, Kind};
 use domain::permission::allowed_heap_actions;
 use domain::run::{RunError, RunForbidden};
+use domain::suggestion::HeapMaterial;
 use domain::text::{Context, Name};
 use domain::turn::TakeBackWhy;
 use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, Version};
@@ -159,6 +160,7 @@ impl Services {
         };
         let view = with_origin(
             &txn,
+            principal,
             HeapView {
                 allowed_actions: allowed_heap_actions(&heap),
                 heap,
@@ -185,7 +187,7 @@ impl Services {
     /// The heap with what the caller may do with it. A heap that isn't the caller's gets [`ServiceError::NotFound`].
     pub async fn load_heap(&self, principal: Principal, heap_id: HeapId) -> Result<HeapView, ServiceError> {
         let heap = authorize_heap(&self.db, principal, heap_id).await?;
-        load_heap_view(&self.db, heap, principal.user_id, self.now()).await
+        load_heap_view(&self.db, heap, principal, self.now()).await
     }
 
     /// Changes the heap's name, slug, context, links, prepare setting or parent if it is still at version `expected`. An
@@ -232,7 +234,7 @@ impl Services {
             && agents_prepare.is_none()
             && parent.is_none()
         {
-            return load_heap_view(&txn, current, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, current, principal, self.now()).await;
         }
         if parent == Some(None) {
             return Err(HeapParentError::Missing.into());
@@ -275,27 +277,16 @@ impl Services {
                 json!({ "before": current.agents_prepare, "after": after }),
             );
         }
-        let mut context_diff = serde_json::Map::new();
-        if let Some(after) = &context {
-            context_diff.insert(
-                AuditField::Context.code().into(),
-                json!({
-                    "before": current.context.as_ref().map(Context::as_str),
-                    "after": after.as_ref().map(Context::as_str),
-                }),
-            );
-        }
-        if let Some(after) = &links {
-            context_diff.insert(
-                AuditField::Links.code().into(),
-                json!({ "before": link_lines(&current.links), "after": link_lines(after) }),
-            );
-        }
+        let to = HeapMaterial {
+            context: context.unwrap_or_else(|| current.context.clone()),
+            links: links.unwrap_or_else(|| current.links.clone()),
+        };
+        let context_diff = diff_material(&current, &to);
         let edited = Heap {
             name: name.unwrap_or_else(|| current.name.clone()),
             slug: slug.unwrap_or_else(|| current.slug.clone()),
-            context: context.unwrap_or_else(|| current.context.clone()),
-            links: links.unwrap_or_else(|| current.links.clone()),
+            context: to.context,
+            links: to.links,
             agents_prepare: agents_prepare.unwrap_or(current.agents_prepare),
             parent_id: parent.unwrap_or(current.parent_id),
             ..current.clone()
@@ -314,7 +305,7 @@ impl Services {
         entries.extend(parent_diff.map(|diff| (AuditAction::HeapParentChanged, diff)));
         let mut entries = entries.into_iter();
         let Some((action, first)) = entries.next() else {
-            return load_heap_view(&txn, current, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, current, principal, self.now()).await;
         };
         let saved = self
             .write_heap(&txn, principal, &edited, expected, action, first, now)
@@ -325,7 +316,7 @@ impl Services {
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         commit(txn).await?;
         tracing::info!(%heap_id, user_id = %principal.user_id, "heap updated");
-        with_origin(&self.db, to_heap_view(saved, open_count, priority)).await
+        with_origin(&self.db, principal, to_heap_view(saved, open_count, priority)).await
     }
 
     /// Sets the heap's own weights and its tag order in one transaction, if the heap is still at version `expected`. A tag
@@ -373,7 +364,7 @@ impl Services {
 
         let open_count = count_heap_open_items(&txn, heap_id, self.now()).await?;
         let priority = load_heap_priority(&txn, principal.user_id, heap_id).await?;
-        let heap = with_origin(&txn, to_heap_view(heap, open_count, priority)).await?;
+        let heap = with_origin(&txn, principal, to_heap_view(heap, open_count, priority)).await?;
         if heap_changed {
             commit(txn).await?;
             tracing::info!(%heap_id, user_id = %principal.user_id, "weights updated");
@@ -399,7 +390,7 @@ impl Services {
         let heap = authorize_heap(&txn, principal, heap_id).await?;
         let before = load_heap_priority(&txn, principal.user_id, heap_id).await?;
         if before == priority {
-            return load_heap_view(&txn, heap, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, heap, principal, self.now()).await;
         }
         let now = self.now();
         store::heap_priorities::upsert_heap_priority(&txn, principal.user_id, heap_id, priority, now).await?;
@@ -416,7 +407,7 @@ impl Services {
             now,
         )
         .await?;
-        let view = load_heap_view(&txn, heap, principal.user_id, now).await?;
+        let view = load_heap_view(&txn, heap, principal, now).await?;
         commit(txn).await?;
         tracing::info!(%heap_id, user_id = %principal.user_id, priority = priority.get(), "heap priority set");
         Ok(view)
@@ -525,7 +516,7 @@ impl Services {
         let current = authorize_heap(&txn, principal, heap_id).await?;
         let team_heaps = authorize_team_write(&txn, principal, current.team_id).await?;
         if current.is_archived() == archived {
-            return load_heap_view(&txn, current, principal.user_id, self.now()).await;
+            return load_heap_view(&txn, current, principal, self.now()).await;
         }
         if archived && current.is_root() {
             return Err(ServiceError::RootHeapFixed);
@@ -592,7 +583,7 @@ impl Services {
             turns_taken_back,
             "heap archive state changed"
         );
-        with_origin(&self.db, to_heap_view(saved, open_count, priority)).await
+        with_origin(&self.db, principal, to_heap_view(saved, open_count, priority)).await
     }
 
     /// Archives or unarchives `heap` and writes its entry, without committing, and returns it with the number of
@@ -689,6 +680,27 @@ const fn check_origin_note(note: &Item) -> Result<(), ServiceError> {
         return Err(ServiceError::OriginClosed { item_id: note.id });
     }
     Ok(())
+}
+
+/// What `to` changes in the context and the links of `current`, as the audit log records it; empty for nothing.
+pub(crate) fn diff_material(current: &Heap, to: &HeapMaterial) -> serde_json::Map<String, serde_json::Value> {
+    let mut diff = serde_json::Map::new();
+    if to.context != current.context {
+        diff.insert(
+            AuditField::Context.code().into(),
+            json!({
+                "before": current.context.as_ref().map(Context::as_str),
+                "after": to.context.as_ref().map(Context::as_str),
+            }),
+        );
+    }
+    if to.links != current.links {
+        diff.insert(
+            AuditField::Links.code().into(),
+            json!({ "before": link_lines(&current.links), "after": link_lines(&to.links) }),
+        );
+    }
+    diff
 }
 
 /// The links as the audit diff records them: `"<name> <<url>>"`, in order.

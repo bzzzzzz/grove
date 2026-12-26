@@ -182,7 +182,7 @@ switch: it is turned on where it is. It can be muted here.
   `/assets` counts as one, so no path leads out of it.
 
 **Nothing a device makes outlives it.** Upheap makes no token for a request that comes through `share`, as the token would be
-good after the device was taken out.
+good after the device was taken out. A worker that is let in on a device is signed out with it.
 
 ## Notices
 
@@ -197,8 +197,20 @@ extension `remote` alone. The first time, the laptop asks where to start, and ge
 
 ## Upheap for workers
 
-A worker needs Upheap's API and nothing of the graphs, and `upheap` already speaks HTTPS and has tokens that end. So it
-doesn't go through `share`: what is in front gives Upheap's port an address of its own.
+A worker runs Upheap's agents and isn't a device: it has no entry in `devices.json`. It uses `share`'s address with tokens
+of Upheap's own ([architecture.md](../upheap/architecture.md#workers)).
+
+- **`share` passes on** requests to `/api/v1/` that carry a worker's or a run's token, and the two with which a worker asks
+  to be let in, all marked as from outside. A personal token isn't passed, so that address never takes one.
+- **`/let-in-worker`** leads a browser that was let in to Upheap's page. Any other gets a page that leads to Upheap on this
+  computer. The code is after the `#`, so no server or log sees it.
+- **A run reads the graphs opened to workers** (`workers = true`) through `/v1/run`, with `get`, `tree`, `describe`,
+  `check`, `query` and `search` alone. `share` asks Upheap at each request whether the run is live. Its `get` has the
+  record's `text`, as the file is out of reach. On the worker, `GROVE_SERVER` and `GROVE_TOKEN` make `grove` ask that server
+  and ignore the configuration.
+
+The `upheap` command with a personal token doesn't go through `share`: what is in front gives Upheap's port an address of
+its own.
 
 - **A request from outside** is one that names another host than the server's own, or that has a header a proxy adds,
   such as `X-Forwarded-For`. It gets the API only, only with a token, which is checked before anything else is done for

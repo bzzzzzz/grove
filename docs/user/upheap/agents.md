@@ -16,7 +16,7 @@ Read this before you start a loop. A run is an agent working on your machine, as
    above it, the item, its comments, steps and replies, and the agent goes on to read the repositories and pages they
    point to. Anything written in them, a pasted web page or an email among it, can try to steer the agent. The brief
    tells the agent to take only your own comments and your line as instructions and everything else as material, but
-   that is a request to a model, not a lock.
+   that is a request to a model, not a lock. A comment that another agent left on the item is material too.
 3. **Whoever controls the server controls the agent.** The brief's fixed instructions ship with your `upheap`, and
    your `--instructions` files are yours; everything else in it comes from the server: the goal, the contexts, the
    item, and which text is marked as yours. A server you don't trust, or one someone else has taken over, can tell your agent
@@ -27,8 +27,8 @@ Read this before you start a loop. A run is an agent working on your machine, as
 5. **A run has a token of its own, and it is not a lock on your machine.** The loop starts the tool with
    `UPHEAP_TOKEN` set to a token that the server made for this run at the claim, and the tool's `upheap` uses it in
    place of your sign-in. A request with it is always a request in that run, with or without `UPHEAP_RUN`, and can do
-   only what [a run may do](#what-a-run-may-do). It stops working when the run ends (its review has the same token
-   until the review ends) and when the server restarts. It stops an agent that drops `UPHEAP_RUN`, or is steered by text
+   only what [a run may do](#what-a-run-may-do). It has no other run, and stops working when the run
+   ends (its review has the same token until the review ends). It stops an agent that drops `UPHEAP_RUN`, or is steered by text
    in a task, from writing as you through `upheap`. It doesn't stop an agent with a shell from reading your sign-in or
    your Keychain, and so from acting as you: a separate OS user is still what stops that.
 
@@ -40,8 +40,8 @@ What to do about it:
   production.
 - Take work only from heaps whose text you would give that access to
   ([which heaps](#which-heaps-your-agents-take-work-from)).
-- Sign the loop in with a personal token made for that machine, with an expiry ([tokens.md](tokens.md)), so you can
-  revoke it alone. A token can do anything you can, so this limits how long and where, not what.
+- On any other machine or in a container, run it as a [worker](workers.md). The loop then has a token that only takes
+  work, which its agents can't read on Linux, and each agent sees only the heaps near its item.
 - Point the loop only at a server you trust as much as you trust the machine.
 
 ## Start an agent loop
@@ -206,7 +206,10 @@ the loop, say), the amber line goes too. The item's own Runs list shows each suc
    run's ID, and `UPHEAP_TOKEN` to the run's own token. Every `upheap` request is then made inside that run, and
    the server refuses the token anything but what a run may do. On its own item it may write the context, steps,
    questions and comments, publish documents, and make a note or a reminder a task and start it. It may also add
-   items and a heap made from its note, and say which of the items it made block which. Anything else is refused with
+   items and a heap made from its note, and say which of the items it made block which. Outside its item it may comment
+   on up to 5 others, open or closed, when what it found or did affects them: such a comment says which item it came
+   from, interrupts nothing and notifies nobody. And it may [suggest a change](#changes-agents-suggest) to the context
+   and links of its heap and those above. Anything else is refused with
    exit 3. A file flag (`--file`, `--context-file` and the like) reads only `-`
    (stdin) or a file under the directory it runs in; a path or a symlink that leads out of it is refused with
    exit 2. That directory is the `upheap` process's own, and stdin is always let through, so two shapes are left
@@ -232,6 +235,16 @@ the loop, say), the amber line goes too. The item's own Runs list shows each suc
    nothing while a single tool call runs, so a tool call longer than 30 minutes (a raised Bash timeout, a slow MCP
    tool) counts as silence.
 
+## Changes agents suggest
+
+An agent never changes a heap's context or links, since they steer every agent after it. When they are wrong or out of
+date it suggests the change, and goes on with its work. You find it in Waiting for me and in the heap's settings, on the
+Context tab: why, what changes line by line, and the item it came from. **Accept** it, **Edit and accept** it, or
+**Dismiss** it, with a line why if you like: later runs are shown what you turned down, so that they don't ask again.
+
+When you changed another part of the context since, accepting keeps both. When you changed the same part, it can only be
+edited, with the context as it is now beside it.
+
 ## What a run leaves for the next ones
 
 After each run ends, the loop starts a short second pass of the same tool, the review. It is on by default.
@@ -246,12 +259,12 @@ After each run ends, the loop starts a short second pass of the same tool, the r
    repeat what they read. A subagent doesn't get the run's brief, so the brief tells the working agent to ask the
    subagents it hands work to for `Learned:` facts in their final report, and to repeat the ones it agrees with as
    its own lines.
-2. **What it adds.** A task for each gap the run hit, at most 3: a fact it had to dig for, a first approach it dropped
-   because of something it didn't know, a correction of yours that holds beyond this item. `Add to the context: ...`
-   goes in the heap whose context should carry the fact, for you to apply. `Docs: ...` goes in the heap whose
+2. **What it adds.** Something for each gap the run hit, at most 3 in all: a fact it had to dig for, a first approach it
+   dropped because of something it didn't know, a correction of yours that holds beyond this item. What belongs in a
+   heap's context it [suggests](#changes-agents-suggest). A task `Docs: ...` goes in the heap whose
    context names the repository, for a line in its CLAUDE.md or a doc that is wrong or missing. When it finds nothing,
-   it adds nothing. Each task is linked to the item the run worked on.
-3. **What it may do.** Only add items, within 30 minutes of starting, in an empty directory of its own. Its tool may
+   it adds nothing. Each is linked to the item the run worked on.
+3. **What it may do.** Only add items and suggest such changes, within 30 minutes of starting, in an empty directory of its own. Its tool may
    run `upheap` and nothing else, not even the web, so text in the log can't talk it into sending something out.
    `--allow` and `--allow-prepare` apply to it too.
    Under `--root`, with a clone in the item's directory, it works instead in a directory of its own with a fresh

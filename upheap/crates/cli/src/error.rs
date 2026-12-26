@@ -12,7 +12,7 @@
 
 use std::error::Error as _;
 
-use crate::agent::{Tool, ToolError};
+use crate::agent::{SignIn, TokenInSight, Tool, ToolError};
 use crate::auth::{NoCredential, TokenStoreError};
 use crate::client::ClientError;
 use crate::commands::UsageError;
@@ -97,6 +97,21 @@ pub enum CliError {
     /// title.
     #[error("the server refused the token in UPHEAP_TOKEN: {}", refusal_reason(refused))]
     EnvTokenRefused { refused: ClientError },
+    /// The worker's token stopped working: the person signed it out, or it ended.
+    #[error("this worker was signed out: {}", refusal_reason(refused))]
+    WorkerSignedOut { refused: ClientError },
+    /// Another program has the worker's token, so the agents could take it.
+    #[error("not starting: {0}")]
+    TokenInSight(TokenInSight),
+    /// The machine isn't signed in to what the runs need.
+    #[error(
+        "this machine isn't signed in to {}",
+        crate::commands::work::worker::names(missing, SignIn::name)
+    )]
+    MachineSignedOut { missing: Vec<SignIn> },
+    /// A worker's claim brought no token for the run. The agent never gets the worker's own.
+    #[error("the server gave no token for the run, so the agent can't be let into Upheap")]
+    NoRunToken,
     #[error(transparent)]
     TokenStore(#[from] TokenStoreError),
     #[error("can't write the output")]
@@ -150,7 +165,11 @@ impl CliError {
             | Self::TokenStore(_)
             | Self::Tool(_)
             | Self::NoInstructions { .. }
-            | Self::EnvTokenRefused { .. } => 6,
+            | Self::EnvTokenRefused { .. }
+            | Self::WorkerSignedOut { .. }
+            | Self::TokenInSight(_)
+            | Self::MachineSignedOut { .. }
+            | Self::NoRunToken => 6,
             Self::Setting(_) | Self::Usage(_) => 2,
             Self::NoSuchStep { .. }
             | Self::NoSuchQuestion { .. }
@@ -198,6 +217,17 @@ impl CliError {
         }
         match self {
             Self::Client(refused) => Self::EnvTokenRefused { refused },
+            other => other,
+        }
+    }
+
+    /// This failure of a worker as its token being refused when it is a `401` from the server, else as it is.
+    pub(crate) fn signed_out_worker(self) -> Self {
+        if self.problem_status() != Some(401) {
+            return self;
+        }
+        match self {
+            Self::Client(refused) => Self::WorkerSignedOut { refused },
             other => other,
         }
     }
@@ -326,11 +356,32 @@ impl CliError {
             ));
         }
         match (self, status) {
+            // The run's own token, which ends with it.
+            (Self::EnvTokenRefused { .. }, _) if in_run => {
+                Some("this run is over: stop, and don't try again".to_owned())
+            }
             (Self::EnvTokenRefused { .. }, _) => Some(
                 "make a new token on the web app's Account page (`grove upheap open` opens it), and set UPHEAP_TOKEN to \
                  it"
                 .to_owned(),
             ),
+            (Self::WorkerSignedOut { .. }, _) => Some(
+                "start it again to be let in again; a token for the environment is made on Upheap's Agents page"
+                    .to_owned(),
+            ),
+            (Self::TokenInSight(TokenInSight::OnAMac), _) => {
+                Some("unset UPHEAP_TOKEN, and let this worker in with the code it shows".to_owned())
+            }
+            (Self::TokenInSight(TokenInSight::InProgram { .. }), _) => Some(
+                "start upheap itself as the container's command, without an init, or with `exec upheap` in a script; \
+                 or unset UPHEAP_TOKEN and let this worker in with the code it shows"
+                    .to_owned(),
+            ),
+            (Self::MachineSignedOut { missing }, _) => Some(format!(
+                "run {}, then start this again",
+                crate::commands::work::worker::names(missing, SignIn::command)
+            )),
+            (Self::NoRunToken, _) => Some("update Grove on the computer that Upheap runs on".to_owned()),
             (Self::Tool(ToolError::NotInstalled { tool }), _) => Some(format!(
                 "install {}, or check that `{tool} --version` works in this shell",
                 match tool {
@@ -425,6 +476,10 @@ fn run_hint(problem: &api_types::problem::Problem) -> Option<String> {
             format!("This run holds {key}. Besides adding items, and steps to the items it added, write to {key} only.")
         }),
         "run_forbidden" => Some("Only the person does that.".to_owned()),
+        "run_comment_on_more" => Some("Put the rest in a comment on your own item.".to_owned()),
+        "run_suggest_elsewhere" => Some("Suggest changes to the item's heap or a heap above it only.".to_owned()),
+        "nothing_suggested" => Some("The heap has that already.".to_owned()),
+        "not_in_run" => Some("Change it yourself: upheap heap edit".to_owned()),
         "run_add_reminder" => Some("Add it as a task or a note; leave the date in its context.".to_owned()),
         "run_add_needs_context" => {
             Some("Add it again with --context-file - and say what it is and why it came up.".to_owned())
@@ -495,6 +550,8 @@ fn client_exit_code(err: &ClientError) -> u8 {
             if matches!(
                 problem.code.as_str(),
                 "run_forbidden"
+                    | "run_comment_on_more"
+                    | "run_suggest_elsewhere"
                     | "run_done_needs_review"
                     | "run_wrong_item"
                     | "run_over"

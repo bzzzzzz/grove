@@ -1,29 +1,19 @@
 // The Tokens card on Account: the user's personal tokens for a machine with no browser or
 // keychain, each with a way to revoke it, and a form that makes one and shows its secret once (ux.md, Tokens).
 import { KeyRound } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { API_ROOT } from "../api/address";
-import type { PersonalToken, PersonalTokenExpiry } from "../api/schema";
+import type { PersonalToken } from "../api/schema";
 import { useMakePersonalToken, usePersonalTokens, useRevokePersonalToken } from "../api/queries/signIns";
-import { compactButtonClass, fieldLabelClass } from "./buttons";
-import { useCopyText } from "./copyLink";
+import { compactButtonClass } from "./buttons";
+import { MadeToken, MakeTokenForm, type Made } from "./NewToken";
 import { ProblemText } from "./ProblemText";
 import { useReturnFocus } from "./useConfirmation";
 import { SavingButton } from "./Saving";
 import { AccountCard } from "./AccountCard";
 
 const code = (text: string) => <code className="font-mono text-[0.92em]">{text}</code>;
-
-const fieldClass =
-  "rounded-lg border border-line bg-surface px-2.5 py-2 text-sm text-ink max-sm:text-base pointer-coarse:min-h-11";
-
-const expiries: readonly { value: PersonalTokenExpiry; label: string }[] = [
-  { value: "30_days", label: "30 days" },
-  { value: "90_days", label: "90 days" },
-  { value: "1_year", label: "1 year" },
-  { value: "never", label: "Never" },
-];
 
 /** The Tokens card: one token's Revoke confirm is open at a time, and a line says what was revoked. */
 export function PersonalTokensSection() {
@@ -158,12 +148,10 @@ function TokenRow({
   return <li className="border-t border-line py-3">{content}</li>;
 }
 
-/** The token just made. Its secret lives only here, in state: leaving the page drops it. */
-type Made = { name: string; secret: string };
-
 /** The Make a token button, which the form replaces, and then the panel that shows the secret once. */
 function MakeToken() {
   const make = useMakePersonalToken();
+  const offered = usePersonalTokens().data?.expiries;
   const [open, setOpen] = useState(false);
   const [made, setMade] = useState<Made | null>(null);
   const { ref: makeButton, returnFocus } = useReturnFocus<HTMLButtonElement>(open || made !== null);
@@ -175,10 +163,21 @@ function MakeToken() {
     returnFocus();
   };
 
-  if (made) return <MadePanel made={made} onDone={close} />;
+  if (made)
+    return (
+      <MadeToken made={made} onDone={close}>
+        <p className="mt-2 text-ink-soft">To use it:</p>
+        <p className="mt-1 font-mono text-[0.92em] break-all text-ink">
+          {`UPHEAP_SERVER=${API_ROOT} UPHEAP_TOKEN=<token> upheap item list`}
+        </p>
+      </MadeToken>
+    );
   if (open) {
     return (
-      <MakeForm
+      <MakeTokenForm
+        // Only what the server offers this account. The form opens from the card that reads the list, so it is loaded.
+        offered={offered}
+        placeholder="ci, laptop container…"
         pending={make.isPending}
         error={make.error}
         onCancel={close}
@@ -210,140 +209,5 @@ function MakeToken() {
     >
       Make a token
     </button>
-  );
-}
-
-function MakeForm({
-  pending,
-  error,
-  onCancel,
-  onMake,
-}: {
-  pending: boolean;
-  error: Error | null;
-  onCancel: () => void;
-  onMake: (name: string, expires: PersonalTokenExpiry) => void;
-}) {
-  // Only what the server offers this account. The form opens from the card that reads the list, so it is loaded.
-  const offered = usePersonalTokens().data?.expiries;
-  const choices = expiries.filter((expiry) => offered?.includes(expiry.value));
-  const [name, setName] = useState("");
-  const [expires, setExpires] = useState<PersonalTokenExpiry>("90_days");
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (name.trim() === "") return;
-    onMake(name, expires);
-  };
-  return (
-    <form
-      aria-label="Make a token"
-      onSubmit={submit}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onCancel();
-        }
-      }}
-      className="mt-3 flex flex-wrap items-end gap-x-3 gap-y-3"
-    >
-      <label className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
-        <span className={fieldLabelClass}>Name</span>
-        <input
-          autoFocus
-          required
-          maxLength={64}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="ci, laptop container…"
-          className={fieldClass}
-        />
-      </label>
-      <label className="flex min-w-0 basis-36 flex-col gap-1.5">
-        <span className={fieldLabelClass}>Expires</span>
-        <select
-          value={expires}
-          onChange={(event) => setExpires(event.target.value as PersonalTokenExpiry)}
-          className={fieldClass}
-        >
-          {choices.map((expiry) => (
-            <option key={expiry.value} value={expiry.value}>
-              {expiry.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="flex items-center gap-2">
-        <SavingButton
-          pending={pending}
-          type="submit"
-          disabled={name.trim() === ""}
-          className={compactButtonClass.primary}
-        >
-          Make token
-        </SavingButton>
-        <button type="button" onClick={onCancel} className={compactButtonClass.quiet}>
-          Cancel
-        </button>
-      </div>
-      <ProblemText error={error} className="text-overdue-ink" />
-    </form>
-  );
-}
-
-/** The secret, shown once, with how to use it. */
-function MadePanel({ made, onDone }: { made: Made; onDone: () => void }) {
-  const { copied, copy } = useCopyText();
-  const field = useRef<HTMLInputElement>(null);
-  // The clipboard wasn't there: the secret is selected to copy by hand.
-  const [manual, setManual] = useState(false);
-  const copyButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => copyButton.current?.focus(), []);
-
-  const copySecret = async () => {
-    const ok = await copy(made.secret);
-    setManual(!ok);
-    if (!ok) {
-      field.current?.focus();
-      field.current?.select();
-    }
-  };
-
-  return (
-    <div role="group" aria-label="New token" className="mt-3 rounded-[10px] bg-sunken px-3.5 py-3 text-sm">
-      <p className="break-words text-ink">
-        <strong className="font-semibold">{made.name}</strong> is made. Copy it now: it won't be shown again.
-      </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <input
-          ref={field}
-          readOnly
-          aria-label="Token"
-          value={made.secret}
-          onFocus={(event) => event.currentTarget.select()}
-          className={`${fieldClass} min-w-0 flex-1 basis-60 font-mono`}
-        />
-        <button
-          ref={copyButton}
-          type="button"
-          onClick={() => void copySecret()}
-          className={compactButtonClass.bordered}
-        >
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </div>
-      <p aria-live="polite" className="mt-1 text-xs text-ink-soft empty:hidden">
-        {manual ? "Select it and copy it by hand." : null}
-      </p>
-      <p className="mt-2 text-ink-soft">To use it:</p>
-      <p className="mt-1 font-mono text-[0.92em] break-all text-ink">
-        {`UPHEAP_SERVER=${API_ROOT} UPHEAP_TOKEN=<token> upheap item list`}
-      </p>
-      <div className="mt-3">
-        <button type="button" onClick={onDone} className={compactButtonClass.primary}>
-          Done
-        </button>
-      </div>
-    </div>
   );
 }

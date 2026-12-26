@@ -25,6 +25,8 @@ pub struct Server {
     base: String,
     /// Changed while `serve` runs, when the person adds the server again.
     token: RwLock<String>,
+    /// The token is a run's of Upheap's, and not this computer's.
+    is_of_a_run: bool,
     pub http: Client,
 }
 
@@ -94,8 +96,16 @@ impl Server {
             name: name.to_owned(),
             base,
             token: RwLock::new(token.to_owned()),
+            is_of_a_run: false,
             http,
         })
+    }
+
+    pub fn of_a_run(self) -> Server {
+        Server {
+            is_of_a_run: true,
+            ..self
+        }
     }
 
     pub fn request(&self, method: reqwest::Method, path: &str) -> RequestBuilder {
@@ -156,6 +166,10 @@ impl Server {
     /// Why `share` didn't do it.
     pub async fn refusal(&self, answer: Response) -> Failure {
         let name = &self.name;
+        if answer.status() == StatusCode::UNAUTHORIZED && self.is_of_a_run {
+            let message = "this run is over, and with it what it may read";
+            return Failure::refused("not_allowed", message.to_owned());
+        }
         if answer.status() == StatusCode::UNAUTHORIZED {
             let message = format!(
                 "{name} doesn't let this computer in: its token was taken back, or is of another. Run grove share add \

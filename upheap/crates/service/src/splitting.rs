@@ -72,7 +72,7 @@ impl Services {
         let scope = self.check_run_last_write(&txn, principal, item_id, now).await?;
 
         let Some(became) = note.became(principal.user_id, now)? else {
-            let view = read_item_view(&txn, heap, principal.user_id, note, now).await?;
+            let view = read_item_view(&txn, heap, principal, note, now).await?;
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
         };

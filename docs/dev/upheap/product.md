@@ -55,6 +55,8 @@ What it is not:
    browser with no session shows a line saying to run it.
 3. The command line, and a machine with no browser, sign in with a personal token the user makes in the web app, and
    revokes there. `grove upheap setup` makes the owner's own. A token has all the user's permissions.
+4. An agent loop on another machine is let in by the person, each time it starts, with a code it shows. It can then only
+   take work, and the agents it runs never get what it signed in with.
 
 ## Teams
 
@@ -211,6 +213,9 @@ What it is not:
    questions.
 7. The person can take an item back from their agent. That ends the turn and opens the item, and what the agent
    changed stays.
+8. An agent that finds a heap's context or links wrong suggests the change, and only the person makes it. What it finds
+   about another item it says there, in a comment that names where it comes from.
+9. An agent on another machine knows only of the heaps near its item, and of the graphs that the person opened to it.
 
 ## Priority
 

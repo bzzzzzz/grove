@@ -56,6 +56,14 @@ pub async fn has_live_agent(db: &impl ConnectionTrait, user_id: UserId, name: &D
         .is_some_and(|row| row.removed_at.is_none()))
 }
 
+/// Whether there is an agent `agent_id` that is not removed.
+pub async fn is_live(db: &impl ConnectionTrait, agent_id: AgentId) -> Result<bool, StoreError> {
+    let query = agents::Entity::find()
+        .filter(agents::Column::Id.eq(id_to_db(agent_id)))
+        .filter(agents::Column::RemovedAt.is_null());
+    Ok(query.count(db).await? > 0)
+}
+
 /// How many agents of `user_id` are not removed.
 pub async fn count_live_agents(db: &impl ConnectionTrait, user_id: UserId) -> Result<usize, StoreError> {
     let count = agents::Entity::find()

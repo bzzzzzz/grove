@@ -81,7 +81,7 @@ test("on a phone an open question is found in the Waiting tab and answered witho
 
   // The last reply: the empty state, no count anywhere, and the focus on the heading.
   await expect(page.getByText("Nothing waits for you.")).toBeVisible();
-  await expect(page.getByText("Questions from agents, and work whose blocker was closed, show up here.")).toBeVisible();
+  await expect(page.getByText("Questions from agents, the changes they suggest to your heaps, and work")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Waiting for me", level: 1, exact: true })).toBeFocused();
   await expect(waitingEntry(page)).toHaveAccessibleName(/^Waiting( for me)?$/);
   expect((await (await page.request.get(certs.item)).json()).questions[0].reply.comment).toBe("Let's Encrypt");

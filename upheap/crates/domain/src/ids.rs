@@ -144,6 +144,10 @@ id_type!(RunId);
 id_type!(AgentId);
 id_type!(TagId);
 id_type!(
+    /// A change to a heap that an agent suggests (`domain::suggestion`).
+    SuggestionId
+);
+id_type!(
     /// A personal token (`domain::personal_token`).
     PersonalTokenId
 );
@@ -188,6 +192,8 @@ mod tests {
                 "heap_archived",
                 "heap_unarchived",
                 "heap_parent_changed",
+                "heap_change_suggested",
+                "heap_suggestion_dismissed",
                 "heap_priority_changed",
                 "default_heap_changed",
                 "item_opening_changed",

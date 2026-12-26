@@ -12,7 +12,8 @@ use crate::grove::Grove;
 use clap::{Args, Parser, Subcommand};
 use config::Servers;
 use grove_elsewhere::command::Handed;
-use grove_elsewhere::name::{is_name, split_extension};
+use grove_elsewhere::name::{graph_root, is_name, split_extension};
+use grove_elsewhere::{GIVEN_NAME, GIVEN_SERVER, GIVEN_TOKEN};
 use grove_local::own_link;
 use grove_pages::app_path::AppPath;
 use grove_person::home;
@@ -55,6 +56,9 @@ enum Command {
     /// What grove runs for a graph elsewhere: does what is on stdin.
     #[command(hide = true)]
     Call { server: String, graph: String },
+    /// What grove runs to list the graphs of the computer that the environment names.
+    #[command(hide = true)]
+    Graphs,
     /// What grove runs for an extension elsewhere.
     #[command(hide = true)]
     At {
@@ -171,6 +175,7 @@ async fn execute(command: Command, grove: &Grove) -> Result<u8, Failure> {
             let line = tell_status(&home, grove).await?;
             println!("{:#}", json!({"attention": 0, "line": line}));
         }
+        Command::Graphs => print_given(&home, grove).await?,
         Command::Call { server, graph } => return call(&home, grove, &server, &graph).await,
         Command::At { extension, step } => at(&home, grove, &extension, step).await?,
         Command::Extensions { status } => {
@@ -181,8 +186,33 @@ async fn execute(command: Command, grove: &Grove) -> Result<u8, Failure> {
     Ok(0)
 }
 
-/// The server of that name, with its token.
+/// The computer that the environment names, whose token is a run's of Upheap's.
+fn given() -> Option<Result<Server, Failure>> {
+    let read = |name| std::env::var(name).unwrap_or_default();
+    let address = Some(read(GIVEN_SERVER)).filter(|address| !address.is_empty())?;
+    Some(Server::new(GIVEN_NAME, &address, &read(GIVEN_TOKEN)).map(Server::of_a_run))
+}
+
+/// Prints the graphs there as `grove graphs` prints those here.
+async fn print_given(home: &Path, grove: &Grove) -> Result<(), Failure> {
+    let about = open(home, grove, GIVEN_NAME).await?.about().await?;
+    let rows: Vec<_> = about
+        .graphs
+        .into_iter()
+        .map(|name| {
+            json!({"name": name, "root": graph_root(GIVEN_NAME, &name), "usable": true, "extensions": [],
+                   "server": GIVEN_NAME, "remote_name": name})
+        })
+        .collect();
+    println!("{:#}", Value::from(rows));
+    Ok(())
+}
+
+/// The server of that name, with its token. When the environment names one, there is no other.
 async fn open(home: &Path, grove: &Grove, name: &str) -> Result<Server, Failure> {
+    if let Some(server) = given() {
+        return server;
+    }
     let servers = Servers::read(home)?;
     let address = servers.address(name).ok_or_else(|| {
         let message = format!("there is no server {name} under [remote.servers]. Run grove remote add {name}");

@@ -5,6 +5,7 @@
 mod claude;
 mod copilot;
 pub(crate) mod leftovers;
+mod machine;
 mod process;
 mod version;
 
@@ -17,6 +18,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedReceiver;
 
+pub use machine::{Machine, SignIn, SignedIn, SystemMachine, TokenInSight};
 pub use version::Version;
 
 /// An agent tool `work run` can start.
@@ -175,6 +177,14 @@ pub trait AgentTools: Send + Sync {
     }
 }
 
+/// A command that starts `program` without the loop's own token, which `UPHEAP_TOKEN` may hold: the agents could read it
+/// there while the program runs.
+pub(crate) fn program(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    command.env_remove("UPHEAP_TOKEN");
+    command
+}
+
 /// Why a pull request couldn't be read.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -223,7 +233,7 @@ impl PullRequests for SystemPullRequests {
         let url = url.to_owned();
         Box::pin(async move {
             // `-f` passes the address as a plain string: `-F` would read a value that starts with `@` as a file.
-            let output = tokio::process::Command::new("gh")
+            let output = program("gh")
                 .args([
                     "api",
                     "graphql",
@@ -274,6 +284,7 @@ pub type ListenForInterrupts = Box<dyn FnOnce() -> UnboundedReceiver<Interrupt> 
 /// What `work run` takes from outside.
 pub struct WorkDeps {
     pub tools: Box<dyn AgentTools>,
+    pub machine: Box<dyn Machine>,
     pub interrupts: ListenForInterrupts,
     /// How long to wait before asking again when nothing is left to do. 60 seconds in the binary.
     pub idle_wait: Duration,
@@ -291,6 +302,12 @@ pub struct WorkDeps {
     pub pull_requests: Box<dyn PullRequests>,
     /// How long between checks of the open watches. 60 seconds in the binary.
     pub watch_every: Duration,
+    /// How often a worker that waits to be let in asks whether it was. 2 seconds in the binary.
+    pub join_every: Duration,
+    /// How often a worker asks whether it is still let in. 60 seconds in the binary.
+    pub worker_check: Duration,
+    /// How often a worker checks that its machine is still signed in. 5 minutes in the binary.
+    pub sign_in_check: Duration,
 }
 
 impl WorkDeps {
@@ -298,6 +315,7 @@ impl WorkDeps {
     pub fn system() -> Self {
         Self {
             tools: Box::new(SystemTools::new()),
+            machine: Box::new(SystemMachine),
             interrupts: Box::new(listen_for_signals),
             idle_wait: Duration::from_secs(60),
             heartbeat_every: Duration::from_secs(5 * 60),
@@ -306,6 +324,9 @@ impl WorkDeps {
             sweep_every: Duration::from_secs(60 * 60),
             pull_requests: Box::new(SystemPullRequests),
             watch_every: Duration::from_secs(60),
+            join_every: Duration::from_secs(2),
+            worker_check: Duration::from_secs(60),
+            sign_in_check: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -371,7 +392,7 @@ impl AgentTools for SystemTools {
     fn check(&self, tool: Tool) -> Pin<Box<dyn Future<Output = Result<(), ToolError>> + Send + '_>> {
         Box::pin(async move {
             let program = self.program(tool)?;
-            let output = tokio::process::Command::new(&program)
+            let output = self::program(&program)
                 .arg("--version")
                 .stdin(std::process::Stdio::null())
                 .output()

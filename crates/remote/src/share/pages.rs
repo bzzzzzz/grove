@@ -1,15 +1,19 @@
 //! The pages of the extensions here: where each is served, as its own `url` says, and passing requests on to it.
 
-use super::serve::{App, answer_of_a_page, invalid};
+use super::devices::{self, Device};
+use super::serve::{App, answer_of_a_page, failed, invalid};
+use super::workers;
 use crate::api::{PATH, PagePath};
 use crate::proxy;
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use grove_local::answer::Refused;
+use grove_local::devices::{DEVICE_HEADER, DEVICES_HEADER};
 use grove_local::graph_limit::{GRAPHS_HEADER, encode_graphs};
 use grove_pages::app_path::AppPath;
+use grove_person::home;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
@@ -81,19 +85,35 @@ pub async fn link(app: &App, extension: &str, page: &AppPath) -> Result<PagePath
     Ok(PagePath { path: path.to_string() })
 }
 
-/// Passes the request on, as one for the page's own address, limited to `graphs`: those of the device that asks.
-pub async fn pass(app: &App, extension: &str, graphs: &[String], request: Request) -> Result<Response, Refused> {
+/// Passes the request of the device on, as one for the page's own address, limited to `graphs`: those it was given. The
+/// page is told which device it is, and which there are.
+pub async fn pass(
+    app: &App,
+    device: &Device,
+    extension: &str,
+    graphs: &[String],
+    request: Request,
+) -> Result<Response, Refused> {
+    let devices = devices::read(&home()).map_err(|_| failed("the devices can't be read"))?;
     let limit = HeaderValue::from_str(&encode_graphs(graphs)).unwrap_or(HeaderValue::from_static(""));
-    send(app, extension, Some(limit), request).await
+    let mut added = HeaderMap::new();
+    added.insert(GRAPHS_HEADER, limit);
+    added.insert(DEVICES_HEADER, workers::ids(&devices)?);
+    if let Ok(id) = HeaderValue::from_str(device.id()) {
+        added.insert(DEVICE_HEADER, id);
+    }
+    send(app, extension, added, request).await
 }
 
 /// Gets one of the scripts and styles of the page's app, for whoever asks: they are the same for everyone. The
 /// caller has made sure that the path is of one of them.
 pub async fn asset(app: &App, extension: &str, request: Request) -> Result<Response, Refused> {
-    send(app, extension, None, request).await
+    send(app, extension, HeaderMap::new(), request).await
 }
 
-async fn send(app: &App, extension: &str, limit: Option<HeaderValue>, request: Request) -> Result<Response, Refused> {
+/// Passes the request on with what is `added` to its headers. What it says itself of who asks, and from where, is left
+/// out.
+pub async fn send(app: &App, extension: &str, added: HeaderMap, request: Request) -> Result<Response, Refused> {
     let (parts, body) = request.into_parts();
     let path = proxy::text(&parts.headers, PATH).and_then(|path| path.parse::<AppPath>().ok());
     let path = path.ok_or_else(|| invalid("the request names no path of the page"))?;
@@ -105,9 +125,7 @@ async fn send(app: &App, extension: &str, limit: Option<HeaderValue>, request: R
         .get(extension)
         .ok_or_else(|| is_down("it has no port".to_owned()))?;
     let mut headers = proxy::request_headers(&parts.headers);
-    if let Some(limit) = limit {
-        headers.insert(GRAPHS_HEADER, limit);
-    }
+    headers.extend(added);
     let own = format!("127.0.0.1:{port}");
     let host = HeaderValue::from_str(&own).map_err(|_| is_down("it has no port".to_owned()))?;
     headers.insert(header::HOST, host);

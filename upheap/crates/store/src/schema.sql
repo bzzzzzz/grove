@@ -261,6 +261,26 @@ CREATE TABLE item_comments (
 );
 CREATE UNIQUE INDEX uq_item_comments_number ON item_comments (item_id, number);
 
+CREATE TABLE heap_suggestions (
+    id char(36) NOT NULL PRIMARY KEY,
+    heap_id char(36) NOT NULL,
+    run_id char(36) NOT NULL,
+    in_review boolean NOT NULL,
+    created_by char(36) NOT NULL,
+    created_at integer NOT NULL,
+    why text NOT NULL,
+    context text NULL,
+    base_context text NULL,
+    links text NULL,
+    ended_at integer NULL,
+    outcome varchar(16) NULL,
+    because text NULL,
+    FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+    FOREIGN KEY (run_id) REFERENCES item_runs (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+    FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+CREATE INDEX ix_heap_suggestions_heap ON heap_suggestions (heap_id, ended_at);
+
 CREATE TABLE heap_priorities (
     user_id char(36) NOT NULL,
     heap_id char(36) NOT NULL,

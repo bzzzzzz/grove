@@ -11,6 +11,7 @@ import {
   Link,
   Outlet,
   redirect,
+  useLocation,
   useParams,
   useRouter,
   useSearch,
@@ -34,6 +35,7 @@ import { htmlBlockAddress } from "./components/htmlBlocks";
 import { HeapPage } from "./pages/HeapPage";
 import { HeapContextSettings, HeapGeneralSettings, HeapSettingsLayout } from "./pages/HeapSettingsPage";
 import { HeapRankingSettings } from "./pages/RankingPage";
+import { LetInWorkerPage } from "./pages/LetInWorkerPage";
 import { SignedOutPage } from "./pages/SignedOut";
 import { TagsPage } from "./pages/TagsPage";
 import { TeamPage } from "./pages/TeamPage";
@@ -57,8 +59,10 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient; router:
 const signedOutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/signed-out",
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     const me = await api.GET("/api/v1/me").catch(() => undefined);
+    // The code of a worker, which the link that led here brought.
+    if (me?.data && location.hash) throw redirect({ to: "/let-in-worker", hash: location.hash, replace: true });
     if (me?.data) throw redirect({ to: "/", replace: true });
   },
   component: SignedOutPage,
@@ -69,12 +73,30 @@ export function isSignedOutPath(router: ReturnType<typeof useRouter>, pathname: 
   return router.matchRoutes(pathname, {}).some((match) => match.routeId === signedOutRoute.id);
 }
 
+/** The page that lets a worker in, whose address has the worker's code after `#`, which no server sees. */
+const LET_IN_WORKER = "/let-in-worker";
+
+type At = { pathname: string; hash: string };
+
+/** The way from `location` to the signed-out page, which keeps a worker's code for when the person is signed in. */
+export const toSignedOut = ({ pathname, hash }: At) => ({
+  to: "/signed-out" as const,
+  hash: pathname.endsWith(LET_IN_WORKER) ? hash : "",
+  replace: true,
+});
+
 /** Sends someone who isn't signed in to the signed-out page. */
-async function requireSignIn({ context }: { context: { queryClient: QueryClient } }): Promise<void> {
+async function requireSignIn({
+  context,
+  location,
+}: {
+  context: { queryClient: QueryClient };
+  location: At;
+}): Promise<void> {
   try {
     await context.queryClient.ensureQueryData(meQuery);
   } catch (error) {
-    if (isUnauthenticated(error)) throw redirect({ to: "/signed-out", replace: true });
+    if (isUnauthenticated(error)) throw redirect(toSignedOut(location));
     throw error;
   }
 }
@@ -392,6 +414,17 @@ const agentsRoute = createRoute({
   component: AgentsPage,
 });
 
+/** Letting a worker in by the code it shows (ux.md, Agents): the link the worker shows has it after `#`. */
+const letInWorkerRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: LET_IN_WORKER,
+  component: function LetInWorkerRoute() {
+    const code = useLocation({ select: (location) => location.hash });
+    const navigate = letInWorkerRoute.useNavigate();
+    return <LetInWorkerPage code={code} onCode={(next) => void navigate({ hash: next, replace: true })} />;
+  },
+});
+
 /** Every open question across the heaps (ux.md, Waiting for me). */
 const waitingRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -484,6 +517,7 @@ const routeTree = rootRoute.addChildren([
     teamActivityRoute,
     waitingRoute,
     agentsRoute,
+    letInWorkerRoute,
     allRoute,
     allClosedRoute,
     allActivityRoute,

@@ -8,7 +8,7 @@ import { RouterProvider as AriaRouterProvider } from "react-aria-components";
 import { ApiProblem, isUnauthenticated } from "./api/client";
 import { historyKeys, removeUserQueries } from "./api/queries/keys";
 import { followThemeAcrossTabs } from "./components/theme";
-import { createAppRouter, isSignedOutPath } from "./routes";
+import { createAppRouter, isSignedOutPath, toSignedOut } from "./routes";
 import "./index.css";
 
 /**
@@ -21,7 +21,7 @@ function onUnauthenticated(error: Error) {
   const { location } = router.state;
   removeUserQueries(queryClient);
   if (isSignedOutPath(router, location.pathname)) return;
-  void router.navigate({ to: "/signed-out", replace: true });
+  void router.navigate(toSignedOut(location));
 }
 
 const queryClient = new QueryClient({

@@ -41,7 +41,7 @@ pub struct EditArgs {
 
 /// Reads `NAME=URL`, split at the first `=` so the address may hold one. The name is trimmed and may not be empty; the
 /// server checks the address.
-fn parse_link(raw: &str) -> Result<(String, String), String> {
+pub(super) fn parse_link(raw: &str) -> Result<(String, String), String> {
     let bad = || format!("--link takes NAME=URL, such as --link Repo=https://example.com/repo; got `{raw}`");
     let (name, url) = raw.split_once('=').ok_or_else(bad)?;
     let name = name.trim();

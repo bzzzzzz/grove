@@ -211,6 +211,9 @@ extensions = ["classify"]
 allow = ["classify", "browse"]
 ```
 
+`workers = true` opens a graph to the agents of Upheap's [workers](upheap/workers.md#graphs) on other machines, for reading
+only. It can't be with `models = "local"`, or with an `allow` that leaves out `share`.
+
 When the agent can't be run, because you are offline or signed out, files wait in the inbox, and `grove classify review`
 says why. They are tried again at the next change in the graph, when the service starts, or with `grove classify run`.
 

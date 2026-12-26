@@ -891,7 +891,8 @@ blocks`, which shows them and focuses the first; nothing folds when nothing chan
 Every open question on an open item in the person's active heaps, answered in its row, every item whose agent turn
 is stuck, and every blocked item whose blocker is gone, with the ways out.
 
-1. The heading carries the count (none at zero). The order is the server's: the item's score in its own heap, then
+1. The heading carries the count (none at zero), with the suggested changes (12). The order is the server's: the item's
+   score in its own heap, then
    heap name, position and question number. Rows are one column at the app's content width; no item pane opens
    beside the page.
 2. A row is the item's open-question row in Waits for you, the same component, with a head line of its own: the
@@ -943,6 +944,13 @@ is stuck, and every blocked item whose blocker is gone, with the ways out.
     the document's page at that version. The same row is in Waiting for me and in the item's open questions; once
     answered it reads as any answered question, with no Change reply. Any other question that points at a document
     shows `k3x9a.d1` as a small link to it.
+12. **Suggested changes** come under the rows, as they are about a heap and not an item: a card for each, oldest first,
+    in the agents' colour. It names the heap, the item it came from and when, then why, what changes in the context line
+    by line with long unchanged stretches folded, and the links. **Accept** is the primary button. **Edit and accept**
+    opens the whole context and links as they would become, and **Dismiss** a field for a line why, which may stay
+    empty. When the same part of the heap has changed since, the card says so and has no Accept, and the form shows the
+    context as it is now above the draft. Each answer has a toast, and one that comes too late says so there. The same
+    cards are at the top of the heap's Context tab, without its name, and a line above the heap's list leads to them.
 
 ## Agents
 
@@ -952,7 +960,16 @@ reached. An agent is one per host name, made by a loop's claim.
 1. Everything is one column at the app's content width, as Waiting for me is, and no item pane opens beside the page.
    A title opens its item over the page, and closing it comes back here. A heap is named by its name, with its team's
    only when the person is in more than one team.
-2. **Where agents take work from** comes first, above History. With no agent there is one section, **Default
+2. **Workers.** Above all, two buttons: **Let a worker in**, a link to a page of its own, and **Make a token**, whose
+   form takes their place and then shows the token once, as on Account. The page to let one in has a field for the code,
+   which the link that the worker shows fills in after `#`. With a code it says the worker's name, when it asked, the
+   code itself, to go on only if you just started it, and its heaps, with a warning when they reach the whole list or
+   when a worker of that name is signed out by it. **Let in** is always pressed by the person. It never says who else
+   asks. Signed out, the code is kept until the browser is signed in. An agent with a worker says so beside its name
+   ("let in today, heard from just now"). When its machine lost a sign-in an amber line under the name says which,
+   folded or not, as the agent looks idle. Unfolded are the date its token ends, if it has one, its version when that
+   isn't the server's, and **Sign out**, which asks first inline.
+3. **Where agents take work from** comes next, above History. With no agent there is one section, **Default
    heaps**, and no group heading. With agents, an `h2` "Where agents take work from" sits above the Default heaps and
    a section for each agent, by name; section headings are `h3` then. Every section is folded on every visit.
    - **Default heaps** is what agents without heaps of their own take from. Its heading says how many heaps
@@ -978,7 +995,7 @@ reached. An agent is one per host name, made by a loop's claim.
      next refresh shows the change. The note stays however old the limit is. Agents that never hit the limit show
      nothing new.
    - This is the one place in the web app to see and change the sets; the queue itself stays in the terminal. An
-     agent appears only after a claim names it; the web app makes none.
+     agent appears after a claim names it, or once a worker of its name is let in or given a token.
    - Remove asks the server first. With nothing held there it acts at once, and the toast offers Undo, which puts the
      heap back. Otherwise it asks inline, since it takes work back, naming what is taken back now and what finishes
      its run first: "Remove Website from Default heaps? Taken back now (2): Rotate the certs, Update the links.
@@ -992,17 +1009,17 @@ reached. An agent is one per host name, made by a loop's claim.
      says the agent is removed, with no Undo, and the focus goes to the Default heaps heading.
    - Agents that fail to load show their error and request ID under the Default heaps, with no group heading; the
      Default heaps still work.
-3. **History** lists the runs on turns the person held that ended as reached in the last 30 days, newest first,
+4. **History** lists the runs on turns the person held that ended as reached in the last 30 days, newest first,
    grouped by day in the person's time zone. A row is the time, the item's title as a link and its heap, the state
    the run reached, the result cut short, and the run's links, which open in a new tab. When the run went past its turn's goal the state says what it
    skipped; a run that ended before the state was recorded shows no state. Turns the person reached, and asked or
    failed runs, are not here: asked and failed runs are on the item. A task an agent proposed closing and the person
    closed has no reached run, so it is not in History.
-4. Runs load a page at a time. When the last page has loaded the page says older runs are on their items. Cost is on
+5. Runs load a page at a time. When the last page has loaded the page says older runs are on their items. Cost is on
    the item, not here.
-5. With no run in the history the page says no agent has finished anything and how to start one in a terminal. The
+6. With no run in the history the page says no agent has finished anything and how to start one in a terminal. The
    history is fetched again on a timer while the tab is visible, and on focus; a failed refresh keeps the rows.
-6. On a phone a row takes two or three lines: the title with the time, then the heap and the state, then the result.
+7. On a phone a row takes two or three lines: the title with the time, then the heap and the state, then the result.
 
 ## All items
 

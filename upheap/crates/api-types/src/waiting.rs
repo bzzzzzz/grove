@@ -5,6 +5,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::common::{BlockerGoneDto, ItemActionDto, ItemRefDto, KindDto, QuestionDto, StageDto};
+use crate::suggestions::HeapSuggestionDto;
 use crate::turns::{GoalDto, TurnDto};
 
 /// What waits for the caller: every open question on an open item, every item with a stuck agent turn, and every
@@ -20,6 +21,13 @@ pub struct WaitingDto {
     /// question's number.
     /// Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first.
     pub rows: Vec<WaitingRowDto>,
+    /// The changes to your active heaps that agents suggest, oldest first. No item waits for them, so they aren't in
+    /// `count`.
+    // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
+    // says required.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub suggestions: Vec<HeapSuggestionDto>,
     /// How many heaps over the cap of 200 per request were left out, those with your lowest heap priority; 0 when none.
     // Decoding tolerates an older server that doesn't send it; every response of this server does, so the schema
     // says required.

@@ -60,7 +60,7 @@ async fn a_claim_gives_the_run_a_token_and_an_empty_queue_gives_none() -> Result
     let again = s.claim().await?;
 
     // Assert
-    expect_that!(s.token.starts_with("uph_"), eq(true));
+    expect_that!(s.token.starts_with("upr_"), eq(true));
     expect_that!(again.status, eq(StatusCode::OK));
     expect_that!(again.body["run_token"], eq(&Value::Null));
     Ok(())

@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { useRef } from "react";
 import { api, ifMatch, ensureOk, unwrap, type AcrossHeapsQuery } from "../client";
-import type { ItemOpening, Me, User } from "../schema";
+import type { ItemOpening, Me, User, Waiting } from "../schema";
 import { byCursor, apiKey, waitingKey, POLL_INTERVAL, invalidateMe, meKey, teamKeys } from "./keys";
 
 export const meQuery = queryOptions({
@@ -59,6 +59,10 @@ export function useWaiting() {
     refetchInterval: POLL_INTERVAL,
   });
 }
+
+/** How much waits for the person: the rows, and the changes agents suggest to heaps, which aren't rows of an item. */
+export const waitingCount = (waiting: Waiting | undefined) =>
+  waiting === undefined ? 0 : waiting.count + waiting.suggestions.length;
 
 const resultsKey = apiKey("/api/v1/me/results");
 

@@ -1,5 +1,5 @@
 import { Markdown } from "@grove/web-shared/Markdown";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import type { Comment, DocumentComment } from "../api/schema";
 import { useMe } from "../api/queries/me";
@@ -18,7 +18,7 @@ export function CommentCard({
 }: {
   comment: Pick<Comment | DocumentComment, "created_by" | "run_id" | "created_label" | "body">;
   runAt: ComponentProps<typeof AgentMark>["at"];
-  note?: string | false;
+  note?: ReactNode;
   className?: string;
 }) {
   const { data: me } = useMe();

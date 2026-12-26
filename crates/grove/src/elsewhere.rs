@@ -6,13 +6,41 @@ use crate::cli::{Command, Who};
 use crate::config::Elsewhere;
 use crate::{Failure, extension};
 use clap::ValueEnum;
-use grove_elsewhere::REMOTE;
 use grove_elsewhere::command::{CaptureOptions, Command as Asked, Handed, Writer};
+use grove_elsewhere::{GIVEN_SERVER, REMOTE};
 use serde_json::Value;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
+
+/// Whether the environment names the computer whose graphs to use.
+pub fn is_server_given() -> bool {
+    std::env::var_os(GIVEN_SERVER).is_some_and(|server| !server.is_empty())
+}
+
+/// Prints the graphs of that computer, as `grove graphs` prints those of the configuration.
+pub fn print_given(chain: &Chain, out: &mut dyn Write) -> Result<(), Failure> {
+    let ended = remote(chain)?
+        .arg("graphs")
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(cannot_run)?;
+    pass_on(&ended, out)
+}
+
+/// Prints what `grove-remote` printed, or fails as it did.
+fn pass_on(ended: &Output, out: &mut dyn Write) -> Result<(), Failure> {
+    if ended.status.success() {
+        return out.write_all(&ended.stdout).map_err(Failure::Output);
+    }
+    let code = ended.status.code().and_then(|code| u8::try_from(code).ok());
+    Err(Failure::There {
+        code: code.unwrap_or(1),
+        said: String::from_utf8_lossy(&ended.stderr).into_owned(),
+    })
+}
 
 /// Runs the command on the graph, and prints what `grove` printed there.
 pub fn run(
@@ -45,18 +73,11 @@ pub fn run(
         let _ = serde_json::to_writer(&mut stdin, &handed);
     }
     let ended = child.wait_with_output().map_err(cannot_run)?;
-    let said = String::from_utf8_lossy(&ended.stderr).into_owned();
-    if !ended.status.success() {
-        let code = ended
-            .status
-            .code()
-            .and_then(|code| u8::try_from(code).ok())
-            .unwrap_or(1);
-        return Err(Failure::There { code, said });
+    if ended.status.success() {
+        // Such as that a change isn't committed.
+        let _ = err.write_all(&ended.stderr);
     }
-    // Such as that a change isn't committed.
-    let _ = err.write_all(said.as_bytes());
-    out.write_all(&ended.stdout).map_err(Failure::Output)
+    pass_on(&ended, out)
 }
 
 fn cannot_run(source: std::io::Error) -> Failure {

@@ -30,6 +30,10 @@ enum Access {
     /// A run of the caller's own. Anyone signed in may call it, but a run belongs to the user who claimed it, so
     /// the outsider, who can't claim in the shared heap, finds none.
     OwnRun,
+    /// A member of the heap's team, in a run. No call of this table is in one.
+    HeapInRun,
+    /// A worker or a run, with its own token (`workers.rs`). A session is neither.
+    WorkerItself,
 }
 
 /// What a request needs to exist before it is sent.
@@ -85,6 +89,12 @@ enum Target {
     Me,
     /// A personal token of the caller, in `{id}`.
     PersonalToken,
+    /// A change to the shared heap that the owner's agent suggests, with its ID in `{suggestion}`.
+    Suggestion,
+    /// No more workers waiting to be let in than there may be before one asks.
+    RoomToJoin,
+    /// A worker that waits to be let in, with its code in `{code}`. The body has its secret.
+    WaitingWorker,
     /// The shared heap in the query string, as the agent's queue takes its heaps.
     Queue,
     /// An item with an open turn in the shared heap, so the queue has something to claim.
@@ -110,6 +120,13 @@ enum RequestBody {
     Empty,
     /// A personal token's name.
     NewPersonalToken,
+    Suggestion,
+    AcceptSuggestion,
+    DismissSuggestion,
+    WorkerName,
+    /// The secret of [`Target::WaitingWorker`].
+    WorkerSecret,
+    WorkerReport,
     NewItem,
     Rename,
     /// The second heap of [`Target::ItemAndSecondHeap`], to move the item to.
@@ -183,7 +200,7 @@ struct Endpoint {
 }
 
 fn endpoints() -> Vec<Endpoint> {
-    use Access::{Heap, Public, SignedIn, Team};
+    use Access::{Heap, HeapInRun, Public, SignedIn, Team, WorkerItself};
     let view = Heap { writes: false };
     let edit = Heap { writes: true };
     let row = |method, path, access, target, body, success| Endpoint {
@@ -907,6 +924,126 @@ fn endpoints() -> Vec<Endpoint> {
             RequestBody::RenameTag,
             StatusCode::OK,
         ),
+        row(
+            Method::GET,
+            "/teams/{team}/heaps/{heap}/suggestions",
+            view,
+            Target::Heap,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/suggestions",
+            HeapInRun,
+            Target::Heap,
+            RequestBody::Suggestion,
+            StatusCode::CREATED,
+        ),
+        row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/suggestions/{suggestion}/accept",
+            edit,
+            Target::Suggestion,
+            RequestBody::AcceptSuggestion,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
+            "/teams/{team}/heaps/{heap}/suggestions/{suggestion}/dismiss",
+            edit,
+            Target::Suggestion,
+            RequestBody::DismissSuggestion,
+            StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::POST,
+            "/workers/join",
+            Public,
+            Target::RoomToJoin,
+            RequestBody::WorkerName,
+            StatusCode::CREATED,
+        ),
+        row(
+            Method::POST,
+            "/workers/join/wait",
+            Public,
+            Target::WaitingWorker,
+            RequestBody::WorkerSecret,
+            StatusCode::OK,
+        ),
+        row(
+            Method::GET,
+            "/workers/waiting/{code}",
+            SignedIn,
+            Target::WaitingWorker,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
+            "/workers/waiting/{code}/let-in",
+            SignedIn,
+            Target::WaitingWorker,
+            RequestBody::Empty,
+            StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::GET,
+            "/me/worker-tokens",
+            SignedIn,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::POST,
+            "/me/worker-tokens",
+            SignedIn,
+            Target::Nothing,
+            RequestBody::WorkerName,
+            StatusCode::CREATED,
+        ),
+        row(
+            Method::DELETE,
+            "/me/agents/{agent}/worker",
+            SignedIn,
+            Target::OwnAgent,
+            RequestBody::Empty,
+            StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::GET,
+            "/worker",
+            WorkerItself,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
+        row(
+            Method::PUT,
+            "/worker",
+            WorkerItself,
+            Target::Nothing,
+            RequestBody::WorkerReport,
+            StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::DELETE,
+            "/worker",
+            WorkerItself,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::NO_CONTENT,
+        ),
+        row(
+            Method::GET,
+            "/run",
+            WorkerItself,
+            Target::Nothing,
+            RequestBody::Empty,
+            StatusCode::OK,
+        ),
     ]
 }
 
@@ -952,12 +1089,22 @@ impl Outcome {
 fn expected_outcome(endpoint: &Endpoint, caller: Caller, archived: bool) -> Outcome {
     let writes = match endpoint.access {
         Access::Public => return Outcome::success(endpoint.success),
-        Access::SignedIn | Access::Heap { .. } | Access::Team | Access::OwnRun
+        Access::SignedIn
+        | Access::Heap { .. }
+        | Access::Team
+        | Access::OwnRun
+        | Access::HeapInRun
+        | Access::WorkerItself
             if matches!(caller, Caller::Anonymous) =>
         {
             return Outcome::problem(StatusCode::UNAUTHORIZED, "unauthenticated");
         }
         Access::SignedIn => return Outcome::success(endpoint.success),
+        Access::HeapInRun if matches!(caller, Caller::Owner) => {
+            return Outcome::problem(StatusCode::CONFLICT, "not_in_run");
+        }
+        Access::HeapInRun => return Outcome::problem(StatusCode::NOT_FOUND, "not_found"),
+        Access::WorkerItself => return Outcome::problem(StatusCode::NOT_FOUND, "not_found"),
         Access::OwnRun => {
             return if matches!(caller, Caller::Outsider) {
                 Outcome::problem(StatusCode::NOT_FOUND, "not_found")
@@ -1356,10 +1503,45 @@ impl World {
     }
 
     /// The body for `body`. `parameter` is what the target made that the body names: a heap, an item or a note.
+    /// The ID of a change to the shared heap, suggested in a new run of the owner's.
+    async fn suggestion(&self) -> Result<String> {
+        self.create_item_with_turn(&self.owner.session, "critical").await?;
+        let run = self.app.claimed(&self.owner.session, &self.heap).await?;
+        let made = self
+            .app
+            .send_in_run(
+                &self.owner.session,
+                &run,
+                Method::POST,
+                &format!("{}/suggestions", self.heap_path()),
+                Some(json!({ "context": self.unique_name("Context"), "why": "It moved" })),
+            )
+            .await?
+            .ensure(StatusCode::CREATED, "suggest")?;
+        made.body["id"].as_str().map(str::to_owned).context("no id")
+    }
+
+    /// A worker that waits to be let in, once those before it wait no more.
+    async fn waiting_worker(&self) -> Result<Value> {
+        self.app.clock.advance(domain::worker::CODE_GOOD_FOR);
+        let name = json!({ "name": self.unique_name("worker") });
+        let asked = self
+            .app
+            .send(Method::POST, "/api/v1/workers/join", None, Some(name))
+            .await?;
+        Ok(asked.ensure(StatusCode::CREATED, "join")?.body)
+    }
+
     fn body(&self, body: RequestBody, parameter: &Value) -> Option<Value> {
         match body {
             RequestBody::Empty => None,
             RequestBody::NewPersonalToken => Some(json!({ "name": "ci" })),
+            RequestBody::Suggestion => Some(json!({ "context": "Built with Bazel", "why": "It moved" })),
+            RequestBody::AcceptSuggestion => Some(json!({})),
+            RequestBody::DismissSuggestion => Some(json!({ "because": "Not true any more" })),
+            RequestBody::WorkerName => Some(json!({ "name": self.unique_name("worker") })),
+            RequestBody::WorkerSecret => Some(json!({ "secret": parameter })),
+            RequestBody::WorkerReport => Some(json!({ "version": null, "signed_out_of": [] })),
             RequestBody::NewItem => Some(json!({ "title": "New", "need": "expected" })),
             RequestBody::Rename => Some(json!({ "title": "Renamed" })),
             RequestBody::NoteToStep => Some(json!({ "task_id": parameter["id"] })),
@@ -1459,6 +1641,16 @@ impl World {
                         .to_owned();
                 }
                 path = path.replace("{id}", &id);
+            }
+            Target::Suggestion => path = path.replace("{suggestion}", &self.suggestion().await?),
+            Target::RoomToJoin => {
+                self.waiting_worker().await?;
+                self.app.clock.advance(domain::worker::CODE_GOOD_FOR);
+            }
+            Target::WaitingWorker => {
+                let asked = self.waiting_worker().await?;
+                path = path.replace("{code}", asked["code"].as_str().context("a code")?);
+                parameter = asked["secret"].clone();
             }
             Target::Queue => path.push_str(&format!("?heaps={}/{}", self.team_slug, self.heap_slug)),
             Target::Claimable => {

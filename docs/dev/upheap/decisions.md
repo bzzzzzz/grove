@@ -295,7 +295,7 @@ before the keychain. Since the server became the local one for a single person, 
 
 **Instead of.** A device-code flow (RFC 8628), where the machine shows a code and the person approves it in a browser
 elsewhere. Its tokens are still OAuth tokens: they rotate, so the machine needs somewhere to keep the new pair and a
-second process using the same sign-in revokes the first.
+second process using the same sign-in revokes the first. A worker, which runs agents, does show a code since 64.
 
 **Consequences.** The machine holds a long-lived secret that the person manages: it works until revoked or expired,
 and nothing but revoking it or its expiry ends it. A token has all of its person's permissions, as a command-line sign-in has;
@@ -577,7 +577,7 @@ writes through a grant tied to the ended run: once, within an hour of the run's 
 the working agent noting what it learned, which is lost when a run fails and admits no wrong turns.
 
 **Consequences.** Reviews happen only where `work run` runs. A review's cost is the person's, recorded on the run. A
-review doesn't write heap contexts, so it proposes changes to them as tasks; repository knowledge becomes a docs pull
+review doesn't write heap contexts, so it suggests changes to them (65; tasks until then); repository knowledge becomes a docs pull
 request only under `--root`, where the loop gives the review worktrees of the item's clones, and a task otherwise.
 
 ## 62. One schema, in SQLite, without migrations
@@ -609,3 +609,40 @@ item. A turn still has a holder, since a person's agents take only what that per
 
 **Consequences.** An item an agent has can be edited while it works, as before for the person. A second person, or a
 database that takes two writes at once, needs all of it back.
+
+## 64. A worker on another machine shows a code, and its agents get less than it has
+
+**Context.** Agents run in containers and on machines that aren't the person's, where a personal token (39) is too much:
+it can do all the person can, lasts, and lies where the agent can read it. The person starts such a worker seldom, and may
+have no rights on its machine beyond an account.
+
+**Decision.** `upheap work run` without a sign-in shows a code, and the person lets it in on a page of Upheap by bringing the
+code, typed or in a link. The worker gets a token of its own, kept in its memory alone, which does only what the loop
+does, by a list of calls. Each run gets another, which ends with the run and reaches the heaps near its item. What the
+person lets in from a device ends with the device. For a worker that starts with nobody there, a token of the same kind is made
+by hand, with an end. Revisits 39: a personal token stays the way for the `upheap` command.
+
+**Instead of.** Personal tokens with scopes, which the agent would still share with the loop. Or OAuth's device flow, which
+39 turned down for its rotating pair of tokens: this is its shape with one token that doesn't rotate, and no client to
+register. Or a list of the workers that ask, with a button for each: anybody who finds the address could stand in it.
+
+**Consequences.** The person lets a worker in again after each start. The hashes of the workers' and the runs' tokens are
+kept beside the personal ones', so a restart of the server ends no run. A new call of the loop has to be added to the list.
+What keeps the token from an agent on the same machine is the system: Linux does, for a process that asks for it, and on a
+Mac the environment can't be hidden, so a token in it is refused there.
+
+## 65. An agent suggests a change to a heap's context, and never makes one
+
+**Context.** Runs learn what a context should say. The context steers every later agent in the heap, so an agent that writes
+it, or text that steers that agent, would steer them all. Tasks to change it by hand (61) were seldom done.
+
+**Decision.** A run, and its review, may suggest a new context and links for its heap and those above. The person accepts,
+edits or dismisses it. The context as the agent saw it is kept with the suggestion, so what the person changed elsewhere
+in it since is kept, and where both changed the same lines it can only be edited. So it is when the server no longer knows
+what the agent saw, as after a change in the graph's files.
+
+**Instead of.** Letting runs write it, with the history to undo it; a question on the item, which would hold the item up; or
+tasks, as before.
+
+**Consequences.** Suggestions are records in the graph, and wait in Waiting for me beside the questions. A dismissed one is
+kept with its reason, which later runs in the heap are shown.

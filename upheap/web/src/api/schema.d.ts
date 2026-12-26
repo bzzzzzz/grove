@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/agents/{agent}/worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Signs out the worker that is let in under this agent's name: its token, and those of its runs, stop working at once.
+         *     The agent and its heaps stay. Succeeds when no worker is.
+         */
+        delete: operations["sign_worker_out"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/audit": {
         parameters: {
             query?: never;
@@ -335,9 +355,51 @@ export interface paths {
          *     included), then by heap name, the item's position, a stuck or blocker row before the item's questions, and the
          *     question's number. Questions on reminders to come have no score and come after the rest, by the reminder's date,
          *     soonest first. At most 500 rows come back; `count` is the true total. At most 200 heaps are ranked, those with your
-         *     highest heap priority; `heaps_left_out` says how many more had something waiting. Read-only.
+         *     highest heap priority; `heaps_left_out` says how many more had something waiting. `suggestions` has the changes to
+         *     heaps that agents suggest. Read-only.
          */
         get: operations["get_waiting"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/worker-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How long a token for a worker's environment may last. Takes the session cookie only. */
+        get: operations["list_expiries"];
+        put?: never;
+        /**
+         * Makes a token for the environment of a worker that has to start with nobody there. It does only what an agent loop
+         *     does, and always ends. A worker of that name is signed out. Takes the session cookie only.
+         */
+        post: operations["make_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run whose token the request carries: whether it still lets the agent in, for a server that opens something else to
+         *     runs. `404` for a caller with another credential.
+         */
+        get: operations["get_run"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1150,6 +1212,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams/{team}/heaps/{heap}/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The changes to the heap that agents suggest and that wait for you, and the last ones you dismissed. */
+        get: operations["list_suggestions"];
+        put?: never;
+        /**
+         * Suggests a change to the heap's context and links, in a run or its review (`Upheap-Run`, `Upheap-Review` or a run's
+         *     token): for the heap of the run's item or one above it. The person accepts, edits or dismisses it, and the item
+         *     doesn't wait for that. A run and a review have one each for a heap: a second replaces the first while that waits.
+         */
+        post: operations["suggest_change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/suggestions/{suggestion}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accepts a suggestion: the heap gets the change, together with what you changed elsewhere in it since. With `edited`
+         *     it gets that instead, and the heap's `version` goes in `If-Match`. Answers with the heap.
+         */
+        post: operations["accept_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{team}/heaps/{heap}/suggestions/{suggestion}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismisses a suggestion. `because` is shown to the runs that come after it in this heap and under it. */
+        post: operations["dismiss_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams/{team}/heaps/{heap}/tags": {
         parameters: {
             query?: never;
@@ -1593,10 +1714,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The worker whose token the request carries. `404` for any other caller. */
+        get: operations["get_worker"];
+        /** Says which version of `upheap` the worker runs, and which sign-ins its machine lost. `404` for any other caller. */
+        put: operations["report"];
+        post?: never;
+        /** Signs the worker itself out, as it stops: its token stops working. `404` for any other caller. */
+        delete: operations["leave"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Asks to let a worker in: gives a code for the person and a secret to ask with. Needs no sign-in, and lets nobody in:
+         *     the person has to bring the code. At most five workers wait at a time, for ten minutes each.
+         */
+        post: operations["join"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/join/wait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether the worker was let in: then its token, for a few minutes. Needs only the secret. A worker asks every few seconds. */
+        post: operations["wait_to_join"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/waiting/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The worker that shows this code, before it is let in. Who else waits is never listed. Takes the session cookie only. */
+        get: operations["show_waiting"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/waiting/{code}/let-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lets in the worker that shows this code, under your agent of its name, which is made when there is none. A worker of
+         *     that name is signed out. One let in on another device is out once that device is. Takes the session cookie only.
+         */
+        post: operations["let_in"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Accepting a suggestion. */
+        AcceptSuggestionRequest: {
+            edited?: null | components["schemas"]["EditedSuggestion"];
+        };
         /** @description One event in the account's history. */
         AccountEvent: {
             /**
@@ -1780,6 +1998,7 @@ export interface components {
             last_limit?: null | components["schemas"]["AgentLimit"];
             /** @description The host name the loop sends when it claims. */
             name: string;
+            worker?: null | components["schemas"]["AgentWorker"];
         };
         /** @description A heap the agent takes work from, with how many open turns the caller opened in it. */
         AgentHeap: components["schemas"]["ItemHeap"] & {
@@ -1861,6 +2080,22 @@ export interface components {
          * @enum {string}
          */
         AgentState: "running" | "queued" | "blocked" | "waits" | "watching" | "stuck" | "none";
+        /** @description The worker that is let in under an agent's name. */
+        AgentWorker: {
+            /**
+             * @description The day its token ends, for one made for the environment; `null` for one that was let in, which ends when it
+             *     stops or isn't heard from for 7 days.
+             */
+            expires_label?: string | null;
+            /** @description How long ago it was last heard from: "just now", "2 days ago". */
+            heard_label: string;
+            /** @description The version of `upheap` it runs, when it isn't this server's; `null` when it is, or isn't known. */
+            other_version?: string | null;
+            /** @description The sign-ins of its machine that are gone. It takes no work until they are back. */
+            signed_out_of: components["schemas"]["SignedOutOf"][];
+            /** @description The day it was let in or its token was made: "today", "3 Nov". */
+            since_label: string;
+        };
         /** @description A person's agents. */
         Agents: {
             /** @description Ordered by name, then ID. */
@@ -1912,7 +2147,7 @@ export interface components {
          * @description What was done.
          * @enum {string}
          */
-        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged";
+        AuditAction: "user_registered" | "user_updated" | "team_created" | "team_updated" | "heap_created" | "heap_updated" | "heap_context_updated" | "heap_archived" | "heap_unarchived" | "heap_parent_changed" | "heap_change_suggested" | "heap_suggestion_dismissed" | "heap_priority_changed" | "default_heap_changed" | "item_opening_changed" | "agent_heap_added" | "agent_heap_removed" | "agent_removed" | "item_created" | "item_updated" | "item_moved" | "item_placed" | "step_added" | "step_updated" | "question_asked" | "question_answered" | "reply_changed" | "question_withdrawn" | "comment_added" | "document_published" | "document_comment_added" | "turn_opened" | "turn_taken_back" | "turn_reached" | "turn_handed_back" | "turn_watching" | "turn_retried" | "turn_redone" | "tag_created" | "tag_updated" | "tag_merged";
         /** @description One changed field, ready to show. */
         AuditChange: {
             after?: string | null;
@@ -2072,6 +2307,7 @@ export interface components {
              *     ("yesterday", "3 Nov").
              */
             created_label: string;
+            from_item: null | components["schemas"]["ItemOrigin"];
             /**
              * Format: int32
              * @description The comment's number within its item, given when it was added and never changed or reused. The comment is
@@ -2080,7 +2316,7 @@ export interface components {
             number: number;
             /**
              * Format: uuid
-             * @description The run an agent wrote it in, one of the item's `runs`; `null` for a comment a person wrote themselves. An
+             * @description The run an agent wrote it in, one of the item's `runs` or of another item's; `null` for a comment a person wrote themselves. An
              *     agent's comment is the agent's, not the person's whose sign-in it used (`created_by`).
              */
             run_id: string | null;
@@ -2158,6 +2394,20 @@ export interface components {
             description?: string | null;
             /** @description 1 to 50 characters, unique among the tags of the heap, or of the team, ignoring case. */
             name: string;
+        };
+        /** @description Turning a suggestion down. */
+        DismissSuggestionRequest: {
+            /** @description Why, for the runs to come: at most 2,000 characters. May be left out or blank. */
+            because?: string | null;
+        };
+        /** @description A suggestion that the person turned down. */
+        DismissedSuggestion: {
+            /** @description Why it was dismissed, when the person said. */
+            because?: string | null;
+            /** @description When it was dismissed, ready to show. */
+            dismissed_label: string;
+            /** @description Why it was suggested. */
+            why: string;
         };
         /** @description A document of an item, named by its item's key and its number, as `k3x9a.d1`. */
         Document: {
@@ -2394,6 +2644,13 @@ export interface components {
             date: string;
             firm: boolean;
         };
+        /** @description A heap's whole context and links. */
+        EditedSuggestion: {
+            /** @description At most 20,000 characters, trimmed; blank or `null` clears it. */
+            context?: string | null;
+            /** @description The whole list, in order. */
+            links: components["schemas"]["HeapLink"][];
+        };
         /** @enum {string} */
         Factor: "need" | "age" | "deadline" | "value" | "tags" | "blocks" | "placement";
         /** @description Ends a run that has not ended, and records what it cost. */
@@ -2592,6 +2849,52 @@ export interface components {
              * @description 1 to 10.
              */
             priority: number;
+        };
+        /** @description A change to a heap that an agent suggests and the person hasn't answered. */
+        HeapSuggestion: {
+            /**
+             * @description Whether the same part of the heap has changed since the agent saw it. It then can't be accepted as it is, only
+             *     edited.
+             */
+            conflict: boolean;
+            /** @description The whole context to begin an edit with: as it becomes, or with a `conflict` the agent's own. */
+            context?: string | null;
+            /**
+             * Format: int64
+             * @description UTC milliseconds.
+             */
+            created_at: number;
+            /** @description When it was made, ready to show in the request's timezone: the time ("14:02") for today, else the date. */
+            created_label: string;
+            /** @description The heap's context as it is now. */
+            current_context?: string | null;
+            heap: components["schemas"]["ItemHeap"];
+            /**
+             * Format: int32
+             * @description The heap's version that the rest of this is about, for `If-Match`.
+             */
+            heap_version: number;
+            /** Format: uuid */
+            id: string;
+            item?: null | components["schemas"]["ItemOrigin"];
+            /**
+             * @description The context line by line: as it is against as it becomes, or with a `conflict` what the agent changed in the
+             *     context it saw. Empty when only links are suggested.
+             */
+            lines: components["schemas"]["LineChange"][];
+            /** @description The links it adds or gives a new address. */
+            link_changes: components["schemas"]["SuggestedLink"][];
+            /** @description The whole list of links as it becomes. */
+            links: components["schemas"]["HeapLink"][];
+            /** @description Why, as the agent wrote it. */
+            why: string;
+        };
+        /** @description A heap's suggestions. */
+        HeapSuggestionList: {
+            /** @description The last five dismissed, newest first. */
+            dismissed: components["schemas"]["DismissedSuggestion"][];
+            /** @description Those that wait for the person, oldest first. */
+            suggestions: components["schemas"]["HeapSuggestion"][];
         };
         HeapSummary: {
             archived: boolean;
@@ -3090,6 +3393,16 @@ export interface components {
          * @enum {string}
          */
         Kind: "note" | "task" | "reminder";
+        /** @description One line of a context. */
+        LineChange: {
+            kind: components["schemas"]["LineChangeKind"];
+            text: string;
+        };
+        /**
+         * @description Whether a line stays, or what happens to it.
+         * @enum {string}
+         */
+        LineChangeKind: "same" | "added" | "removed";
         /**
          * @description What the list is sorted by: `priority` (highest first), `due` (soonest first), `need` (most needed first),
          *     `effort` (smallest first) or `impact` (largest first). Items without the value come last.
@@ -3214,6 +3527,11 @@ export interface components {
             age: components["schemas"]["Age"];
             /** Format: uuid */
             item_id: string;
+        };
+        /** @description The run a request with a run's token is made in. */
+        OwnRun: {
+            /** Format: uuid */
+            id: string;
         };
         /** @description One live personal token. The secret is never shown again after it is made. */
         PersonalToken: {
@@ -3809,6 +4127,11 @@ export interface components {
             reach: components["schemas"]["Reach"];
         };
         /**
+         * @description A sign-in of a worker's machine that is gone. More can join.
+         * @enum {string}
+         */
+        SignedOutOf: "github" | "claude" | "copilot";
+        /**
          * @description Effort or impact.
          * @enum {string}
          */
@@ -3900,6 +4223,22 @@ export interface components {
          * @enum {string}
          */
         StepState: "open" | "ticked" | "dropped";
+        /** @description A change to suggest: a new context, links, or both. */
+        SuggestHeapChangeRequest: {
+            /** @description The heap's whole new context, at most 20,000 characters, trimmed. Leave it out, or blank, to keep the context. */
+            context?: string | null;
+            /** @description Links to add. One with the name of a link that is there gives that a new address. */
+            links?: components["schemas"]["HeapLink"][];
+            /** @description Why, for the person: 1 to 2,000 characters. */
+            why: string;
+        };
+        /** @description A link that is suggested. */
+        SuggestedLink: {
+            name: string;
+            url: string;
+            /** @description The address the link of this name had when it was suggested; `null` for a new link. */
+            was?: string | null;
+        };
         Tag: {
             allowed_actions: components["schemas"]["TagAction"][];
             color: components["schemas"]["TagColor"];
@@ -4124,6 +4463,11 @@ export interface components {
              *     Questions on reminders to come have no score and come after the rest, by the reminder's date, soonest first.
              */
             rows: components["schemas"]["WaitingRow"][];
+            /**
+             * @description The changes to your active heaps that agents suggest, oldest first. No item waits for them, so they aren't in
+             *     `count`.
+             */
+            suggestions: components["schemas"]["HeapSuggestion"][];
         };
         /** @description A blocker that stopped holding the row's item, which stays blocked until the caller moves it on. */
         WaitingBlocker: {
@@ -4206,6 +4550,18 @@ export interface components {
             goal: components["schemas"]["Goal"];
             /** @description Why the latest failed run failed; `null` when that is not known. */
             reason?: string | null;
+        };
+        /** @description A worker that waits to be let in, as the person is asked about it. */
+        WaitingWorker: {
+            /** @description How long ago it asked: "just now", "3 minutes ago". */
+            asked_label: string;
+            /** @description The heaps it takes work from once it is in, by name: those of the agent of its name, or your default set. */
+            heaps: components["schemas"]["ItemHeap"][];
+            name: string;
+            /** @description Whether its runs may read all of your heaps, as those it works in are at the top. */
+            reaches_everything: boolean;
+            /** @description Whether a worker of its name is let in now, which is signed out by this. */
+            replaces: boolean;
         };
         /** @description An open watch on an open item: the pull request its turn waits on. */
         Watch: {
@@ -4306,6 +4662,80 @@ export interface components {
              */
             waiting_count: number;
         };
+        /** @description What a worker is told about itself. */
+        Worker: {
+            /**
+             * Format: int64
+             * @description When its token ends, in UTC milliseconds; `null` for one that ends when it stops.
+             */
+            expires_at?: number | null;
+            /** @description The heaps it takes work from, by name. */
+            heaps: components["schemas"]["ItemHeap"][];
+            /** @description The agent's name, which its runs have whatever it calls itself. */
+            name: string;
+        };
+        /** @description What a worker that asked shows, and asks with. */
+        WorkerAsked: {
+            /**
+             * @description What the person types or opens to let it in. It is shown in the open: it lets nobody in by itself.
+             * @example KTRW-4826
+             */
+            code: string;
+            /**
+             * Format: int64
+             * @description When the code stops working, in UTC milliseconds.
+             */
+            ends_at: number;
+            /** @description What the worker asks with whether it was let in. Only it knows this. */
+            secret: string;
+        };
+        /** @description A worker that asks to be let in. */
+        WorkerJoin: {
+            /** @description What the worker is called, such as its host's name: at most 64 characters, trimmed, without control characters. */
+            name: string;
+            /** @description The version of `upheap` it runs. */
+            version?: string | null;
+        };
+        /** @description A worker that asks whether it was let in. */
+        WorkerJoinWait: {
+            /** @description The `secret` it was given when it asked. */
+            secret: string;
+        };
+        /** @description Whether a worker was let in. */
+        WorkerJoined: {
+            /**
+             * @description The worker's token, `upw_` and a random value, to give as `Authorization: Bearer`. In one answer only. `null`
+             *     while nobody let it in.
+             */
+            token?: string | null;
+        };
+        /** @description What a worker says of its machine. */
+        WorkerReport: {
+            /** @description The sign-ins that are gone. Empty when all is well. */
+            signed_out_of: components["schemas"]["SignedOutOf"][];
+            /** @description The version of `upheap` it runs. */
+            version?: string | null;
+        };
+        /** @description The expiries a token for a worker's environment may have. */
+        WorkerTokenExpiries: {
+            /** @description Shortest first. */
+            expiries: components["schemas"]["PersonalTokenExpiry"][];
+        };
+        /** @description A token just made for a worker's environment. */
+        WorkerTokenMade: {
+            /** @description The day it stops working, such as "3 Nov". */
+            expires_label: string;
+            name: string;
+            /** @description The secret, `upw_` and a random value. Shown in this response only. */
+            secret: string;
+        };
+        /** @description What the person gives to make a token for a worker's environment. */
+        WorkerTokenMake: {
+            /** @description How long the token lasts. Defaults to `90_days`; `never` is refused. */
+            expires_in?: components["schemas"]["PersonalTokenExpiry"];
+            /** @description What the worker is called, as in a request to join. */
+            name: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -4313,6 +4743,7 @@ export interface components {
     headers: never;
     pathItems: never;
 }
+export type AcceptSuggestionRequest = components['schemas']['AcceptSuggestionRequest'];
 export type AccountEvent = components['schemas']['AccountEvent'];
 export type AccountEventKind = components['schemas']['AccountEventKind'];
 export type AccountHistory = components['schemas']['AccountHistory'];
@@ -4333,6 +4764,7 @@ export type AgentHeapChange = components['schemas']['AgentHeapChange'];
 export type AgentHeaps = components['schemas']['AgentHeaps'];
 export type AgentLimit = components['schemas']['AgentLimit'];
 export type AgentState = components['schemas']['AgentState'];
+export type AgentWorker = components['schemas']['AgentWorker'];
 export type Agents = components['schemas']['Agents'];
 export type AskQuestionRequest = components['schemas']['AskQuestionRequest'];
 export type AuditAction = components['schemas']['AuditAction'];
@@ -4359,6 +4791,8 @@ export type CreateHeapRequest = components['schemas']['CreateHeapRequest'];
 export type CreateItemRequest = components['schemas']['CreateItemRequest'];
 export type CreateNamedRequest = components['schemas']['CreateNamedRequest'];
 export type CreateTagRequest = components['schemas']['CreateTagRequest'];
+export type DismissSuggestionRequest = components['schemas']['DismissSuggestionRequest'];
+export type DismissedSuggestion = components['schemas']['DismissedSuggestion'];
 export type Document = components['schemas']['Document'];
 export type DocumentBlock = components['schemas']['DocumentBlock'];
 export type DocumentBlockChange = components['schemas']['DocumentBlockChange'];
@@ -4377,6 +4811,7 @@ export type Due = components['schemas']['Due'];
 export type DueChoice = components['schemas']['DueChoice'];
 export type DueChoices = components['schemas']['DueChoices'];
 export type DueInput = components['schemas']['DueInput'];
+export type EditedSuggestion = components['schemas']['EditedSuggestion'];
 export type Factor = components['schemas']['Factor'];
 export type FinishRequest = components['schemas']['FinishRequest'];
 export type FireWatchRequest = components['schemas']['FireWatchRequest'];
@@ -4388,6 +4823,8 @@ export type HeapLink = components['schemas']['HeapLink'];
 export type HeapOverview = components['schemas']['HeapOverview'];
 export type HeapPatchRequest = components['schemas']['HeapPatchRequest'];
 export type HeapPriorityRequest = components['schemas']['HeapPriorityRequest'];
+export type HeapSuggestion = components['schemas']['HeapSuggestion'];
+export type HeapSuggestionList = components['schemas']['HeapSuggestionList'];
 export type HeapSummary = components['schemas']['HeapSummary'];
 export type HeapWeights = components['schemas']['HeapWeights'];
 export type HeapWeightsPatchRequest = components['schemas']['HeapWeightsPatchRequest'];
@@ -4415,6 +4852,8 @@ export type ItemVersion = components['schemas']['ItemVersion'];
 export type ItemsMoveRequest = components['schemas']['ItemsMoveRequest'];
 export type ItemsMoveResponse = components['schemas']['ItemsMoveResponse'];
 export type Kind = components['schemas']['Kind'];
+export type LineChange = components['schemas']['LineChange'];
+export type LineChangeKind = components['schemas']['LineChangeKind'];
 export type ListSort = components['schemas']['ListSort'];
 export type MadeItem = components['schemas']['MadeItem'];
 export type MadeStep = components['schemas']['MadeStep'];
@@ -4429,6 +4868,7 @@ export type NewComments = components['schemas']['NewComments'];
 export type NewStepRequest = components['schemas']['NewStepRequest'];
 export type NotSent = components['schemas']['NotSent'];
 export type OriginInput = components['schemas']['OriginInput'];
+export type OwnRun = components['schemas']['OwnRun'];
 export type PersonalToken = components['schemas']['PersonalToken'];
 export type PersonalTokenExpiry = components['schemas']['PersonalTokenExpiry'];
 export type PersonalTokenList = components['schemas']['PersonalTokenList'];
@@ -4468,6 +4908,7 @@ export type RunReview = components['schemas']['RunReview'];
 export type SearchResults = components['schemas']['SearchResults'];
 export type SearchRow = components['schemas']['SearchRow'];
 export type SendToAgentRequest = components['schemas']['SendToAgentRequest'];
+export type SignedOutOf = components['schemas']['SignedOutOf'];
 export type Size = components['schemas']['Size'];
 export type Stage = components['schemas']['Stage'];
 export type StateMode = components['schemas']['StateMode'];
@@ -4476,6 +4917,8 @@ export type StepAction = components['schemas']['StepAction'];
 export type StepPatch = components['schemas']['StepPatch'];
 export type StepProgress = components['schemas']['StepProgress'];
 export type StepState = components['schemas']['StepState'];
+export type SuggestHeapChangeRequest = components['schemas']['SuggestHeapChangeRequest'];
+export type SuggestedLink = components['schemas']['SuggestedLink'];
 export type Tag = components['schemas']['Tag'];
 export type TagAction = components['schemas']['TagAction'];
 export type TagColor = components['schemas']['TagColor'];
@@ -4502,12 +4945,22 @@ export type WaitingLeftTeam = components['schemas']['WaitingLeftTeam'];
 export type WaitingRow = components['schemas']['WaitingRow'];
 export type WaitingRowKind = components['schemas']['WaitingRowKind'];
 export type WaitingStuck = components['schemas']['WaitingStuck'];
+export type WaitingWorker = components['schemas']['WaitingWorker'];
 export type Watch = components['schemas']['Watch'];
 export type WatchRequest = components['schemas']['WatchRequest'];
 export type Watches = components['schemas']['Watches'];
 export type WorkItem = components['schemas']['WorkItem'];
 export type WorkNext = components['schemas']['WorkNext'];
 export type WorkQueue = components['schemas']['WorkQueue'];
+export type Worker = components['schemas']['Worker'];
+export type WorkerAsked = components['schemas']['WorkerAsked'];
+export type WorkerJoin = components['schemas']['WorkerJoin'];
+export type WorkerJoinWait = components['schemas']['WorkerJoinWait'];
+export type WorkerJoined = components['schemas']['WorkerJoined'];
+export type WorkerReport = components['schemas']['WorkerReport'];
+export type WorkerTokenExpiries = components['schemas']['WorkerTokenExpiries'];
+export type WorkerTokenMade = components['schemas']['WorkerTokenMade'];
+export type WorkerTokenMake = components['schemas']['WorkerTokenMake'];
 export type $defs = Record<string, never>;
 export interface operations {
     sign_out: {
@@ -4743,6 +5196,45 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sign_worker_out: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's name, percent-encoded */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out, or none was let in */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5274,6 +5766,133 @@ export interface operations {
             };
             /** @description `unauthenticated` */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_expiries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerTokenExpiries"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    make_token: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerTokenMake"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerTokenMade"];
+                };
+            };
+            /** @description `unauthenticated`: no session cookie, or the request carried a bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `too_many_agents`: the name is new and you have 50 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `field_empty` or `invalid_fields` (`field` `name` or `expires_in`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnRun"];
+                };
+            };
+            /** @description `unauthenticated`: the run is over */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller isn't a run */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8352,6 +8971,253 @@ export interface operations {
             };
         };
     };
+    list_suggestions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeapSuggestionList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    suggest_change: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestHeapChangeRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeapSuggestion"];
+                };
+            };
+            /** @description `run_suggest_elsewhere`: the heap is neither the item's nor above it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_in_run`, `run_over`, `review_over` or `heap_archived` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, or `nothing_suggested`: the heap already says that */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    accept_suggestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The heap's `version`, with `edited` only */
+                "If-Match"?: string | null;
+            };
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /** @description The suggestion's ID */
+                suggestion: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptSuggestionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Heap"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `suggestion_ended`, `suggestion_conflict` (the same part has changed since: send it `edited`), `version_conflict` or `heap_archived` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version_required`, with `edited` */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dismiss_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The team's slug.
+                 * @example my-team
+                 */
+                team: string;
+                /**
+                 * @description The heap's slug, unique within the team.
+                 * @example backlog
+                 */
+                heap: string;
+                /** @description The suggestion's ID */
+                suggestion: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissSuggestionRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `suggestion_ended` or `heap_archived` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A too long `because` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_tags: {
         parameters: {
             query?: never;
@@ -9692,6 +10558,310 @@ export interface operations {
             };
             /** @description `field_empty` or `field_too_long` (`field` `what`, or `body` when the whole comment is too long) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_worker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Worker"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller isn't a worker */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerReport"];
+            };
+        };
+        responses: {
+            /** @description Kept */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller isn't a worker */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leave: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller isn't a worker */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    join: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerJoin"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerAsked"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `field_empty` or `invalid_fields` (`field` `name`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `busy`: five workers wait already; `Retry-After` says when to try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    wait_to_join: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerJoinWait"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerJoined"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The code is too old, or the token was given already: ask to join again */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    show_waiting: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The device's IANA timezone, for example `Europe/Berlin`. Labels and dates use it. Defaults to UTC. */
+                "Time-Zone"?: string | null;
+            };
+            path: {
+                /** @description The code the worker shows, in any case, with or without its dash */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingWorker"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No worker waits with this code */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    let_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The code the worker shows, in any case, with or without its dash */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Let in */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `csrf_header_missing` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No worker waits with this code */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `too_many_agents`: its name is new and you have 50 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
