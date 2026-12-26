@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestServer, ada_with_items, cli_in_heap, key};
+use common::{HEAP, ada_in_heap, key};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -11,9 +11,7 @@ use serde_json::Value;
 #[tokio::test]
 async fn a_note_becomes_a_task_and_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
 
     // Act
@@ -34,9 +32,7 @@ async fn a_note_becomes_a_task_and_says_so() -> Result<()> {
 #[tokio::test]
 async fn repeating_it_writes_nothing_and_says_it_is_already_a_task() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     cli.run(&["item", "to-task", key]).await;
     let version = server.read_item(&ada, HEAP, key).await?["version"].clone();
@@ -58,9 +54,7 @@ async fn repeating_it_writes_nothing_and_says_it_is_already_a_task() -> Result<(
 #[tokio::test]
 async fn json_prints_the_item_and_quiet_prints_nothing() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
 
     // Act
     let json = cli.run(&["item", "to-task", key(&items[0])?, "--json"]).await;
@@ -78,9 +72,7 @@ async fn json_prints_the_item_and_quiet_prints_nothing() -> Result<()> {
 #[tokio::test]
 async fn a_closed_item_gets_the_servers_refusal() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     cli.run(&["item", "done", key]).await;
 

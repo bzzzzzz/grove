@@ -44,6 +44,9 @@ fn init_tracing() {
 
 pub const HEAP: &str = "ada/personal";
 
+/// One run of `work run` with Claude and no review.
+pub const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--no-review", "--once"];
+
 /// Ada's personal heap, one of her agent's heaps, with three open items, keyed in the order they were added: a
 /// small tagged one with a description, a large one, and one without sizes.
 pub async fn ada_with_items(server: &TestServer) -> Result<(TestUser, Vec<Value>)> {
@@ -79,10 +82,133 @@ pub async fn ada_with_items(server: &TestServer) -> Result<(TestUser, Vec<Value>
             .await?,
     ];
     // A send is refused in a heap outside the agent's heaps.
-    server
-        .send(&ada, "PUT", "/teams/ada/heaps/personal/agent", None)
-        .await?;
+    take_work_from_the_heap(server, &ada).await?;
     Ok((ada, items))
+}
+
+/// A new server with Ada, her three items ([`ada_with_items`]) and the CLI in her personal heap: how most tests start.
+pub async fn ada_in_heap() -> Result<(TestServer, TestUser, Vec<Value>, TestCli)> {
+    let server = TestServer::start().await?;
+    let (ada, items) = ada_with_items(&server).await?;
+    let cli = cli_in_heap(&server, &ada).await?;
+    Ok((server, ada, items, cli))
+}
+
+/// [`ada_in_heap`], but the heap has no items or tags, and Ada's agent takes work from no heap.
+pub async fn ada_in_an_empty_heap() -> Result<(TestServer, TestUser, TestCli)> {
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    let cli = cli_in_heap(&server, &ada).await?;
+    Ok((server, ada, cli))
+}
+
+/// [`ada_in_heap`], with the key of the first item.
+pub async fn with_item() -> Result<(TestServer, TestUser, TestCli, String)> {
+    let (server, ada, items, cli) = ada_in_heap().await?;
+    let item = key(&items[0])?.to_owned();
+    Ok((server, ada, cli, item))
+}
+
+/// [`with_item`], with the CLI in a run on the item, with `work` as its working directory.
+pub async fn with_item_in_a_run(work: &std::path::Path) -> Result<(TestServer, TestUser, TestCli, String)> {
+    let server = TestServer::start().await?;
+    let (ada, items) = ada_with_items(&server).await?;
+    let item = key(&items[0])?.to_owned();
+    let cli = cli_in_a_run(&server, &ada, &item, work).await?;
+    Ok((server, ada, cli, item))
+}
+
+/// A server with Ada and her items, the first of which is a task. Returns the first item's key too.
+pub async fn with_task() -> Result<(TestServer, TestUser, Vec<Value>, String)> {
+    let server = TestServer::start().await?;
+    let (ada, items) = ada_with_items(&server).await?;
+    let task = key(&items[0])?.to_owned();
+    server.edit_item(&ada, HEAP, &task, json!({ "kind": "task" })).await?;
+    Ok((server, ada, items, task))
+}
+
+/// A server with Ada and a heap that prepares every new note, but no agent that takes work from it yet.
+pub async fn with_preparing_heap() -> Result<(TestServer, TestUser)> {
+    let server = TestServer::start().await?;
+    let ada = server.register("ada", "Ada").await?;
+    change_heap(&server, &ada, HEAP, json!({ "agents_prepare": true })).await?;
+    Ok((server, ada))
+}
+
+/// Puts Ada's personal heap among her default heaps, the ones her agents take work from.
+pub async fn take_work_from_the_heap(server: &TestServer, ada: &TestUser) -> Result<()> {
+    server.send(ada, "PUT", "/teams/ada/heaps/personal/agent", None).await?;
+    Ok(())
+}
+
+/// Adds a note to Ada's personal heap, and returns its key.
+pub async fn add_note(server: &TestServer, ada: &TestUser, title: &str) -> Result<String> {
+    let note = server.add_item(ada, HEAP, json!({ "title": title })).await?;
+    Ok(key(&note)?.to_owned())
+}
+
+/// Adds a step to `task`, in Ada's personal heap, through the API.
+pub async fn add_step(server: &TestServer, user: &TestUser, task: &str, title: &str) -> Result<Value> {
+    server
+        .send(
+            user,
+            "POST",
+            &format!("/teams/ada/heaps/personal/items/{task}/steps"),
+            Some(json!({ "title": title })),
+        )
+        .await
+}
+
+/// Replies to question `number` of `item`, in Ada's personal heap, through the API.
+pub async fn reply(server: &TestServer, user: &TestUser, item: &str, number: u32, reply: Value) -> Result<Value> {
+    server
+        .send_with(
+            user,
+            "PATCH",
+            &format!("/teams/ada/heaps/personal/items/{item}/questions/{number}"),
+            Some(json!({ "reply": reply })),
+            &[("if-match", "1")],
+        )
+        .await
+}
+
+/// Sends `item`, in Ada's personal heap, to an agent for one stage.
+pub async fn send_to_agent(server: &TestServer, user: &TestUser, item: &str) -> Result<()> {
+    send_to_agent_in(server, user, HEAP, item).await
+}
+
+/// [`send_to_agent`], for an item in `heap` (`team/slug`).
+async fn send_to_agent_in(server: &TestServer, user: &TestUser, heap: &str, item: &str) -> Result<()> {
+    let (team, slug) = heap.split_once('/').context("a heap is team/slug")?;
+    server
+        .send(
+            user,
+            "POST",
+            &format!("/teams/{team}/heaps/{slug}/items/{item}/turn"),
+            Some(json!({ "accept_heap": true, "reach": "one" })),
+        )
+        .await?;
+    Ok(())
+}
+
+/// Takes `item`, in Ada's personal heap, back from the agent.
+pub async fn take_back(server: &TestServer, user: &TestUser, item: &str) -> Result<()> {
+    server
+        .send(
+            user,
+            "DELETE",
+            &format!("/teams/ada/heaps/personal/items/{item}/turn"),
+            None,
+        )
+        .await?;
+    Ok(())
+}
+
+/// Writes `text` to a file in `dir` and returns its path.
+pub fn file(dir: &tempfile::TempDir, name: &str, text: &str) -> Result<String> {
+    let path = dir.path().join(name);
+    std::fs::write(&path, text)?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 pub fn key(item: &Value) -> Result<&str> {
@@ -114,20 +240,10 @@ pub async fn cli_in_a_run_in(
     item: &str,
     working_dir: &std::path::Path,
 ) -> Result<TestCli> {
-    let (team, slug) = heap.split_once('/').context("a heap is team/slug")?;
-    server
-        .send(
-            user,
-            "POST",
-            &format!("/teams/{team}/heaps/{slug}/items/{item}/turn"),
-            Some(json!({ "accept_heap": true, "reach": "one" })),
-        )
-        .await?;
+    send_to_agent_in(server, user, heap, item).await?;
     let mut cli = TestCli::signed_in(server, user).await?;
     cli.env.heap = Some(heap.to_owned());
-    cli.run(&["work", "accept", heap]).await;
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    cli.accept_and_claim(heap).await;
     cli.env.working_dir = Some(working_dir.to_path_buf());
     Ok(cli)
 }
@@ -559,6 +675,20 @@ impl TestCli {
         outcome
     }
 
+    /// Claims the next item and works in its run from then on, as `UPHEAP_RUN` says it. Returns the run's ID.
+    pub async fn claim(&mut self) -> String {
+        let claimed = self.run(&["work", "claim", "--quiet"]).await;
+        let run = claimed.stdout.trim().to_owned();
+        self.env.run = Some(run.clone());
+        run
+    }
+
+    /// [`TestCli::claim`], once the agent takes work from `heap`.
+    pub async fn accept_and_claim(&mut self, heap: &str) -> String {
+        self.run(&["work", "accept", heap]).await;
+        self.claim().await
+    }
+
     /// Runs `upheap <args>` with its stdout going to `stdout`. The outcome's `stdout` is empty. A machine with no
     /// agent tool.
     pub async fn run_into(&self, args: &[&str], stdout: Box<dyn Write + Send>) -> Outcome {
@@ -667,7 +797,8 @@ pub async fn wait_until(what: &str, mut condition: impl FnMut() -> bool) -> Resu
     Ok(())
 }
 
-type AgentRun = Pin<Box<dyn Future<Output = Result<ToolReport, ToolError>> + Send>>;
+/// A run of an agent tool, on its way to a report.
+pub type AgentRun = Pin<Box<dyn Future<Output = Result<ToolReport, ToolError>> + Send>>;
 
 /// An agent tool for tests: what `script` does with each run plays the agent, usually by running `upheap` through an
 /// [`Agent`]. Keeps what it was started with and counts the runs it was stopped in.

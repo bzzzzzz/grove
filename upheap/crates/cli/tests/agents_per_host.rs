@@ -5,11 +5,10 @@ mod common;
 
 use anyhow::Result;
 use cli::ToolReport;
-use common::{HEAP, StandIn, TestCli, TestServer, TestUser, cli_in_heap, key, lines_with};
+use common::{HEAP, ONCE, StandIn, TestCli, TestServer, TestUser, ada_in_an_empty_heap, cli_in_heap, key, lines_with};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--no-review", "--once"];
 const HOUSE: &str = "ada/house";
 
 fn idle_agent() -> StandIn {
@@ -73,9 +72,7 @@ async fn own_heaps(server: &TestServer, ada: &TestUser) -> Result<Vec<(String, V
 #[tokio::test]
 async fn a_loop_started_with_a_heap_gives_the_host_its_own_heaps_and_not_the_default_ones() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, cli) = ada_in_an_empty_heap().await?;
 
     // Act
     let looped = cli.run_work(ONCE, &idle_agent()).await;
@@ -333,9 +330,7 @@ async fn a_send_that_accepts_its_heap_adds_it_to_the_default_heaps_even_when_the
 #[tokio::test]
 async fn without_a_host_name_a_loop_says_so_once_and_takes_work_from_the_default_heaps() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, mut cli) = ada_in_an_empty_heap().await?;
     cli.env.hostname = None;
 
     // Act

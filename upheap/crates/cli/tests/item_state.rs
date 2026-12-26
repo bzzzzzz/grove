@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, ada_in_heap, ada_with_items, key};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::Value;
@@ -12,9 +12,7 @@ use serde_json::Value;
 #[tokio::test]
 async fn each_verb_moves_the_item_and_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     let title = "Rotate the staging certs";
 
@@ -41,9 +39,7 @@ async fn each_verb_moves_the_item_and_says_so() -> Result<()> {
 #[tokio::test]
 async fn repeating_a_verb_writes_nothing_and_says_it_is_already_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     cli.run(&["item", "done", key]).await;
     let version = server.read_item(&ada, HEAP, key).await?["version"].clone();
@@ -66,9 +62,7 @@ async fn repeating_a_verb_writes_nothing_and_says_it_is_already_so() -> Result<(
 #[gtest]
 #[tokio::test]
 async fn a_state_change_is_quiet_with_quiet_and_the_item_with_json() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
 
     let quiet = cli.run(&["item", "start", key(&items[0])?, "--quiet"]).await;
     let json = cli.run(&["item", "start", key(&items[1])?, "--json"]).await;
@@ -84,9 +78,7 @@ async fn a_state_change_is_quiet_with_quiet_and_the_item_with_json() -> Result<(
 #[tokio::test]
 async fn closing_a_wont_do_item_as_done_says_to_reopen_it_first() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     cli.run(&["item", "wontdo", key]).await;
 
@@ -114,9 +106,7 @@ async fn closing_a_wont_do_item_as_done_says_to_reopen_it_first() -> Result<()> 
 #[tokio::test]
 async fn blocking_names_the_blocker_and_changes_it_on_request() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let (a, b, c) = (key(&items[0])?, key(&items[1])?, key(&items[2])?);
 
     // Act
@@ -147,9 +137,7 @@ async fn blocking_names_the_blocker_and_changes_it_on_request() -> Result<()> {
 #[tokio::test]
 async fn blocking_with_a_reason_says_it_and_repeating_it_writes_nothing() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let (a, b) = (key(&items[0])?, key(&items[1])?);
 
     // Act
@@ -210,9 +198,7 @@ async fn a_bare_blocker_key_is_in_the_heap_of_the_item_named_by_path() -> Result
 #[gtest]
 #[tokio::test]
 async fn an_item_cannot_wait_for_itself() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let a = key(&items[0])?;
 
     let blocked = cli.run(&["item", "block", a, "--by", a]).await;
@@ -226,9 +212,7 @@ async fn an_item_cannot_wait_for_itself() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn a_blocker_the_server_lacks_is_not_found() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
 
     let blocked = cli.run(&["item", "block", key(&items[0])?, "--by", "zzzzz"]).await;
 
@@ -242,9 +226,7 @@ async fn a_blocker_the_server_lacks_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn reopening_after_the_reopen_window_is_refused() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     cli.run(&["item", "done", key]).await;
     server.advance(Duration::from_days(8));

@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, ada_in_heap, file, key};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -11,9 +11,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn item_edit_changes_the_fields_given_and_clears_the_ones_asked() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     server
         .edit_item(
@@ -55,9 +53,7 @@ async fn item_edit_changes_the_fields_given_and_clears_the_ones_asked() -> Resul
 #[tokio::test]
 async fn item_edit_adds_and_takes_off_tags_by_name() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     server
         .send(
@@ -85,9 +81,7 @@ async fn item_edit_adds_and_takes_off_tags_by_name() -> Result<()> {
 #[tokio::test]
 async fn item_edit_with_create_tags_adds_the_tag_and_keeps_the_items_other_tags() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
 
     // Act
@@ -134,9 +128,7 @@ async fn item_edit_with_nothing_to_change_makes_no_request() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn item_edit_refuses_a_tag_it_is_also_told_to_take_off() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
 
     let edited = cli
         .run(&["item", "edit", key(&items[0])?, "--tag", "Infra", "--untag", "infra"])
@@ -151,9 +143,7 @@ async fn item_edit_refuses_a_tag_it_is_also_told_to_take_off() -> Result<()> {
 #[tokio::test]
 async fn item_edit_of_a_done_item_says_to_reopen_it_first() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     server.edit_item(&ada, HEAP, key, json!({ "state": "done" })).await?;
 
@@ -183,9 +173,7 @@ async fn item_edit_of_a_done_item_says_to_reopen_it_first() -> Result<()> {
 #[tokio::test]
 async fn item_edit_that_changes_nothing_says_so() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
 
     // Act
@@ -205,9 +193,7 @@ async fn item_edit_that_changes_nothing_says_so() -> Result<()> {
 #[tokio::test]
 async fn item_edit_reads_the_description_from_stdin_and_clears_it_on_request() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, mut cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     cli.stdin = b"From stdin\r\n".to_vec();
 
@@ -228,9 +214,7 @@ async fn item_edit_reads_the_description_from_stdin_and_clears_it_on_request() -
 #[gtest]
 #[tokio::test]
 async fn the_flags_for_setting_and_clearing_a_field_exclude_each_other() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
 
     let edited = cli
         .run(&["item", "edit", key(&items[0])?, "--due", "2027-03-12", "--no-due"])
@@ -244,14 +228,10 @@ async fn the_flags_for_setting_and_clearing_a_field_exclude_each_other() -> Resu
 #[tokio::test]
 async fn item_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, mut cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("context.txt");
-    std::fs::write(&path, "From a file\n\nsecond paragraph\n")?;
-    let path = path.to_string_lossy().into_owned();
+    let path = file(&dir, "context.txt", "From a file\n\nsecond paragraph\n")?;
 
     // Act
     let from_file = cli.run(&["item", "edit", key, "--context-file", &path, "-q"]).await;
@@ -289,9 +269,7 @@ async fn item_edit_writes_the_context_from_a_file_or_stdin_and_clears_it() -> Re
 #[tokio::test]
 async fn item_edit_sets_the_stage_and_a_note_cannot_be_defined() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let (note, task) = (key(&items[0])?, key(&items[1])?);
     cli.run(&["item", "to-task", task]).await;
 

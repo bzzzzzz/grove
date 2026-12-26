@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestServer, ada_with_items, cli_in_heap};
+use common::{HEAP, ada_in_heap};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -12,9 +12,7 @@ use serde_json::Value;
 #[tokio::test]
 async fn adding_a_reminder_says_when_it_joins_the_list() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli
@@ -43,9 +41,7 @@ async fn adding_a_reminder_says_when_it_joins_the_list() -> Result<()> {
 #[tokio::test]
 async fn a_reminder_for_today_or_the_past_lands_in_the_list_like_any_item() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli.run(&["item", "add", "Overdue", "--reminder", "2020-01-02"]).await;
@@ -61,9 +57,7 @@ async fn a_reminder_for_today_or_the_past_lands_in_the_list_like_any_item() -> R
 #[tokio::test]
 async fn quiet_prints_the_key_and_json_the_body() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let quiet = cli.run(&["item", "add", "A", "--reminder", "2099-03-12", "-q"]).await;
@@ -83,9 +77,7 @@ async fn quiet_prints_the_key_and_json_the_body() -> Result<()> {
 #[tokio::test]
 async fn a_reminder_doesnt_go_with_due_or_task() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let with_due = cli
@@ -109,9 +101,7 @@ async fn a_reminder_doesnt_go_with_due_or_task() -> Result<()> {
 #[tokio::test]
 async fn the_list_hides_reminders_to_come_until_asked_and_search_finds_them() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
     cli.run(&["item", "add", "Renew the domain", "--reminder", "2099-03-12"])
         .await;
 
@@ -151,9 +141,7 @@ async fn the_list_hides_reminders_to_come_until_asked_and_search_finds_them() ->
 #[tokio::test]
 async fn show_says_a_reminder_to_come_joins_the_list_on_its_date() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
     let added = cli
         .run(&["item", "add", "Renew the domain", "--reminder", "2099-03-12", "-q"])
         .await;
@@ -181,9 +169,7 @@ async fn show_says_a_reminder_to_come_joins_the_list_on_its_date() -> Result<()>
 #[tokio::test]
 async fn a_reminder_becomes_a_task_and_its_date_moves_but_cant_be_cleared() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     let key = cli
         .run(&["item", "add", "Renew the domain", "--reminder", "2099-03-12", "-q"])
         .await

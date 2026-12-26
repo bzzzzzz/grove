@@ -7,11 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use cli::ToolStart;
-use common::{HEAP, Outcome, StandIn, TestCli, TestServer, TestUser, change_heap, cli_in_heap};
+use common::{HEAP, ONCE, Outcome, StandIn, TestCli, TestServer, TestUser, change_heap, cli_in_heap};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-const ONCE: &[&str] = &["work", "run", "--tool", "claude", "--no-review", "--once"];
 
 async fn add_heap(server: &TestServer, user: &TestUser, name: &str) -> Result<()> {
     server

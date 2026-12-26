@@ -3,47 +3,24 @@
 mod common;
 
 use anyhow::Result;
-use common::{HEAP, TestCli, TestServer, TestUser, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, TestUser, add_step, cli_in_heap, file, key, reply, send_to_agent, with_task};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// A server with Ada and her items, the first of which is a task with two steps. Returns the first item's key too.
-async fn with_task() -> Result<(TestServer, TestUser, Vec<Value>, String)> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let task = key(&items[0])?.to_owned();
-    server.edit_item(&ada, HEAP, &task, json!({ "kind": "task" })).await?;
+/// [`with_task`], where the task has two steps.
+async fn with_task_of_two_steps() -> Result<(TestServer, TestUser, Vec<Value>, String)> {
+    let (server, ada, items, task) = with_task().await?;
     for title in ["One", "Two"] {
-        server
-            .send(
-                &ada,
-                "POST",
-                &format!("/teams/ada/heaps/personal/items/{task}/steps"),
-                Some(json!({ "title": title })),
-            )
-            .await?;
+        add_step(&server, &ada, &task, title).await?;
     }
     Ok((server, ada, items, task))
-}
-
-/// Replies to question `number` of `task` through the API.
-async fn reply(server: &TestServer, user: &TestUser, task: &str, number: u32, reply: Value) -> Result<Value> {
-    server
-        .send_with(
-            user,
-            "PATCH",
-            &format!("/teams/ada/heaps/personal/items/{task}/questions/{number}"),
-            Some(json!({ "reply": reply })),
-            &[("if-match", "1")],
-        )
-        .await
 }
 
 #[gtest]
 #[tokio::test]
 async fn question_ask_says_what_it_asked_and_prints_its_name_with_quiet() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -68,7 +45,7 @@ async fn question_ask_says_what_it_asked_and_prints_its_name_with_quiet() -> Res
 #[tokio::test]
 async fn question_ask_takes_choices_many_and_a_step_by_name_or_number() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -124,12 +101,10 @@ async fn question_ask_takes_choices_many_and_a_step_by_name_or_number() -> Resul
 #[tokio::test]
 async fn question_ask_reads_the_details_from_a_file_or_stdin() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let mut cli = cli_in_heap(&server, &ada).await?;
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("details.txt");
-    std::fs::write(&path, "Internal or public\n")?;
-    let path = path.to_string_lossy().into_owned();
+    let path = file(&dir, "details.txt", "Internal or public\n")?;
 
     // Act
     let from_file = cli
@@ -153,7 +128,7 @@ async fn question_ask_reads_the_details_from_a_file_or_stdin() -> Result<()> {
 #[tokio::test]
 async fn question_request_says_what_it_requested() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -179,7 +154,7 @@ async fn question_request_says_what_it_requested() -> Result<()> {
 #[tokio::test]
 async fn many_without_a_choice_is_a_usage_error() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -195,7 +170,7 @@ async fn many_without_a_choice_is_a_usage_error() -> Result<()> {
 #[tokio::test]
 async fn a_step_the_item_does_not_have_shows_the_servers_refusal() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -218,7 +193,7 @@ async fn a_step_the_item_does_not_have_shows_the_servers_refusal() -> Result<()>
 #[tokio::test]
 async fn asking_on_a_closed_item_says_to_reopen_it_and_an_unknown_item_points_to_the_list() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let fresh = server.read_item(&ada, HEAP, &task).await?;
     server.set_state(&ada, HEAP, &fresh, "done").await?;
     let cli = cli_in_heap(&server, &ada).await?;
@@ -239,7 +214,7 @@ async fn asking_on_a_closed_item_says_to_reopen_it_and_an_unknown_item_points_to
 #[tokio::test]
 async fn item_show_lists_the_questions_open_and_answered_aligned() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let mut cli = cli_in_heap(&server, &ada).await?;
     cli.stdin = b"Internal or public\n\tthe tab\n".to_vec();
     cli.run(&[
@@ -329,7 +304,7 @@ async fn item_show_lists_the_questions_open_and_answered_aligned() -> Result<()>
 #[tokio::test]
 async fn item_show_has_no_questions_section_for_an_item_without_questions() -> Result<()> {
     // Arrange
-    let (server, ada, items, _) = with_task().await?;
+    let (server, ada, items, _) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -356,7 +331,7 @@ async fn ask(cli: &TestCli, task: &str, text: &str, choices: &[&str], many: bool
 #[tokio::test]
 async fn question_reply_picks_by_label_ignoring_case_and_item_show_reads_it_back() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which CA?", &["Internal", "Let's Encrypt"], false).await;
 
@@ -379,7 +354,7 @@ async fn question_reply_picks_by_label_ignoring_case_and_item_show_reads_it_back
 #[tokio::test]
 async fn question_reply_picks_by_number_and_many_picks_and_json_prints_the_item() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which CA?", &["Internal", "Let's Encrypt"], false).await;
     ask(&cli, &task, "Which hosts?", &["a", "b", "c"], true).await;
@@ -418,7 +393,7 @@ async fn question_reply_picks_by_number_and_many_picks_and_json_prints_the_item(
 #[tokio::test]
 async fn question_reply_to_a_request_takes_done_and_a_comment() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     cli.run(&["question", "request", &task, "Put a token in the vault."])
         .await;
@@ -453,14 +428,12 @@ async fn question_reply_to_a_request_takes_done_and_a_comment() -> Result<()> {
 #[tokio::test]
 async fn question_reply_reads_the_comment_from_a_file_or_stdin() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let mut cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Why?", &[], false).await;
     ask(&cli, &task, "And why not?", &[], false).await;
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("comment.txt");
-    std::fs::write(&path, "Because of the rules\n")?;
-    let path = path.to_string_lossy().into_owned();
+    let path = file(&dir, "comment.txt", "Because of the rules\n")?;
 
     // Act
     let from_file = cli
@@ -493,7 +466,7 @@ async fn question_reply_reads_the_comment_from_a_file_or_stdin() -> Result<()> {
 #[tokio::test]
 async fn question_reply_without_a_pick_or_a_comment_is_a_usage_error_and_sends_nothing() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Why?", &[], false).await;
 
@@ -513,7 +486,7 @@ async fn question_reply_without_a_pick_or_a_comment_is_a_usage_error_and_sends_n
 #[tokio::test]
 async fn question_reply_with_an_unknown_pick_lists_the_choices_and_free_text_takes_no_pick() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which CA?", &["Internal", "Let's Encrypt"], false).await;
     ask(&cli, &task, "Why?", &[], false).await;
@@ -546,7 +519,7 @@ async fn question_reply_with_an_unknown_pick_lists_the_choices_and_free_text_tak
 #[tokio::test]
 async fn question_reply_to_a_question_the_item_does_not_have_points_to_item_show() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -568,7 +541,7 @@ async fn question_reply_to_a_question_the_item_does_not_have_points_to_item_show
 #[tokio::test]
 async fn question_reply_to_an_answered_question_changes_the_reply() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Why?", &[], false).await;
     reply(&server, &ada, &task, 1, json!({ "comment": "First" })).await?;
@@ -597,7 +570,7 @@ async fn question_reply_to_an_answered_question_changes_the_reply() -> Result<()
 #[tokio::test]
 async fn question_reply_with_a_malformed_name_is_a_usage_error() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -619,7 +592,7 @@ async fn question_reply_with_a_malformed_name_is_a_usage_error() -> Result<()> {
 #[tokio::test]
 async fn question_reply_on_a_closed_item_or_after_reopening_says_the_question_was_withdrawn() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which CA?", &["Internal", "Let's Encrypt"], false).await;
     cli.run(&["item", "done", &task]).await;
@@ -646,7 +619,7 @@ async fn question_reply_on_a_closed_item_or_after_reopening_says_the_question_wa
 #[tokio::test]
 async fn repeating_a_reply_is_safe_and_another_reply_needs_change() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which hosts?", &["a", "b", "c"], true).await;
     let name = format!("{task}.q1");
@@ -728,7 +701,7 @@ async fn repeating_a_reply_is_safe_and_another_reply_needs_change() -> Result<()
 #[tokio::test]
 async fn question_reply_to_a_choice_question_without_a_pick_lists_the_choices() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which CA?", &["Internal", "Let's Encrypt"], false).await;
 
@@ -753,7 +726,7 @@ const PR: &str = "https://example.com/pull/7";
 /// A task with two steps, defined and sent to an agent, so its turn goes to done, and a run claimed on it. Returns the
 /// server, Ada, a CLI that runs inside the run, and the task's key.
 async fn task_in_a_done_run() -> Result<(TestServer, TestUser, TestCli, String)> {
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     server
         .edit_item(
             &ada,
@@ -762,18 +735,9 @@ async fn task_in_a_done_run() -> Result<(TestServer, TestUser, TestCli, String)>
             json!({ "description": "Done when: the fence is painted.", "stage": "defined" }),
         )
         .await?;
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{task}/turn"),
-            Some(json!({ "accept_heap": true, "reach": "one" })),
-        )
-        .await?;
+    send_to_agent(&server, &ada, &task).await?;
     let mut cli = cli_in_heap(&server, &ada).await?;
-    cli.run(&["work", "accept", HEAP]).await;
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    cli.accept_and_claim(HEAP).await;
     Ok((server, ada, cli, task))
 }
 
@@ -851,7 +815,7 @@ async fn propose_done_is_refused_naming_what_is_left_and_then_closes_the_task_wh
 #[tokio::test]
 async fn a_review_or_proposal_outside_a_run_is_refused_with_a_hint() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -932,7 +896,7 @@ fn title(item: &Value) -> Result<&str> {
 #[tokio::test]
 async fn question_list_shows_each_question_with_how_to_reply_in_the_servers_order() -> Result<()> {
     // Arrange
-    let (server, ada, items, task) = with_task().await?;
+    let (server, ada, items, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(
         &cli,
@@ -992,7 +956,7 @@ async fn question_list_shows_a_reviews_link_and_choices() -> Result<()> {
 #[tokio::test]
 async fn question_list_quiet_prints_names_that_question_reply_takes_without_a_heap() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which CA?", &["Internal", "Let's Encrypt"], false).await;
     let name = format!("ada/personal/{task}.q1");
@@ -1012,7 +976,7 @@ async fn question_list_quiet_prints_names_that_question_reply_takes_without_a_he
 #[tokio::test]
 async fn question_list_json_prints_the_servers_body() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which CA?", &[], false).await;
 
@@ -1029,7 +993,7 @@ async fn question_list_json_prints_the_servers_body() -> Result<()> {
 #[tokio::test]
 async fn question_list_says_when_nothing_waits() -> Result<()> {
     // Arrange
-    let (server, ada, _, _) = with_task().await?;
+    let (server, ada, _, _) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
 
     // Act
@@ -1045,7 +1009,7 @@ async fn question_list_says_when_nothing_waits() -> Result<()> {
 #[tokio::test]
 async fn question_list_with_a_heap_keeps_only_that_heaps_questions() -> Result<()> {
     // Arrange
-    let (server, ada, _, task) = with_task().await?;
+    let (server, ada, _, task) = with_task_of_two_steps().await?;
     let cli = cli_in_heap(&server, &ada).await?;
     ask(&cli, &task, "Which CA?", &[], false).await;
 
@@ -1092,9 +1056,7 @@ async fn a_document_review_is_asked_commented_on_and_answered_with_changes_reque
     let (server, ada, mut cli, task) = task_in_a_done_run().await?;
     let dir = tempfile::tempdir()?;
     cli.env.working_dir = Some(dir.path().to_path_buf());
-    let path = dir.path().join("plan.md");
-    std::fs::write(&path, "# The plan\n\nPaint the fence.\n")?;
-    let path = path.to_string_lossy().into_owned();
+    let path = file(&dir, "plan.md", "# The plan\n\nPaint the fence.\n")?;
     let name = format!("{task}.d1");
     cli.run(&["doc", "add", &task, "--file", &path]).await;
 

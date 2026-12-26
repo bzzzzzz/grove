@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestCli, TestServer, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestCli, TestServer, ada_in_heap, ada_with_items, key, send_to_agent};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -19,9 +19,7 @@ fn value_of<'a>(stdout: &'a str, label: &str) -> Option<&'a str> {
 #[tokio::test]
 async fn item_show_prints_the_set_fields_and_leaves_out_the_unset() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     server
         .edit_item(
             &ada,
@@ -66,9 +64,7 @@ async fn item_show_prints_the_set_fields_and_leaves_out_the_unset() -> Result<()
 #[tokio::test]
 async fn item_show_says_an_agent_has_the_item_and_where_it_is_going() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     let quiet_key = self::key(&items[1])?;
     server
@@ -112,9 +108,7 @@ async fn item_show_says_an_agent_has_the_item_and_where_it_is_going() -> Result<
 #[tokio::test]
 async fn item_show_lists_the_turns_with_who_held_and_ended_each() -> Result<()> {
     // Arrange: a note sent and taken back.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     cli.run(&["item", "send", key]).await;
     cli.run(&["item", "take-back", key]).await;
@@ -141,21 +135,10 @@ async fn item_show_lists_the_turns_with_who_held_and_ended_each() -> Result<()> 
 #[tokio::test]
 async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> Result<()> {
     // Arrange: a note an agent reached the goal of, with a link and a cost, and a note nobody worked.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, mut cli) = ada_in_heap().await?;
     let (worked, idle) = (key(&items[0])?.to_owned(), key(&items[1])?.to_owned());
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("/teams/ada/heaps/personal/items/{worked}/turn"),
-            Some(json!({ "accept_heap": true, "reach": "one" })),
-        )
-        .await?;
-    cli.run(&["work", "accept", HEAP]).await;
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    send_to_agent(&server, &ada, &worked).await?;
+    let run = cli.accept_and_claim(HEAP).await;
     cli.run(&[
         "item",
         "edit",
@@ -176,7 +159,6 @@ async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> R
     .await;
     cli.run(&["work", "finish", "--cost-usd", "0.31"]).await;
     cli.env.run = None;
-    let run = claimed.stdout.trim().to_owned();
     cli.run(&["work", "review-start", &run]).await;
     cli.run(&[
         "work",
@@ -225,9 +207,7 @@ async fn item_show_lists_the_runs_and_marks_the_agents_changes_in_history() -> R
 #[gtest]
 #[tokio::test]
 async fn item_show_prints_crlf_and_tabs_in_a_description_as_text() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     server
         .edit_item(&ada, HEAP, key, json!({ "description": "one\r\n\ttwo\r\nthree" }))
@@ -271,9 +251,7 @@ async fn item_show_finds_an_item_by_path_or_pasted_link_without_a_heap() -> Resu
 #[gtest]
 #[tokio::test]
 async fn item_show_of_an_unknown_key_points_to_the_list() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     let shown = cli.run(&["item", "show", "zzzzz"]).await;
 
@@ -290,9 +268,7 @@ async fn item_show_of_an_unknown_key_points_to_the_list() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn item_show_with_malformed_names_and_a_clashing_heap_is_a_usage_error() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
 
     let malformed = cli.run(&["item", "show", "a/b"]).await;
@@ -330,9 +306,7 @@ async fn item_show_with_malformed_names_and_a_clashing_heap_is_a_usage_error() -
 #[tokio::test]
 async fn item_show_history_lists_the_changes_newest_first() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
     server
         .edit_item(&ada, HEAP, key, json!({ "title": "Rotate the prod certs" }))
@@ -358,9 +332,7 @@ async fn item_show_history_lists_the_changes_newest_first() -> Result<()> {
 #[tokio::test]
 async fn item_show_json_with_history_is_one_object_of_both_bodies() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
     let key = key(&items[0])?;
 
     // Act
@@ -382,9 +354,7 @@ async fn item_show_json_with_history_is_one_object_of_both_bodies() -> Result<()
 #[tokio::test]
 async fn item_show_gives_the_reason_a_blocked_item_has() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     server
         .edit_item(
             &ada,
@@ -411,9 +381,7 @@ async fn item_show_gives_the_reason_a_blocked_item_has() -> Result<()> {
 #[tokio::test]
 async fn item_show_names_the_blocker() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
     server
         .edit_item(
             &ada,
@@ -439,22 +407,11 @@ async fn item_show_names_the_blocker() -> Result<()> {
 #[tokio::test]
 async fn item_show_marks_a_reply_changed_since_the_last_run() -> Result<()> {
     // Arrange: a note an agent asked a question on in a run that ended, which the person answered and then changed.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, mut cli) = ada_in_heap().await?;
     let worked = key(&items[0])?.to_owned();
     let path = format!("/teams/ada/heaps/personal/items/{worked}");
-    server
-        .send(
-            &ada,
-            "POST",
-            &format!("{path}/turn"),
-            Some(json!({ "accept_heap": true, "reach": "one" })),
-        )
-        .await?;
-    cli.run(&["work", "accept", HEAP]).await;
-    let claimed = cli.run(&["work", "claim", "--quiet"]).await;
-    cli.env.run = Some(claimed.stdout.trim().to_owned());
+    send_to_agent(&server, &ada, &worked).await?;
+    cli.accept_and_claim(HEAP).await;
     cli.run(&["question", "ask", &worked, "Why?", "-q"]).await;
     server.advance(domain::Duration::from_millis(5));
     for (version, comment) in [("1", "First"), ("2", "Second")] {

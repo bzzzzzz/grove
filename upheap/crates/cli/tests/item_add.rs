@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use common::{HEAP, TestServer, ada_with_items, cli_in_heap, key};
+use common::{HEAP, TestServer, ada_in_an_empty_heap, ada_in_heap, file, key};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -21,9 +21,7 @@ async fn item_count(server: &TestServer, ada: &common::TestUser) -> Result<usize
 #[tokio::test]
 async fn item_add_creates_the_item_and_says_where_it_landed() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli
@@ -67,9 +65,7 @@ async fn item_add_creates_the_item_and_says_where_it_landed() -> Result<()> {
 #[tokio::test]
 async fn item_add_with_send_opens_a_turn_and_prints_it() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli
@@ -108,9 +104,7 @@ async fn item_add_with_send_opens_a_turn_and_prints_it() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn item_add_without_a_need_asks_for_nice_to_have() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     let added = cli.run(&["item", "add", "Plain", "--quiet"]).await;
 
@@ -124,9 +118,7 @@ async fn item_add_without_a_need_asks_for_nice_to_have() -> Result<()> {
 #[tokio::test]
 async fn item_add_takes_a_rough_due_time_by_its_label() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli.run(&["item", "add", "Soon", "--due", "Next-Week", "--quiet"]).await;
@@ -142,9 +134,7 @@ async fn item_add_takes_a_rough_due_time_by_its_label() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn item_add_with_an_unknown_due_time_lists_the_choices_and_adds_nothing() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     let added = cli.run(&["item", "add", "Never", "--due", "someday"]).await;
 
@@ -164,9 +154,7 @@ async fn item_add_with_an_unknown_due_time_lists_the_choices_and_adds_nothing() 
 #[gtest]
 #[tokio::test]
 async fn item_add_with_an_unknown_tag_lists_the_heaps_tags_and_adds_nothing() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     let added = cli.run(&["item", "add", "Never", "--tag", "Nope"]).await;
 
@@ -195,9 +183,7 @@ async fn tag_names(server: &TestServer, ada: &common::TestUser) -> Result<Vec<St
 #[tokio::test]
 async fn item_add_with_create_tags_adds_a_tag_the_heap_hasnt_got_once() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let added = cli
@@ -230,9 +216,7 @@ async fn item_add_with_create_tags_adds_a_tag_the_heap_hasnt_got_once() -> Resul
 #[gtest]
 #[tokio::test]
 async fn item_add_with_create_tags_uses_a_tag_the_heap_has_and_adds_none() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     let added = cli
         .run(&["item", "add", "Tagged", "--tag", "infra", "--create-tags", "-q"])
@@ -249,9 +233,7 @@ async fn item_add_with_create_tags_uses_a_tag_the_heap_has_and_adds_none() -> Re
 #[gtest]
 #[tokio::test]
 async fn item_add_with_create_tags_uses_a_team_tag_and_adds_no_heap_tag() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     server
         .send(
             &ada,
@@ -276,9 +258,7 @@ async fn item_add_with_create_tags_uses_a_team_tag_and_adds_no_heap_tag() -> Res
 #[gtest]
 #[tokio::test]
 async fn item_add_with_create_tags_refuses_a_bad_new_name_before_adding_any_tag() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     let before = item_count(&server, &ada).await?;
     let too_long = "x".repeat(51);
 
@@ -305,9 +285,7 @@ async fn item_add_with_create_tags_refuses_a_bad_new_name_before_adding_any_tag(
 #[gtest]
 #[tokio::test]
 async fn create_tags_without_tag_is_a_usage_error() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, _items, cli) = ada_in_heap().await?;
 
     let added = cli.run(&["item", "add", "Tagged", "--create-tags"]).await;
 
@@ -319,9 +297,7 @@ async fn create_tags_without_tag_is_a_usage_error() -> Result<()> {
 #[tokio::test]
 async fn item_add_quiet_is_the_key_and_json_is_the_created_item() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let quiet = cli.run(&["item", "add", "Quietly", "-q"]).await;
@@ -345,9 +321,7 @@ async fn item_add_quiet_is_the_key_and_json_is_the_created_item() -> Result<()> 
 #[tokio::test]
 async fn item_add_task_adds_a_task_in_one_call() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let human = cli.run(&["item", "add", "Rotate certs", "--task"]).await;
@@ -376,9 +350,7 @@ async fn item_add_task_adds_a_task_in_one_call() -> Result<()> {
 #[tokio::test]
 async fn item_add_reads_a_description_from_stdin_without_its_last_newline() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, mut cli) = ada_in_heap().await?;
     cli.stdin = b"line one\nline two\n".to_vec();
 
     // Act
@@ -394,9 +366,7 @@ async fn item_add_reads_a_description_from_stdin_without_its_last_newline() -> R
 #[gtest]
 #[tokio::test]
 async fn item_add_refuses_stdin_that_isnt_text() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, mut cli) = ada_in_heap().await?;
     cli.stdin = vec![0xff, 0xfe, b'\n'];
 
     let added = cli.run(&["item", "add", "Garbled", "--description", "-"]).await;
@@ -413,9 +383,7 @@ async fn item_add_refuses_stdin_that_isnt_text() -> Result<()> {
 #[gtest]
 #[tokio::test]
 async fn item_add_sends_an_empty_title_and_the_server_refuses_it() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     let added = cli.run(&["item", "add", ""]).await;
 
@@ -443,9 +411,7 @@ async fn item_add_needs_a_heap_and_refuses_json_with_quiet() -> Result<()> {
 #[tokio::test]
 async fn item_add_takes_the_context_from_a_file_and_the_steps_in_order() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("context.md");
     std::fs::write(&file, "Why\n\nHow it goes\n")?;
@@ -485,9 +451,7 @@ async fn item_add_takes_the_context_from_a_file_and_the_steps_in_order() -> Resu
 #[gtest]
 #[tokio::test]
 async fn item_add_reads_the_context_from_stdin_for_a_note() -> Result<()> {
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, mut cli) = ada_in_heap().await?;
     cli.stdin = b"line one\nline two\n".to_vec();
 
     let added = cli.run(&["item", "add", "Noted", "--context-file", "-", "-q"]).await;
@@ -503,9 +467,7 @@ async fn item_add_reads_the_context_from_stdin_for_a_note() -> Result<()> {
 #[tokio::test]
 async fn item_add_json_prints_the_item_with_its_steps_and_quiet_the_key() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
 
     // Act
     let json = cli
@@ -547,9 +509,7 @@ async fn item_add_json_prints_the_item_with_its_steps_and_quiet_the_key() -> Res
 #[tokio::test]
 async fn item_add_refuses_bad_step_and_context_flags_before_any_request() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, cli) = ada_in_heap().await?;
     let long = "x".repeat(301);
     let mut many = vec!["item", "add", "Too many", "--task"];
     for _ in 0..101 {
@@ -581,9 +541,7 @@ async fn item_add_refuses_bad_step_and_context_flags_before_any_request() -> Res
 #[tokio::test]
 async fn adding_to_a_preparing_heap_your_agent_doesnt_take_work_from_warns_and_adds_it_unsent() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let ada = server.register("ada", "Ada").await?;
-    let cli = common::cli_in_heap(&server, &ada).await?;
+    let (server, ada, cli) = ada_in_an_empty_heap().await?;
     common::change_heap(
         &server,
         &ada,
@@ -623,14 +581,10 @@ async fn adding_to_a_preparing_heap_your_agent_doesnt_take_work_from_warns_and_a
 #[tokio::test]
 async fn in_a_review_a_context_file_outside_the_working_directory_is_refused_and_nothing_is_added() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, _items) = ada_with_items(&server).await?;
-    let mut cli = cli_in_heap(&server, &ada).await?;
+    let (server, ada, _items, mut cli) = ada_in_heap().await?;
     let work = tempfile::tempdir()?;
     let elsewhere = tempfile::tempdir()?;
-    let secret = elsewhere.path().join("secret.txt");
-    std::fs::write(&secret, "hunter2\n")?;
-    let secret = secret.to_string_lossy().into_owned();
+    let secret = file(&elsewhere, "secret.txt", "hunter2\n")?;
     cli.env.review = Some("7a1f9c2e-0d0b-4f5e-9a39-6c1e5d2b8f40".to_owned());
     cli.env.working_dir = Some(work.path().to_path_buf());
     let before = item_count(&server, &ada).await?;

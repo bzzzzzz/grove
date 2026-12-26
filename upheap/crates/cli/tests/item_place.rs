@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{TestCli, TestServer, ada_with_items, cli_in_heap, key};
+use common::{TestCli, ada_in_heap, key};
 use googletest::prelude::*;
 use serde_json::Value;
 
@@ -22,9 +22,7 @@ async fn listed(cli: &TestCli) -> Vec<String> {
 #[tokio::test]
 async fn placing_above_puts_the_item_right_above_the_other() -> Result<()> {
     // Arrange: the items rank by need, so the last one is the lowest.
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
     let (first, second, last) = (key(&items[0])?, key(&items[1])?, key(&items[2])?);
 
     // Act
@@ -43,9 +41,7 @@ async fn placing_above_puts_the_item_right_above_the_other() -> Result<()> {
 #[tokio::test]
 async fn placing_below_puts_the_item_right_below_the_other() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
     let (first, second, last) = (key(&items[0])?, key(&items[1])?, key(&items[2])?);
 
     // Act
@@ -63,9 +59,7 @@ async fn placing_below_puts_the_item_right_below_the_other() -> Result<()> {
 #[tokio::test]
 async fn reset_puts_the_item_back_and_json_and_quiet_print_the_answer() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
     let (first, second, last) = (key(&items[0])?, key(&items[1])?, key(&items[2])?);
     cli.run(&["item", "place", last, "--above", first]).await;
 
@@ -89,9 +83,7 @@ async fn reset_puts_the_item_back_and_json_and_quiet_print_the_answer() -> Resul
 #[tokio::test]
 async fn one_of_above_below_and_reset_is_needed() -> Result<()> {
     // Arrange
-    let server = TestServer::start().await?;
-    let (ada, items) = ada_with_items(&server).await?;
-    let cli = cli_in_heap(&server, &ada).await?;
+    let (_server, _ada, items, cli) = ada_in_heap().await?;
 
     // Act
     let none = cli.run(&["item", "place", key(&items[0])?]).await;
