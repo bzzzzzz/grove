@@ -3,8 +3,9 @@
 # them as a GitHub Release, and updates the Homebrew cask in bzzzzzz/homebrew-tap. A pull request that changes how a
 # release is built, and a manual run, do everything up to the release and publish nothing.
 #
-# It ships programs, so every action is pinned to a commit and the builds use no cache. The tap's key is in the `release`
-# environment, which admits only `v*` tags: a cask runs code on every Mac that upgrades.
+# The builds start from main's cache, where ci.yml and mac.yml built the same things with the same options, so a release of
+# a commit that they finished builds next to nothing. Only one job in its way needs a Mac, which can take long to get. The
+# tap's key is in the `release` environment, which admits only `v*` tags: a cask runs code on every Mac that upgrades.
 name: release
 
 on:
@@ -13,6 +14,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/actions/bazel/**
       - scripts/release/**
       - packaging/**
       - app/assemble.sh
@@ -75,9 +77,13 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The cache that ci.yml's job of this name left on main.
+      - uses: ./.github/actions/bazel
+        with:
+          name: release-${{ matrix.target }}
       - name: Build the programs
         run: |
-          bazelisk build --config=ci --config=release --remote_download_outputs=toplevel --disk_cache= \
+          bazelisk build --config=ci --config=release --remote_download_outputs=toplevel \
             --platforms="@rules_rs//rs/platforms:$TARGET" //packaging:grove
           mkdir dist
           cp bazel-bin/packaging/grove.tar.gz "dist/grove-$TARGET.tar.gz"
@@ -95,7 +101,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: aarch64-apple-darwin, runner: macos-latest }
           - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
     env:
@@ -119,7 +124,6 @@ jobs:
           grep -q Woodwork found.json
 
       - name: Check that the programs are static
-        if: runner.os == 'Linux'
         run: |
           for program in programs/*; do
             file "$program" | tee kind.txt
@@ -129,26 +133,13 @@ jobs:
             fi
           done
 
-      - name: Build Grove.app
-        if: runner.os == 'macOS'
-        run: |
-          command -v bazelisk || brew install bazelisk
-          options=(--config=ci --config=release --remote_download_outputs=toplevel --disk_cache=)
-          bazelisk build "${options[@]}" //app:bundle
-          # Not in bazel-bin: the rules for Apple's bundles have a folder of their own.
-          app/assemble.sh "$(bazelisk cquery "${options[@]}" --output=files //app:bundle)" programs "$PWD/Grove.app-$TARGET.zip"
-      - if: runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-app
-          path: Grove.app-*.zip
-          if-no-files-found: error
-
-  # On every run, so a pull request installs the cask too, from the archive it built.
-  cask:
-    needs: [version, try]
+  # All that needs a Mac, in one job, as each one waits for a Mac of its own: the Mac's programs are tried, Grove.app is
+  # built around them, and the cask is installed from the archive. On every run, so a pull request does it too.
+  mac:
+    needs: [version, programs]
     runs-on: macos-latest
     env:
+      TARGET: aarch64-apple-darwin
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,6 +148,32 @@ jobs:
           pattern: build-*
           merge-multiple: true
           path: dist
+      - name: Try the programs
+        run: |
+          mkdir programs && tar -xzf "dist/grove-$TARGET.tar.gz" -C programs
+          rm programs/{README.md,LICENSE-MIT,LICENSE-APACHE}
+          for program in programs/*; do "$program" --version; done
+          [ "$(programs/grove --version)" = "grove $VERSION" ]
+          mkdir graph && echo "A good one on joints." > graph/Woodwork.md
+          programs/grove init graph
+          programs/grove --graph graph search joints | tee found.json
+          grep -q Woodwork found.json
+
+      # The cache that mac.yml left on main.
+      - uses: ./.github/actions/bazel
+        with:
+          name: app
+      - name: Build Grove.app
+        run: |
+          options=(--config=ci --config=release --remote_download_outputs=toplevel)
+          bazelisk build "${options[@]}" //app:bundle
+          # Not in bazel-bin: the rules for Apple's bundles have a folder of their own.
+          app/assemble.sh "$(bazelisk cquery "${options[@]}" --output=files //app:bundle)" programs "$PWD/dist/Grove.app-$TARGET.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-app
+          path: dist/Grove.app-*.zip
+          if-no-files-found: error
       - name: Write the checksums and the cask
         run: |
           (cd dist && shasum -a 256 -- *) > SHA256SUMS
@@ -196,7 +213,7 @@ jobs:
 
   release:
     if: github.event_name == 'push'
-    needs: [version, cask]
+    needs: [version, try, mac]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -216,7 +233,7 @@ jobs:
   # Its own job, so running it again after a failure doesn't create the release again.
   tap:
     needs: [version, release]
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     environment: release
     concurrency:
       group: homebrew-tap
@@ -254,6 +271,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "grove $VERSION"
           git push origin HEAD:main
+
+  # After everything is out, so the wait for a Mac holds nothing up, and a Mac that never comes doesn't fail the release.
+  installed:
+    needs: [version, tap]
+    runs-on: macos-latest
+    continue-on-error: true
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
       - name: Install it as a person would
         run: |
           brew install --cask bzzzzzz/tap/grove

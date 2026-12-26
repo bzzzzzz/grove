@@ -340,6 +340,14 @@ fn only_what_is_accepted_is_committed() {
     );
     let life = setup.path("Life");
     git(&life, &["init", "--quiet"]);
+    // Its own identity, as a computer may have none, and nothing of the person's is read.
+    for (key, value) in [
+        ("user.name", "Committer"),
+        ("user.email", "committer@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&life, &["config", key, value]);
+    }
     git(&life, &["add", "Crafts", ".tree.toml", "graph.toml", ".service"]);
     git(&life, &["commit", "--quiet", "-m", "start"]);
 

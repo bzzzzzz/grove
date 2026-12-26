@@ -37,6 +37,8 @@ jobs:
         with:
           name: app
       - run: bazelisk test --config=ci //app:core_test //app:bundle
+      # As release.yml builds it, which then finds it in this cache.
+      - run: bazelisk build --config=ci --config=release //app:bundle
       - name: Save the cache
         if: github.ref == 'refs/heads/main' && !cancelled()
         uses: actions/cache/save@v4

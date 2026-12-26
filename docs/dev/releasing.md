@@ -18,7 +18,9 @@ publishes nothing.
 
 1. Set `version` in `[workspace.package]` of the root `Cargo.toml`, run `cargo update -w` and `bazelisk mod deps`, and
    merge that to main. Upheap keeps a version of its own.
-2. Check the commit, then tag it: `git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z`. Nothing asks
+2. Wait for `ci` on that commit: it leaves the programs in main's cache, and the release then builds nothing and takes a
+   few minutes. Without it the release still works, and builds for a quarter of an hour.
+3. Check the commit, then tag it: `git fetch origin && git tag vX.Y.Z origin/main && git push origin vX.Y.Z`. Nothing asks
    again after that: the run publishes the release, and its `tap` job updates the cask in
    [homebrew-tap](https://github.com/bzzzzzz/homebrew-tap), which runs code on every Mac that upgrades.
 
@@ -27,6 +29,11 @@ release the next version.
 
 ## Why it is so
 
+- **One job on a Mac:** GitHub is short of Macs, and each job that needs one can wait a quarter of an hour for it. So
+  Linux builds, publishes and updates the tap, and the one Mac job tries the Mac's programs, builds Grove.app and installs
+  the cask. The cask from the tap is installed on a Mac after everything is out, and the release doesn't wait for it.
+- **The builds use main's cache,** which `ci.yml` and `mac.yml` fill with the same options. What is released is then what
+  main's run built, and whoever can write that cache can change a release. Nobody but a run on main can.
 - **A cask, not a formula:** Homebrew's formulas are built from source, and its casks install what is built.
 - **Not notarized:** that needs an Apple Developer ID. The app is signed ad hoc, and the cask clears the quarantine flag,
   without which macOS would refuse to open it.

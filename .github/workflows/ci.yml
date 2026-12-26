@@ -25,15 +25,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Rust, the web apps, lints, and what is generated. Then the programs that Grove.app carries,
-          # as code for macOS alone is compiled nowhere else before a release.
+          # Rust, the web apps, lints, and what is generated.
           - name: test
-            run: |
-              bazelisk test --config=ci --test_tag_filters=-e2e //...
-              bazelisk build --config=ci --platforms=@rules_rs//rs/platforms:aarch64-apple-darwin //packaging:programs
+            run: bazelisk test --config=ci --test_tag_filters=-e2e //...
           # The web apps in a browser. They take as long as all the others together.
           - name: browser
             run: bazelisk test --config=ci --build_tests_only --test_tag_filters=e2e //...
+          # The programs as release.yml builds them, with the same options, so a release finds them in main's cache and
+          # builds nothing. Code for macOS alone is compiled nowhere else.
+          - name: release-aarch64-apple-darwin
+            run: &release >-
+              bazelisk build --config=ci --config=release
+              --platforms="@rules_rs//rs/platforms:${NAME#release-}" //packaging:grove
+          - name: release-x86_64-unknown-linux-musl
+            run: *release
+          - name: release-aarch64-unknown-linux-musl
+            run: *release
+    env:
+      NAME: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/bazel

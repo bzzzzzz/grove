@@ -93,9 +93,10 @@ It isn't the default, as a build with it fails while the app isn't running.
 
 - **[ci.yml](../../.github/workflows/ci.yml),** on Linux, for each pull request and each commit of main: everything but the
   Mac app, in two jobs, one of them for the tests in a browser. Each starts from main's cache, so it runs the tests that the
-  change can affect. It also compiles the programs for macOS.
+  change can affect. Three more jobs build the programs of a release, one for each platform and with a release's options, so
+  that a release finds them in main's cache. Code for macOS alone is compiled nowhere else.
 - **[mac.yml](../../.github/workflows/mac.yml),** on a Mac, only when `app/` or the build's setup changes: the app and its
-  tests.
+  tests, and the app as a release builds it, for the same reason.
 - **[release.yml](../../.github/workflows/release.yml):** [releasing.md](releasing.md).
 
 ## Why it is so
