@@ -39,23 +39,19 @@ impl World {
 
     /// Edits the item as the person, at its current version.
     pub async fn edit(&self, key: &str, body: Value) -> Result<TestResponse> {
-        let version = self.get(key).await?["version"].clone();
-        self.app
-            .patch(&self.session, &self.item_path(key).await?, &version, body)
-            .await
+        self.app.edit_item(&self.session, &self.heap, key, body).await
     }
 
     /// A task with context and `steps` steps, defined, so a turn sent now goes to done. Returns its key.
     pub async fn defined_task(&self, title: &str, steps: usize) -> Result<String> {
-        let item = self
+        let key = self
             .app
-            .new_item(
+            .new_item_key(
                 &self.session,
                 &self.heap,
                 json!({ "title": title, "description": "Why and how" }),
             )
             .await?;
-        let key = item["key"].as_str().context("no key")?.to_owned();
         self.edit(&key, json!({ "kind": "task" }))
             .await?
             .ensure(StatusCode::OK, "to task")?;
@@ -82,22 +78,19 @@ impl World {
 
     pub async fn send_turn_with(&self, key: &str, body: Value) -> Result<()> {
         self.app
-            .post(&self.session, &format!("{}/turn", self.item_path(key).await?), body)
+            .send_turn(&self.session, &self.heap, key, body)
             .await?
             .ensure(StatusCode::CREATED, "send")?;
         Ok(())
     }
 
     pub async fn claim(&self) -> Result<TestResponse> {
-        self.app
-            .post(&self.session, "/api/v1/work/runs", json!({ "heaps": [self.heap_ref] }))
-            .await
+        self.app.claim(&self.session, &self.heap).await
     }
 
     /// Claims the next item and returns the run's ID.
     pub async fn claimed(&self) -> Result<String> {
-        let claimed = self.claim().await?.ensure(StatusCode::CREATED, "claim")?;
-        Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
+        self.app.claimed(&self.session, &self.heap).await
     }
 
     /// A request in `run`, as the CLI makes it.

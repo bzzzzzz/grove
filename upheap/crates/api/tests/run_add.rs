@@ -5,81 +5,20 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, code};
+use common::{CSRF, Held, TestResponse, code, held};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// A user with a held item (`held`, a key) in their personal heap, and a live run on it.
-struct Scene {
-    app: TestApp,
-    session: String,
-    heap: String,
-    held: String,
-    run: String,
-    /// The heap as `team/heap`, as a claim names it.
-    heap_ref: String,
-}
-
-async fn scene() -> Result<Scene> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.accept_heap(&session, &heap).await?;
-    let held = app.new_item(&session, &heap, json!({ "title": "Held" })).await?;
-    let held = held["key"].as_str().context("no key")?.to_owned();
-    let path = format!("{}/items/{held}/turn", app.heap_url(&heap).await?);
-    app.post(&session, &path, json!({ "reach": "one" }))
-        .await?
-        .ensure(StatusCode::CREATED, "send")?;
-    let heap_ref = app
-        .heap_url(&heap)
-        .await?
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/");
-    let run = claim(&app, &session, &heap_ref).await?;
-    Ok(Scene {
-        app,
-        session,
-        heap,
-        held,
-        run,
-        heap_ref,
-    })
-}
-
-/// Claims a run in the heap and returns its ID.
-async fn claim(app: &TestApp, session: &str, heap_ref: &str) -> Result<String> {
-    let claimed = app
-        .post(session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
-        .await?
-        .ensure(StatusCode::CREATED, "claim")?;
-    Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
-}
-
-impl Scene {
-    /// A request in the run.
-    async fn in_run(&self, method: Method, path: &str, body: Option<Value>) -> Result<TestResponse> {
-        self.in_run_as(&self.run, method, path, body).await
-    }
-
-    async fn in_run_as(&self, run: &str, method: Method, path: &str, body: Option<Value>) -> Result<TestResponse> {
-        self.app
-            .send_with(method, path, Some(&self.session), body, &[CSRF, ("upheap-run", run)])
-            .await
+impl Held {
+    /// A `POST` in the run.
+    async fn post(&self, path: &str, body: Value) -> Result<TestResponse> {
+        self.in_run(&self.run, Method::POST, path, Some(body)).await
     }
 
     /// A patch in the run, with the item's current version.
-    async fn patch_in_run(&self, path: &str, body: Value) -> Result<TestResponse> {
-        let current = self.app.get(&self.session, path).await?;
-        let version = current.body["version"].to_string();
-        self.app
-            .send_with(
-                Method::PATCH,
-                path,
-                Some(&self.session),
-                Some(body),
-                &[CSRF, ("upheap-run", &self.run), ("if-match", &version)],
-            )
+    async fn patch(&self, path: &str, body: Value) -> Result<TestResponse> {
+        let version = self.app.read(&self.session, path).await?["version"].clone();
+        self.in_run_at(&self.run, Method::PATCH, path, Some(&version), Some(body))
             .await
     }
 
@@ -87,39 +26,43 @@ impl Scene {
         if let Value::Object(fields) = &mut body {
             fields.entry("need").or_insert_with(|| Value::from("expected"));
         }
-        let path = format!("{}/items", self.app.heap_url(heap).await?);
-        self.in_run(Method::POST, &path, Some(body)).await
+        self.post(&format!("{}/items", self.app.heap_url(heap).await?), body)
+            .await
+    }
+
+    /// Makes a second heap in the person's team.
+    async fn other_heap(&self) -> Result<String> {
+        self.app.child_heap(&self.session, &self.heap, "Ops").await
+    }
+
+    /// The path of a task that the run added to `heap`.
+    async fn added_task(&self, heap: &str) -> Result<String> {
+        let added = self
+            .add_to(
+                heap,
+                json!({ "title": "Follow up", "kind": "task", "description": "Context" }),
+            )
+            .await?
+            .ensure(StatusCode::CREATED, "add")?;
+        self.app
+            .item_path(heap, added.body["key"].as_str().context("key")?)
+            .await
     }
 
     async fn add(&self, body: Value) -> Result<TestResponse> {
         self.add_to(&self.heap, body).await
     }
-
-    async fn path_of(&self, heap: &str, key: &str) -> Result<String> {
-        Ok(format!("{}/items/{key}", self.app.heap_url(heap).await?))
-    }
-}
-
-async fn set_prepare(app: &TestApp, session: &str, heap: &str) -> Result<()> {
-    let path = app.heap_url(heap).await?;
-    let current = app.get(session, &path).await?;
-    app.patch(
-        session,
-        &path,
-        &current.body["version"],
-        json!({ "agents_prepare": true }),
-    )
-    .await?
-    .ensure(StatusCode::OK, "prepare")?;
-    Ok(())
 }
 
 #[gtest]
 #[tokio::test]
 async fn a_run_adds_a_note_with_a_context_to_its_own_heap_and_no_turn_opens() -> Result<()> {
     // Arrange: the heap prepares what is added.
-    let s = scene().await?;
-    set_prepare(&s.app, &s.session, &s.heap).await?;
+    let s = held().await?;
+    s.app
+        .set_prepare(&s.session, &s.heap, true)
+        .await?
+        .ensure(StatusCode::OK, "prepare")?;
 
     // Act
     let added = s
@@ -141,7 +84,7 @@ async fn a_run_adds_a_note_with_a_context_to_its_own_heap_and_no_turn_opens() ->
     expect_that!(turns, eq(1));
     // The item reads the same later.
     let key = item["key"].as_str().context("key")?;
-    let fetched = s.app.get(&s.session, &s.path_of(&s.heap, key).await?).await?;
+    let fetched = s.app.get(&s.session, &s.app.item_path(&s.heap, key).await?).await?;
     expect_that!(fetched.body["origin"]["key"], eq(&json!(s.held)));
     expect_that!(fetched.body["added_in_run"], eq(&json!(true)));
     Ok(())
@@ -151,19 +94,8 @@ async fn a_run_adds_a_note_with_a_context_to_its_own_heap_and_no_turn_opens() ->
 #[tokio::test]
 async fn a_run_adds_a_task_with_every_field_to_another_heap_of_its_team_and_of_another_team() -> Result<()> {
     // Arrange: a second heap in the person's personal team, and a shared team they belong to.
-    let s = scene().await?;
-    let me = s.app.get(&s.session, "/api/v1/me").await?;
-    let team_slug = me.body["teams"][0]["slug"].as_str().context("slug")?.to_owned();
-    let other = s
-        .app
-        .post(
-            &s.session,
-            &format!("/api/v1/teams/{team_slug}/heaps"),
-            json!({ "name": "Ops" }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "heap")?;
-    let other_heap = other.body["id"].as_str().context("id")?.to_owned();
+    let s = held().await?;
+    let other_heap = s.other_heap().await?;
     let (_, shared_heap) = s.app.shared_heap(&s.session).await?;
 
     for heap in [&other_heap, &shared_heap] {
@@ -205,7 +137,7 @@ async fn a_run_adds_a_task_with_every_field_to_another_heap_of_its_team_and_of_a
 #[tokio::test]
 async fn a_run_is_refused_an_item_with_no_context_or_a_blank_one_or_a_reminder() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
 
     // Act
     let none = s.add(json!({ "title": "No context" })).await?;
@@ -233,7 +165,7 @@ async fn a_run_is_refused_an_item_with_no_context_or_a_blank_one_or_a_reminder()
 #[tokio::test]
 async fn a_run_is_refused_an_item_it_would_send_and_adds_nothing() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
     let list = format!("{}/items", s.app.heap_url(&s.heap).await?);
     let before = s.app.get(&s.session, &list).await?;
 
@@ -254,8 +186,8 @@ async fn a_run_is_refused_an_item_it_would_send_and_adds_nothing() -> Result<()>
 #[tokio::test]
 async fn a_run_that_is_over_or_not_the_callers_adds_nothing() -> Result<()> {
     // Arrange
-    let s = scene().await?;
-    let turn = format!("{}/turn", s.path_of(&s.heap, &s.held).await?);
+    let s = held().await?;
+    let turn = format!("{}/turn", s.app.item_path(&s.heap, &s.held).await?);
     s.app
         .delete(&s.session, &turn)
         .await?
@@ -272,7 +204,7 @@ async fn a_run_that_is_over_or_not_the_callers_adds_nothing() -> Result<()> {
     Ok(())
 }
 
-impl Scene {
+impl Held {
     /// A create in a run that exists, made by someone else.
     async fn add_run_of_another_user(&self) -> Result<TestResponse> {
         let (other, other_heap) = self.app.register("bob@example.test").await?;
@@ -293,41 +225,21 @@ impl Scene {
 #[tokio::test]
 async fn a_run_adds_steps_to_what_it_added_and_nothing_else_there() -> Result<()> {
     // Arrange
-    let s = scene().await?;
-    let added = s
-        .add(json!({ "title": "Follow up", "kind": "task", "description": "Context" }))
-        .await?;
-    let key = added.body["key"].as_str().context("key")?.to_owned();
-    let path = s.path_of(&s.heap, &key).await?;
+    let s = held().await?;
+    let path = s.added_task(&s.heap).await?;
     let other = s
         .app
         .new_item(&s.session, &s.heap, json!({ "title": "Other", "kind": "task" }))
         .await?;
-    let other_path = s.path_of(&s.heap, other["key"].as_str().context("key")?).await?;
+    let other_path = s.app.item_path(&s.heap, other["key"].as_str().context("key")?).await?;
 
     // Act
-    let step = s
-        .in_run(
-            Method::POST,
-            &format!("{path}/steps"),
-            Some(json!({ "title": "Do it" })),
-        )
-        .await?;
-    let patch = s.patch_in_run(&path, json!({ "description": "Rewritten" })).await?;
+    let step = s.post(&format!("{path}/steps"), json!({ "title": "Do it" })).await?;
+    let patch = s.patch(&path, json!({ "description": "Rewritten" })).await?;
     let comment = s
-        .in_run(
-            Method::POST,
-            &format!("{path}/comments"),
-            Some(json!({ "body": "A comment" })),
-        )
+        .post(&format!("{path}/comments"), json!({ "body": "A comment" }))
         .await?;
-    let other_step = s
-        .in_run(
-            Method::POST,
-            &format!("{other_path}/steps"),
-            Some(json!({ "title": "No" })),
-        )
-        .await?;
+    let other_step = s.post(&format!("{other_path}/steps"), json!({ "title": "No" })).await?;
 
     // Assert
     expect_that!(step.status, eq(StatusCode::CREATED));
@@ -345,21 +257,17 @@ async fn a_run_adds_steps_to_what_it_added_and_nothing_else_there() -> Result<()
 #[tokio::test]
 async fn a_later_run_on_the_same_item_cant_add_steps_to_what_an_earlier_run_added() -> Result<()> {
     // Arrange: the first run adds a task and fails, so the turn stays open and a second run takes the item.
-    let s = scene().await?;
-    let added = s
-        .add(json!({ "title": "Follow up", "kind": "task", "description": "Context" }))
-        .await?
-        .ensure(StatusCode::CREATED, "add")?;
-    let path = s.path_of(&s.heap, added.body["key"].as_str().context("key")?).await?;
+    let s = held().await?;
+    let path = s.added_task(&s.heap).await?;
     s.app
         .post(&s.session, &format!("/api/v1/work/runs/{}/finish", s.run), json!({}))
         .await?
         .ensure(StatusCode::OK, "finish")?;
-    let second = claim(&s.app, &s.session, &s.heap_ref).await?;
+    let second = s.claimed().await?;
 
     // Act
     let step = s
-        .in_run_as(
+        .in_run(
             &second,
             Method::POST,
             &format!("{path}/steps"),
@@ -377,38 +285,12 @@ async fn a_later_run_on_the_same_item_cant_add_steps_to_what_an_earlier_run_adde
 #[tokio::test]
 async fn a_run_adds_a_step_to_a_task_it_added_in_another_heap() -> Result<()> {
     // Arrange
-    let s = scene().await?;
-    let me = s.app.get(&s.session, "/api/v1/me").await?;
-    let team_slug = me.body["teams"][0]["slug"].as_str().context("slug")?.to_owned();
-    let other = s
-        .app
-        .post(
-            &s.session,
-            &format!("/api/v1/teams/{team_slug}/heaps"),
-            json!({ "name": "Ops" }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "heap")?;
-    let other_heap = other.body["id"].as_str().context("id")?.to_owned();
-    let added = s
-        .add_to(
-            &other_heap,
-            json!({ "title": "Follow up", "kind": "task", "description": "Context" }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "add")?;
-    let path = s
-        .path_of(&other_heap, added.body["key"].as_str().context("key")?)
-        .await?;
+    let s = held().await?;
+    let other_heap = s.other_heap().await?;
+    let path = s.added_task(&other_heap).await?;
 
     // Act
-    let step = s
-        .in_run(
-            Method::POST,
-            &format!("{path}/steps"),
-            Some(json!({ "title": "Do it" })),
-        )
-        .await?;
+    let step = s.post(&format!("{path}/steps"), json!({ "title": "Do it" })).await?;
 
     // Assert
     expect_that!(step.status, eq(StatusCode::CREATED));
@@ -420,41 +302,13 @@ async fn a_run_adds_a_step_to_a_task_it_added_in_another_heap() -> Result<()> {
 #[tokio::test]
 async fn a_step_on_an_item_it_added_in_an_archived_heap_is_refused_as_archived_not_as_run_over() -> Result<()> {
     // Arrange
-    let s = scene().await?;
-    let me = s.app.get(&s.session, "/api/v1/me").await?;
-    let team_slug = me.body["teams"][0]["slug"].as_str().context("slug")?.to_owned();
-    let other = s
-        .app
-        .post(
-            &s.session,
-            &format!("/api/v1/teams/{team_slug}/heaps"),
-            json!({ "name": "Ops" }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "heap")?;
-    let other_heap = other.body["id"].as_str().context("id")?.to_owned();
-    let added = s
-        .add_to(
-            &other_heap,
-            json!({ "title": "Follow up", "kind": "task", "description": "Context" }),
-        )
-        .await?
-        .ensure(StatusCode::CREATED, "add")?;
-    let path = s
-        .path_of(&other_heap, added.body["key"].as_str().context("key")?)
-        .await?;
-    let archive_url = format!("{}/archive", s.app.heap_url(&other_heap).await?);
-    let archived = s.app.post_empty(&s.session, &archive_url).await?;
-    anyhow::ensure!(archived.status.is_success(), "archive failed: {}", archived.body);
+    let s = held().await?;
+    let other_heap = s.other_heap().await?;
+    let path = s.added_task(&other_heap).await?;
+    s.app.archive_heap(&s.session, &other_heap).await?;
 
     // Act
-    let step = s
-        .in_run(
-            Method::POST,
-            &format!("{path}/steps"),
-            Some(json!({ "title": "Do it" })),
-        )
-        .await?;
+    let step = s.post(&format!("{path}/steps"), json!({ "title": "Do it" })).await?;
 
     // Assert
     expect_that!(code(&step), some(eq("heap_archived")));
@@ -465,19 +319,16 @@ async fn a_step_on_an_item_it_added_in_an_archived_heap_is_refused_as_archived_n
 #[tokio::test]
 async fn every_other_write_outside_the_runs_item_is_still_refused() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
     let other = s.app.new_item(&s.session, &s.heap, json!({ "title": "Other" })).await?;
-    let other_path = s.path_of(&s.heap, other["key"].as_str().context("key")?).await?;
+    let other_path = s.app.item_path(&s.heap, other["key"].as_str().context("key")?).await?;
 
     // Act
-    let patch = s
-        .patch_in_run(&other_path, json!({ "description": "Not mine" }))
-        .await?;
+    let patch = s.patch(&other_path, json!({ "description": "Not mine" })).await?;
     let tag = s
-        .in_run(
-            Method::POST,
+        .post(
             &format!("{}/tags", s.app.heap_url(&s.heap).await?),
-            Some(json!({ "name": "nope" })),
+            json!({ "name": "nope" }),
         )
         .await?;
 
@@ -493,8 +344,11 @@ async fn every_other_write_outside_the_runs_item_is_still_refused() -> Result<()
 #[tokio::test]
 async fn outside_a_run_an_item_is_as_written_with_no_origin_and_prepare_opens_a_turn() -> Result<()> {
     // Arrange
-    let s = scene().await?;
-    set_prepare(&s.app, &s.session, &s.heap).await?;
+    let s = held().await?;
+    s.app
+        .set_prepare(&s.session, &s.heap, true)
+        .await?
+        .ensure(StatusCode::OK, "prepare")?;
 
     // Act
     let added = s
@@ -518,7 +372,7 @@ async fn outside_a_run_an_item_is_as_written_with_no_origin_and_prepare_opens_a_
 #[tokio::test]
 async fn the_audit_entry_of_an_item_a_run_added_carries_the_run() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
 
     // Act
     let added = s.add(json!({ "title": "Follow up", "description": "Context" })).await?;
@@ -534,13 +388,11 @@ async fn the_audit_entry_of_an_item_a_run_added_carries_the_run() -> Result<()> 
 #[tokio::test]
 async fn the_heap_audit_names_the_run_and_item_of_an_agents_change_and_not_of_a_persons() -> Result<()> {
     // Arrange
-    let s = scene().await?;
-    let path = s.path_of(&s.heap, &s.held).await?;
+    let s = held().await?;
+    let path = s.app.item_path(&s.heap, &s.held).await?;
 
     // Act: the run sets the context, then the person edits the title.
-    let by_run = s
-        .patch_in_run(&path, json!({ "description": "Context from the run" }))
-        .await?;
+    let by_run = s.patch(&path, json!({ "description": "Context from the run" })).await?;
     let current = s.app.get(&s.session, &path).await?;
     let by_person = s
         .app
@@ -583,12 +435,10 @@ async fn the_heap_audit_names_the_run_and_item_of_an_agents_change_and_not_of_a_
 #[tokio::test]
 async fn a_runs_item_in_a_team_the_reader_is_not_in_is_left_out_of_the_audit_entry() -> Result<()> {
     // Arrange: Ada's run adds a task to a shared team's heap, which Bob belongs to; Bob is not in Ada's personal team.
-    let s = scene().await?;
+    let s = held().await?;
     let (bob, _) = s.app.register_as("bob@example.test", "Bob").await?;
     let (team_id, shared_heap) = s.app.shared_heap(&s.session).await?;
-    let me = s.app.get(&bob, "/api/v1/me").await?;
-    let bob_id = me.body["user"]["id"].as_str().context("id")?;
-    s.app.add_member(&team_id, bob_id).await?;
+    s.app.add_member(&team_id, &s.app.user_id(&bob).await?).await?;
     s.add_to(&shared_heap, json!({ "title": "Follow up", "description": "Context" }))
         .await?
         .ensure(StatusCode::CREATED, "add")?;
@@ -616,19 +466,17 @@ async fn a_runs_item_in_a_team_the_reader_is_not_in_is_left_out_of_the_audit_ent
 #[tokio::test]
 async fn someone_who_cannot_see_the_origin_sees_that_an_agent_added_the_item() -> Result<()> {
     // Arrange: Bob's team has a heap; Ada belongs to it and her run adds there. Bob isn't in Ada's team.
-    let s = scene().await?;
+    let s = held().await?;
     let (bob, _) = s.app.register_as("bob@example.test", "Bob").await?;
     let (team_id, bob_heap) = s.app.shared_heap(&bob).await?;
-    let me = s.app.get(&s.session, "/api/v1/me").await?;
-    let ada = me.body["user"]["id"].as_str().context("id")?;
-    s.app.add_member(&team_id, ada).await?;
+    s.app.add_member(&team_id, &s.app.user_id(&s.session).await?).await?;
 
     // Act
     let added = s
         .add_to(&bob_heap, json!({ "title": "Follow up", "description": "Context" }))
         .await?;
     let key = added.body["key"].as_str().context("key")?;
-    let seen = s.app.get(&bob, &s.path_of(&bob_heap, key).await?).await?;
+    let seen = s.app.get(&bob, &s.app.item_path(&bob_heap, key).await?).await?;
 
     // Assert
     expect_that!(added.status, eq(StatusCode::CREATED));
@@ -643,7 +491,7 @@ async fn someone_who_cannot_see_the_origin_sees_that_an_agent_added_the_item() -
 #[tokio::test]
 async fn a_run_adds_a_task_with_steps() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
 
     // Act
     let added = s

@@ -11,16 +11,14 @@ use service::waiting::MAX_WAITING_ROWS;
 
 /// Makes an item of `need` in `heap` and returns its key.
 async fn item(app: &TestApp, session: &str, heap: &str, title: &str, need: &str) -> Result<String> {
-    let created = app
-        .new_item(session, heap, json!({ "title": title, "need": need }))
-        .await?;
-    Ok(created["key"].as_str().context("no key")?.to_owned())
+    app.new_item_key(session, heap, json!({ "title": title, "need": need }))
+        .await
 }
 
 /// Asks a question on the item and returns the whole item.
 async fn ask(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<Value> {
     let asked = app
-        .post(session, &format!("{}/questions", app.item_path(heap, key).await?), body)
+        .ask(session, heap, key, body)
         .await?
         .ensure(StatusCode::CREATED, "ask")?;
     Ok(asked.body)
@@ -45,11 +43,7 @@ async fn reply(app: &TestApp, session: &str, heap: &str, key: &str, number: u32,
 }
 
 async fn waiting(app: &TestApp, session: &str) -> Result<Value> {
-    let response = app
-        .get(session, "/api/v1/me/waiting")
-        .await?
-        .ensure(StatusCode::OK, "waiting")?;
-    Ok(response.body)
+    app.read(session, "/api/v1/me/waiting").await
 }
 
 /// `(item title, question number)` of each row.
@@ -71,16 +65,9 @@ fn rows(waiting: &Value) -> Vec<(String, u64)> {
 
 /// Whether the item with `key` waits for you, as the heap's list says.
 async fn listed_waits(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<bool> {
-    let listed = app
-        .get(session, &format!("{}/items", app.heap_url(heap).await?))
-        .await?;
-    ["pinned", "ranked", "blocked"]
-        .iter()
-        .filter_map(|group| listed.body[group].as_array())
-        .flatten()
-        .find(|row| row["item"]["key"] == json!(key))
-        .and_then(|row| row["item"]["waits_for_you"].as_bool())
-        .context("the item isn't listed")
+    app.listed_item(session, heap, key).await?["waits_for_you"]
+        .as_bool()
+        .context("no waits_for_you")
 }
 
 #[gtest]

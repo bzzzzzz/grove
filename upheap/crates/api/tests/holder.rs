@@ -21,11 +21,10 @@ struct World {
 async fn world() -> Result<World> {
     let app = TestApp::start().await?;
     let (ada, _) = app.register("ada@example.test").await?;
-    let (ben, _) = app.register("ben@example.test").await?;
     let (team, heap) = app.shared_heap(&ada).await?;
+    let ben = app.register_member(&team, "ben@example.test").await?;
     let ada_id = app.user_id(&ada).await?;
     let ben_id = app.user_id(&ben).await?;
-    app.add_member(&team, &ben_id).await?;
     for session in [&ada, &ben] {
         app.accept_heap(session, &heap)
             .await?
@@ -42,26 +41,16 @@ async fn world() -> Result<World> {
 }
 
 impl World {
-    async fn item_path(&self, key: &str) -> Result<String> {
-        Ok(format!("{}/items/{key}", self.app.heap_url(&self.heap).await?))
-    }
-
     async fn add(&self, title: &str) -> Result<String> {
-        let item = self
-            .app
-            .new_item(&self.ada, &self.heap, json!({ "title": title, "description": "Why" }))
-            .await?;
-        Ok(item["key"].as_str().context("no key")?.to_owned())
+        self.app
+            .new_item_key(&self.ada, &self.heap, json!({ "title": title, "description": "Why" }))
+            .await
     }
 
     /// Ada sends the item.
     async fn send(&self, key: &str) -> Result<()> {
         self.app
-            .post(
-                &self.ada,
-                &format!("{}/turn", self.item_path(key).await?),
-                json!({ "reach": "one" }),
-            )
+            .send_turn(&self.ada, &self.heap, key, json!({ "reach": "one" }))
             .await?
             .ensure(StatusCode::CREATED, "send")?;
         Ok(())
@@ -69,30 +58,19 @@ impl World {
 
     async fn take_back(&self, session: &str, key: &str) -> Result<()> {
         self.app
-            .delete(session, &format!("{}/turn", self.item_path(key).await?))
+            .take_back(session, &self.heap, key)
             .await?
             .ensure(StatusCode::OK, "take back")?;
         Ok(())
     }
 
     async fn get(&self, session: &str, key: &str) -> Result<Value> {
-        let path = self.item_path(key).await?;
-        Ok(self.app.get(session, &path).await?.body)
+        self.app.get_item(session, &self.heap, key).await
     }
 
     /// The item with `key` as the heap's list shows it to `session`.
     async fn listed(&self, session: &str, key: &str) -> Result<Value> {
-        let listed = self
-            .app
-            .get(session, &format!("{}/items", self.app.heap_url(&self.heap).await?))
-            .await?;
-        ["pinned", "ranked", "blocked"]
-            .iter()
-            .filter_map(|group| listed.body[group].as_array())
-            .flatten()
-            .find(|row| row["item"]["key"] == json!(key))
-            .map(|row| row["item"].clone())
-            .context("the item isn't listed")
+        self.app.listed_item(session, &self.heap, key).await
     }
 }
 

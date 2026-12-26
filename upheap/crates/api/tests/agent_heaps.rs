@@ -5,64 +5,21 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::TestApp;
+use common::{TwoHeaps, two_heaps};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// A signed-in user with two heaps in one team: `first` ("shared") and `second` ("second").
-struct Setup {
-    app: TestApp,
-    session: String,
-    team: String,
-    first: String,
-    second: String,
-}
-
-async fn setup() -> Result<Setup> {
-    let app = TestApp::start().await?;
-    let (session, _) = app.register("ada@example.test").await?;
-    let (team, first) = app.shared_heap(&session).await?;
-    let second = app.child_heap(&session, &first, "Second").await?;
-    Ok(Setup {
-        app,
-        session,
-        team,
-        first,
-        second,
-    })
-}
-
-impl Setup {
+impl TwoHeaps {
     /// The heap IDs `GET /me/agent-heaps` lists, in its order.
     async fn listed(&self) -> Result<Vec<String>> {
-        let got = self
-            .app
-            .get(&self.session, "/api/v1/me/agent-heaps")
-            .await?
-            .ensure(StatusCode::OK, "list")?;
-        ids(&got.body)
-    }
-
-    async fn user_id(&self) -> Result<String> {
-        let me = self.app.get(&self.session, "/api/v1/me").await?;
-        Ok(me.body["user"]["id"].as_str().context("no user")?.to_owned())
+        ids(&self.app.read(&self.session, "/api/v1/me/agent-heaps").await?)
     }
 
     /// The entries of `action` in the user's personal team, oldest first, as their diffs.
     async fn entries(&self, action: &str) -> Result<Vec<Value>> {
-        Ok(self
-            .app
-            .audit_entries(&self.user_id().await?)
-            .await?
-            .into_iter()
-            .filter(|(got, _)| got == action)
-            .map(|(_, diff)| diff)
-            .collect())
+        let user = self.app.user_id(&self.session).await?;
+        self.app.audit_diffs(&user, action).await
     }
-}
-
-async fn list(app: &TestApp, session: &str) -> Result<common::TestResponse> {
-    app.get(session, "/api/v1/me/agent-heaps").await
 }
 
 fn ids(body: &Value) -> Result<Vec<String>> {
@@ -77,7 +34,7 @@ fn ids(body: &Value) -> Result<Vec<String>> {
 #[gtest]
 #[tokio::test]
 async fn a_new_persons_set_is_empty() -> Result<()> {
-    let s = setup().await?;
+    let s = two_heaps().await?;
 
     expect_that!(s.listed().await?, is_empty());
     Ok(())
@@ -87,7 +44,7 @@ async fn a_new_persons_set_is_empty() -> Result<()> {
 #[tokio::test]
 async fn accepting_a_heap_lists_it_and_accepting_again_changes_nothing() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
 
     // Act
     let added = s.app.accept_heap(&s.session, &s.first).await?;
@@ -113,18 +70,14 @@ async fn accepting_a_heap_lists_it_and_accepting_again_changes_nothing() -> Resu
 #[tokio::test]
 async fn the_entry_is_in_the_personal_teams_log_and_not_the_heaps_team() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
 
     // Act
     s.app.accept_heap(&s.session, &s.first).await?;
 
     // Assert
     expect_that!(s.entries("agent_heap_added").await?.len(), eq(1));
-    let team_log = s.app.audit_entries(&s.team).await?;
-    expect_that!(
-        team_log.iter().any(|(action, _)| action == "agent_heap_added"),
-        eq(false)
-    );
+    expect_that!(s.app.audit_diffs(&s.team, "agent_heap_added").await?, is_empty());
     Ok(())
 }
 
@@ -132,7 +85,7 @@ async fn the_entry_is_in_the_personal_teams_log_and_not_the_heaps_team() -> Resu
 #[tokio::test]
 async fn the_set_is_ordered_by_team_slug_then_heap_slug() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
 
     // Act
     s.app.accept_heap(&s.session, &s.first).await?;
@@ -147,7 +100,7 @@ async fn the_set_is_ordered_by_team_slug_then_heap_slug() -> Result<()> {
 #[tokio::test]
 async fn leaving_a_heap_takes_it_out_and_leaving_again_changes_nothing() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
     s.app.accept_heap(&s.session, &s.first).await?;
 
     // Act
@@ -171,7 +124,7 @@ async fn leaving_a_heap_takes_it_out_and_leaving_again_changes_nothing() -> Resu
 #[gtest]
 #[tokio::test]
 async fn leaving_a_heap_that_was_never_added_changes_nothing() -> Result<()> {
-    let s = setup().await?;
+    let s = two_heaps().await?;
 
     let left = s.app.leave_heap(&s.session, &s.second).await?;
 
@@ -184,7 +137,7 @@ async fn leaving_a_heap_that_was_never_added_changes_nothing() -> Result<()> {
 #[tokio::test]
 async fn accepting_again_after_leaving_brings_the_heap_back_with_a_second_entry() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
     s.app.accept_heap(&s.session, &s.first).await?;
     s.app.leave_heap(&s.session, &s.first).await?;
 
@@ -202,7 +155,7 @@ async fn accepting_again_after_leaving_brings_the_heap_back_with_a_second_entry(
 #[tokio::test]
 async fn a_heap_of_a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
     // Arrange
-    let s = setup().await?;
+    let s = two_heaps().await?;
     let (outsider, _) = s.app.register("eve@example.test").await?;
 
     // Act
@@ -215,24 +168,27 @@ async fn a_heap_of_a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
     Ok(())
 }
 
-impl Setup {
+impl TwoHeaps {
     /// Adds an item to `first` as `session` and sends it, adding the heap to that person's set as it goes.
     async fn send_one(&self, session: &str, title: &str) -> Result<()> {
-        let item = self
+        let key = self
             .app
-            .new_item(session, &self.first, json!({ "title": title, "description": "Why" }))
+            .new_item_key(session, &self.first, json!({ "title": title, "description": "Why" }))
             .await?;
-        let key = item["key"].as_str().context("no key")?;
-        let path = format!("{}/items/{key}/turn", self.app.heap_url(&self.first).await?);
         self.app
-            .post(session, &path, json!({ "reach": "one", "accept_heap": true }))
+            .send_turn(
+                session,
+                &self.first,
+                &key,
+                json!({ "reach": "one", "accept_heap": true }),
+            )
             .await?
             .ensure(StatusCode::CREATED, "send")?;
         Ok(())
     }
 
     async fn held(&self, session: &str) -> Result<Value> {
-        Ok(list(&self.app, session).await?.body["heaps"][0]["held"].clone())
+        Ok(self.app.read(session, "/api/v1/me/agent-heaps").await?["heaps"][0]["held"].clone())
     }
 }
 
@@ -240,11 +196,8 @@ impl Setup {
 #[tokio::test]
 async fn held_counts_the_callers_open_turns_in_the_heap_and_not_a_teammates() -> Result<()> {
     // Arrange
-    let s = setup().await?;
-    let (grace, _) = s.app.register("grace@example.test").await?;
-    let me = s.app.get(&grace, "/api/v1/me").await?;
-    let grace_id = me.body["user"]["id"].as_str().context("no user")?.to_owned();
-    s.app.add_member(&s.team, &grace_id).await?;
+    let s = two_heaps().await?;
+    let grace = s.app.register_member(&s.team, "grace@example.test").await?;
     s.app.accept_heap(&s.session, &s.first).await?;
     let nothing_sent = s.held(&s.session).await?;
 

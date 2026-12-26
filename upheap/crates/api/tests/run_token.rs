@@ -4,65 +4,12 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse, code};
+use common::{Held, TestResponse, code, held};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// A user with an item in their personal heap, sent, and a run claimed on it, with the run's token.
-struct Scene {
-    app: TestApp,
-    session: String,
-    heap: String,
-    held: String,
-    item_id: String,
-    run: String,
-    token: String,
-}
-
-async fn scene() -> Result<Scene> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.accept_heap(&session, &heap).await?;
-    let held = app.new_item(&session, &heap, json!({ "title": "Held" })).await?;
-    let item_id = held["id"].as_str().context("no id")?.to_owned();
-    let held = held["key"].as_str().context("no key")?.to_owned();
-    let path = format!("{}/items/{held}/turn", app.heap_url(&heap).await?);
-    app.post(&session, &path, json!({ "reach": "one" }))
-        .await?
-        .ensure(StatusCode::CREATED, "send")?;
-    let claimed = claim(&app, &session, &heap)
-        .await?
-        .ensure(StatusCode::CREATED, "claim")?;
-    let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
-    let token = claimed.body["run_token"].as_str().context("no run token")?.to_owned();
-    Ok(Scene {
-        app,
-        session,
-        heap,
-        held,
-        item_id,
-        run,
-        token,
-    })
-}
-
-async fn claim(app: &TestApp, session: &str, heap: &str) -> Result<TestResponse> {
-    let heap_ref = app
-        .heap_url(heap)
-        .await?
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/");
-    app.post(session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
-        .await
-}
-
-impl Scene {
-    async fn item_path(&self) -> Result<String> {
-        Ok(format!("{}/items/{}", self.app.heap_url(&self.heap).await?, self.held))
-    }
-
+impl Held {
     /// `method` `path` with the run token as the only credential, and `headers`.
     async fn with_token(
         &self,
@@ -78,7 +25,7 @@ impl Scene {
     }
 
     async fn comment(&self, headers: &[(&str, &str)]) -> Result<TestResponse> {
-        let path = format!("{}/comments", self.item_path().await?);
+        let path = format!("{}/comments", self.item_path(&self.held).await?);
         self.with_token(Method::POST, &path, Some(json!({ "body": "Done a part" })), headers)
             .await
     }
@@ -107,10 +54,10 @@ impl Scene {
 #[tokio::test]
 async fn a_claim_gives_the_run_a_token_and_an_empty_queue_gives_none() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
 
     // Act
-    let again = claim(&s.app, &s.session, &s.heap).await?;
+    let again = s.claim().await?;
 
     // Assert
     expect_that!(s.token.starts_with("uph_"), eq(true));
@@ -123,7 +70,7 @@ async fn a_claim_gives_the_run_a_token_and_an_empty_queue_gives_none() -> Result
 #[tokio::test]
 async fn a_write_a_run_may_do_works_with_the_token_alone_and_is_the_runs() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
 
     // Act
     let added = s.comment(&[]).await?;
@@ -139,8 +86,8 @@ async fn a_write_a_run_may_do_works_with_the_token_alone_and_is_the_runs() -> Re
 #[tokio::test]
 async fn what_only_the_person_does_is_refused_with_the_token_and_no_header() -> Result<()> {
     // Arrange
-    let s = scene().await?;
-    let turn = format!("{}/turn", s.item_path().await?);
+    let s = held().await?;
+    let turn = format!("{}/turn", s.item_path(&s.held).await?);
 
     // Act
     let sent = s
@@ -162,7 +109,7 @@ async fn what_only_the_person_does_is_refused_with_the_token_and_no_header() -> 
 #[tokio::test]
 async fn the_token_with_another_runs_header_is_refused() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
     let other = "019b0000-0000-7000-8000-000000000000";
 
     // Act
@@ -182,7 +129,7 @@ async fn the_token_with_another_runs_header_is_refused() -> Result<()> {
 #[tokio::test]
 async fn the_token_is_refused_once_the_run_has_ended() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
     s.finish().await?;
 
     // Act
@@ -197,7 +144,7 @@ async fn the_token_is_refused_once_the_run_has_ended() -> Result<()> {
 #[tokio::test]
 async fn the_token_of_a_lapsed_run_is_refused() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
     s.app.clock.advance(Duration::from_minutes(31));
 
     // Act
@@ -212,7 +159,7 @@ async fn the_token_of_a_lapsed_run_is_refused() -> Result<()> {
 #[tokio::test]
 async fn the_token_adds_an_item_in_the_runs_review_until_it_ends() -> Result<()> {
     // Arrange
-    let s = scene().await?;
+    let s = held().await?;
     s.finish().await?;
     s.start_review().await?;
     let items = format!("{}/items", s.app.heap_url(&s.heap).await?);

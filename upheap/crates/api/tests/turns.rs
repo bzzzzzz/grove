@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
-use common::{TestApp, TestResponse, allowed_actions};
+use common::{TestApp, allowed_actions};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -20,62 +20,12 @@ async fn note() -> Result<(TestApp, String, String, String)> {
 
 /// Adds a note to the heap and returns its key.
 async fn add(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<String> {
-    let item = app.new_item(session, heap, json!({ "title": title })).await?;
-    Ok(item["key"].as_str().context("no key")?.to_owned())
-}
-
-async fn send(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    app.post(session, &format!("{}/turn", app.item_path(heap, key).await?), body)
-        .await
-}
-
-async fn take_back(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<TestResponse> {
-    app.delete(session, &format!("{}/turn", app.item_path(heap, key).await?))
-        .await
-}
-
-/// The row of the item with `key` in the heap's list.
-async fn listed(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
-    let list = app
-        .get(session, &format!("{}/items", app.heap_url(heap).await?))
-        .await?;
-    ["pinned", "ranked", "blocked"]
-        .iter()
-        .filter_map(|group| list.body[group].as_array())
-        .flatten()
-        .find(|row| row["item"]["key"] == json!(key))
-        .map(|row| row["item"].clone())
-        .context("the item isn't listed")
-}
-
-async fn patch_item(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    let path = app.item_path(heap, key).await?;
-    let version = app.get_item(session, heap, key).await?["version"].clone();
-    app.patch(session, &path, &version, body).await
+    app.new_item_key(session, heap, json!({ "title": title })).await
 }
 
 /// The actions of the item's audit entries, oldest first.
 async fn audit_actions(app: &TestApp, item: &Value) -> Result<Vec<String>> {
-    let id = item["id"].as_str().context("no id")?;
-    Ok(app
-        .audit_entries(id)
-        .await?
-        .into_iter()
-        .map(|(action, _)| action)
-        .collect())
-}
-
-/// Turns the heap's `agents_prepare` setting to `on` as the heap's admin and returns the response.
-async fn set_prepare(app: &TestApp, session: &str, heap: &str, on: bool) -> Result<TestResponse> {
-    let path = app.heap_url(heap).await?;
-    let current = app.get(session, &path).await?;
-    app.patch(
-        session,
-        &path,
-        &current.body["version"],
-        json!({ "agents_prepare": on }),
-    )
-    .await
+    app.audit_actions(item["id"].as_str().context("no id")?).await
 }
 
 #[gtest]
@@ -86,14 +36,14 @@ async fn sending_opens_a_turn_and_leaves_the_items_version_alone() -> Result<()>
     let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
-    let sent = send(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "reach": "all_the_way", "line": "  Use the new CA.  " }),
-    )
-    .await?;
+    let sent = app
+        .send_turn(
+            &session,
+            &heap,
+            &key,
+            json!({ "reach": "all_the_way", "line": "  Use the new CA.  " }),
+        )
+        .await?;
     let read = app.get_item(&session, &heap, &key).await?;
     let entries = app.audit_entries(before["id"].as_str().context("no id")?).await?;
 
@@ -139,10 +89,10 @@ async fn sending_opens_a_turn_and_leaves_the_items_version_alone() -> Result<()>
 async fn an_item_an_agent_has_cannot_be_sent_again() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
 
     // Act
-    let again = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    let again = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
     let read = app.get_item(&session, &heap, &key).await?;
 
     // Assert
@@ -161,13 +111,15 @@ async fn a_closed_item_and_an_archived_heap_refuse_a_send() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
     let other = add(&app, &session, &heap, "Another").await?;
-    patch_item(&app, &session, &heap, &key, json!({ "state": "done" })).await?;
+    app.edit_item(&session, &heap, &key, json!({ "state": "done" })).await?;
     app.set_heap_archived(&heap, true).await?;
-    let in_archived = send(&app, &session, &heap, &other, json!({ "reach": "one" })).await?;
+    let in_archived = app
+        .send_turn(&session, &heap, &other, json!({ "reach": "one" }))
+        .await?;
     app.set_heap_archived(&heap, false).await?;
 
     // Act
-    let closed = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    let closed = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
 
     // Assert
     expect_that!(closed.status, eq(StatusCode::CONFLICT));
@@ -184,26 +136,30 @@ async fn the_line_is_bounded_and_blank_means_none() -> Result<()> {
     let (app, session, heap, key) = note().await?;
 
     // Act
-    let too_long = send(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "reach": "one", "line": "x".repeat(2_001) }),
-    )
-    .await?;
-    let unknown_reach = send(&app, &session, &heap, &key, json!({ "reach": "far" })).await?;
-    let unknown_field = send(&app, &session, &heap, &key, json!({ "reach": "one", "stage": "done" })).await?;
-    let at_the_limit = send(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "reach": "one", "line": format!("{}\nsecond line", "x".repeat(1_900)) }),
-    )
-    .await?;
-    take_back(&app, &session, &heap, &key).await?;
-    let blank = send(&app, &session, &heap, &key, json!({ "reach": "one", "line": " \n " })).await?;
+    let too_long = app
+        .send_turn(
+            &session,
+            &heap,
+            &key,
+            json!({ "reach": "one", "line": "x".repeat(2_001) }),
+        )
+        .await?;
+    let unknown_reach = app.send_turn(&session, &heap, &key, json!({ "reach": "far" })).await?;
+    let unknown_field = app
+        .send_turn(&session, &heap, &key, json!({ "reach": "one", "stage": "done" }))
+        .await?;
+    let at_the_limit = app
+        .send_turn(
+            &session,
+            &heap,
+            &key,
+            json!({ "reach": "one", "line": format!("{}\nsecond line", "x".repeat(1_900)) }),
+        )
+        .await?;
+    app.take_back(&session, &heap, &key).await?;
+    let blank = app
+        .send_turn(&session, &heap, &key, json!({ "reach": "one", "line": " \n " }))
+        .await?;
 
     // Assert
     expect_that!(too_long.status, eq(StatusCode::UNPROCESSABLE_ENTITY));
@@ -228,12 +184,12 @@ async fn the_line_is_bounded_and_blank_means_none() -> Result<()> {
 async fn taking_back_ends_the_turn_and_a_second_take_back_is_a_no_op() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
     let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
-    let taken = take_back(&app, &session, &heap, &key).await?;
-    let again = take_back(&app, &session, &heap, &key).await?;
+    let taken = app.take_back(&session, &heap, &key).await?;
+    let again = app.take_back(&session, &heap, &key).await?;
     let entries = app.audit_entries(before["id"].as_str().context("no id")?).await?;
 
     // Assert
@@ -262,15 +218,21 @@ async fn starting_and_closing_take_the_turn_back_but_blocking_and_editing_do_not
         .as_str()
         .context("no id")?
         .to_owned();
-    send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
 
     // Act
-    let blocked = patch_item(&app, &session, &heap, &key, json!({ "state": "blocked" })).await?;
-    let unblocked = patch_item(&app, &session, &heap, &key, json!({ "state": "open" })).await?;
-    let renamed = patch_item(&app, &session, &heap, &key, json!({ "title": "Rotate all the certs" })).await?;
-    let started = patch_item(&app, &session, &heap, &key, json!({ "state": "in_progress" })).await?;
-    send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
-    let closed = patch_item(&app, &session, &heap, &key, json!({ "state": "done" })).await?;
+    let blocked = app
+        .edit_item(&session, &heap, &key, json!({ "state": "blocked" }))
+        .await?;
+    let unblocked = app.edit_item(&session, &heap, &key, json!({ "state": "open" })).await?;
+    let renamed = app
+        .edit_item(&session, &heap, &key, json!({ "title": "Rotate all the certs" }))
+        .await?;
+    let started = app
+        .edit_item(&session, &heap, &key, json!({ "state": "in_progress" }))
+        .await?;
+    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
+    let closed = app.edit_item(&session, &heap, &key, json!({ "state": "done" })).await?;
     let entries = app.audit_entries(&id).await?;
 
     // Assert
@@ -306,11 +268,11 @@ async fn starting_and_closing_take_the_turn_back_but_blocking_and_editing_do_not
 async fn reopening_finds_no_turn() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
-    patch_item(&app, &session, &heap, &key, json!({ "state": "done" })).await?;
+    app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
+    app.edit_item(&session, &heap, &key, json!({ "state": "done" })).await?;
 
     // Act
-    let reopened = patch_item(&app, &session, &heap, &key, json!({ "state": "open" })).await?;
+    let reopened = app.edit_item(&session, &heap, &key, json!({ "state": "open" })).await?;
 
     // Assert
     expect_that!(reopened.status, eq(StatusCode::OK));
@@ -327,7 +289,7 @@ async fn a_task_added_in_a_prepare_heap_gets_a_turn_to_define_it() -> Result<()>
     let app = TestApp::start().await?;
     let (admin, heap) = app.register("admin@example.test").await?;
     app.accept_heap(&admin, &heap).await?;
-    set_prepare(&app, &admin, &heap, true).await?;
+    app.set_prepare(&admin, &heap, true).await?;
 
     // Act
     let created = app
@@ -444,7 +406,7 @@ async fn a_send_at_add_replaces_the_prepare_turn_and_no_send_keeps_it() -> Resul
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     app.accept_heap(&session, &heap).await?;
-    set_prepare(&app, &session, &heap, true).await?;
+    app.set_prepare(&session, &heap, true).await?;
 
     // Act
     let sent = app
@@ -528,7 +490,7 @@ async fn setting_agents_prepare_is_audited_with_before_and_after() -> Result<()>
     let (admin, heap) = app.register("admin@example.test").await?;
 
     // Act
-    set_prepare(&app, &admin, &heap, true).await?;
+    app.set_prepare(&admin, &heap, true).await?;
     let entries = app.audit_entries(&heap).await?;
 
     // Assert
@@ -551,8 +513,10 @@ async fn archiving_a_heap_takes_back_every_open_turn() -> Result<()> {
     let first = add(&app, &session, &heap, "Rotate the certs").await?;
     let second = add(&app, &session, &heap, "Second").await?;
     let third = add(&app, &session, &heap, "Third").await?;
-    send(&app, &session, &heap, &first, json!({ "reach": "one" })).await?;
-    send(&app, &session, &heap, &second, json!({ "reach": "all_the_way" })).await?;
+    app.send_turn(&session, &heap, &first, json!({ "reach": "one" }))
+        .await?;
+    app.send_turn(&session, &heap, &second, json!({ "reach": "all_the_way" }))
+        .await?;
     let second_id = app.get_item(&session, &heap, &second).await?["id"]
         .as_str()
         .context("no id")?
@@ -597,7 +561,7 @@ async fn taking_back_in_an_archived_heap_is_refused() -> Result<()> {
     app.set_heap_archived(&heap, true).await?;
 
     // Act
-    let taken = take_back(&app, &session, &heap, &key).await?;
+    let taken = app.take_back(&session, &heap, &key).await?;
 
     // Assert
     expect_that!(taken.status, eq(StatusCode::CONFLICT));
@@ -613,20 +577,22 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
     let waiting = add(&app, &session, &heap, "Waiting").await?;
     let without = add(&app, &session, &heap, "Without").await?;
     let closed = add(&app, &session, &heap, "Closed").await?;
-    send(&app, &session, &heap, &with, json!({ "reach": "one" })).await?;
-    send(&app, &session, &heap, &waiting, json!({ "reach": "one" })).await?;
+    app.send_turn(&session, &heap, &with, json!({ "reach": "one" })).await?;
+    app.send_turn(&session, &heap, &waiting, json!({ "reach": "one" }))
+        .await?;
     app.post(
         &session,
         &format!("{}/questions", app.item_path(&heap, &waiting).await?),
         json!({ "kind": "question", "text": "Which CA?" }),
     )
     .await?;
-    patch_item(&app, &session, &heap, &closed, json!({ "state": "done" })).await?;
+    app.edit_item(&session, &heap, &closed, json!({ "state": "done" }))
+        .await?;
 
     // Act
-    let with_row = listed(&app, &session, &heap, &with).await?;
-    let waiting_row = listed(&app, &session, &heap, &waiting).await?;
-    let without_row = listed(&app, &session, &heap, &without).await?;
+    let with_row = app.listed_item(&session, &heap, &with).await?;
+    let waiting_row = app.listed_item(&session, &heap, &waiting).await?;
+    let without_row = app.listed_item(&session, &heap, &without).await?;
     let closed_list = app
         .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
@@ -662,23 +628,18 @@ async fn the_goal_is_the_next_stable_state_of_the_item() -> Result<()> {
     // Arrange
     let (app, session, heap, note_key) = note().await?;
     let with_context = add(&app, &session, &heap, "With context").await?;
-    patch_item(&app, &session, &heap, &with_context, json!({ "stage": "with_context" })).await?;
+    app.edit_item(&session, &heap, &with_context, json!({ "stage": "with_context" }))
+        .await?;
     let task = add(&app, &session, &heap, "A task").await?;
-    patch_item(&app, &session, &heap, &task, json!({ "kind": "task" })).await?;
+    app.edit_item(&session, &heap, &task, json!({ "kind": "task" })).await?;
     let defined = add(&app, &session, &heap, "A defined task").await?;
-    patch_item(
-        &app,
-        &session,
-        &heap,
-        &defined,
-        json!({ "kind": "task", "stage": "defined" }),
-    )
-    .await?;
+    app.edit_item(&session, &heap, &defined, json!({ "kind": "task", "stage": "defined" }))
+        .await?;
 
     // Act
     let mut goals = Vec::new();
     for key in [&note_key, &with_context, &task, &defined] {
-        let sent = send(&app, &session, &heap, key, json!({ "reach": "one" })).await?;
+        let sent = app.send_turn(&session, &heap, key, json!({ "reach": "one" })).await?;
         goals.push(sent.body["turn"]["goal"].clone());
     }
 
@@ -708,7 +669,7 @@ async fn an_item_with_an_open_question_may_be_sent_and_stays_waiting() -> Result
     .await?;
 
     // Act
-    let waiting = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    let waiting = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
 
     // Assert
     expect_that!(waiting.status, eq(StatusCode::CREATED));
@@ -723,13 +684,15 @@ async fn an_item_with_an_open_question_may_be_sent_and_stays_waiting() -> Result
 async fn a_blocked_item_is_sent_and_its_turn_waits_until_it_is_unblocked() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let blocked = patch_item(&app, &session, &heap, &key, json!({ "state": "blocked" })).await?;
+    let blocked = app
+        .edit_item(&session, &heap, &key, json!({ "state": "blocked" }))
+        .await?;
 
     // Act
-    let sent = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    let sent = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
     let read = app.get_item(&session, &heap, &key).await?;
     let audit = audit_actions(&app, &read).await?;
-    patch_item(&app, &session, &heap, &key, json!({ "state": "open" })).await?;
+    app.edit_item(&session, &heap, &key, json!({ "state": "open" })).await?;
     let unblocked = app.get_item(&session, &heap, &key).await?;
 
     // Assert
@@ -790,7 +753,7 @@ async fn someone_outside_the_team_finds_nothing() -> Result<()> {
 /// Adds a task and returns its key.
 async fn add_task(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<String> {
     let key = add(app, session, heap, title).await?;
-    patch_item(app, session, heap, &key, json!({ "kind": "task" })).await?;
+    app.edit_item(session, heap, &key, json!({ "kind": "task" })).await?;
     Ok(key)
 }
 
@@ -827,14 +790,9 @@ async fn a_note_as_written_may_be_sent_straight_to_defined_in_one_turn() -> Resu
     let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
-    let sent = send(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "reach": "one", "goal": "defined" }),
-    )
-    .await?;
+    let sent = app
+        .send_turn(&session, &heap, &key, json!({ "reach": "one", "goal": "defined" }))
+        .await?;
     let entries = app.audit_entries(before["id"].as_str().context("no id")?).await?;
 
     // Assert
@@ -854,14 +812,14 @@ async fn all_the_way_on_a_note_as_written_opens_one_turn_at_defined() -> Result<
     let (app, session, heap, key) = note().await?;
 
     // Act
-    let defined = send(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "reach": "all_the_way", "goal": "defined" }),
-    )
-    .await?;
+    let defined = app
+        .send_turn(
+            &session,
+            &heap,
+            &key,
+            json!({ "reach": "all_the_way", "goal": "defined" }),
+        )
+        .await?;
 
     // Assert
     expect_that!(defined.status, eq(StatusCode::CREATED));
@@ -877,7 +835,7 @@ async fn one_turn_on_a_note_as_written_with_no_goal_opens_at_with_context() -> R
     let (app, session, heap, key) = note().await?;
 
     // Act
-    let sent = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
+    let sent = app.send_turn(&session, &heap, &key, json!({ "reach": "one" })).await?;
 
     // Assert
     expect_that!(sent.status, eq(StatusCode::CREATED));
@@ -891,25 +849,21 @@ async fn the_default_goal_may_be_sent_with_either_reach() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
     let with_context = add(&app, &session, &heap, "With context").await?;
-    patch_item(&app, &session, &heap, &with_context, json!({ "stage": "with_context" })).await?;
+    app.edit_item(&session, &heap, &with_context, json!({ "stage": "with_context" }))
+        .await?;
 
     // Act
-    let one = send(
-        &app,
-        &session,
-        &heap,
-        &key,
-        json!({ "reach": "one", "goal": "with_context" }),
-    )
-    .await?;
-    let all = send(
-        &app,
-        &session,
-        &heap,
-        &with_context,
-        json!({ "reach": "all_the_way", "goal": "defined" }),
-    )
-    .await?;
+    let one = app
+        .send_turn(&session, &heap, &key, json!({ "reach": "one", "goal": "with_context" }))
+        .await?;
+    let all = app
+        .send_turn(
+            &session,
+            &heap,
+            &with_context,
+            json!({ "reach": "all_the_way", "goal": "defined" }),
+        )
+        .await?;
 
     // Assert
     expect_that!(one.status, eq(StatusCode::CREATED));
@@ -925,21 +879,28 @@ async fn a_goal_the_item_cannot_go_to_is_refused_and_an_unknown_one_is_unknown()
     // Arrange
     let (app, session, heap, key) = note().await?;
     let with_context = add(&app, &session, &heap, "With context").await?;
-    patch_item(&app, &session, &heap, &with_context, json!({ "stage": "with_context" })).await?;
+    app.edit_item(&session, &heap, &with_context, json!({ "stage": "with_context" }))
+        .await?;
     let task = add_task(&app, &session, &heap, "A task").await?;
 
     // Act
-    let done_on_note = send(&app, &session, &heap, &key, json!({ "reach": "one", "goal": "done" })).await?;
-    let earlier = send(
-        &app,
-        &session,
-        &heap,
-        &with_context,
-        json!({ "reach": "one", "goal": "with_context" }),
-    )
-    .await?;
-    let done_on_task = send(&app, &session, &heap, &task, json!({ "reach": "one", "goal": "done" })).await?;
-    let unknown = send(&app, &session, &heap, &key, json!({ "reach": "one", "goal": "far" })).await?;
+    let done_on_note = app
+        .send_turn(&session, &heap, &key, json!({ "reach": "one", "goal": "done" }))
+        .await?;
+    let earlier = app
+        .send_turn(
+            &session,
+            &heap,
+            &with_context,
+            json!({ "reach": "one", "goal": "with_context" }),
+        )
+        .await?;
+    let done_on_task = app
+        .send_turn(&session, &heap, &task, json!({ "reach": "one", "goal": "done" }))
+        .await?;
+    let unknown = app
+        .send_turn(&session, &heap, &key, json!({ "reach": "one", "goal": "far" }))
+        .await?;
 
     // Assert
     for refused in [&done_on_note, &earlier, &done_on_task] {
@@ -998,7 +959,7 @@ async fn a_task_added_with_steps_in_a_preparing_heap_has_the_prepare_turn_and_th
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     app.accept_heap(&session, &heap).await?;
-    set_prepare(&app, &session, &heap, true)
+    app.set_prepare(&session, &heap, true)
         .await?
         .ensure(StatusCode::OK, "prepare")?;
 

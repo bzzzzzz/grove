@@ -3,6 +3,9 @@
 //! Each test binary uses a different part of the harness, so unused items are expected.
 #![allow(dead_code)]
 
+mod held;
+mod ops;
+mod people;
 mod world;
 
 use std::sync::Arc;
@@ -21,8 +24,14 @@ use service::{Clock, RandomSource, Services, Settings, SystemRandom};
 use store::{ConnectionTrait, DatabaseConnection, Statement};
 use tower::ServiceExt;
 use upheap_testing::{ManualClock, ScriptedKeys};
-#[allow(unused_imports)] // Not every test file uses it.
-pub use world::{World, world};
+// Not every test file uses all of these.
+#[allow(unused_imports)]
+pub use {
+    held::{Held, held},
+    ops::{id_of, question, texts},
+    people::{TwoHeaps, TwoPeople, two_heaps, two_people},
+    world::{World, world},
+};
 
 /// The header every write from the app carries.
 pub const CSRF: (&str, &str) = ("x-csrf-protection", "1");
@@ -349,7 +358,7 @@ impl TestApp {
         self.post(
             session,
             &format!("{}/tags", self.heap_url(heap).await?),
-            serde_json::json!({ "name": name }),
+            json!({ "name": name }),
         )
         .await
     }
@@ -433,7 +442,7 @@ impl TestApp {
     /// their IDs. Personal teams take no members, so tests that share a heap use one of these.
     pub async fn shared_heap(&self, session: &str) -> Result<(String, String)> {
         let team = self
-            .post(session, "/api/v1/teams", serde_json::json!({ "name": "Shared" }))
+            .post(session, "/api/v1/teams", json!({ "name": "Shared" }))
             .await?
             .ensure(StatusCode::CREATED, "create team")?;
         let slug = team.body["slug"].as_str().context("team has no slug")?;
@@ -441,7 +450,7 @@ impl TestApp {
             .post(
                 session,
                 &format!("/api/v1/teams/{slug}/heaps"),
-                serde_json::json!({ "name": "Shared" }),
+                json!({ "name": "Shared" }),
             )
             .await?
             .ensure(StatusCode::CREATED, "create heap")?;
@@ -456,7 +465,7 @@ impl TestApp {
         let url = self.heap_url(beside).await?;
         let team = url.split("/heaps/").next().context("heap url")?;
         let heap = self
-            .post(session, &format!("{team}/heaps"), serde_json::json!({ "name": name }))
+            .post(session, &format!("{team}/heaps"), json!({ "name": name }))
             .await?
             .ensure(StatusCode::CREATED, "create heap")?;
         Ok(heap.body["id"].as_str().context("heap has no id")?.to_owned())
@@ -465,8 +474,7 @@ impl TestApp {
     /// `PUT …/priority` on the heap with `heap_id`, as the user of `session`.
     pub async fn set_priority(&self, session: &str, heap_id: &str, priority: i64) -> Result<TestResponse> {
         let path = format!("{}/priority", self.heap_url(heap_id).await?);
-        self.put(session, &path, serde_json::json!({ "priority": priority }))
-            .await
+        self.put(session, &path, json!({ "priority": priority })).await
     }
 
     /// `PUT …/default` on the heap with `heap_id`, as the user of `session`.
@@ -758,23 +766,12 @@ pub fn allowed_actions(value: &Value) -> Vec<&str> {
 
 /// The actions of the entries of a history, in its order.
 pub fn history_actions(log: &Value) -> Vec<&str> {
-    log["entries"]
-        .as_array()
-        .map(|entries| entries.iter().filter_map(|e| e["action"].as_str()).collect())
-        .unwrap_or_default()
+    texts(&log["entries"], "/action")
 }
 
 /// The titles of one group of a heap's list.
 pub fn titles(group: &Value) -> Vec<String> {
-    group
-        .as_array()
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|entry| entry["item"]["title"].as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    texts(group, "/item/title").into_iter().map(str::to_owned).collect()
 }
 
 pub fn key_of(item: &Value) -> &str {
@@ -783,19 +780,15 @@ pub fn key_of(item: &Value) -> &str {
 
 /// The names of the tags in `field`.
 pub fn names<'a>(list: &'a Value, field: &str) -> Vec<&'a str> {
-    list[field]
-        .as_array()
-        .map(|tags| tags.iter().filter_map(|t| t["name"].as_str()).collect())
-        .unwrap_or_default()
+    texts(&list[field], "/name")
 }
 
 /// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
 pub async fn note() -> Result<(TestApp, String, String, String)> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
-    let item = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
+    let key = app
+        .new_item_key(&session, &heap, json!({ "title": "Rotate the certs" }))
         .await?;
-    let key = item["key"].as_str().context("no key")?.to_owned();
     Ok((app, session, heap, key))
 }
