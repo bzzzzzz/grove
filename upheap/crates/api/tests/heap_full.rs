@@ -53,8 +53,7 @@ impl World {
 
     async fn close(&self, item: &Value) -> Result<()> {
         let url = self.app.item_url(id(item)).await?;
-        let closed = self
-            .app
+        self.app
             .send_with(
                 Method::PATCH,
                 &url,
@@ -62,14 +61,14 @@ impl World {
                 Some(json!({ "state": "done" })),
                 &[CSRF, ("if-match", &item["version"].to_string())],
             )
-            .await?;
-        anyhow::ensure!(closed.status == StatusCode::OK, "close failed: {}", closed.body);
+            .await?
+            .ensure(StatusCode::OK, "close")?;
         Ok(())
     }
 
     async fn reopen(&self, item: &Value) -> Result<TestResponse> {
         let url = self.app.item_url(id(item)).await?;
-        let current = self.app.send(Method::GET, &url, Some(&self.session), None).await?;
+        let current = self.app.get(&self.session, &url).await?;
         self.app
             .send_with(
                 Method::POST,
@@ -83,7 +82,7 @@ impl World {
 
     async fn move_to(&self, item: &Value, heap: &str) -> Result<TestResponse> {
         let url = self.app.item_url(id(item)).await?;
-        let current = self.app.send(Method::GET, &url, Some(&self.session), None).await?;
+        let current = self.app.get(&self.session, &url).await?;
         self.app
             .send_with(
                 Method::POST,
@@ -144,10 +143,7 @@ async fn moving_into_a_full_heap_is_refused_and_the_item_stays() -> Result<()> {
 
     // Act
     let refused = w.move_to(&item, &target).await?;
-    let read = w
-        .app
-        .send(Method::GET, &w.app.item_url(id(&item)).await?, Some(&w.session), None)
-        .await?;
+    let read = w.app.get(&w.session, &w.app.item_url(id(&item)).await?).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));

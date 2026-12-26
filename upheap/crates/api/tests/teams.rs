@@ -11,24 +11,14 @@ use serde_json::{Value, json};
 
 async fn create_team(app: &TestApp, session: &str, name: &str) -> Result<Value> {
     let created = app
-        .send(
-            Method::POST,
-            "/api/v1/teams",
-            Some(session),
-            Some(json!({ "name": name })),
-        )
-        .await?;
-    anyhow::ensure!(
-        created.status == StatusCode::CREATED,
-        "create team failed: {}",
-        created.body
-    );
+        .post(session, "/api/v1/teams", json!({ "name": name }))
+        .await?
+        .ensure(StatusCode::CREATED, "create team")?;
     Ok(created.body)
 }
 
 async fn get_team(app: &TestApp, session: &str, team: &str) -> Result<TestResponse> {
-    app.send(Method::GET, &app.team_url(&team).await?, Some(session), None)
-        .await
+    app.get(session, &app.team_url(&team).await?).await
 }
 
 #[gtest]
@@ -40,7 +30,7 @@ async fn a_new_team_has_a_root_heap() -> Result<()> {
 
     // Act
     let team = create_team(&app, &session, "  Platform  ").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
 
     // Assert
     expect_that!(team["name"], eq(&json!("Platform")));
@@ -92,12 +82,7 @@ async fn renaming_a_team_renames_its_root_heap_and_a_taken_slug_gets_a_suffix() 
         .context("no root")?
         .to_owned();
     let child = app
-        .send(
-            Method::POST,
-            &format!("{path}/heaps"),
-            Some(&ada),
-            Some(json!({ "name": "Infra" })),
-        )
+        .post(&ada, &format!("{path}/heaps"), json!({ "name": "Infra" }))
         .await?;
     anyhow::ensure!(child.status == StatusCode::CREATED, "child: {}", child.body);
 
@@ -183,7 +168,7 @@ async fn changing_the_display_name_shows_in_every_team() -> Result<()> {
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
     create_team(&app, &ada, "Platform").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+    let me = app.get(&ada, "/api/v1/me").await?;
     let version = me.body["user"]["version"].clone();
     let ada_id = app.user_id(&ada).await?;
 
@@ -261,7 +246,7 @@ async fn a_field_the_team_requests_do_not_have_is_refused() -> Result<()> {
         )
         .await?;
     let after = get_team(&app, &admin, &id).await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&admin), None).await?;
+    let me = app.get(&admin, "/api/v1/me").await?;
 
     // Assert
     expect_that!(new_team.status, eq(StatusCode::BAD_REQUEST));
@@ -281,7 +266,7 @@ async fn a_field_the_profile_patch_does_not_have_is_refused_and_nothing_is_saved
     // Arrange
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+    let me = app.get(&ada, "/api/v1/me").await?;
     let version = me.body["user"]["version"].clone();
 
     // Act
@@ -293,7 +278,7 @@ async fn a_field_the_profile_patch_does_not_have_is_refused_and_nothing_is_saved
             json!({ "display_name": "Countess", "nickname": "Countess" }),
         )
         .await?;
-    let after = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+    let after = app.get(&ada, "/api/v1/me").await?;
 
     // Assert
     expect_that!(changed.status, eq(StatusCode::BAD_REQUEST));

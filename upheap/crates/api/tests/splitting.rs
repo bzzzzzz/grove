@@ -30,8 +30,10 @@ impl World {
             )
             .await?;
         let key = note["key"].as_str().context("key")?;
-        let set = self.edit(key, json!({ "stage": "with_context" })).await?;
-        anyhow::ensure!(set.status == StatusCode::OK, "stage failed: {}", set.body);
+        let set = self
+            .edit(key, json!({ "stage": "with_context" }))
+            .await?
+            .ensure(StatusCode::OK, "stage")?;
         Ok(set.body)
     }
 
@@ -64,9 +66,7 @@ impl World {
         if let (Value::Object(body), Value::Object(extra)) = (&mut body, extra) {
             body.extend(extra);
         }
-        self.app
-            .send(Method::POST, &self.items_path().await?, Some(&self.session), Some(body))
-            .await
+        self.app.post(&self.session, &self.items_path().await?, body).await
     }
 
     /// Makes a task from `note` in `run` with a context, and returns the response.
@@ -97,12 +97,7 @@ impl World {
 
     async fn became(&self, key: &str) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
-                &format!("{}/became", self.item_path(key).await?),
-                Some(&self.session),
-                None,
-            )
+            .post_empty(&self.session, &format!("{}/became", self.item_path(key).await?))
             .await
     }
 
@@ -118,11 +113,10 @@ impl World {
 
     async fn reached(&self, run: &str) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
+            .post(
+                &self.session,
                 &format!("/api/v1/work/runs/{run}/reached"),
-                Some(&self.session),
-                Some(json!({ "result": "Done" })),
+                json!({ "result": "Done" }),
             )
             .await
     }
@@ -184,12 +178,7 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
     expect_that!(runs.iter().any(|(_, run)| run.is_some()), eq(true));
     let queue = w
         .app
-        .send(
-            Method::GET,
-            &format!("/api/v1/work/next?heaps={}", w.heap_ref),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
         .await?;
     expect_that!(queue.body["item"], eq(&Value::Null));
 
@@ -230,11 +219,12 @@ async fn split_and_became(reach: &str) -> Result<(World, Value, Value, Value, Va
                 "description": "Done when: they fire.",
             })),
         )
-        .await?;
-    anyhow::ensure!(c.status == StatusCode::CREATED, "follow-up failed: {}", c.body);
+        .await?
+        .ensure(StatusCode::CREATED, "follow-up")?;
     w.add_step_in_run(&run, key_of(&c.body)).await?;
-    let became = w.became_in_run(&run, key_of(&note)).await?;
-    anyhow::ensure!(became.status == StatusCode::OK, "became failed: {}", became.body);
+    w.became_in_run(&run, key_of(&note))
+        .await?
+        .ensure(StatusCode::OK, "became")?;
     Ok((w, note, a.body, b.body, c.body))
 }
 
@@ -257,7 +247,7 @@ async fn a_note_sent_all_the_way_passes_its_turn_to_the_tasks_split_from_it() ->
 
     // Assert: B is blocked, so A is next.
     let next_path = format!("/api/v1/work/next?heaps={}", w.heap_ref);
-    let next = w.app.send(Method::GET, &next_path, Some(&w.session), None).await?;
+    let next = w.app.get(&w.session, &next_path).await?;
     expect_that!(next.body["item"]["key"], eq(&a["key"]));
 
     // Act: the person closes A as done.
@@ -268,7 +258,7 @@ async fn a_note_sent_all_the_way_passes_its_turn_to_the_tasks_split_from_it() ->
     let b_now = w.get(key_of(&b)).await?;
     expect_that!(b_now["state"], eq(&json!("open")));
     expect_that!(b_now["turn"]["reach"], eq(&json!("all_the_way")));
-    let next = w.app.send(Method::GET, &next_path, Some(&w.session), None).await?;
+    let next = w.app.get(&w.session, &next_path).await?;
     expect_that!(next.body["item"]["key"], eq(&b["key"]));
     Ok(())
 }
@@ -312,11 +302,13 @@ async fn a_split_task_s_turn_to_done_stays_open_through_became() -> Result<()> {
     let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
     let a = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
     w.add_step_in_run(&run, key_of(&a.body)).await?;
-    let defined = w.edit(key_of(&a.body), json!({ "stage": "defined" })).await?;
-    anyhow::ensure!(defined.status == StatusCode::OK, "stage failed: {}", defined.body);
+    w.edit(key_of(&a.body), json!({ "stage": "defined" }))
+        .await?
+        .ensure(StatusCode::OK, "stage")?;
     w.send_turn(key_of(&a.body)).await?;
-    let lowered = w.edit(key_of(&a.body), json!({ "stage": "with_context" })).await?;
-    anyhow::ensure!(lowered.status == StatusCode::OK, "stage failed: {}", lowered.body);
+    w.edit(key_of(&a.body), json!({ "stage": "with_context" }))
+        .await?
+        .ensure(StatusCode::OK, "stage")?;
 
     // Act
     let became = w.became_in_run(&run, key_of(&note)).await?;
@@ -337,8 +329,9 @@ async fn a_split_task_the_person_started_gets_no_turn() -> Result<()> {
     let (note, run) = w.note_in_a_run_reaching("critical", "all_the_way").await?;
     let a = w.split_in_run(&run, &note, "Rotate staging", json!({})).await?;
     w.add_step_in_run(&run, key_of(&a.body)).await?;
-    let started = w.edit(key_of(&a.body), json!({ "state": "in_progress" })).await?;
-    anyhow::ensure!(started.status == StatusCode::OK, "start failed: {}", started.body);
+    w.edit(key_of(&a.body), json!({ "state": "in_progress" }))
+        .await?
+        .ensure(StatusCode::OK, "start")?;
 
     // Act
     let became = w.became_in_run(&run, key_of(&note)).await?;
@@ -458,12 +451,7 @@ async fn the_closed_list_carries_what_a_note_became() -> Result<()> {
     // Act
     let closed = w
         .app
-        .send(
-            Method::GET,
-            &format!("{}/closed", w.items_path().await?),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("{}/closed", w.items_path().await?))
         .await?;
 
     // Assert
@@ -647,14 +635,13 @@ async fn a_person_splits_only_an_open_note_of_the_same_heap() -> Result<()> {
         .await?;
     let stranger = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &w.items_path().await?,
-            Some(&w.session),
-            Some(json!({
+            json!({
                 "title": "From nowhere", "need": "idea",
                 "origin": { "item_id": "018f0000-0000-7000-8000-000000000000", "age": "new" },
-            })),
+            }),
         )
         .await?;
     let fresh = w
@@ -693,14 +680,13 @@ async fn an_origin_in_another_heap_is_refused() -> Result<()> {
     // Act
     let made = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{}/items", w.app.heap_url(&other).await?),
-            Some(&w.session),
-            Some(json!({
+            json!({
                 "title": "Elsewhere", "need": "idea",
                 "origin": { "item_id": id(&note), "age": "keep" },
-            })),
+            }),
         )
         .await?;
 
@@ -729,17 +715,16 @@ async fn a_patch_cannot_close_a_note_as_became() -> Result<()> {
 
 async fn set_prepare(w: &World) -> Result<()> {
     let path = w.app.heap_url(&w.heap).await?;
-    let heap = w.app.send(Method::GET, &path, Some(&w.session), None).await?;
-    let set = w
-        .app
+    let heap = w.app.get(&w.session, &path).await?;
+    w.app
         .patch(
             &w.session,
             &path,
             &heap.body["version"],
             json!({ "agents_prepare": true }),
         )
-        .await?;
-    anyhow::ensure!(set.status == StatusCode::OK, "prepare failed: {}", set.body);
+        .await?
+        .ensure(StatusCode::OK, "prepare")?;
     Ok(())
 }
 
@@ -830,16 +815,14 @@ async fn a_run_tried_again_blocks_on_a_task_the_failed_run_of_its_turn_made() ->
     let w = world().await?;
     let (note, first) = w.note_in_a_run("expected").await?;
     let made = w.split_in_run(&first, &note, "Rotate staging", json!({})).await?.body;
-    let failed = w
-        .app
-        .send(
-            Method::POST,
+    w.app
+        .post(
+            &w.session,
             &format!("/api/v1/work/runs/{first}/finish"),
-            Some(&w.session),
-            Some(json!({ "failure": "The tool crashed" })),
+            json!({ "failure": "The tool crashed" }),
         )
-        .await?;
-    anyhow::ensure!(failed.status == StatusCode::OK, "finish failed: {}", failed.body);
+        .await?
+        .ensure(StatusCode::OK, "finish")?;
     let second = w.claimed().await?;
 
     // Act
@@ -888,16 +871,14 @@ async fn a_run_tried_again_adds_steps_to_the_tasks_the_failed_run_of_its_turn_sp
     let w = world().await?;
     let (note, first) = w.note_in_a_run("expected").await?;
     let made = w.split_in_run(&first, &note, "Rotate staging", json!({})).await?.body;
-    let failed = w
-        .app
-        .send(
-            Method::POST,
+    w.app
+        .post(
+            &w.session,
             &format!("/api/v1/work/runs/{first}/finish"),
-            Some(&w.session),
-            Some(json!({ "failure": "The tool crashed" })),
+            json!({ "failure": "The tool crashed" }),
         )
-        .await?;
-    anyhow::ensure!(failed.status == StatusCode::OK, "finish failed: {}", failed.body);
+        .await?
+        .ensure(StatusCode::OK, "finish")?;
     let second = w.claimed().await?;
 
     // Act
@@ -925,8 +906,8 @@ async fn became_ends_the_prepare_turn_of_a_task_the_person_split_and_passes_the_
             "Rotate staging",
             json!({ "description": "Done when: it works." }),
         )
-        .await?;
-    anyhow::ensure!(task.status == StatusCode::CREATED, "split failed: {}", task.body);
+        .await?
+        .ensure(StatusCode::CREATED, "split")?;
     expect_that!(task.body["turn"]["goal"], eq(&json!("defined")));
     w.add_step_in_run(&run, key_of(&task.body)).await?;
 
@@ -961,8 +942,8 @@ async fn became_ends_the_prepare_turn_of_a_task_the_person_split_from_a_note_sen
             "Rotate staging",
             json!({ "description": "Done when: it works." }),
         )
-        .await?;
-    anyhow::ensure!(task.status == StatusCode::CREATED, "split failed: {}", task.body);
+        .await?
+        .ensure(StatusCode::CREATED, "split")?;
     w.add_step_in_run(&run, key_of(&task.body)).await?;
 
     // Act
@@ -1016,11 +997,10 @@ impl World {
 
     async fn to_step(&self, note: &Value, task: &Value) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
+            .post(
+                &self.session,
                 &format!("{}/to-step", self.item_path(key_of(note)).await?),
-                Some(&self.session),
-                Some(json!({ "task_id": id(task) })),
+                json!({ "task_id": id(task) }),
             )
             .await
     }
@@ -1036,16 +1016,14 @@ impl World {
     }
 
     async fn ask(&self, key: &str) -> Result<()> {
-        let asked = self
-            .app
-            .send(
-                Method::POST,
+        self.app
+            .post(
+                &self.session,
                 &format!("{}/questions", self.item_path(key).await?),
-                Some(&self.session),
-                Some(json!({ "kind": "question", "text": "Which CA?" })),
+                json!({ "kind": "question", "text": "Which CA?" }),
             )
-            .await?;
-        anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+            .await?
+            .ensure(StatusCode::CREATED, "ask")?;
         Ok(())
     }
 }
@@ -1058,11 +1036,10 @@ async fn a_person_makes_a_note_a_step_of_a_task() -> Result<()> {
     let note = w.add_note("Certs are a mess", "expected").await?;
     let task = w.task("Rotate the certs").await?;
     w.app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{}/steps", w.item_path(key_of(&task)).await?),
-            Some(&w.session),
-            Some(json!({ "title": "Order it" })),
+            json!({ "title": "Order it" }),
         )
         .await?;
     w.send_turn(key_of(&note)).await?;
@@ -1180,12 +1157,7 @@ async fn the_closed_list_and_the_step_carry_where_a_note_became_a_step() -> Resu
     // Act
     let closed = w
         .app
-        .send(
-            Method::GET,
-            &format!("{}/closed", w.items_path().await?),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("{}/closed", w.items_path().await?))
         .await?;
 
     // Assert
@@ -1195,10 +1167,7 @@ async fn the_closed_list_and_the_step_carry_where_a_note_became_a_step() -> Resu
         eq(&json!("Rotate the certs"))
     );
     // A list row doesn't carry them.
-    let ranked = w
-        .app
-        .send(Method::GET, &w.items_path().await?, Some(&w.session), None)
-        .await?;
+    let ranked = w.app.get(&w.session, &w.items_path().await?).await?;
     expect_that!(ranked.body["items"][0]["became_steps"], eq(&Value::Null));
     Ok(())
 }
@@ -1305,11 +1274,10 @@ impl World {
     /// Makes a heap named `name` from `note` as the person, with a context, whatever the outcome.
     async fn make_heap_named(&self, note: &Value, name: &str) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
+            .post(
+                &self.session,
                 &self.heaps_path().await?,
-                Some(&self.session),
-                Some(json!({ "name": name, "context": "A move.", "origin_id": id(note) })),
+                json!({ "name": name, "context": "A move.", "origin_id": id(note) }),
             )
             .await
     }
@@ -1320,8 +1288,10 @@ impl World {
 
     /// Makes a heap from `note` as the person, and returns it.
     async fn made_heap(&self, note: &Value, name: &str) -> Result<Value> {
-        let made = self.make_heap_named(note, name).await?;
-        anyhow::ensure!(made.status == StatusCode::CREATED, "make heap failed: {}", made.body);
+        let made = self
+            .make_heap_named(note, name)
+            .await?
+            .ensure(StatusCode::CREATED, "make heap")?;
         Ok(made.body)
     }
 
@@ -1343,25 +1313,18 @@ impl World {
         let path = format!("{}/items", self.made_path(heap).await?);
         match run {
             Some(run) => self.in_run(run, Method::POST, &path, Some(body)).await,
-            None => {
-                self.app
-                    .send(Method::POST, &path, Some(&self.session), Some(body))
-                    .await
-            }
+            None => self.app.post(&self.session, &path, body).await,
         }
     }
 
     async fn get_heap(&self, heap: &Value) -> Result<Value> {
-        let read = self
-            .app
-            .send(Method::GET, &self.made_path(heap).await?, Some(&self.session), None)
-            .await?;
+        let read = self.app.get(&self.session, &self.made_path(heap).await?).await?;
         Ok(read.body)
     }
 
     async fn get_in(&self, heap: &Value, key: &str) -> Result<Value> {
         let path = format!("{}/items/{key}", self.made_path(heap).await?);
-        Ok(self.app.send(Method::GET, &path, Some(&self.session), None).await?.body)
+        Ok(self.app.get(&self.session, &path).await?.body)
     }
 
     /// Makes a heap in `run` from `origin` (none when null) with the fields of `body`.
@@ -1448,15 +1411,14 @@ async fn items_are_added_from_the_note_to_its_heap_and_to_no_other() -> Result<(
         .await?;
     let into_unrelated = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{}/items", w.app.heap_url(&unrelated).await?),
-            Some(&w.session),
-            Some(json!({
+            json!({
                 "title": "Elsewhere",
                 "need": "expected",
                 "origin": { "item_id": id(&note), "age": "keep" },
-            })),
+            }),
         )
         .await?;
 
@@ -1485,12 +1447,7 @@ async fn a_person_closes_the_note_as_became_once_its_heap_has_items() -> Result<
     let became = w.became(key_of(&note)).await?;
     let closed = w
         .app
-        .send(
-            Method::GET,
-            &format!("{}/closed", w.items_path().await?),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("{}/closed", w.items_path().await?))
         .await?;
 
     // Assert: a heap with no items made nothing, then it counts.
@@ -1508,10 +1465,7 @@ async fn a_person_closes_the_note_as_became_once_its_heap_has_items() -> Result<
         eq(&json!("Blog move"))
     );
     // A list row doesn't carry them.
-    let ranked = w
-        .app
-        .send(Method::GET, &w.items_path().await?, Some(&w.session), None)
-        .await?;
+    let ranked = w.app.get(&w.session, &w.items_path().await?).await?;
     expect_that!(ranked.body["items"][0]["became_heaps"], eq(&Value::Null));
     Ok(())
 }
@@ -1566,11 +1520,10 @@ async fn a_runs_became_checks_the_heap_made_from_its_note_and_defines_its_tasks(
     let note = w.add_note("Move the blog", "expected").await?;
     let made = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &w.heaps_path().await?,
-            Some(&w.session),
-            Some(json!({ "name": "Blog move", "origin_id": id(&note) })),
+            json!({ "name": "Blog move", "origin_id": id(&note) }),
         )
         .await?;
     expect_that!(made.status, eq(StatusCode::CREATED));
@@ -1696,11 +1649,10 @@ async fn the_queue_takes_items_from_a_heap_made_from_a_note_in_a_named_heap() ->
         .await?;
     let sent = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{}/items/{}/turn", w.made_path(&heap).await?, key_of(&task.body)),
-            Some(&w.session),
-            Some(json!({ "reach": "one" })),
+            json!({ "reach": "one" }),
         )
         .await?;
     expect_that!(sent.status, eq(StatusCode::CREATED));
@@ -1708,21 +1660,11 @@ async fn the_queue_takes_items_from_a_heap_made_from_a_note_in_a_named_heap() ->
     // Act: only the note's heap is named.
     let next = w
         .app
-        .send(
-            Method::GET,
-            &format!("/api/v1/work/next?heaps={}", w.heap_ref),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("/api/v1/work/next?heaps={}", w.heap_ref))
         .await?;
     let claimed = w
         .app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(&w.session),
-            Some(json!({ "heaps": [w.heap_ref] })),
-        )
+        .post(&w.session, "/api/v1/work/runs", json!({ "heaps": [w.heap_ref] }))
         .await?;
 
     // Assert

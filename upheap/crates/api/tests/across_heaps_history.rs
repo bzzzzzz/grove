@@ -3,13 +3,13 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
 async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
-    let response = app.send(Method::GET, path, Some(session), None).await?;
+    let response = app.get(session, path).await?;
     anyhow::ensure!(response.status == StatusCode::OK, "{path} failed: {}", response.body);
     Ok(response.body)
 }
@@ -25,8 +25,8 @@ async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> R
             &item["version"],
             json!({ "state": "done" }),
         )
-        .await?;
-    anyhow::ensure!(saved.status == StatusCode::OK, "close failed: {}", saved.body);
+        .await?
+        .ensure(StatusCode::OK, "close")?;
     Ok(saved.body)
 }
 
@@ -129,9 +129,7 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     let first = get(&app, &session, "/api/v1/me/items/closed").await?;
     let cursor = first["next_cursor"].as_str().context("no cursor")?;
     let second = get(&app, &session, &format!("/api/v1/me/items/closed?cursor={cursor}")).await?;
-    let bad = app
-        .send(Method::GET, "/api/v1/me/items/closed?cursor=nope", Some(&session), None)
-        .await?;
+    let bad = app.get(&session, "/api/v1/me/items/closed?cursor=nope").await?;
 
     // Assert
     let titles = |page: &Value| -> Vec<String> { closed_rows(page).into_iter().map(|(_, title)| title).collect() };
@@ -189,7 +187,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
         "/api/v1/me/audit?team=bob",
         "/api/v1/me/audit?team=Not%20A%20Handle",
     ] {
-        let response = app.send(Method::GET, path, Some(&session), None).await?;
+        let response = app.get(&session, path).await?;
         expect_that!(response.status, eq(StatusCode::NOT_FOUND));
         expect_that!(response.body["code"], eq(&json!("not_found")));
     }

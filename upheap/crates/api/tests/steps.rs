@@ -16,15 +16,14 @@ async fn task() -> Result<(TestApp, String, String, String)> {
         .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
         .await?;
     let key = note["key"].as_str().context("no key")?.to_owned();
-    let made = app
-        .patch(
-            &session,
-            &app.item_url(note["id"].as_str().context("no id")?).await?,
-            &note["version"],
-            json!({ "kind": "task" }),
-        )
-        .await?;
-    anyhow::ensure!(made.status == StatusCode::OK, "make task failed: {}", made.body);
+    app.patch(
+        &session,
+        &app.item_url(note["id"].as_str().context("no id")?).await?,
+        &note["version"],
+        json!({ "kind": "task" }),
+    )
+    .await?
+    .ensure(StatusCode::OK, "make task")?;
     Ok((app, session, heap, key))
 }
 
@@ -35,13 +34,8 @@ fn item_path(heap: &str, key: &str, app: &TestApp) -> impl std::future::Future<O
 }
 
 async fn add(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    app.send(
-        Method::POST,
-        &format!("{}/steps", item_path(heap, key, app).await?),
-        Some(session),
-        Some(body),
-    )
-    .await
+    app.post(session, &format!("{}/steps", item_path(heap, key, app).await?), body)
+        .await
 }
 
 async fn edit(
@@ -63,9 +57,7 @@ async fn edit(
 }
 
 async fn get(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
-    let fetched = app
-        .send(Method::GET, &item_path(heap, key, app).await?, Some(session), None)
-        .await?;
+    let fetched = app.get(session, &item_path(heap, key, app).await?).await?;
     Ok(fetched.body)
 }
 
@@ -698,12 +690,7 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
 
     // Act
     let ranked = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
     let tasks = ranked.body["ranked"]
         .as_array()
@@ -738,12 +725,7 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
     )
     .await?;
     let closed = app
-        .send(
-            Method::GET,
-            &format!("{}/items/closed", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -847,12 +829,7 @@ async fn steps_on_a_note_are_refused_and_nothing_is_added() -> Result<()> {
         )
         .await?;
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -871,11 +848,10 @@ async fn an_edit_in_a_run_records_its_writer_and_run_and_a_tick_keeps_them() -> 
     let ada = added.body["steps"][0]["created_by"]["id"].clone();
     app.accept_heap(&session, &heap).await?;
     let sent = app
-        .send(
-            Method::POST,
+        .post(
+            &session,
             &format!("{}/turn", item_path(&heap, &key, &app).await?),
-            Some(&session),
-            Some(json!({ "reach": "one" })),
+            json!({ "reach": "one" }),
         )
         .await?;
     assert_that!(sent.status, eq(StatusCode::CREATED));
@@ -886,12 +862,7 @@ async fn an_edit_in_a_run_records_its_writer_and_run_and_a_tick_keeps_them() -> 
         .context("heap url")?
         .replace("/heaps/", "/");
     let claimed = app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(&session),
-            Some(json!({ "heaps": [heap_ref] })),
-        )
+        .post(&session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
         .await?;
     assert_that!(claimed.status, eq(StatusCode::CREATED));
     let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();

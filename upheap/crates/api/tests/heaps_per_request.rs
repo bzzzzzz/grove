@@ -5,7 +5,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -28,8 +28,9 @@ async fn world(priorities: [i64; 3]) -> Result<World> {
     let mut heaps = Vec::new();
     for (name, priority) in ["Aaa", "Bbb", "Ccc"].into_iter().zip(priorities) {
         let heap = app.child_heap(&session, &personal, name).await?;
-        let set = app.set_priority(&session, &heap, priority).await?;
-        anyhow::ensure!(set.status == StatusCode::OK, "priority failed: {}", set.body);
+        app.set_priority(&session, &heap, priority)
+            .await?
+            .ensure(StatusCode::OK, "priority")?;
         heaps.push(heap);
     }
     let heaps = <[String; 3]>::try_from(heaps).map_err(|_| anyhow::anyhow!("three heaps"))?;
@@ -48,12 +49,14 @@ impl World {
         let heap = json!({ "name": name, "parent_id": parent });
         let made = self
             .app
-            .send(Method::POST, &format!("{team}/heaps"), Some(&self.session), Some(heap))
-            .await?;
-        anyhow::ensure!(made.status == StatusCode::CREATED, "heap failed: {}", made.body);
+            .post(&self.session, &format!("{team}/heaps"), heap)
+            .await?
+            .ensure(StatusCode::CREATED, "heap")?;
         let child = made.body["id"].as_str().context("id")?;
-        let set = self.app.set_priority(&self.session, child, priority).await?;
-        anyhow::ensure!(set.status == StatusCode::OK, "priority failed: {}", set.body);
+        self.app
+            .set_priority(&self.session, child, priority)
+            .await?
+            .ensure(StatusCode::OK, "priority")?;
         Ok(child.to_owned())
     }
 
@@ -71,23 +74,16 @@ impl World {
     async fn ask(&self, item: &Value) -> Result<()> {
         let path = self.app.item_url(item["id"].as_str().context("id")?).await?;
         let question = json!({ "kind": "question", "text": "Which one?" });
-        let asked = self
-            .app
-            .send(
-                Method::POST,
-                &format!("{path}/questions"),
-                Some(&self.session),
-                Some(question),
-            )
-            .await?;
-        anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+        self.app
+            .post(&self.session, &format!("{path}/questions"), question)
+            .await?
+            .ensure(StatusCode::CREATED, "ask")?;
         Ok(())
     }
 }
 
 async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
-    let response = app.send(Method::GET, path, Some(session), None).await?;
-    anyhow::ensure!(response.status == StatusCode::OK, "get failed: {}", response.body);
+    let response = app.get(session, path).await?.ensure(StatusCode::OK, "get")?;
     Ok(response.body)
 }
 

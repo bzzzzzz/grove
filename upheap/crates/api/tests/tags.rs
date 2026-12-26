@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -33,20 +33,10 @@ async fn items_carry_their_tags_by_name() -> Result<()> {
         )
         .await?;
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
     let tags = app
-        .send(
-            Method::GET,
-            &format!("{}/tags", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/tags", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -120,11 +110,9 @@ async fn renaming_a_tag_renames_it_on_every_item() -> Result<()> {
         )
         .await?;
     let reloaded = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &app.item_url(item.body["id"].as_str().unwrap_or_default()).await?,
-            Some(&session),
-            None,
         )
         .await?;
 
@@ -234,12 +222,7 @@ async fn closed_items_keep_their_tags_until_reopened() -> Result<()> {
         .patch(&session, &path, &done.body["version"], json!({ "tag_ids": [] }))
         .await?;
     let closed = app
-        .send(
-            Method::GET,
-            &format!("{}/items/closed", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -315,12 +298,7 @@ async fn a_new_tag_gets_a_colour_a_given_one_is_kept_and_items_carry_it() -> Res
     let first = app.create_tag(&session, &heap, "infra").await?;
     let second = app.create_tag(&session, &heap, "ops").await?;
     let given = app
-        .send(
-            Method::POST,
-            &path,
-            Some(&session),
-            Some(json!({ "name": "docs", "color": "rose" })),
-        )
+        .post(&session, &path, json!({ "name": "docs", "color": "rose" }))
         .await?;
     let item = app
         .create_item(
@@ -350,12 +328,7 @@ async fn a_colour_outside_the_palette_is_refused() -> Result<()> {
 
     // Act
     let created = app
-        .send(
-            Method::POST,
-            &path,
-            Some(&session),
-            Some(json!({ "name": "ops", "color": "mauve" })),
-        )
+        .post(&session, &path, json!({ "name": "ops", "color": "mauve" }))
         .await?;
     let edited = app
         .patch(
@@ -393,12 +366,7 @@ async fn changing_a_colour_bumps_the_version_and_shows_in_the_history() -> Resul
     let (session, heap) = app.register("ada@example.test").await?;
     let path = format!("{}/tags", app.heap_url(&heap).await?);
     let tag = app
-        .send(
-            Method::POST,
-            &path,
-            Some(&session),
-            Some(json!({ "name": "infra", "color": "rose" })),
-        )
+        .post(&session, &path, json!({ "name": "infra", "color": "rose" }))
         .await?;
     let tag_id = tag.body["id"].as_str().unwrap_or_default();
 
@@ -420,11 +388,9 @@ async fn changing_a_colour_bumps_the_version_and_shows_in_the_history() -> Resul
         )
         .await?;
     let history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={tag_id}", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
 
@@ -456,12 +422,7 @@ async fn a_field_the_tag_requests_do_not_have_is_refused_and_nothing_is_saved() 
 
     // Act
     let created = app
-        .send(
-            Method::POST,
-            &tags,
-            Some(&session),
-            Some(json!({ "name": "ops", "shade": "dark" })),
-        )
+        .post(&session, &tags, json!({ "name": "ops", "shade": "dark" }))
         .await?;
     let renamed = app
         .patch(
@@ -471,7 +432,7 @@ async fn a_field_the_tag_requests_do_not_have_is_refused_and_nothing_is_saved() 
             json!({ "name": "platform", "shade": "dark" }),
         )
         .await?;
-    let listed = app.send(Method::GET, &tags, Some(&session), None).await?;
+    let listed = app.get(&session, &tags).await?;
 
     // Assert
     expect_that!(created.status, eq(StatusCode::BAD_REQUEST));

@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::Result;
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::json;
@@ -17,24 +17,12 @@ async fn a_new_item_must_say_how_much_it_is_needed() -> Result<()> {
     let items = format!("{}/items", app.heap_url(&heap).await?);
 
     // Act
-    let missing = app
-        .send(Method::POST, &items, Some(&session), Some(json!({ "title": "Task" })))
-        .await?;
+    let missing = app.post(&session, &items, json!({ "title": "Task" })).await?;
     let unknown = app
-        .send(
-            Method::POST,
-            &items,
-            Some(&session),
-            Some(json!({ "title": "Task", "need": "urgent" })),
-        )
+        .post(&session, &items, json!({ "title": "Task", "need": "urgent" }))
         .await?;
     let created = app
-        .send(
-            Method::POST,
-            &items,
-            Some(&session),
-            Some(json!({ "title": "Task", "need": "nice_to_have" })),
-        )
+        .post(&session, &items, json!({ "title": "Task", "need": "nice_to_have" }))
         .await?;
 
     // Assert
@@ -96,12 +84,7 @@ async fn a_critical_item_ranks_above_an_idea_and_says_why() -> Result<()> {
 
     // Act
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -133,12 +116,7 @@ async fn a_ranked_item_says_what_holds_it_back_and_the_first_one_says_nothing() 
 
     // Act
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -177,12 +155,7 @@ async fn the_first_item_listed_says_nothing_even_when_it_is_not_the_top_of_the_h
 
     // Act
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items?effort=m", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items?effort=m", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -216,12 +189,7 @@ async fn under_another_sort_nothing_holds_an_item_back() -> Result<()> {
 
     // Act
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items?sort=due", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items?sort=due", app.heap_url(&heap).await?))
         .await?;
 
     // Assert

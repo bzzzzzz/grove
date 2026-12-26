@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use domain::Duration;
 use googletest::prelude::*;
@@ -19,14 +19,12 @@ async fn item(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<V
 /// `GET /me/search` for `q`, sent as it is.
 async fn search(app: &TestApp, session: &str, q: &str) -> Result<Value> {
     let response = app
-        .send(
-            Method::GET,
+        .get(
+            session,
             &format!("/api/v1/me/search?q={}", q.replace('%', "%25").replace(' ', "%20")),
-            Some(session),
-            None,
         )
-        .await?;
-    anyhow::ensure!(response.status == StatusCode::OK, "search failed: {}", response.body);
+        .await?
+        .ensure(StatusCode::OK, "search")?;
     Ok(response.body)
 }
 
@@ -180,7 +178,7 @@ async fn no_match_is_an_empty_list_and_a_missing_q_is_refused() -> Result<()> {
 
     // Act
     let found = search(&app, &session, "nothing like it").await?;
-    let missing = app.send(Method::GET, "/api/v1/me/search", Some(&session), None).await?;
+    let missing = app.get(&session, "/api/v1/me/search").await?;
 
     // Assert
     expect_that!(found, eq(&json!({ "rows": [], "truncated": false })));

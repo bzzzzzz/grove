@@ -3,8 +3,8 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use axum::http::StatusCode;
+use common::{TestApp, TestResponse};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -24,18 +24,13 @@ async fn team_of(app: &TestApp, heap: &str) -> Result<String> {
 
 async fn new_heap(app: &TestApp, session: &str, heap: &str, name: &str) -> Result<String> {
     let created = app
-        .send(
-            Method::POST,
+        .post(
+            session,
             &format!("{}/heaps", team_of(app, heap).await?),
-            Some(session),
-            Some(json!({ "name": name })),
+            json!({ "name": name }),
         )
-        .await?;
-    anyhow::ensure!(
-        created.status == StatusCode::CREATED,
-        "create heap failed: {}",
-        created.body
-    );
+        .await?
+        .ensure(StatusCode::CREATED, "create heap")?;
     Ok(id(&created.body))
 }
 
@@ -51,24 +46,17 @@ async fn move_items(
         .iter()
         .map(|(id, version)| json!({ "id": id, "version": version }))
         .collect();
-    app.send_with(
-        Method::POST,
+    app.post(
+        session,
         &format!("{}/items/move", team_of(app, team_heap).await?),
-        Some(session),
-        Some(json!({ "heap_id": target, "items": items })),
-        &[CSRF],
+        json!({ "heap_id": target, "items": items }),
     )
     .await
 }
 
 async fn ranked_ids(app: &TestApp, session: &str, heap: &str) -> Result<Vec<String>> {
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(heap).await?),
-            Some(session),
-            None,
-        )
+        .get(session, &format!("{}/items", app.heap_url(heap).await?))
         .await?;
     Ok(list.body["ranked"]
         .as_array()
@@ -253,31 +241,19 @@ async fn a_target_in_another_team_of_the_caller_moves_nothing() -> Result<()> {
     let w = world().await?;
     let team = w
         .app
-        .send_with(
-            Method::POST,
-            "/api/v1/teams",
-            Some(&w.session),
-            Some(json!({ "name": "Shared" })),
-            &[CSRF],
-        )
-        .await?;
-    anyhow::ensure!(team.status == StatusCode::CREATED, "create team failed: {}", team.body);
+        .post(&w.session, "/api/v1/teams", json!({ "name": "Shared" }))
+        .await?
+        .ensure(StatusCode::CREATED, "create team")?;
     let slug = team.body["slug"].as_str().unwrap_or_default();
     let other = w
         .app
-        .send_with(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("/api/v1/teams/{slug}/heaps"),
-            Some(&w.session),
-            Some(json!({ "name": "Work" })),
-            &[CSRF],
+            json!({ "name": "Work" }),
         )
-        .await?;
-    anyhow::ensure!(
-        other.status == StatusCode::CREATED,
-        "create heap failed: {}",
-        other.body
-    );
+        .await?
+        .ensure(StatusCode::CREATED, "create heap")?;
     let grace_heap = id(&other.body);
 
     // Act

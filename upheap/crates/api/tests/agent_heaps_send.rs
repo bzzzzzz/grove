@@ -59,57 +59,46 @@ impl World {
 
     async fn send(&self, session: &str, key: &str, body: Value) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
+            .post(
+                session,
                 &format!("{}/turn", self.item_path(&self.heap, key).await?),
-                Some(session),
-                Some(body),
+                body,
             )
             .await
     }
 
     async fn get(&self, session: &str, key: &str) -> Result<Value> {
         let path = self.item_path(&self.heap, key).await?;
-        Ok(self.app.send(Method::GET, &path, Some(session), None).await?.body)
+        Ok(self.app.get(session, &path).await?.body)
     }
 
     /// Adds an item and sends it, with the heap already among the sender's agent heaps.
     async fn add_sent(&self, session: &str, title: &str) -> Result<String> {
         let key = self.add(session, title).await?;
-        let sent = self.send(session, &key, json!({ "reach": "one" })).await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        self.send(session, &key, json!({ "reach": "one" }))
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
         Ok(key)
     }
 
     async fn claim(&self, session: &str) -> Result<String> {
         let claimed = self
             .app
-            .send(
-                Method::POST,
-                "/api/v1/work/runs",
-                Some(session),
-                Some(json!({ "heaps": [self.heap_ref] })),
-            )
-            .await?;
-        anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+            .post(session, "/api/v1/work/runs", json!({ "heaps": [self.heap_ref] }))
+            .await?
+            .ensure(StatusCode::CREATED, "claim")?;
         Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
     }
 
     async fn run_call(&self, session: &str, run: &str, action: &str, body: Value) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
-                &format!("/api/v1/work/runs/{run}/{action}"),
-                Some(session),
-                Some(body),
-            )
+            .post(session, &format!("/api/v1/work/runs/{run}/{action}"), body)
             .await
     }
 
     /// Asks a question in `run`, on its item.
     async fn ask_in_run(&self, session: &str, run: &str, key: &str) -> Result<()> {
-        let asked = self
-            .app
+        self.app
             .send_with(
                 Method::POST,
                 &format!("{}/questions", self.item_path(&self.heap, key).await?),
@@ -117,8 +106,8 @@ impl World {
                 Some(json!({ "kind": "question", "text": "Which one?" })),
                 &[CSRF, ("upheap-run", run)],
             )
-            .await?;
-        anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+            .await?
+            .ensure(StatusCode::CREATED, "ask")?;
         Ok(())
     }
 
@@ -127,8 +116,7 @@ impl World {
         let path = self.item_path(&self.heap, key).await?;
         let version = self.get(session, key).await?["version"].clone();
         let if_match = version.to_string();
-        let task = self
-            .app
+        self.app
             .send_with(
                 Method::PATCH,
                 &path,
@@ -136,10 +124,9 @@ impl World {
                 Some(json!({ "kind": "task" })),
                 &[CSRF, ("upheap-run", run), ("if-match", &if_match)],
             )
-            .await?;
-        anyhow::ensure!(task.status == StatusCode::OK, "to task failed: {}", task.body);
-        let step = self
-            .app
+            .await?
+            .ensure(StatusCode::OK, "to task")?;
+        self.app
             .send_with(
                 Method::POST,
                 &format!("{path}/steps"),
@@ -147,23 +134,22 @@ impl World {
                 Some(json!({ "title": "Order the certs" })),
                 &[CSRF, ("upheap-run", run)],
             )
-            .await?;
-        anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
+            .await?
+            .ensure(StatusCode::CREATED, "step")?;
         Ok(())
     }
 
     /// Adds the heap to the session's agent heaps.
     async fn accept(&self, session: &str) -> Result<()> {
-        let done = self.app.accept_heap(session, &self.heap).await?;
-        anyhow::ensure!(done.status == StatusCode::OK, "accept failed: {}", done.body);
+        self.app
+            .accept_heap(session, &self.heap)
+            .await?
+            .ensure(StatusCode::OK, "accept")?;
         Ok(())
     }
 
     async fn agent_heaps(&self, session: &str) -> Result<Vec<String>> {
-        let got = self
-            .app
-            .send(Method::GET, "/api/v1/me/agent-heaps", Some(session), None)
-            .await?;
+        let got = self.app.get(session, "/api/v1/me/agent-heaps").await?;
         Ok(got.body["heaps"]
             .as_array()
             .context("no heaps")?
@@ -178,7 +164,7 @@ impl World {
             self.app.heap_url(&self.heap).await?,
             if take_back { "?take_back=true" } else { "" }
         );
-        self.app.send(Method::DELETE, &url, Some(session), None).await
+        self.app.delete(session, &url).await
     }
 
     /// The `why` of the turn_taken_back entries of the item `key`, oldest first.
@@ -247,11 +233,10 @@ async fn a_send_in_a_heap_made_from_an_item_of_an_agent_heap_needs_no_accept() -
         .await?;
     let made = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.ada,
             &format!("{}/heaps", w.app.team_url(&w.team).await?),
-            Some(&w.ada),
-            Some(json!({ "name": "Blog move", "origin_id": note["id"] })),
+            json!({ "name": "Blog move", "origin_id": note["id"] }),
         )
         .await?;
     let made_id = made.body["id"].as_str().context("made heap id")?.to_owned();
@@ -264,11 +249,10 @@ async fn a_send_in_a_heap_made_from_an_item_of_an_agent_heap_needs_no_accept() -
     // Act
     let sent = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.ada,
             &format!("{}/turn", w.item_path(&made_id, key).await?),
-            Some(&w.ada),
-            Some(json!({ "reach": "one" })),
+            json!({ "reach": "one" }),
         )
         .await?;
     let set = w.agent_heaps(&w.ada).await?;
@@ -365,12 +349,11 @@ async fn a_heap_that_prepares_opens_the_turn_only_for_an_adder_whose_agent_takes
     let w = world().await?;
     w.accept(&w.ada).await?;
     let url = w.app.heap_url(&w.heap).await?;
-    let version = w.app.send(Method::GET, &url, Some(&w.ada), None).await?.body["version"].clone();
-    let prepared = w
-        .app
+    let version = w.app.get(&w.ada, &url).await?.body["version"].clone();
+    w.app
         .patch(&w.ada, &url, &version, json!({ "agents_prepare": true }))
-        .await?;
-    anyhow::ensure!(prepared.status == StatusCode::OK, "prepare failed: {}", prepared.body);
+        .await?
+        .ensure(StatusCode::OK, "prepare")?;
 
     // Act
     let by_ada = w
@@ -403,25 +386,16 @@ async fn changes_asked_by_someone_outside_the_set_are_refused_and_with_accept_he
     w.accept(&w.ada).await?;
     let key = w.add_sent(&w.ada, "Rotate the certs").await?;
     let run = w.claim(&w.ada).await?;
-    let reached = w
-        .run_call(&w.ada, &run, "reached", json!({ "result": "Added the context" }))
-        .await?;
-    anyhow::ensure!(reached.status == StatusCode::OK, "reached failed: {}", reached.body);
+    w.run_call(&w.ada, &run, "reached", json!({ "result": "Added the context" }))
+        .await?
+        .ensure(StatusCode::OK, "reached")?;
     let path = format!("{}/turn/redo", w.item_path(&w.heap, &key).await?);
 
     // Act
-    let refused = w
-        .app
-        .send(Method::POST, &path, Some(&w.bob), Some(json!({ "line": "Redo it" })))
-        .await?;
+    let refused = w.app.post(&w.bob, &path, json!({ "line": "Redo it" })).await?;
     let accepted = w
         .app
-        .send(
-            Method::POST,
-            &path,
-            Some(&w.bob),
-            Some(json!({ "line": "Redo it", "accept_heap": true })),
-        )
+        .post(&w.bob, &path, json!({ "line": "Redo it", "accept_heap": true }))
         .await?;
 
     // Assert
@@ -442,8 +416,9 @@ async fn holding_two(w: &World) -> Result<(String, String, String)> {
     let a = w.add_sent(&w.ada, "Asked").await?;
     let run_a = w.claim(&w.ada).await?;
     w.ask_in_run(&w.ada, &run_a, &a).await?;
-    let finished = w.run_call(&w.ada, &run_a, "finish", json!({})).await?;
-    anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+    w.run_call(&w.ada, &run_a, "finish", json!({}))
+        .await?
+        .ensure(StatusCode::OK, "finish")?;
     let b = w.add_sent(&w.ada, "Running").await?;
     let run_b = w.claim(&w.ada).await?;
     Ok((a, b, run_b))
@@ -517,14 +492,9 @@ async fn make_heap(w: &World, name: &str, origin: Option<&Value>) -> Result<Stri
     }
     let made = w
         .app
-        .send(
-            Method::POST,
-            &format!("{}/heaps", w.app.team_url(&w.team).await?),
-            Some(&w.ada),
-            Some(body),
-        )
-        .await?;
-    anyhow::ensure!(made.status == StatusCode::CREATED, "make heap failed: {}", made.body);
+        .post(&w.ada, &format!("{}/heaps", w.app.team_url(&w.team).await?), body)
+        .await?
+        .ensure(StatusCode::CREATED, "make heap")?;
     Ok(made.body["id"].as_str().context("made heap id")?.to_owned())
 }
 
@@ -535,22 +505,20 @@ async fn add_sent_in(w: &World, heap: &str, title: &str) -> Result<String> {
         .new_item(&w.ada, heap, json!({ "title": title, "description": "Why" }))
         .await?;
     let key = item["key"].as_str().context("key")?.to_owned();
-    let sent = w
-        .app
-        .send(
-            Method::POST,
+    w.app
+        .post(
+            &w.ada,
             &format!("{}/turn", w.item_path(heap, &key).await?),
-            Some(&w.ada),
-            Some(json!({ "reach": "one" })),
+            json!({ "reach": "one" }),
         )
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
     Ok(key)
 }
 
 async fn turn_in(w: &World, heap: &str, key: &str) -> Result<Value> {
     let path = w.item_path(heap, key).await?;
-    Ok(w.app.send(Method::GET, &path, Some(&w.ada), None).await?.body["turn"].clone())
+    Ok(w.app.get(&w.ada, &path).await?.body["turn"].clone())
 }
 
 #[gtest]
@@ -583,8 +551,10 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_open_when_its_ori
     // Arrange
     let w = world().await?;
     let (made_id, key) = holding_in_a_made_heap(&w).await?;
-    let accepted = w.app.accept_heap(&w.ada, &made_id).await?;
-    anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+    w.app
+        .accept_heap(&w.ada, &made_id)
+        .await?
+        .ensure(StatusCode::OK, "accept")?;
 
     // Act
     let done = w.leave(&w.ada, false).await?;
@@ -601,9 +571,9 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_open_when_its_ori
 async fn queue_keys(w: &World, session: &str) -> Result<Vec<String>> {
     let queue = w
         .app
-        .send(Method::GET, "/api/v1/work/queue", Some(session), None)
-        .await?;
-    anyhow::ensure!(queue.status == StatusCode::OK, "queue failed: {}", queue.body);
+        .get(session, "/api/v1/work/queue")
+        .await?
+        .ensure(StatusCode::OK, "queue")?;
     Ok(queue.body["items"]
         .as_array()
         .context("no items")?
@@ -629,18 +599,10 @@ async fn a_heap_made_from_an_archived_agent_heap_is_outside_the_set_for_the_queu
 
     // Act
     let queue_after = queue_keys(&w, &w.ada).await?;
-    let refused = w
-        .app
-        .send(Method::POST, &send_path, Some(&w.ada), Some(json!({ "reach": "one" })))
-        .await?;
+    let refused = w.app.post(&w.ada, &send_path, json!({ "reach": "one" })).await?;
     let accepted = w
         .app
-        .send(
-            Method::POST,
-            &send_path,
-            Some(&w.ada),
-            Some(json!({ "reach": "one", "accept_heap": true })),
-        )
+        .post(&w.ada, &send_path, json!({ "reach": "one", "accept_heap": true }))
         .await?;
     let queue_accepted = queue_keys(&w, &w.ada).await?;
 
@@ -667,8 +629,7 @@ async fn a_run_in_a_heap_made_from_an_agent_heap_archived_meanwhile_has_its_turn
     let run = w.claim(&w.ada).await?;
     w.app.set_heap_archived(&w.heap, true).await?;
     let path = w.item_path(&made_id, &key).await?;
-    let asked = w
-        .app
+    w.app
         .send_with(
             Method::POST,
             &format!("{path}/questions"),
@@ -676,12 +637,12 @@ async fn a_run_in_a_heap_made_from_an_agent_heap_archived_meanwhile_has_its_turn
             Some(json!({ "kind": "question", "text": "Which one?" })),
             &[CSRF, ("upheap-run", &run)],
         )
-        .await?;
-    anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+        .await?
+        .ensure(StatusCode::CREATED, "ask")?;
 
     // Act
     let finished = w.run_call(&w.ada, &run, "finish", json!({})).await?;
-    let item = w.app.send(Method::GET, &path, Some(&w.ada), None).await?.body;
+    let item = w.app.get(&w.ada, &path).await?.body;
 
     // Assert
     expect_that!(finished.status, eq(StatusCode::OK));
@@ -768,8 +729,9 @@ async fn a_run_in_a_taken_out_heap_that_reaches_ends_the_turn_and_opens_no_next_
     let w = world().await?;
     w.accept(&w.ada).await?;
     let key = w.add(&w.ada, "Rotate the certs").await?;
-    let sent = w.send(&w.ada, &key, json!({ "reach": "all_the_way" })).await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    w.send(&w.ada, &key, json!({ "reach": "all_the_way" }))
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
     let run = w.claim(&w.ada).await?;
     let left = w.leave(&w.ada, true).await?;
     anyhow::ensure!(
@@ -846,9 +808,7 @@ async fn running_when_taken_out(w: &World) -> Result<String> {
 
 /// A claim over every agent heap of `session`, which may find no work.
 async fn claim_any(w: &World, session: &str) -> Result<TestResponse> {
-    w.app
-        .send(Method::POST, "/api/v1/work/runs", Some(session), Some(json!({})))
-        .await
+    w.app.post(session, "/api/v1/work/runs", json!({})).await
 }
 
 #[gtest]
@@ -909,8 +869,9 @@ async fn retrying_a_turn_stuck_by_a_lapse_after_its_heap_was_taken_out_takes_it_
     let key = w.add_sent(&w.ada, "Rotate the certs").await?;
     for _ in 0..2 {
         let run = w.claim(&w.ada).await?;
-        let failed = w.run_call(&w.ada, &run, "finish", json!({})).await?;
-        anyhow::ensure!(failed.status == StatusCode::OK, "finish failed: {}", failed.body);
+        w.run_call(&w.ada, &run, "finish", json!({}))
+            .await?
+            .ensure(StatusCode::OK, "finish")?;
     }
     w.claim(&w.ada).await?;
     w.leave(&w.ada, true).await?;
@@ -919,12 +880,7 @@ async fn retrying_a_turn_stuck_by_a_lapse_after_its_heap_was_taken_out_takes_it_
     // Act
     let retried = w
         .app
-        .send(
-            Method::POST,
-            &format!("{}/turn/retry", w.item_path(&w.heap, &key).await?),
-            Some(&w.ada),
-            None,
-        )
+        .post_empty(&w.ada, &format!("{}/turn/retry", w.item_path(&w.heap, &key).await?))
         .await?;
 
     // Assert
@@ -981,8 +937,7 @@ async fn a_run_that_lapses_in_an_agent_heap_leaves_its_turn_open() -> Result<()>
 async fn move_note(w: &World, session: &str, key: &str, target: &str) -> Result<()> {
     let path = w.item_path(&w.heap, key).await?;
     let version = w.get(session, key).await?["version"].to_string();
-    let moved = w
-        .app
+    w.app
         .send_with(
             Method::POST,
             &format!("{path}/move"),
@@ -990,15 +945,15 @@ async fn move_note(w: &World, session: &str, key: &str, target: &str) -> Result<
             Some(json!({ "heap_id": target })),
             &[CSRF, ("if-match", &version)],
         )
-        .await?;
-    anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+        .await?
+        .ensure(StatusCode::OK, "move")?;
     Ok(())
 }
 
 /// The `why` of the turn_taken_back entries of the item `key` in `heap`, oldest first.
 async fn taken_back_whys_in(w: &World, heap: &str, key: &str) -> Result<Vec<String>> {
     let path = w.item_path(heap, key).await?;
-    let item = w.app.send(Method::GET, &path, Some(&w.ada), None).await?.body;
+    let item = w.app.get(&w.ada, &path).await?.body;
     Ok(w.app
         .audit_entries(item["id"].as_str().context("id")?)
         .await?
@@ -1047,8 +1002,10 @@ async fn a_turn_in_a_made_heap_stays_when_the_note_moves_to_another_heap_of_the_
     let w = world().await?;
     let (note, made_id, key) = holding_below_a_note(&w).await?;
     let other = make_heap(&w, "Other", None).await?;
-    let accepted = w.app.accept_heap(&w.ada, &other).await?;
-    anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+    w.app
+        .accept_heap(&w.ada, &other)
+        .await?
+        .ensure(StatusCode::OK, "accept")?;
 
     // Act
     move_note(&w, &w.ada, &note, &other).await?;
@@ -1064,8 +1021,10 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_when_the_note_mov
     // Arrange
     let w = world().await?;
     let (note, made_id, key) = holding_below_a_note(&w).await?;
-    let accepted = w.app.accept_heap(&w.ada, &made_id).await?;
-    anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+    w.app
+        .accept_heap(&w.ada, &made_id)
+        .await?
+        .ensure(StatusCode::OK, "accept")?;
     let elsewhere = make_heap(&w, "Elsewhere", None).await?;
 
     // Act
@@ -1111,16 +1070,10 @@ async fn a_running_turn_in_a_made_heap_finishes_and_is_taken_back_when_its_run_e
 
 /// Archives `heap` as Ada.
 async fn archive(w: &World, heap: &str) -> Result<()> {
-    let archived = w
-        .app
-        .send(
-            Method::POST,
-            &format!("{}/archive", w.app.heap_url(heap).await?),
-            Some(&w.ada),
-            None,
-        )
-        .await?;
-    anyhow::ensure!(archived.status == StatusCode::OK, "archive failed: {}", archived.body);
+    w.app
+        .post_empty(&w.ada, &format!("{}/archive", w.app.heap_url(heap).await?))
+        .await?
+        .ensure(StatusCode::OK, "archive")?;
     Ok(())
 }
 
@@ -1160,8 +1113,10 @@ async fn a_turn_in_a_made_heap_that_is_itself_in_the_set_stays_when_the_heap_abo
     // Arrange
     let w = world().await?;
     let (_, made_id, key) = holding_below_a_note(&w).await?;
-    let accepted = w.app.accept_heap(&w.ada, &made_id).await?;
-    anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+    w.app
+        .accept_heap(&w.ada, &made_id)
+        .await?
+        .ensure(StatusCode::OK, "accept")?;
 
     // Act
     archive(&w, &w.heap).await?;

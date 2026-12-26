@@ -9,13 +9,8 @@ use googletest::prelude::*;
 use serde_json::{Value, json};
 
 async fn comment(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    app.send(
-        Method::POST,
-        &format!("{}/comments", app.item_path(heap, key).await?),
-        Some(session),
-        Some(body),
-    )
-    .await
+    app.post(session, &format!("{}/comments", app.item_path(heap, key).await?), body)
+        .await
 }
 
 #[gtest]
@@ -68,15 +63,14 @@ async fn a_closed_item_takes_a_comment_and_offers_it() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
     let item = app.get_item(&session, &heap, &key).await?;
-    let closed = app
-        .patch(
-            &session,
-            &app.item_path(&heap, &key).await?,
-            &item["version"],
-            json!({ "state": "done" }),
-        )
-        .await?;
-    anyhow::ensure!(closed.status == StatusCode::OK, "close failed: {}", closed.body);
+    app.patch(
+        &session,
+        &app.item_path(&heap, &key).await?,
+        &item["version"],
+        json!({ "state": "done" }),
+    )
+    .await?
+    .ensure(StatusCode::OK, "close")?;
 
     // Act
     let added = comment(&app, &session, &heap, &key, json!({ "body": "Rotated on Friday." })).await?;
@@ -191,12 +185,7 @@ async fn list_rows_carry_no_comments() -> Result<()> {
 
     // Act
     let listed = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -221,11 +210,9 @@ async fn an_items_history_says_who_commented_and_what() -> Result<()> {
 
     // Act
     let history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
     let entries = app.audit_entries(id).await?;
@@ -258,12 +245,7 @@ async fn a_comment_written_in_a_run_names_the_run_and_a_persons_names_none() -> 
     app.accept_heap(&session, &heap).await?;
     let path = app.item_path(&heap, &key).await?;
     let sent = app
-        .send(
-            Method::POST,
-            &format!("{path}/turn"),
-            Some(&session),
-            Some(json!({ "reach": "one" })),
-        )
+        .post(&session, &format!("{path}/turn"), json!({ "reach": "one" }))
         .await?;
     assert_that!(sent.status, eq(StatusCode::CREATED));
     let heap_ref = app
@@ -274,12 +256,7 @@ async fn a_comment_written_in_a_run_names_the_run_and_a_persons_names_none() -> 
         .replace("/heaps/", "/");
     app.accept_heap(&session, &heap).await?;
     let claimed = app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(&session),
-            Some(json!({ "heaps": [heap_ref] })),
-        )
+        .post(&session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
         .await?;
     assert_that!(claimed.status, eq(StatusCode::CREATED));
     let run = claimed.body["run"]["id"].clone();

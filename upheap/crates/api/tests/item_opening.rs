@@ -15,7 +15,7 @@ async fn put(app: &TestApp, session: Option<&str>, body: Value) -> Result<TestRe
 }
 
 async fn me(app: &TestApp, session: &str) -> Result<Value> {
-    Ok(app.send(Method::GET, "/api/v1/me", Some(session), None).await?.body)
+    Ok(app.get(session, "/api/v1/me").await?.body)
 }
 
 /// The `item_opening_changed` diffs about the user, oldest first.

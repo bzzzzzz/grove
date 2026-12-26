@@ -31,8 +31,10 @@ async fn open_counts(app: &TestApp, session: Option<&str>, team: &str, heap: &st
 /// Patches the item `item`, as returned by the API, and returns it as saved.
 async fn patch_item(app: &TestApp, session: &str, item: &Value, body: Value) -> Result<Value> {
     let url = app.item_url(item["id"].as_str().context("item has no id")?).await?;
-    let saved = app.patch(session, &url, &item["version"], body).await?;
-    anyhow::ensure!(saved.status == StatusCode::OK, "patch failed: {}", saved.body);
+    let saved = app
+        .patch(session, &url, &item["version"], body)
+        .await?
+        .ensure(StatusCode::OK, "patch")?;
     Ok(saved.body)
 }
 
@@ -62,14 +64,7 @@ async fn a_heap_counts_what_its_list_shows_by_default() -> Result<()> {
     .await?;
     let done = patch_item(&app, &ada, &items[2], json!({ "state": "done" })).await?;
     let changed = open_counts(&app, Some(&ada), &team, &heap).await?;
-    let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&ada),
-            None,
-        )
-        .await?;
+    let list = app.get(&ada, &format!("{}/items", app.heap_url(&heap).await?)).await?;
     let reopened = app
         .send_with(
             Method::POST,
@@ -99,11 +94,10 @@ async fn an_archived_heap_keeps_its_count_and_heaps_count_apart() -> Result<()> 
     let (ada, _) = app.register("ada@example.test").await?;
     let (team, heap) = app.shared_heap(&ada).await?;
     let other = app
-        .send(
-            Method::POST,
+        .post(
+            &ada,
             &format!("{}/heaps", app.team_url(&team).await?),
-            Some(&ada),
-            Some(json!({ "name": "Other" })),
+            json!({ "name": "Other" }),
         )
         .await?;
     let other = other.body["id"].as_str().context("no id")?.to_owned();
@@ -113,12 +107,7 @@ async fn an_archived_heap_keeps_its_count_and_heaps_count_apart() -> Result<()> 
 
     // Act
     let archived = app
-        .send(
-            Method::POST,
-            &format!("{}/archive", app.heap_url(&heap).await?),
-            Some(&ada),
-            None,
-        )
+        .post_empty(&ada, &format!("{}/archive", app.heap_url(&heap).await?))
         .await?;
     let counts = open_counts(&app, Some(&ada), &team, &heap).await?;
     let other_counts = open_counts(&app, Some(&ada), &team, &other).await?;
@@ -141,14 +130,13 @@ async fn me_reports_the_total_open_count_with_everything_below() -> Result<()> {
     for name in ["Middle", "Leaf"] {
         let parent = below.last().unwrap_or(&top);
         let created = app
-            .send(
-                Method::POST,
+            .post(
+                &ada,
                 &format!("{}/heaps", app.team_url(&team).await?),
-                Some(&ada),
-                Some(json!({ "name": name, "parent_id": parent })),
+                json!({ "name": name, "parent_id": parent }),
             )
-            .await?;
-        anyhow::ensure!(created.status == StatusCode::CREATED, "create failed: {}", created.body);
+            .await?
+            .ensure(StatusCode::CREATED, "create")?;
         below.push(created.body["id"].as_str().context("no id")?.to_owned());
     }
     app.new_item(&ada, &top, json!({ "title": "Top" })).await?;
@@ -157,7 +145,7 @@ async fn me_reports_the_total_open_count_with_everything_below() -> Result<()> {
     }
 
     // Act
-    let me = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
+    let me = app.get(&ada, "/api/v1/me").await?;
 
     // Assert
     let counts = |heap: &str| {

@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse, code};
+use common::{TestApp, TestResponse, code};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -28,12 +28,12 @@ async fn scene() -> Result<Scene> {
     let item_id = held["id"].as_str().context("no id")?.to_owned();
     let held = held["key"].as_str().context("no key")?.to_owned();
     let path = format!("{}/items/{held}/turn", app.heap_url(&heap).await?);
-    let sent = app
-        .send(Method::POST, &path, Some(&session), Some(json!({ "reach": "one" })))
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
-    let claimed = claim(&app, &session, &heap).await?;
-    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+    app.post(&session, &path, json!({ "reach": "one" }))
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
+    let claimed = claim(&app, &session, &heap)
+        .await?
+        .ensure(StatusCode::CREATED, "claim")?;
     let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
     let token = claimed.body["run_token"].as_str().context("no run token")?.to_owned();
     Ok(Scene {
@@ -54,13 +54,8 @@ async fn claim(app: &TestApp, session: &str, heap: &str) -> Result<TestResponse>
         .strip_prefix("/api/v1/teams/")
         .context("heap url")?
         .replace("/heaps/", "/");
-    app.send(
-        Method::POST,
-        "/api/v1/work/runs",
-        Some(session),
-        Some(json!({ "heaps": [heap_ref] })),
-    )
-    .await
+    app.post(session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
+        .await
 }
 
 impl Scene {
@@ -91,27 +86,19 @@ impl Scene {
     /// Ends the run, as the loop does, with the owner's credential.
     async fn finish(&self) -> Result<()> {
         let path = format!("/api/v1/work/runs/{}/finish", self.run);
-        let finished = self
-            .app
-            .send_with(
-                Method::POST,
-                &path,
-                Some(&self.session),
-                Some(json!({ "failure": "Gave up" })),
-                &[CSRF],
-            )
-            .await?;
-        anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+        self.app
+            .post(&self.session, &path, json!({ "failure": "Gave up" }))
+            .await?
+            .ensure(StatusCode::OK, "finish")?;
         Ok(())
     }
 
     async fn start_review(&self) -> Result<()> {
         let path = format!("/api/v1/work/runs/{}/review", self.run);
-        let started = self
-            .app
-            .send_with(Method::POST, &path, Some(&self.session), None, &[CSRF])
-            .await?;
-        anyhow::ensure!(started.status == StatusCode::OK, "start failed: {}", started.body);
+        self.app
+            .post_empty(&self.session, &path)
+            .await?
+            .ensure(StatusCode::OK, "start")?;
         Ok(())
     }
 }
@@ -237,10 +224,7 @@ async fn the_token_adds_an_item_in_the_runs_review_until_it_ends() -> Result<()>
         .await?;
     let without_header = s.with_token(Method::POST, &items, Some(item.clone()), &[]).await?;
     let finish_path = format!("/api/v1/work/runs/{}/review/finish", s.run);
-    let finished = s
-        .app
-        .send_with(Method::POST, &finish_path, Some(&s.session), Some(json!({})), &[CSRF])
-        .await?;
+    let finished = s.app.post(&s.session, &finish_path, json!({})).await?;
     let after = s
         .with_token(Method::POST, &items, Some(item), &[("upheap-review", &s.run)])
         .await?;

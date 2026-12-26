@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -20,14 +20,9 @@ async fn item(app: &TestApp, session: &str, heap: &str, title: &str, need: &str)
 /// Asks a question on the item and returns the whole item.
 async fn ask(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<Value> {
     let asked = app
-        .send(
-            Method::POST,
-            &format!("{}/questions", app.item_path(heap, key).await?),
-            Some(session),
-            Some(body),
-        )
-        .await?;
-    anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+        .post(session, &format!("{}/questions", app.item_path(heap, key).await?), body)
+        .await?
+        .ensure(StatusCode::CREATED, "ask")?;
     Ok(asked.body)
 }
 
@@ -44,14 +39,16 @@ async fn reply(app: &TestApp, session: &str, heap: &str, key: &str, number: u32,
             version,
             json!({ "reply": { "comment": "Fine" } }),
         )
-        .await?;
-    anyhow::ensure!(replied.status == StatusCode::OK, "reply failed: {}", replied.body);
+        .await?
+        .ensure(StatusCode::OK, "reply")?;
     Ok(replied.body)
 }
 
 async fn waiting(app: &TestApp, session: &str) -> Result<Value> {
-    let response = app.send(Method::GET, "/api/v1/me/waiting", Some(session), None).await?;
-    anyhow::ensure!(response.status == StatusCode::OK, "waiting failed: {}", response.body);
+    let response = app
+        .get(session, "/api/v1/me/waiting")
+        .await?
+        .ensure(StatusCode::OK, "waiting")?;
     Ok(response.body)
 }
 
@@ -75,12 +72,7 @@ fn rows(waiting: &Value) -> Vec<(String, u64)> {
 /// Whether the item with `key` waits for you, as the heap's list says.
 async fn listed_waits(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<bool> {
     let listed = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(heap).await?),
-            Some(session),
-            None,
-        )
+        .get(session, &format!("{}/items", app.heap_url(heap).await?))
         .await?;
     ["pinned", "ranked", "blocked"]
         .iter()
@@ -151,12 +143,7 @@ async fn rows_are_ordered_by_score_across_heaps_and_leave_out_what_cannot_be_ans
     // A heap archived with a question still open.
     let team_url = app.team_url(&shared_team).await?;
     let archived_heap = app
-        .send(
-            Method::POST,
-            &format!("{team_url}/heaps"),
-            Some(&session),
-            Some(json!({ "name": "Archived" })),
-        )
+        .post(&session, &format!("{team_url}/heaps"), json!({ "name": "Archived" }))
         .await?;
     let archived_heap = archived_heap.body["id"].as_str().context("heap id")?.to_owned();
     let archived_key = item(&app, &session, &archived_heap, "Item of an archived heap", "critical").await?;
@@ -197,7 +184,7 @@ async fn a_member_sees_the_questions_of_their_teams_heaps() -> Result<()> {
     let (admin, _) = app.register("ada@example.test").await?;
     let (team, shared) = app.shared_heap(&admin).await?;
     let (member, _) = app.register("cy@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
+    let me = app.get(&member, "/api/v1/me").await?;
     let member_id = me.body["user"]["id"].as_str().context("no id")?.to_owned();
     app.add_member(&team, &member_id).await?;
     let key = item(&app, &admin, &shared, "Pick a CA", "expected").await?;
@@ -229,11 +216,10 @@ async fn a_row_carries_the_title_of_the_step_its_question_names() -> Result<()> 
     let note = app.get_item(&session, &heap, &key).await?;
     app.patch(&session, &item_url, &note["version"], json!({ "kind": "task" }))
         .await?;
-    app.send(
-        Method::POST,
+    app.post(
+        &session,
         &format!("{item_url}/steps"),
-        Some(&session),
-        Some(json!({ "title": "Run in staging" })),
+        json!({ "title": "Run in staging" }),
     )
     .await?;
     ask(
@@ -284,12 +270,7 @@ async fn an_item_waits_for_you_while_it_is_open_with_an_open_question_in_an_acti
         )
         .await?;
     let closed_list = app
-        .send(
-            Method::GET,
-            &format!("{}/items/closed", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
     app.set_heap_archived(&heap, true).await?;
     let archived_read = app.get_item(&session, &heap, &quiet).await?;
@@ -365,12 +346,7 @@ async fn equal_scores_in_two_heaps_order_by_heap_name_whatever_order_the_heaps_w
     // Made in reverse, so neither creation order nor ID order is the name order.
     for name in ["Beta", "Alpha"] {
         let made = app
-            .send(
-                Method::POST,
-                &format!("{team_url}/heaps"),
-                Some(&session),
-                Some(json!({ "name": name })),
-            )
+            .post(&session, &format!("{team_url}/heaps"), json!({ "name": name }))
             .await?;
         heaps.push(made.body["id"].as_str().context("heap id")?.to_owned());
     }
@@ -403,15 +379,14 @@ async fn a_waiting_blocker_ranks_with_what_it_blocks() -> Result<()> {
     ask_text(&app, &session, &heap, &plain, "Which?").await?;
     let blocker_item = app.get_item(&session, &heap, &blocker).await?;
     let blocked_item = app.get_item(&session, &heap, &blocked).await?;
-    let saved = app
-        .patch(
-            &session,
-            &app.item_path(&heap, &blocked).await?,
-            &blocked_item["version"],
-            json!({ "state": "blocked", "blocked_by_item_id": blocker_item["id"] }),
-        )
-        .await?;
-    anyhow::ensure!(saved.status == StatusCode::OK, "block failed: {}", saved.body);
+    app.patch(
+        &session,
+        &app.item_path(&heap, &blocked).await?,
+        &blocked_item["version"],
+        json!({ "state": "blocked", "blocked_by_item_id": blocker_item["id"] }),
+    )
+    .await?
+    .ensure(StatusCode::OK, "block")?;
 
     // Act
     let waiting = waiting(&app, &session).await?;

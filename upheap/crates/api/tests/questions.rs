@@ -3,19 +3,14 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, TestResponse, allowed_actions, note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
 async fn ask(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    app.send(
-        Method::POST,
-        &format!("{}/questions", app.item_path(heap, key).await?),
-        Some(session),
-        Some(body),
-    )
-    .await
+    app.post(session, &format!("{}/questions", app.item_path(heap, key).await?), body)
+        .await
 }
 
 async fn reply(
@@ -121,12 +116,7 @@ async fn list_rows_carry_no_questions() -> Result<()> {
 
     // Act
     let listed = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -152,13 +142,8 @@ async fn a_question_names_a_step_of_the_item_even_a_dropped_one() -> Result<()> 
     app.patch(&session, &item_url, &item["version"], json!({ "kind": "task" }))
         .await?;
     for title in ["One", "Two"] {
-        app.send(
-            Method::POST,
-            &format!("{item_url}/steps"),
-            Some(&session),
-            Some(json!({ "title": title })),
-        )
-        .await?;
+        app.post(&session, &format!("{item_url}/steps"), json!({ "title": title }))
+            .await?;
     }
     app.patch(
         &session,
@@ -648,11 +633,9 @@ async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_
     .await?;
     let item = app.get_item(&session, &heap, &key).await?;
     let history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
     let entries = app.audit_entries(&id).await?;
@@ -891,9 +874,7 @@ async fn closing_withdraws_the_open_questions_and_leaves_the_answered_one_alone(
 
     // Act
     let closed = close(&app, &session, &heap, &key, &answered.body["version"]).await?;
-    let waiting = app
-        .send(Method::GET, "/api/v1/me/waiting", Some(&session), None)
-        .await?;
+    let waiting = app.get(&session, "/api/v1/me/waiting").await?;
     let entries = app.audit_entries(id).await?;
 
     // Assert
@@ -1034,7 +1015,7 @@ async fn a_member_who_is_not_an_admin_can_ask_and_reply() -> Result<()> {
     let (admin, _) = app.register("admin@example.test").await?;
     let (member, _) = app.register("member@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
+    let me = app.get(&member, "/api/v1/me").await?;
     let member_id = me.body["user"]["id"].as_str().context("no user id")?.to_owned();
     app.add_member(&team, &member_id).await?;
     let item = app.new_item(&admin, &heap, json!({ "title": "Item" })).await?;
@@ -1134,11 +1115,9 @@ async fn an_items_history_describes_the_questions_asked_and_answered() -> Result
 
     // Act
     let history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
     let entries = app.audit_entries(id).await?;

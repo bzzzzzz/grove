@@ -22,18 +22,9 @@ async fn new_heap(app: &TestApp, session: &str, heap: &str, name: &str) -> Resul
     let url = app.heap_url(heap).await?;
     let team = url.split("/heaps/").next().context("heap url")?;
     let created = app
-        .send(
-            Method::POST,
-            &format!("{team}/heaps"),
-            Some(session),
-            Some(json!({ "name": name })),
-        )
-        .await?;
-    anyhow::ensure!(
-        created.status == StatusCode::CREATED,
-        "create heap failed: {}",
-        created.body
-    );
+        .post(session, &format!("{team}/heaps"), json!({ "name": name }))
+        .await?
+        .ensure(StatusCode::CREATED, "create heap")?;
     Ok(id(&created.body))
 }
 
@@ -62,7 +53,7 @@ async fn move_current(app: &TestApp, session: &str, item_url: &str, target: &str
 }
 
 async fn get(app: &TestApp, session: &str, url: &str) -> Result<TestResponse> {
-    app.send(Method::GET, url, Some(session), None).await
+    app.get(session, url).await
 }
 
 async fn edit(app: &TestApp, session: &str, item: &Value, body: Value) -> Result<TestResponse> {
@@ -73,11 +64,9 @@ async fn edit(app: &TestApp, session: &str, item: &Value, body: Value) -> Result
 
 async fn history(app: &TestApp, session: &str, heap: &str, entity: &str) -> Result<Value> {
     let audit = app
-        .send(
-            Method::GET,
+        .get(
+            session,
             &format!("{}/audit?entity_id={entity}", app.heap_url(heap).await?),
-            Some(session),
-            None,
         )
         .await?;
     Ok(audit.body)
@@ -158,80 +147,60 @@ async fn an_item_arrives_with_its_context_steps_questions_comments_and_turn() ->
     // Arrange
     let w = world().await?;
     let old_url = w.item_url().await?;
-    let made = edit(
+    edit(
         &w.app,
         &w.session,
         &w.item,
         json!({ "description": "Use the new CA.", "kind": "task" }),
     )
-    .await?;
-    anyhow::ensure!(made.status == StatusCode::OK, "edit failed: {}", made.body);
+    .await?
+    .ensure(StatusCode::OK, "edit")?;
     for title in ["Inventory", "Roll out"] {
         w.app
-            .send(
-                Method::POST,
-                &format!("{old_url}/steps"),
-                Some(&w.session),
-                Some(json!({ "title": title })),
-            )
+            .post(&w.session, &format!("{old_url}/steps"), json!({ "title": title }))
             .await?;
     }
-    let ticked = w
-        .app
+    w.app
         .patch(
             &w.session,
             &format!("{old_url}/steps/1"),
             &json!(1),
             json!({ "state": "ticked" }),
         )
-        .await?;
-    anyhow::ensure!(ticked.status == StatusCode::OK, "tick failed: {}", ticked.body);
+        .await?
+        .ensure(StatusCode::OK, "tick")?;
     for text in ["Which CA?", "Which stack?"] {
         w.app
-            .send(
-                Method::POST,
+            .post(
+                &w.session,
                 &format!("{old_url}/questions"),
-                Some(&w.session),
-                Some(json!({ "kind": "question", "text": text })),
+                json!({ "kind": "question", "text": text }),
             )
             .await?;
     }
-    let answered = w
-        .app
+    w.app
         .patch(
             &w.session,
             &format!("{old_url}/questions/1"),
             &json!(1),
             json!({ "reply": { "comment": "Internal" } }),
         )
-        .await?;
-    anyhow::ensure!(answered.status == StatusCode::OK, "reply failed: {}", answered.body);
+        .await?
+        .ensure(StatusCode::OK, "reply")?;
     for body in ["Use the internal CA.", "Done in staging."] {
-        let commented = w
-            .app
-            .send(
-                Method::POST,
-                &format!("{old_url}/comments"),
-                Some(&w.session),
-                Some(json!({ "body": body })),
-            )
-            .await?;
-        anyhow::ensure!(
-            commented.status == StatusCode::CREATED,
-            "comment failed: {}",
-            commented.body
-        );
+        w.app
+            .post(&w.session, &format!("{old_url}/comments"), json!({ "body": body }))
+            .await?
+            .ensure(StatusCode::CREATED, "comment")?;
     }
-    let sent = w
-        .app
-        .send(
-            Method::POST,
+    w.app
+        .post(
+            &w.session,
             &format!("{old_url}/turn"),
-            Some(&w.session),
-            Some(json!({ "reach": "one", "accept_heap": true })),
+            json!({ "reach": "one", "accept_heap": true }),
         )
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
     w.app.accept_heap(&w.session, &w.to).await?;
     let before = get(&w.app, &w.session, &old_url).await?.body;
 
@@ -277,11 +246,10 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
     let w = world().await?;
     let old_url = w.item_url().await?;
     w.app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{old_url}/turn"),
-            Some(&w.session),
-            Some(json!({ "reach": "one", "accept_heap": true })),
+            json!({ "reach": "one", "accept_heap": true }),
         )
         .await?;
     let target_url = w.app.heap_url(&w.to).await?;
@@ -295,12 +263,7 @@ async fn an_open_turn_stays_open_and_the_target_heaps_queue_offers_the_item() ->
     let moved = w.moved().await?;
     let next = w
         .app
-        .send(
-            Method::GET,
-            &format!("/api/v1/work/next?heaps={target_ref}"),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("/api/v1/work/next?heaps={target_ref}"))
         .await?;
 
     // Assert
@@ -317,11 +280,10 @@ async fn an_open_turn_is_taken_back_when_the_target_heap_is_outside_its_holders_
     let w = world().await?;
     let old_url = w.item_url().await?;
     w.app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{old_url}/turn"),
-            Some(&w.session),
-            Some(json!({ "reach": "one", "accept_heap": true })),
+            json!({ "reach": "one", "accept_heap": true }),
         )
         .await?;
 
@@ -392,12 +354,7 @@ async fn the_history_follows_the_item_to_the_new_heap() -> Result<()> {
     // The entry is recorded in the heap the item went to, and the old heap's own log doesn't have it.
     let old_heap_log = w
         .app
-        .send(
-            Method::GET,
-            &format!("{}/audit", w.app.heap_url(&w.from).await?),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("{}/audit", w.app.heap_url(&w.from).await?))
         .await?;
     expect_that!(history_actions(&old_heap_log.body), not(contains(eq(&"item_moved"))));
     Ok(())
@@ -507,12 +464,7 @@ async fn team_tags_come_along_with_the_heap_tags_that_both_heaps_have() -> Resul
     let team_path = team_path.split("/heaps/").next().context("heap url")?;
     let made = w
         .app
-        .send(
-            Method::POST,
-            &format!("{team_path}/tags"),
-            Some(&w.session),
-            Some(json!({ "name": "shared" })),
-        )
+        .post(&w.session, &format!("{team_path}/tags"), json!({ "name": "shared" }))
         .await?;
     let team_tag = id(&made.body);
     let source_infra = w.app.new_tag_id(&w.session, &w.from, "infra").await?;
@@ -578,22 +530,22 @@ async fn items_left_behind_keep_the_moved_blocker_and_wait_for_the_person() -> R
     let w = world().await?;
     let b = w.app.new_item(&w.session, &w.from, json!({ "title": "B" })).await?;
     let a = w.app.new_item(&w.session, &w.from, json!({ "title": "A" })).await?;
-    let blocked = edit(
+    edit(
         &w.app,
         &w.session,
         &w.item,
         json!({ "state": "blocked", "blocked_by_item_id": id(&b), "blocked_reason": "Waits for the vendor" }),
     )
-    .await?;
-    anyhow::ensure!(blocked.status == StatusCode::OK, "block M failed: {}", blocked.body);
-    let blocked = edit(
+    .await?
+    .ensure(StatusCode::OK, "block M")?;
+    edit(
         &w.app,
         &w.session,
         &a,
         json!({ "state": "blocked", "blocked_by_item_id": id(&w.item) }),
     )
-    .await?;
-    anyhow::ensure!(blocked.status == StatusCode::OK, "block A failed: {}", blocked.body);
+    .await?
+    .ensure(StatusCode::OK, "block A")?;
     w.app.clock.advance(Duration::from_millis(1));
 
     // Act
@@ -649,16 +601,15 @@ async fn a_blocker_moved_back_holds_what_it_left_again() -> Result<()> {
     // Arrange: A waits for M, which is moved away.
     let w = world().await?;
     let a = w.app.new_item(&w.session, &w.from, json!({ "title": "A" })).await?;
-    let blocked = edit(
+    edit(
         &w.app,
         &w.session,
         &a,
         json!({ "state": "blocked", "blocked_by_item_id": id(&w.item) }),
     )
-    .await?;
-    anyhow::ensure!(blocked.status == StatusCode::OK, "block A failed: {}", blocked.body);
-    let moved = w.moved().await?;
-    anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+    .await?
+    .ensure(StatusCode::OK, "block A")?;
+    w.moved().await?.ensure(StatusCode::OK, "move")?;
 
     // Act
     let back = move_current(&w.app, &w.session, &w.app.item_url(id(&w.item)).await?, &w.from).await?;
@@ -780,12 +731,7 @@ async fn the_version_unknown_fields_and_the_header_are_checked() -> Result<()> {
     let stale = move_item(&w.app, &w.session, &url, &w.item["version"], &w.to).await?;
     let missing = w
         .app
-        .send(
-            Method::POST,
-            &format!("{url}/move"),
-            Some(&w.session),
-            Some(json!({ "heap_id": w.to })),
-        )
+        .post(&w.session, &format!("{url}/move"), json!({ "heap_id": w.to }))
         .await?;
     let unknown = w
         .app
@@ -990,8 +936,7 @@ async fn history_reads_each_teams_part_by_who_the_reader_is() -> Result<()> {
     // Arrange
     let w = across().await?;
     w.app.clock.advance(Duration::from_millis(1));
-    let moved = w.moved().await?;
-    anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+    w.moved().await?.ensure(StatusCode::OK, "move")?;
     let entity = id(&w.item);
 
     // Act
@@ -1042,16 +987,14 @@ async fn history_reads_each_teams_part_by_who_the_reader_is() -> Result<()> {
 async fn a_turn_stays_when_the_item_moves_to_another_team() -> Result<()> {
     // Arrange
     let w = across().await?;
-    let sent = w
-        .app
-        .send(
-            Method::POST,
+    w.app
+        .post(
+            &w.ada,
             &format!("{}/turn", w.app.item_url(id(&w.item)).await?),
-            Some(&w.ada),
-            Some(json!({ "reach": "one", "accept_heap": true })),
+            json!({ "reach": "one", "accept_heap": true }),
         )
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
     w.app.accept_heap(&w.ada, &w.to).await?;
 
     // Act
@@ -1070,16 +1013,14 @@ async fn a_note_with_a_heap_made_from_it_stays_in_its_team() -> Result<()> {
     let w = across().await?;
     let url = w.app.heap_url(&w.from).await?;
     let url = url.split("/heaps/").next().context("heap url")?.to_owned();
-    let made = w
-        .app
-        .send(
-            Method::POST,
+    w.app
+        .post(
+            &w.ada,
             &format!("{url}/heaps"),
-            Some(&w.ada),
-            Some(json!({ "name": "Blog move", "origin_id": w.item["id"] })),
+            json!({ "name": "Blog move", "origin_id": w.item["id"] }),
         )
-        .await?;
-    anyhow::ensure!(made.status == StatusCode::CREATED, "make heap failed: {}", made.body);
+        .await?
+        .ensure(StatusCode::CREATED, "make heap")?;
     let same_team = new_heap(&w.app, &w.ada, &w.from, "Second").await?;
 
     // Act
@@ -1102,14 +1043,13 @@ async fn a_note_with_an_archived_heap_made_from_it_stays_in_its_team() -> Result
     let url = url.split("/heaps/").next().context("heap url")?.to_owned();
     let made = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.ada,
             &format!("{url}/heaps"),
-            Some(&w.ada),
-            Some(json!({ "name": "Blog move", "origin_id": w.item["id"] })),
+            json!({ "name": "Blog move", "origin_id": w.item["id"] }),
         )
-        .await?;
-    anyhow::ensure!(made.status == StatusCode::CREATED, "make heap failed: {}", made.body);
+        .await?
+        .ensure(StatusCode::CREATED, "make heap")?;
     w.app
         .set_heap_archived(made.body["id"].as_str().context("heap id")?, true)
         .await?;
@@ -1129,16 +1069,15 @@ async fn an_item_that_waited_for_the_moved_one_never_names_it() -> Result<()> {
     // Arrange: A waits for the item in the first team.
     let w = across().await?;
     let a = w.app.new_item(&w.ada, &w.from, json!({ "title": "A" })).await?;
-    let blocked = edit(
+    edit(
         &w.app,
         &w.ada,
         &a,
         json!({ "state": "blocked", "blocked_by_item_id": id(&w.item) }),
     )
-    .await?;
-    anyhow::ensure!(blocked.status == StatusCode::OK, "block A failed: {}", blocked.body);
-    let moved = w.moved().await?;
-    anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+    .await?
+    .ensure(StatusCode::OK, "block A")?;
+    w.moved().await?.ensure(StatusCode::OK, "move")?;
 
     // Act
     let single = get(&w.app, &w.ada, &w.app.item_url(id(&a)).await?).await?;
@@ -1184,8 +1123,9 @@ async fn a_task_made_from_a_note_that_moved_away_shows_only_to_readers_of_its_te
             json!({ "title": "Task", "kind": "task", "origin": { "item_id": w.item["id"], "age": "keep" } }),
         )
         .await?;
-    let moved = move_current(&w.app, &w.ada, &w.app.item_url(id(&task)).await?, &w.to).await?;
-    anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+    move_current(&w.app, &w.ada, &w.app.item_url(id(&task)).await?, &w.to)
+        .await?
+        .ensure(StatusCode::OK, "move")?;
 
     // Act
     let url = w.item_url().await?;

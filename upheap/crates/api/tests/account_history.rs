@@ -13,18 +13,12 @@ use serde_json::{Value, json};
 const EMAIL: &str = "ada@example.test";
 
 async fn history(app: &TestApp, session: &str, query: &str) -> Result<TestResponse> {
-    app.send(Method::GET, &format!("/api/v1/me/history{query}"), Some(session), None)
-        .await
+    app.get(session, &format!("/api/v1/me/history{query}")).await
 }
 
 async fn put_item_opening(app: &TestApp, session: &str, way: &str) -> Result<TestResponse> {
-    app.send(
-        Method::PUT,
-        "/api/v1/me/item-opening",
-        Some(session),
-        Some(json!({ "item_opening": way })),
-    )
-    .await
+    app.put(session, "/api/v1/me/item-opening", json!({ "item_opening": way }))
+        .await
 }
 
 fn entries(response: &TestResponse) -> &[Value] {
@@ -44,7 +38,7 @@ async fn a_new_user_has_no_history() -> Result<()> {
     // Arrange: signing up and the profile are recorded in the same team, and aren't part of the history.
     let app = TestApp::start().await?;
     let (session, _) = app.register(EMAIL).await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
     app.patch(
         &session,
         "/api/v1/me",
@@ -207,7 +201,7 @@ async fn an_entry_without_a_name_reads_the_heaps_current_name() -> Result<()> {
     app.set_priority(&ada, &heap, 3).await?;
     app.strip_audit_names(&app.user_id(&ada).await?).await?;
     let heap_path = app.heap_url(&heap).await?;
-    let read = app.send(Method::GET, &heap_path, Some(&ada), None).await?;
+    let read = app.get(&ada, &heap_path).await?;
 
     // Act
     let before_rename = history(&app, &ada, "").await?;
@@ -236,12 +230,7 @@ async fn default_heap_changes_are_listed_with_the_heaps_names() -> Result<()> {
     let (team, first) = app.shared_heap(&ada).await?;
     let team_url = app.team_url(&team).await?;
     let made = app
-        .send(
-            Method::POST,
-            &format!("{team_url}/heaps"),
-            Some(&ada),
-            Some(json!({ "name": "Second" })),
-        )
+        .post(&ada, &format!("{team_url}/heaps"), json!({ "name": "Second" }))
         .await?;
     let second = made.body["id"].as_str().context("no heap id")?.to_owned();
 
@@ -276,7 +265,7 @@ async fn a_default_heap_entry_without_names_reads_the_heaps_current_name() -> Re
     app.set_default(&ada, &heap).await?;
     app.strip_audit_names(&app.user_id(&ada).await?).await?;
     let heap_path = app.heap_url(&heap).await?;
-    let read = app.send(Method::GET, &heap_path, Some(&ada), None).await?;
+    let read = app.get(&ada, &heap_path).await?;
     app.patch(&ada, &heap_path, &read.body["version"], json!({ "name": "Renamed" }))
         .await?;
 
@@ -298,13 +287,8 @@ async fn item_opening_changes_are_listed() -> Result<()> {
     let app = TestApp::start().await?;
     let (ada, _) = app.register(EMAIL).await?;
     let put = async |way: &str| {
-        app.send(
-            Method::PUT,
-            "/api/v1/me/item-opening",
-            Some(&ada),
-            Some(json!({ "item_opening": way })),
-        )
-        .await
+        app.put(&ada, "/api/v1/me/item-opening", json!({ "item_opening": way }))
+            .await
     };
 
     // Act

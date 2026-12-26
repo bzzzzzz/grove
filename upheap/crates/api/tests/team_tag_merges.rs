@@ -28,12 +28,7 @@ async fn world() -> Result<World> {
     let mut others = Vec::new();
     for name in ["B", "C"] {
         let created = app
-            .send(
-                Method::POST,
-                &format!("{team_path}/heaps"),
-                Some(&session),
-                Some(json!({ "name": name })),
-            )
+            .post(&session, &format!("{team_path}/heaps"), json!({ "name": name }))
             .await?;
         others.push(created.body["id"].as_str().context("heap has no id")?.to_owned());
     }
@@ -60,12 +55,7 @@ impl World {
             .map(|token| format!("?confirm_reach={token}"))
             .unwrap_or_default();
         self.app
-            .send(
-                Method::POST,
-                &format!("{}/tags{query}", self.team_path),
-                Some(&self.session),
-                Some(body),
-            )
+            .post(&self.session, &format!("{}/tags{query}", self.team_path), body)
             .await
     }
 
@@ -91,7 +81,7 @@ impl World {
     }
 
     async fn get(&self, path: &str) -> Result<TestResponse> {
-        self.app.send(Method::GET, path, Some(&self.session), None).await
+        self.app.get(&self.session, path).await
     }
 
     async fn read_item(&self, item: &Value) -> Result<Value> {
@@ -179,12 +169,7 @@ async fn an_archived_heap_is_reached_and_keeps_the_team_tag_when_unarchived() ->
     let z_item = w.item(&w.b, "In Z", &[&in_z]).await?;
     let archived = w
         .app
-        .send(
-            Method::POST,
-            &format!("{}/archive", w.app.heap_url(&w.b).await?),
-            Some(&w.session),
-            None,
-        )
+        .post_empty(&w.session, &format!("{}/archive", w.app.heap_url(&w.b).await?))
         .await?;
     let promote = json!({ "name": "billing", "description": "Money matters" });
 
@@ -197,12 +182,7 @@ async fn an_archived_heap_is_reached_and_keeps_the_team_tag_when_unarchived() ->
     let made = w.make_team_tag(promote, Some(&token)).await?;
     let unarchived = w
         .app
-        .send(
-            Method::POST,
-            &format!("{}/unarchive", w.app.heap_url(&w.b).await?),
-            Some(&w.session),
-            None,
-        )
+        .post_empty(&w.session, &format!("{}/unarchive", w.app.heap_url(&w.b).await?))
         .await?;
     let z_item = w.read_item(&z_item).await?;
     let tags = w.heap_tags(&w.b).await?;
@@ -238,11 +218,10 @@ async fn a_closed_item_is_merged_and_its_history_says_so() -> Result<()> {
     let infra_b = w.heap_tag(&w.b, "infra").await?;
     let closed = w.item(&w.a, "Closed", &[&billing]).await?;
     let closed_url = w.app.item_url(id(&closed)).await?;
-    let done = w
-        .app
+    w.app
         .patch(&w.session, &closed_url, &closed["version"], json!({ "state": "done" }))
-        .await?;
-    anyhow::ensure!(done.status == StatusCode::OK, "close failed: {}", done.body);
+        .await?
+        .ensure(StatusCode::OK, "close")?;
     let team_infra = w.make_team_tag(json!({ "name": "shared" }), None).await?.body;
     let mover = w.item(&w.a, "Mover", &[&infra_a, id(&team_infra)]).await?;
 
@@ -317,16 +296,15 @@ async fn tag_orders_follow_the_merge() -> Result<()> {
     w.item(&w.a, "Other", &[&x]).await?;
     let heap_url = w.app.heap_url(&w.a).await?;
     let heap = w.get(&heap_url).await?;
-    let weights = w
-        .app
+    w.app
         .patch(
             &w.session,
             &format!("{heap_url}/weights"),
             &heap.body["version"],
             json!({ "tags": 40, "tag_order": [x, billing] }),
         )
-        .await?;
-    anyhow::ensure!(weights.status == StatusCode::OK, "weights failed: {}", weights.body);
+        .await?
+        .ensure(StatusCode::OK, "weights")?;
 
     // Act
     let refused = w.make_team_tag(json!({ "name": "billing" }), None).await?;
@@ -513,7 +491,7 @@ async fn a_member_reads_a_team_tags_history_with_its_merge_naming_the_heap_tags(
     let w = world().await?;
     let member_email = "grace@example.test";
     let (member, _) = w.app.register(member_email).await?;
-    let me = w.app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
+    let me = w.app.get(&member, "/api/v1/me").await?;
     let member_id = me.body["user"]["id"].as_str().context("user has no id")?;
     w.app.add_member(&w.team, member_id).await?;
     let team_tag = w.make_team_tag(json!({ "name": "billing-ops" }), None).await?.body;
@@ -539,12 +517,7 @@ async fn a_member_reads_a_team_tags_history_with_its_merge_naming_the_heap_tags(
     let renamed = w.rename_team_tag(&described.body, "billing", Some(&token)).await?;
     let history = w
         .app
-        .send(
-            Method::GET,
-            &format!("{}/audit?entity_id={}", w.team_path, id(&team_tag)),
-            Some(&member),
-            None,
-        )
+        .get(&member, &format!("{}/audit?entity_id={}", w.team_path, id(&team_tag)))
         .await?;
 
     // Assert

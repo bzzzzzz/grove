@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -18,9 +18,9 @@ async fn item(app: &TestApp, session: &str, heap: &str, title: &str, need: &str)
 /// `GET /me/items` with `query` (like `?need=critical`, or empty).
 async fn across(app: &TestApp, session: &str, query: &str) -> Result<Value> {
     let response = app
-        .send(Method::GET, &format!("/api/v1/me/items{query}"), Some(session), None)
-        .await?;
-    anyhow::ensure!(response.status == StatusCode::OK, "list failed: {}", response.body);
+        .get(session, &format!("/api/v1/me/items{query}"))
+        .await?
+        .ensure(StatusCode::OK, "list")?;
     Ok(response.body)
 }
 
@@ -40,14 +40,9 @@ fn titles(list: &Value, group: &str) -> Vec<String> {
 async fn make_heap(app: &TestApp, session: &str, team_id: &str, name: &str) -> Result<String> {
     let team_url = app.team_url(team_id).await?;
     let made = app
-        .send(
-            Method::POST,
-            &format!("{team_url}/heaps"),
-            Some(session),
-            Some(json!({ "name": name })),
-        )
-        .await?;
-    anyhow::ensure!(made.status == StatusCode::CREATED, "heap failed: {}", made.body);
+        .post(session, &format!("{team_url}/heaps"), json!({ "name": name }))
+        .await?
+        .ensure(StatusCode::CREATED, "heap")?;
     Ok(made.body["id"].as_str().context("heap id")?.to_owned())
 }
 
@@ -107,20 +102,9 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
     app.register("bob@example.test").await?;
 
     // Act
-    let other = app
-        .send(Method::GET, "/api/v1/me/items?team=bob", Some(&session), None)
-        .await?;
-    let missing = app
-        .send(Method::GET, "/api/v1/me/items?team=no-such-team", Some(&session), None)
-        .await?;
-    let malformed = app
-        .send(
-            Method::GET,
-            "/api/v1/me/items?team=Not%20A%20Handle",
-            Some(&session),
-            None,
-        )
-        .await?;
+    let other = app.get(&session, "/api/v1/me/items?team=bob").await?;
+    let missing = app.get(&session, "/api/v1/me/items?team=no-such-team").await?;
+    let malformed = app.get(&session, "/api/v1/me/items?team=Not%20A%20Handle").await?;
 
     // Assert
     for response in [other, missing, malformed] {
@@ -275,15 +259,13 @@ async fn the_agent_filter_applies_to_every_heap() -> Result<()> {
     app.accept_heap(&session, &personal).await?;
     let sent = item(&app, &session, &personal, "Sent", "expected").await?;
     item(&app, &session, &personal, "Unsent", "expected").await?;
-    let turn = app
-        .send(
-            Method::POST,
-            &format!("{}/turn", app.item_url(sent["id"].as_str().context("id")?).await?),
-            Some(&session),
-            Some(json!({ "reach": "one" })),
-        )
-        .await?;
-    anyhow::ensure!(turn.status == StatusCode::CREATED, "send failed: {}", turn.body);
+    app.post(
+        &session,
+        &format!("{}/turn", app.item_url(sent["id"].as_str().context("id")?).await?),
+        json!({ "reach": "one" }),
+    )
+    .await?
+    .ensure(StatusCode::CREATED, "send")?;
 
     // Act
     let list = across(&app, &session, "?agent=queued").await?;
@@ -332,9 +314,7 @@ async fn a_parameter_of_a_single_heap_list_is_refused() -> Result<()> {
         "?nope=1",
     ] {
         // Act
-        let response = app
-            .send(Method::GET, &format!("/api/v1/me/items{query}"), Some(&session), None)
-            .await?;
+        let response = app.get(&session, &format!("/api/v1/me/items{query}")).await?;
 
         // Assert
         expect_that!(response.status, eq(StatusCode::BAD_REQUEST), "{query}");
@@ -371,12 +351,7 @@ async fn a_row_matches_the_entry_its_heaps_own_list_gives() -> Result<()> {
     item(&app, &session, &shared, "Critical", "critical").await?;
     item(&app, &session, &shared, "Expected", "expected").await?;
     let one_heap = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&shared).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&shared).await?))
         .await?;
 
     // Act
@@ -457,14 +432,9 @@ async fn team_filter_world() -> Result<TeamFilterWorld> {
     let team_url = app.team_url(&team).await?;
     let second = make_heap(&app, &session, &team, "Second").await?;
     let tag = app
-        .send(
-            Method::POST,
-            &format!("{team_url}/tags"),
-            Some(&session),
-            Some(json!({ "name": "Ops" })),
-        )
-        .await?;
-    anyhow::ensure!(tag.status == StatusCode::CREATED, "team tag failed: {}", tag.body);
+        .post(&session, &format!("{team_url}/tags"), json!({ "name": "Ops" }))
+        .await?
+        .ensure(StatusCode::CREATED, "team tag")?;
     let tag_id = tag.body["id"].as_str().context("tag id")?.to_owned();
     for (heap, title, need, tagged) in [
         (&first, "A gold", "critical", true),
@@ -524,10 +494,7 @@ async fn a_tag_that_isnt_the_teams_is_refused_with_a_team() -> Result<()> {
         (format!("?tag={}", w.tag), "invalid_query", None),
     ] {
         // Act
-        let response = w
-            .app
-            .send(Method::GET, &format!("/api/v1/me/items{query}"), Some(&w.session), None)
-            .await?;
+        let response = w.app.get(&w.session, &format!("/api/v1/me/items{query}")).await?;
 
         // Assert
         expect_that!(response.body["code"], eq(&json!(code)), "{query}");

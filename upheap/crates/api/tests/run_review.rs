@@ -25,10 +25,9 @@ async fn scene() -> Result<Scene> {
     let held = app.new_item(&session, &heap, json!({ "title": "Held" })).await?;
     let held = held["key"].as_str().context("no key")?.to_owned();
     let path = format!("{}/items/{held}/turn", app.heap_url(&heap).await?);
-    let sent = app
-        .send(Method::POST, &path, Some(&session), Some(json!({ "reach": "one" })))
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    app.post(&session, &path, json!({ "reach": "one" }))
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
     let heap_ref = app
         .heap_url(&heap)
         .await?
@@ -36,14 +35,9 @@ async fn scene() -> Result<Scene> {
         .context("heap url")?
         .replace("/heaps/", "/");
     let claimed = app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(&session),
-            Some(json!({ "heaps": [heap_ref] })),
-        )
-        .await?;
-    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+        .post(&session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
+        .await?
+        .ensure(StatusCode::CREATED, "claim")?;
     let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
     Ok(Scene {
         app,
@@ -57,10 +51,9 @@ async fn scene() -> Result<Scene> {
 impl Scene {
     /// Ends the run, as the loop does when the agent tool exits.
     async fn end_run(&self) -> Result<()> {
-        let finished = self
-            .post(&self.run_path("finish"), Some(json!({ "failure": "Gave up" })), &[])
-            .await?;
-        anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+        self.post(&self.run_path("finish"), Some(json!({ "failure": "Gave up" })), &[])
+            .await?
+            .ensure(StatusCode::OK, "finish")?;
         Ok(())
     }
 
@@ -68,8 +61,7 @@ impl Scene {
     async fn reviewing() -> Result<Self> {
         let s = scene().await?;
         s.end_run().await?;
-        let started = s.start_review().await?;
-        anyhow::ensure!(started.status == StatusCode::OK, "start failed: {}", started.body);
+        s.start_review().await?.ensure(StatusCode::OK, "start")?;
         Ok(s)
     }
 
@@ -149,18 +141,16 @@ async fn a_run_that_ended_is_reviewed_an_item_is_added_in_its_name_and_the_revie
 async fn an_items_run_shows_its_review_and_the_items_cost_counts_it() -> Result<()> {
     // Arrange: a run that cost 0.5 and ended, and a review of it that cost 0.09 and left a link.
     let s = scene().await?;
-    let ended = s
-        .post(
-            &s.run_path("finish"),
-            Some(json!({ "failure": "Gave up", "cost_usd": 0.5 })),
-            &[],
-        )
-        .await?;
-    anyhow::ensure!(ended.status == StatusCode::OK, "finish failed: {}", ended.body);
-    let started = s.start_review().await?;
-    anyhow::ensure!(started.status == StatusCode::OK, "start failed: {}", started.body);
+    s.post(
+        &s.run_path("finish"),
+        Some(json!({ "failure": "Gave up", "cost_usd": 0.5 })),
+        &[],
+    )
+    .await?
+    .ensure(StatusCode::OK, "finish")?;
+    s.start_review().await?.ensure(StatusCode::OK, "start")?;
     let url = format!("{}/items/{}", s.app.heap_url(&s.heap).await?, s.held);
-    let running = s.app.send(Method::GET, &url, Some(&s.session), None).await?;
+    let running = s.app.get(&s.session, &url).await?;
     s.finish_review(json!({
         "cost_usd": 0.09,
         "model": "sonnet",
@@ -169,7 +159,7 @@ async fn an_items_run_shows_its_review_and_the_items_cost_counts_it() -> Result<
     .await?;
 
     // Act
-    let item = s.app.send(Method::GET, &url, Some(&s.session), None).await?;
+    let item = s.app.get(&s.session, &url).await?;
 
     // Assert
     expect_that!(item.status, eq(StatusCode::OK));
@@ -205,10 +195,7 @@ async fn a_review_starts_only_on_a_run_that_ended_within_the_hour_once_and_for_i
     let not_ended = live.start_review().await?;
     let too_late = late.start_review().await?;
     let second = twice.start_review().await?;
-    let not_theirs = other
-        .app
-        .send_with(Method::POST, &other.run_path("review"), Some(&stranger), None, &[CSRF])
-        .await?;
+    let not_theirs = other.app.post_empty(&stranger, &other.run_path("review")).await?;
     let in_run = other
         .post(&other.run_path("review"), None, &[("upheap-run", &other.run)])
         .await?;

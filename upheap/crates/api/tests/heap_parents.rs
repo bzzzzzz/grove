@@ -19,7 +19,7 @@ struct Ada {
 async fn ada() -> Result<Ada> {
     let app = TestApp::start().await?;
     let (session, home) = app.register("ada@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
     let team = me.body["teams"][0]["id"].as_str().context("no team")?.to_owned();
     Ok(Ada {
         app,
@@ -32,8 +32,7 @@ async fn ada() -> Result<Ada> {
 impl Ada {
     /// Makes a heap called `name` in her team, under `parent` when there is one, and returns its ID.
     async fn heap(&self, name: &str, parent: Option<&str>) -> Result<String> {
-        let created = self.create(name, parent).await?;
-        anyhow::ensure!(created.status == StatusCode::CREATED, "create failed: {}", created.body);
+        let created = self.create(name, parent).await?.ensure(StatusCode::CREATED, "create")?;
         Ok(created.body["id"].as_str().context("no id")?.to_owned())
     }
 
@@ -43,18 +42,17 @@ impl Ada {
             body["parent_id"] = json!(parent);
         }
         self.app
-            .send(
-                Method::POST,
+            .post(
+                &self.session,
                 &format!("{}/heaps", self.app.team_url(&self.team).await?),
-                Some(&self.session),
-                Some(body),
+                body,
             )
             .await
     }
 
     async fn get(&self, heap: &str) -> Result<Value> {
         let path = self.app.heap_url(heap).await?;
-        Ok(self.app.send(Method::GET, &path, Some(&self.session), None).await?.body)
+        Ok(self.app.get(&self.session, &path).await?.body)
     }
 
     /// `PATCH` on the heap with `body`, at its current version.
@@ -70,7 +68,7 @@ impl Ada {
 
     async fn post(&self, heap: &str, action: &str) -> Result<TestResponse> {
         let path = format!("{}/{action}", self.app.heap_url(heap).await?);
-        self.app.send(Method::POST, &path, Some(&self.session), None).await
+        self.app.post_empty(&self.session, &path).await
     }
 
     async fn archive(&self, heap: &str, with_descendants: bool) -> Result<TestResponse> {
@@ -80,7 +78,7 @@ impl Ada {
         } else {
             path
         };
-        self.app.send(Method::POST, &path, Some(&self.session), None).await
+        self.app.post_empty(&self.session, &path).await
     }
 
     async fn archived(&self, heap: &str) -> Result<bool> {
@@ -90,10 +88,7 @@ impl Ada {
 
 /// The `parent_id` of the heap as `GET /me` lists it.
 async fn parent_in_me(ada: &Ada, heap: &str) -> Result<Value> {
-    let me = ada
-        .app
-        .send(Method::GET, "/api/v1/me", Some(&ada.session), None)
-        .await?;
+    let me = ada.app.get(&ada.session, "/api/v1/me").await?;
     me.body["teams"][0]["heaps"]
         .as_array()
         .context("no heaps")?
@@ -289,16 +284,14 @@ async fn a_run_makes_a_heap_only_under_the_heap_of_its_note() -> Result<()> {
         .new_item(&ada.session, &note_heap, json!({ "title": "Held" }))
         .await?;
     let key = held["key"].as_str().context("no key")?;
-    let sent = ada
-        .app
-        .send(
-            Method::POST,
+    ada.app
+        .post(
+            &ada.session,
             &format!("{}/items/{key}/turn", ada.app.heap_url(&note_heap).await?),
-            Some(&ada.session),
-            Some(json!({ "reach": "one", "accept_heap": true })),
+            json!({ "reach": "one", "accept_heap": true }),
         )
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
     let accepted = ada.app.accept_heap(&ada.session, &note_heap).await?;
     anyhow::ensure!(accepted.status.is_success(), "accept failed: {}", accepted.body);
     let heap_ref = ada
@@ -310,14 +303,9 @@ async fn a_run_makes_a_heap_only_under_the_heap_of_its_note() -> Result<()> {
         .replace("/heaps/", "/");
     let claimed = ada
         .app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(&ada.session),
-            Some(json!({ "heaps": [heap_ref] })),
-        )
-        .await?;
-    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+        .post(&ada.session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
+        .await?
+        .ensure(StatusCode::CREATED, "claim")?;
     let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
     let in_run = |parent: String| {
         let (app, session, run) = (&ada.app, &ada.session, run.clone());
@@ -394,16 +382,14 @@ async fn archiving_with_descendants_archives_them_and_takes_back_their_turns() -
         .await?;
     let key = item["key"].as_str().context("no key")?;
     let item_path = format!("{}/items/{key}", ada.app.heap_url(&grandchild).await?);
-    let sent = ada
-        .app
-        .send(
-            Method::POST,
+    ada.app
+        .post(
+            &ada.session,
             &format!("{item_path}/turn"),
-            Some(&ada.session),
-            Some(json!({ "reach": "one", "accept_heap": true })),
+            json!({ "reach": "one", "accept_heap": true }),
         )
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        .await?
+        .ensure(StatusCode::CREATED, "send")?;
 
     // Act
     let archived = ada.archive(&top, true).await?;

@@ -35,16 +35,14 @@ impl World {
     }
 
     async fn send_turn_reaching(&self, heap: &str, key: &str, reach: &str) -> Result<()> {
-        let sent = self
-            .app
-            .send(
-                Method::POST,
+        self.app
+            .post(
+                &self.session,
                 &format!("{}/turn", self.item_path_in(heap, key).await?),
-                Some(&self.session),
-                Some(json!({ "reach": reach })),
+                json!({ "reach": reach }),
             )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
         Ok(())
     }
 
@@ -53,31 +51,26 @@ impl World {
         self.app.accept_heap(&self.session, heap).await?;
         let claimed = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.session,
                 "/api/v1/work/runs",
-                Some(&self.session),
-                Some(json!({ "heaps": [self.app.heap_ref(heap).await?] })),
+                json!({ "heaps": [self.app.heap_ref(heap).await?] }),
             )
-            .await?;
-        anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+            .await?
+            .ensure(StatusCode::CREATED, "claim")?;
         Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
     }
 
     async fn run_call(&self, run: &str, action: &str, body: Value) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
-                &format!("/api/v1/work/runs/{run}/{action}"),
-                Some(&self.session),
-                Some(body),
-            )
+            .post(&self.session, &format!("/api/v1/work/runs/{run}/{action}"), body)
             .await
     }
 
     async fn reached_with(&self, run: &str, body: Value) -> Result<()> {
-        let reached = self.run_call(run, "reached", body).await?;
-        anyhow::ensure!(reached.status == StatusCode::OK, "reached failed: {}", reached.body);
+        self.run_call(run, "reached", body)
+            .await?
+            .ensure(StatusCode::OK, "reached")?;
         Ok(())
     }
 
@@ -98,14 +91,7 @@ impl World {
     }
 
     async fn results(&self, query: &str) -> Result<TestResponse> {
-        self.app
-            .send(
-                Method::GET,
-                &format!("/api/v1/me/results{query}"),
-                Some(&self.session),
-                None,
-            )
-            .await
+        self.app.get(&self.session, &format!("/api/v1/me/results{query}")).await
     }
 
     /// A note with a context, split in a run into one task with a step, then became. Returns the note's key and the
@@ -135,21 +121,19 @@ impl World {
                     "origin": { "item_id": note["id"], "age": "keep" },
                 })),
             )
-            .await?;
-        anyhow::ensure!(task.status == StatusCode::CREATED, "split failed: {}", task.body);
-        let step = self
-            .in_run(
-                &run,
-                Method::POST,
-                &format!("{items}/{}/steps", key_of(&task.body)),
-                Some(json!({ "title": "Do it" })),
-            )
-            .await?;
-        anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
-        let became = self
-            .in_run(&run, Method::POST, &format!("{items}/{key}/became"), None)
-            .await?;
-        anyhow::ensure!(became.status == StatusCode::OK, "became failed: {}", became.body);
+            .await?
+            .ensure(StatusCode::CREATED, "split")?;
+        self.in_run(
+            &run,
+            Method::POST,
+            &format!("{items}/{}/steps", key_of(&task.body)),
+            Some(json!({ "title": "Do it" })),
+        )
+        .await?
+        .ensure(StatusCode::CREATED, "step")?;
+        self.in_run(&run, Method::POST, &format!("{items}/{key}/became"), None)
+            .await?
+            .ensure(StatusCode::OK, "became")?;
         Ok((key, task.body))
     }
 }
@@ -269,12 +253,7 @@ async fn results_hold_reached_runs_newest_first_with_what_they_reached() -> Resu
     w.send_turn_in(&w.heap, key_of(&second)).await?;
     // The failed note is claimed first: take it back so the queue offers the second.
     w.app
-        .send(
-            Method::DELETE,
-            &format!("{}/turn", w.item_path(key_of(&failing)).await?),
-            Some(&w.session),
-            None,
-        )
+        .delete(&w.session, &format!("{}/turn", w.item_path(key_of(&failing)).await?))
         .await?;
     let second_run = w.claim_in(&w.heap).await?;
     w.reached_with(
@@ -381,20 +360,18 @@ async fn results_leave_out_heaps_the_caller_cannot_view_and_read_an_unrecorded_r
     w.send_turn_as(&bob_session, &bob_heap, key_of(&bobs)).await?;
     let claimed = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &bob_session,
             "/api/v1/work/runs",
-            Some(&bob_session),
-            Some(json!({ "heaps": [w.app.heap_ref(&bob_heap).await?] })),
+            json!({ "heaps": [w.app.heap_ref(&bob_heap).await?] }),
         )
         .await?;
     let bobs_run = claimed.body["run"]["id"].as_str().context("run")?.to_owned();
     w.app
-        .send(
-            Method::POST,
+        .post(
+            &bob_session,
             &format!("/api/v1/work/runs/{bobs_run}/reached"),
-            Some(&bob_session),
-            Some(json!({ "result": "Done" })),
+            json!({ "result": "Done" }),
         )
         .await?;
     let (_, old) = w.reached_note("Ada's note").await?;
@@ -413,16 +390,14 @@ async fn results_leave_out_heaps_the_caller_cannot_view_and_read_an_unrecorded_r
 
 impl World {
     async fn send_turn_as(&self, session: &str, heap: &str, key: &str) -> Result<()> {
-        let sent = self
-            .app
-            .send(
-                Method::POST,
+        self.app
+            .post(
+                session,
                 &format!("{}/turn", self.item_path_in(heap, key).await?),
-                Some(session),
-                Some(json!({ "reach": "one" })),
+                json!({ "reach": "one" }),
             )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
         Ok(())
     }
 }

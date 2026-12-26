@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, TestResponse};
 use googletest::prelude::*;
 use serde_json::json;
@@ -11,23 +11,22 @@ use serde_json::json;
 /// Registers Ada and returns her session and personal team ID.
 async fn ada(app: &TestApp) -> Result<(String, String)> {
     let (session, _) = app.register("ada@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
     let team = me.body["teams"][0]["id"].as_str().context("no team")?.to_owned();
     Ok((session, team))
 }
 
 async fn create_heap(app: &TestApp, session: &str, team: &str, name: &str) -> Result<TestResponse> {
-    app.send(
-        Method::POST,
+    app.post(
+        session,
         &format!("{}/heaps", app.team_url(&team).await?),
-        Some(session),
-        Some(json!({ "name": name })),
+        json!({ "name": name }),
     )
     .await
 }
 
 async fn post(app: &TestApp, session: &str, path: &str) -> Result<TestResponse> {
-    app.send(Method::POST, path, Some(session), None).await
+    app.post_empty(session, path).await
 }
 
 #[gtest]
@@ -39,15 +38,10 @@ async fn a_new_heap_is_listed_for_every_member_of_its_team() -> Result<()> {
 
     // Act
     let created = create_heap(&app, &session, &team, "Ops").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
     let heap = created.body["id"].as_str().context("no id")?;
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -99,12 +93,7 @@ async fn an_archived_heap_is_read_only_until_unarchived() -> Result<()> {
         )
         .await?;
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
     let unarchived = post(&app, &session, &format!("{}/unarchive", app.heap_url(&heap).await?)).await?;
     let write_after = app.create_item(&session, &heap, json!({ "title": "Accepted" })).await?;
@@ -155,7 +144,7 @@ async fn renaming_a_heap_needs_its_current_version() -> Result<()> {
     let stale = app
         .patch(&session, &path, &created.body["version"], json!({ "name": "Ops 2" }))
         .await?;
-    let fetched = app.send(Method::GET, &path, Some(&session), None).await?;
+    let fetched = app.get(&session, &path).await?;
 
     // Assert
     expect_that!(renamed.body["name"], eq(&json!("Infra")));
@@ -177,7 +166,7 @@ async fn shared(app: &TestApp) -> Result<Shared> {
     let (admin, _) = app.register("admin@example.test").await?;
     let (member, _) = app.register("member@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
+    let me = app.get(&member, "/api/v1/me").await?;
     let user = me.body["user"]["id"].as_str().context("no user")?;
     app.add_member(&team, user).await?;
     let path = app.heap_url(&heap).await?;
@@ -190,7 +179,7 @@ async fn shared(app: &TestApp) -> Result<Shared> {
 }
 
 async fn heap_of(app: &TestApp, session: &str, path: &str) -> Result<serde_json::Value> {
-    Ok(app.send(Method::GET, path, Some(session), None).await?.body)
+    Ok(app.get(session, path).await?.body)
 }
 
 #[gtest]
@@ -619,14 +608,7 @@ async fn the_context_is_on_the_heap_and_in_the_teams_heap_list_and_outsiders_get
     .await?;
 
     // Act
-    let team = app
-        .send(
-            Method::GET,
-            &app.team_url(&world.team).await?,
-            Some(&world.member),
-            None,
-        )
-        .await?;
+    let team = app.get(&world.member, &app.team_url(&world.team).await?).await?;
     let fetched = heap_of(&app, &world.member, &world.path).await?;
     let hidden = app
         .patch(
@@ -680,7 +662,7 @@ async fn a_field_the_heap_patch_does_not_have_is_refused_and_nothing_is_saved() 
             json!({ "name": "Infra", "colour": "red" }),
         )
         .await?;
-    let fetched = app.send(Method::GET, &path, Some(&session), None).await?;
+    let fetched = app.get(&session, &path).await?;
 
     // Assert
     expect_that!(renamed.status, eq(StatusCode::BAD_REQUEST));

@@ -3,14 +3,14 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, history_actions};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
 /// The caller's first team and their user ID, from `/me`.
 async fn team_and_user(app: &TestApp, session: &str) -> Result<(String, String)> {
-    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+    let me = app.get(session, "/api/v1/me").await?;
     let team = me.body["teams"][0]["id"].as_str().context("no team")?.to_owned();
     let user = me.body["user"]["id"].as_str().context("no user")?.to_owned();
     Ok((team, user))
@@ -39,11 +39,9 @@ async fn an_items_history_reads_newest_first_with_names_for_ids() -> Result<()> 
 
     // Act
     let history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
 
@@ -107,12 +105,7 @@ async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
     loop {
         let after = cursor.as_ref().map(|c| format!("?cursor={c}")).unwrap_or_default();
         let page = app
-            .send(
-                Method::GET,
-                &format!("{}/audit{after}", app.heap_url(&heap).await?),
-                Some(&session),
-                None,
-            )
+            .get(&session, &format!("{}/audit{after}", app.heap_url(&heap).await?))
             .await?;
         anyhow::ensure!(page.status == StatusCode::OK, "page: {}", page.body);
         pages += 1;
@@ -125,11 +118,9 @@ async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
         }
     }
     let invalid = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?cursor=nonsense", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
 
@@ -152,9 +143,7 @@ async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result
     let heap = app.child_heap(&session, &root, "Notes").await?;
     let (team, _) = team_and_user(&app, &session).await?;
     app.new_item(&session, &heap, json!({ "title": "Item" })).await?;
-    let current = app
-        .send(Method::GET, &app.heap_url(&heap).await?, Some(&session), None)
-        .await?;
+    let current = app.get(&session, &app.heap_url(&heap).await?).await?;
     app.patch(
         &session,
         &app.heap_url(&heap).await?,
@@ -165,11 +154,9 @@ async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result
 
     // Act
     let heap_history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={heap}", app.team_url(&team).await?),
-            Some(&session),
-            None,
         )
         .await?;
 
@@ -187,7 +174,7 @@ async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result
 }
 
 async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
-    let response = app.send(Method::GET, path, Some(session), None).await?;
+    let response = app.get(session, path).await?;
     anyhow::ensure!(response.status == StatusCode::OK, "GET {path}: {}", response.body);
     Ok(response.body)
 }
@@ -261,11 +248,9 @@ async fn an_items_history_names_kind_and_stage_changes_and_leaves_the_defaults_o
 
     // Act
     let history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
 
@@ -304,11 +289,10 @@ async fn an_items_history_names_the_steps_added_and_ticked() -> Result<()> {
     app.patch(&session, &item_url, &item["version"], json!({ "kind": "task" }))
         .await?;
     app.clock.advance(domain::Duration::from_millis(1));
-    app.send(
-        Method::POST,
+    app.post(
+        &session,
         &format!("{item_url}/steps"),
-        Some(&session),
-        Some(json!({ "title": "Run in staging" })),
+        json!({ "title": "Run in staging" }),
     )
     .await?;
     app.clock.advance(domain::Duration::from_millis(1));
@@ -322,11 +306,9 @@ async fn an_items_history_names_the_steps_added_and_ticked() -> Result<()> {
 
     // Act
     let history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
 
@@ -363,7 +345,7 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
     let (_, member_id) = team_and_user(&app, &member).await?;
     app.add_member(&team, &member_id).await?;
     let path = app.heap_url(&heap).await?;
-    let current = app.send(Method::GET, &path, Some(&admin), None).await?;
+    let current = app.get(&admin, &path).await?;
     app.patch(
         &admin,
         &path,
@@ -382,17 +364,8 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
     .await?;
 
     // Act
-    let member_log = app
-        .send(Method::GET, &format!("{path}/audit"), Some(&member), None)
-        .await?;
-    let item_log = app
-        .send(
-            Method::GET,
-            &format!("{path}/audit?entity_id={item_id}"),
-            Some(&admin),
-            None,
-        )
-        .await?;
+    let member_log = app.get(&member, &format!("{path}/audit")).await?;
+    let item_log = app.get(&admin, &format!("{path}/audit?entity_id={item_id}")).await?;
 
     // Assert
     expect_that!(history_actions(&member_log.body), contains(eq(&"heap_context_updated")));

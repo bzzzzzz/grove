@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, TestResponse, allowed_actions};
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -25,34 +25,19 @@ async fn add(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<St
 }
 
 async fn send(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    app.send(
-        Method::POST,
-        &format!("{}/turn", app.item_path(heap, key).await?),
-        Some(session),
-        Some(body),
-    )
-    .await
+    app.post(session, &format!("{}/turn", app.item_path(heap, key).await?), body)
+        .await
 }
 
 async fn take_back(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<TestResponse> {
-    app.send(
-        Method::DELETE,
-        &format!("{}/turn", app.item_path(heap, key).await?),
-        Some(session),
-        None,
-    )
-    .await
+    app.delete(session, &format!("{}/turn", app.item_path(heap, key).await?))
+        .await
 }
 
 /// The row of the item with `key` in the heap's list.
 async fn listed(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(heap).await?),
-            Some(session),
-            None,
-        )
+        .get(session, &format!("{}/items", app.heap_url(heap).await?))
         .await?;
     ["pinned", "ranked", "blocked"]
         .iter()
@@ -83,7 +68,7 @@ async fn audit_actions(app: &TestApp, item: &Value) -> Result<Vec<String>> {
 /// Turns the heap's `agents_prepare` setting to `on` as the heap's admin and returns the response.
 async fn set_prepare(app: &TestApp, session: &str, heap: &str, on: bool) -> Result<TestResponse> {
     let path = app.heap_url(heap).await?;
-    let current = app.send(Method::GET, &path, Some(session), None).await?;
+    let current = app.get(session, &path).await?;
     app.patch(
         session,
         &path,
@@ -362,12 +347,7 @@ async fn a_task_added_in_a_prepare_heap_gets_a_turn_to_define_it() -> Result<()>
 /// How many items the heap's list shows.
 async fn listed_count(app: &TestApp, session: &str, heap: &str) -> Result<usize> {
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(heap).await?),
-            Some(session),
-            None,
-        )
+        .get(session, &format!("{}/items", app.heap_url(heap).await?))
         .await?;
     Ok(["pinned", "ranked", "blocked"]
         .iter()
@@ -580,20 +560,10 @@ async fn archiving_a_heap_takes_back_every_open_turn() -> Result<()> {
 
     // Act
     let archived = app
-        .send(
-            Method::POST,
-            &format!("{}/archive", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .post_empty(&session, &format!("{}/archive", app.heap_url(&heap).await?))
         .await?;
     let unarchived = app
-        .send(
-            Method::POST,
-            &format!("{}/unarchive", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .post_empty(&session, &format!("{}/unarchive", app.heap_url(&heap).await?))
         .await?;
     let first_read = app.get_item(&session, &heap, &first).await?;
     let second_read = app.get_item(&session, &heap, &second).await?;
@@ -645,11 +615,10 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
     let closed = add(&app, &session, &heap, "Closed").await?;
     send(&app, &session, &heap, &with, json!({ "reach": "one" })).await?;
     send(&app, &session, &heap, &waiting, json!({ "reach": "one" })).await?;
-    app.send(
-        Method::POST,
+    app.post(
+        &session,
         &format!("{}/questions", app.item_path(&heap, &waiting).await?),
-        Some(&session),
-        Some(json!({ "kind": "question", "text": "Which CA?" })),
+        json!({ "kind": "question", "text": "Which CA?" }),
     )
     .await?;
     patch_item(&app, &session, &heap, &closed, json!({ "state": "done" })).await?;
@@ -659,16 +628,9 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
     let waiting_row = listed(&app, &session, &heap, &waiting).await?;
     let without_row = listed(&app, &session, &heap, &without).await?;
     let closed_list = app
-        .send(
-            Method::GET,
-            &format!("{}/items/closed", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
-    let waiting_list = app
-        .send(Method::GET, "/api/v1/me/waiting", Some(&session), None)
-        .await?;
+    let waiting_list = app.get(&session, "/api/v1/me/waiting").await?;
 
     // Assert
     expect_that!(with_row["with_agent"], eq(&json!(true)));
@@ -738,11 +700,10 @@ async fn the_goal_is_the_next_stable_state_of_the_item() -> Result<()> {
 async fn an_item_with_an_open_question_may_be_sent_and_stays_waiting() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    app.send(
-        Method::POST,
+    app.post(
+        &session,
         &format!("{}/questions", app.item_path(&heap, &key).await?),
-        Some(&session),
-        Some(json!({ "kind": "question", "text": "Which CA?" })),
+        json!({ "kind": "question", "text": "Which CA?" }),
     )
     .await?;
 
@@ -817,10 +778,8 @@ async fn someone_outside_the_team_finds_nothing() -> Result<()> {
     let path = format!("{}/turn", app.item_path(&heap, &key).await?);
 
     // Act
-    let sent = app
-        .send(Method::POST, &path, Some(&outsider), Some(json!({ "reach": "one" })))
-        .await?;
-    let taken = app.send(Method::DELETE, &path, Some(&outsider), None).await?;
+    let sent = app.post(&outsider, &path, json!({ "reach": "one" })).await?;
+    let taken = app.delete(&outsider, &path).await?;
 
     // Assert
     expect_that!(sent.status, eq(StatusCode::NOT_FOUND));
@@ -1039,8 +998,9 @@ async fn a_task_added_with_steps_in_a_preparing_heap_has_the_prepare_turn_and_th
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     app.accept_heap(&session, &heap).await?;
-    let on = set_prepare(&app, &session, &heap, true).await?;
-    anyhow::ensure!(on.status == StatusCode::OK, "prepare failed: {}", on.body);
+    set_prepare(&app, &session, &heap, true)
+        .await?
+        .ensure(StatusCode::OK, "prepare")?;
 
     // Act
     let created = app

@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, TestResponse, names};
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -23,12 +23,7 @@ async fn world() -> Result<World> {
     let (team, first) = app.shared_heap(&session).await?;
     let team_path = app.team_url(&team).await?;
     let created = app
-        .send(
-            Method::POST,
-            &format!("{team_path}/heaps"),
-            Some(&session),
-            Some(json!({ "name": "Second" })),
-        )
+        .post(&session, &format!("{team_path}/heaps"), json!({ "name": "Second" }))
         .await?;
     let second = created.body["id"].as_str().context("heap has no id")?.to_owned();
     Ok(World {
@@ -43,23 +38,20 @@ async fn world() -> Result<World> {
 impl World {
     async fn make_team_tag(&self, name: &str) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
+            .post(
+                &self.session,
                 &format!("{}/tags", self.team_path),
-                Some(&self.session),
-                Some(json!({ "name": name })),
+                json!({ "name": name }),
             )
             .await
     }
 
     /// A team tag that must succeed.
     async fn new_team_tag(&self, name: &str) -> Result<Value> {
-        let made = self.make_team_tag(name).await?;
-        anyhow::ensure!(
-            made.status == StatusCode::CREATED,
-            "make team tag failed: {}",
-            made.body
-        );
+        let made = self
+            .make_team_tag(name)
+            .await?
+            .ensure(StatusCode::CREATED, "make team tag")?;
         Ok(made.body)
     }
 
@@ -72,12 +64,7 @@ impl World {
 
     async fn heap_tags(&self, heap: &str) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::GET,
-                &format!("{}/tags", self.app.heap_url(heap).await?),
-                Some(&self.session),
-                None,
-            )
+            .get(&self.session, &format!("{}/tags", self.app.heap_url(heap).await?))
             .await
     }
 }
@@ -113,7 +100,7 @@ async fn renaming_a_team_tag_shows_at_once_on_the_items_of_every_heap() -> Resul
         let session = &w.session;
         async move {
             let path = app.item_url(&id).await?;
-            app.send(Method::GET, &path, Some(session), None).await
+            app.get(session, &path).await
         }
     };
     let (item_one, item_two) = (read(&one).await?, read(&two).await?);
@@ -147,10 +134,7 @@ async fn the_team_lists_its_tags_and_a_heap_lists_its_own_with_the_teams() -> Re
     w.app.new_tag_id(&w.session, &w.second, "elsewhere").await?;
 
     // Act
-    let team_list = w
-        .app
-        .send(Method::GET, &format!("{}/tags", w.team_path), Some(&w.session), None)
-        .await?;
+    let team_list = w.app.get(&w.session, &format!("{}/tags", w.team_path)).await?;
     let heap_list = w.heap_tags(&w.first).await?;
 
     // Assert
@@ -265,11 +249,10 @@ async fn a_team_tag_of_another_team_is_not_a_tag_of_the_heap() -> Result<()> {
     let other_path = w.app.team_url(&other_team).await?;
     let foreign = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &other_session,
             &format!("{other_path}/tags"),
-            Some(&other_session),
-            Some(json!({ "name": "theirs" })),
+            json!({ "name": "theirs" }),
         )
         .await?;
     let theirs = foreign.body["id"].as_str().context("no id")?;
@@ -345,23 +328,17 @@ async fn filters_and_the_tag_order_take_a_team_tag() -> Result<()> {
     // Act
     let filtered = w
         .app
-        .send(
-            Method::GET,
-            &format!("{heap_path}/items?tag={tag_id}"),
-            Some(&w.session),
-            None,
-        )
+        .get(&w.session, &format!("{heap_path}/items?tag={tag_id}"))
         .await?;
     let preview = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{heap_path}/ranking/preview"),
-            Some(&w.session),
-            Some(json!({ "tags": 40, "tag_order": [tag_id] })),
+            json!({ "tags": 40, "tag_order": [tag_id] }),
         )
         .await?;
-    let heap = w.app.send(Method::GET, &heap_path, Some(&w.session), None).await?;
+    let heap = w.app.get(&w.session, &heap_path).await?;
     let saved = w
         .app
         .patch(
@@ -392,10 +369,7 @@ async fn making_and_renaming_a_team_tag_write_team_level_audit_entries() -> Resu
 
     // Act
     let entries = w.app.audit_heaps(tag_id).await?;
-    let team_log = w
-        .app
-        .send(Method::GET, &format!("{}/audit", w.team_path), Some(&w.session), None)
-        .await?;
+    let team_log = w.app.get(&w.session, &format!("{}/audit", w.team_path)).await?;
 
     // Assert
     expect_that!(
@@ -434,20 +408,18 @@ async fn a_team_tag_gets_a_colour_and_a_colour_edit_is_returned_and_audited() ->
     let second = w.new_team_tag("ops").await?;
     let given = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{}/tags", w.team_path),
-            Some(&w.session),
-            Some(json!({ "name": "legal", "color": "pink" })),
+            json!({ "name": "legal", "color": "pink" }),
         )
         .await?;
     let refused = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{}/tags", w.team_path),
-            Some(&w.session),
-            Some(json!({ "name": "hr", "color": "mauve" })),
+            json!({ "name": "hr", "color": "mauve" }),
         )
         .await?;
     let path = format!("{}/tags/{}", w.team_path, first["id"].as_str().unwrap_or_default());
@@ -458,15 +430,13 @@ async fn a_team_tag_gets_a_colour_and_a_colour_edit_is_returned_and_audited() ->
     let in_heap = w.heap_tags(&w.first).await?;
     let log = w
         .app
-        .send(
-            Method::GET,
+        .get(
+            &w.session,
             &format!(
                 "{}/audit?entity_id={}",
                 w.team_path,
                 first["id"].as_str().unwrap_or_default()
             ),
-            Some(&w.session),
-            None,
         )
         .await?;
 

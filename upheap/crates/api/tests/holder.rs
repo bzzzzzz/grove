@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -27,8 +27,9 @@ async fn world() -> Result<World> {
     let ben_id = app.user_id(&ben).await?;
     app.add_member(&team, &ben_id).await?;
     for session in [&ada, &ben] {
-        let accepted = app.accept_heap(session, &heap).await?;
-        anyhow::ensure!(accepted.status == StatusCode::OK, "accept failed: {}", accepted.body);
+        app.accept_heap(session, &heap)
+            .await?
+            .ensure(StatusCode::OK, "accept")?;
     }
     Ok(World {
         app,
@@ -55,48 +56,35 @@ impl World {
 
     /// Ada sends the item.
     async fn send(&self, key: &str) -> Result<()> {
-        let sent = self
-            .app
-            .send(
-                Method::POST,
+        self.app
+            .post(
+                &self.ada,
                 &format!("{}/turn", self.item_path(key).await?),
-                Some(&self.ada),
-                Some(json!({ "reach": "one" })),
+                json!({ "reach": "one" }),
             )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
         Ok(())
     }
 
     async fn take_back(&self, session: &str, key: &str) -> Result<()> {
-        let taken = self
-            .app
-            .send(
-                Method::DELETE,
-                &format!("{}/turn", self.item_path(key).await?),
-                Some(session),
-                None,
-            )
-            .await?;
-        anyhow::ensure!(taken.status == StatusCode::OK, "take back failed: {}", taken.body);
+        self.app
+            .delete(session, &format!("{}/turn", self.item_path(key).await?))
+            .await?
+            .ensure(StatusCode::OK, "take back")?;
         Ok(())
     }
 
     async fn get(&self, session: &str, key: &str) -> Result<Value> {
         let path = self.item_path(key).await?;
-        Ok(self.app.send(Method::GET, &path, Some(session), None).await?.body)
+        Ok(self.app.get(session, &path).await?.body)
     }
 
     /// The item with `key` as the heap's list shows it to `session`.
     async fn listed(&self, session: &str, key: &str) -> Result<Value> {
         let listed = self
             .app
-            .send(
-                Method::GET,
-                &format!("{}/items", self.app.heap_url(&self.heap).await?),
-                Some(session),
-                None,
-            )
+            .get(session, &format!("{}/items", self.app.heap_url(&self.heap).await?))
             .await?;
         ["pinned", "ranked", "blocked"]
             .iter()

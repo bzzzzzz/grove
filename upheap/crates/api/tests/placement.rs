@@ -51,11 +51,7 @@ impl World {
     }
 
     async fn read(&self, item: usize) -> Result<Value> {
-        Ok(self
-            .app
-            .send(Method::GET, &self.url(item).await?, Some(&self.session), None)
-            .await?
-            .body)
+        Ok(self.app.get(&self.session, &self.url(item).await?).await?.body)
     }
 
     /// Places item `item` on `side` of `anchor`, at the version it has now.
@@ -93,11 +89,9 @@ impl World {
     async fn list(&self) -> Result<Vec<(String, Option<String>)>> {
         let list = self
             .app
-            .send(
-                Method::GET,
+            .get(
+                &self.session,
                 &format!("{}/items", self.app.heap_url(&self.heap).await?),
-                Some(&self.session),
-                None,
             )
             .await?;
         Ok(list.body["ranked"]
@@ -120,15 +114,13 @@ impl World {
     async fn history(&self, item: usize) -> Result<Value> {
         Ok(self
             .app
-            .send(
-                Method::GET,
+            .get(
+                &self.session,
                 &format!(
                     "{}/audit?entity_id={}",
                     self.app.heap_url(&self.heap).await?,
                     id(&self.items[item])
                 ),
-                Some(&self.session),
-                None,
             )
             .await?
             .body)
@@ -280,12 +272,7 @@ async fn moving_to_another_heap_drops_the_place() -> Result<()> {
     let team = url.split("/heaps/").next().context("heap url")?.to_owned();
     let other = w
         .app
-        .send(
-            Method::POST,
-            &format!("{team}/heaps"),
-            Some(&w.session),
-            Some(json!({ "name": "Other" })),
-        )
+        .post(&w.session, &format!("{team}/heaps"), json!({ "name": "Other" }))
         .await?;
     let version = w.read(3).await?["version"].clone();
 
@@ -316,16 +303,15 @@ async fn an_anchor_in_another_heap_is_refused_like_a_missing_one() -> Result<()>
         .app
         .new_item(&w.session, &w.heap, json!({ "title": "closed", "need": "expected" }))
         .await?;
-    let closed = w
-        .app
+    w.app
         .patch(
             &w.session,
             &w.app.item_url(id(&other)).await?,
             &other["version"],
             json!({ "state": "done" }),
         )
-        .await?;
-    anyhow::ensure!(closed.status == StatusCode::OK, "close failed: {}", closed.body);
+        .await?
+        .ensure(StatusCode::OK, "close")?;
     let (_, shared) = w.app.shared_heap(&w.session).await?;
     let elsewhere = w
         .app
@@ -365,12 +351,8 @@ async fn a_reminder_to_come_cannot_be_placed() -> Result<()> {
             &w.heap,
             json!({ "title": "later", "kind": "reminder", "due": { "date": "2027-01-05", "firm": false } }),
         )
-        .await?;
-    anyhow::ensure!(
-        reminder.status == StatusCode::CREATED,
-        "create failed: {}",
-        reminder.body
-    );
+        .await?
+        .ensure(StatusCode::CREATED, "create")?;
     let url = w.app.item_url(id(&reminder.body)).await?;
 
     // Act
@@ -412,11 +394,9 @@ async fn placing_at_an_earlier_as_of_lands_next_to_the_anchor_in_the_list_of_tha
         .await?;
     let list = w
         .app
-        .send(
-            Method::GET,
+        .get(
+            &w.session,
             &format!("{}/items?as_of={START}", w.app.heap_url(&w.heap).await?),
-            Some(&w.session),
-            None,
         )
         .await?;
 

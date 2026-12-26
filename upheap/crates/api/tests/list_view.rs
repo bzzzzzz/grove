@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::Result;
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, TestResponse, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -17,26 +17,20 @@ async fn add(app: &TestApp, session: &str, heap: &str, body: Value) -> Result<St
 
 /// Moves a new item (version 1) to `state`.
 async fn move_to(app: &TestApp, session: &str, item: &str, state: &str) -> Result<()> {
-    let moved = app
-        .patch(
-            session,
-            &app.item_url(&item).await?,
-            &json!(1),
-            json!({ "state": state }),
-        )
-        .await?;
-    anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+    app.patch(
+        session,
+        &app.item_url(&item).await?,
+        &json!(1),
+        json!({ "state": state }),
+    )
+    .await?
+    .ensure(StatusCode::OK, "move")?;
     Ok(())
 }
 
 async fn list(app: &TestApp, session: &str, heap: &str, query: &str) -> Result<TestResponse> {
-    app.send(
-        Method::GET,
-        &format!("{}/items?{query}", app.heap_url(&heap).await?),
-        Some(session),
-        None,
-    )
-    .await
+    app.get(session, &format!("{}/items?{query}", app.heap_url(&heap).await?))
+        .await
 }
 
 /// A heap with an open, an in-progress and a blocked item.
@@ -175,15 +169,14 @@ async fn a_blocker_keeps_the_priority_of_a_blocked_item_that_is_filtered_out() -
     )
     .await?;
     let urgent = add(&app, &session, &heap, json!({ "title": "Urgent", "effort": "s" })).await?;
-    let blocked = app
-        .patch(
-            &session,
-            &app.item_url(&urgent).await?,
-            &json!(1),
-            json!({ "state": "blocked", "blocked_by_item_id": blocker }),
-        )
-        .await?;
-    anyhow::ensure!(blocked.status == StatusCode::OK, "block failed: {}", blocked.body);
+    app.patch(
+        &session,
+        &app.item_url(&urgent).await?,
+        &json!(1),
+        json!({ "state": "blocked", "blocked_by_item_id": blocker }),
+    )
+    .await?
+    .ensure(StatusCode::OK, "block")?;
 
     // Act
     let response = list(&app, &session, &heap, &format!("tag={infra}")).await?;
@@ -347,15 +340,14 @@ async fn grouped_blocked_items_stay_in_priority_order_whatever_the_sort() -> Res
     let small = add(&app, &session, &heap, json!({ "title": "Small", "effort": "s" })).await?;
     let large = add(&app, &session, &heap, json!({ "title": "Large", "effort": "l" })).await?;
     move_to(&app, &session, &large, "blocked").await?;
-    let waits = app
-        .patch(
-            &session,
-            &app.item_url(&small).await?,
-            &json!(1),
-            json!({ "state": "blocked", "blocked_by_item_id": large }),
-        )
-        .await?;
-    anyhow::ensure!(waits.status == StatusCode::OK, "block failed: {}", waits.body);
+    app.patch(
+        &session,
+        &app.item_url(&small).await?,
+        &json!(1),
+        json!({ "state": "blocked", "blocked_by_item_id": large }),
+    )
+    .await?
+    .ensure(StatusCode::OK, "block")?;
 
     // Act
     let by_priority = list(&app, &session, &heap, "blocked=shown").await?;
@@ -544,15 +536,13 @@ async fn a_non_member_filtering_by_a_tag_of_the_heap_gets_not_found() -> Result<
 
 /// Sends the item to an agent with `reach`.
 async fn send_to_agent(app: &TestApp, session: &str, item: &str, reach: &str) -> Result<()> {
-    let sent = app
-        .send(
-            Method::POST,
-            &format!("{}/turn", app.item_url(item).await?),
-            Some(session),
-            Some(json!({ "reach": reach, "accept_heap": true })),
-        )
-        .await?;
-    anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+    app.post(
+        session,
+        &format!("{}/turn", app.item_url(item).await?),
+        json!({ "reach": reach, "accept_heap": true }),
+    )
+    .await?
+    .ensure(StatusCode::CREATED, "send")?;
     Ok(())
 }
 
@@ -600,15 +590,13 @@ async fn a_claimed_item_is_running_and_no_longer_queued() -> Result<()> {
     let sent = note(&app, &session, &heap, "Sent").await?;
     send_to_agent(&app, &session, &sent, "one").await?;
     let heap_url = app.heap_url(&heap).await?;
-    let claimed = app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(&session),
-            Some(json!({ "heaps": [heap_url.replace("/api/v1/teams/", "").replace("/heaps/", "/")] })),
-        )
-        .await?;
-    anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+    app.post(
+        &session,
+        "/api/v1/work/runs",
+        json!({ "heaps": [heap_url.replace("/api/v1/teams/", "").replace("/heaps/", "/")] }),
+    )
+    .await?
+    .ensure(StatusCode::CREATED, "claim")?;
 
     // Act
     let running = list(&app, &session, &heap, "agent=running").await?;
@@ -651,15 +639,13 @@ async fn an_open_question_makes_the_item_wait_and_a_blocked_item_with_a_turn_is_
     send_to_agent(&app, &session, &asked, "one").await?;
     send_to_agent(&app, &session, &blocked, "one").await?;
     move_to(&app, &session, &blocked, "blocked").await?;
-    let question = app
-        .send(
-            Method::POST,
-            &format!("{}/questions", app.item_url(&asked).await?),
-            Some(&session),
-            Some(json!({ "kind": "question", "text": "Which CA?" })),
-        )
-        .await?;
-    anyhow::ensure!(question.status == StatusCode::CREATED, "ask failed: {}", question.body);
+    app.post(
+        &session,
+        &format!("{}/questions", app.item_url(&asked).await?),
+        json!({ "kind": "question", "text": "Which CA?" }),
+    )
+    .await?
+    .ensure(StatusCode::CREATED, "ask")?;
 
     // Act
     let waits = list(&app, &session, &heap, "agent=waits").await?;

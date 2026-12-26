@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::Result;
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, TestResponse};
 use domain::Duration;
 use googletest::prelude::*;
@@ -52,9 +52,7 @@ async fn one_save_changes_every_field_in_one_version_and_one_audit_entry() -> Re
         }),
     )
     .await?;
-    let fetched = app
-        .send(Method::GET, &app.item_url(&item).await?, Some(&session), None)
-        .await?;
+    let fetched = app.get(&session, &app.item_url(&item).await?).await?;
     let audit = app.audit_entries(&item).await?;
 
     // Assert
@@ -118,8 +116,9 @@ async fn null_unsets_the_optional_fields() -> Result<()> {
 /// Creates an item and closes it as done; it's then at version 2.
 async fn closed_item(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<String> {
     let item = create(app, session, heap, json!({ "title": title })).await?;
-    let done = patch(app, session, &item, 1, json!({ "state": "done" })).await?;
-    anyhow::ensure!(done.status == StatusCode::OK, "close failed: {}", done.body);
+    patch(app, session, &item, 1, json!({ "state": "done" }))
+        .await?
+        .ensure(StatusCode::OK, "close")?;
     Ok(item)
 }
 
@@ -374,12 +373,7 @@ async fn an_unknown_kind_on_create_is_refused_and_adds_nothing() -> Result<()> {
         .create_item(&session, &heap, json!({ "title": "Remind me", "kind": "habit" }))
         .await?;
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -407,9 +401,7 @@ async fn a_field_the_item_patch_does_not_have_is_refused_and_nothing_is_saved() 
         json!({ "title": "Renamed", "titel": "Renamed" }),
     )
     .await?;
-    let fetched = app
-        .send(Method::GET, &app.item_url(&item).await?, Some(&session), None)
-        .await?;
+    let fetched = app.get(&session, &app.item_url(&item).await?).await?;
 
     // Assert
     expect_that!(edited.status, eq(StatusCode::BAD_REQUEST));

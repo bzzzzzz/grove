@@ -1004,20 +1004,14 @@ impl World {
         let (outsider_session, _) = app.register("outsider@example.test").await?;
 
         let created = app
-            .send(
-                Method::POST,
-                "/api/v1/teams",
-                Some(&owner_session),
-                Some(json!({ "name": "Shared" })),
-            )
+            .post(&owner_session, "/api/v1/teams", json!({ "name": "Shared" }))
             .await?;
         let team_slug = created.body["slug"].as_str().context("team has no slug")?.to_owned();
         let created = app
-            .send(
-                Method::POST,
+            .post(
+                &owner_session,
                 &format!("/api/v1/teams/{team_slug}/heaps"),
-                Some(&owner_session),
-                Some(json!({ "name": "Shared" })),
+                json!({ "name": "Shared" }),
             )
             .await?;
         let heap = created.body["id"].as_str().context("heap has no id")?.to_owned();
@@ -1053,11 +1047,10 @@ impl World {
     async fn create_item(&self, closed: bool) -> Result<(String, String)> {
         let created = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.owner.session,
                 &format!("{}/items", self.heap_path()),
-                Some(&self.owner.session),
-                Some(json!({ "need": "expected", "title": "Target" })),
+                json!({ "need": "expected", "title": "Target" }),
             )
             .await?;
         let key = created.body["key"].as_str().context("item has no key")?.to_owned();
@@ -1085,21 +1078,15 @@ impl World {
         let (key, version) = self.create_item(false).await?;
         let item_path = format!("{}/items/{key}", self.heap_path());
         let admin = &self.owner.session;
-        let task = self
-            .app
+        self.app
             .patch(admin, &item_path, &json!(version), json!({ "kind": "task" }))
-            .await?;
-        anyhow::ensure!(task.status == StatusCode::OK, "make task failed: {}", task.body);
+            .await?
+            .ensure(StatusCode::OK, "make task")?;
         let added = self
             .app
-            .send(
-                Method::POST,
-                &format!("{item_path}/steps"),
-                Some(admin),
-                Some(json!({ "title": "Target step" })),
-            )
-            .await?;
-        anyhow::ensure!(added.status == StatusCode::CREATED, "add step failed: {}", added.body);
+            .post(admin, &format!("{item_path}/steps"), json!({ "title": "Target step" }))
+            .await?
+            .ensure(StatusCode::CREATED, "add step")?;
         Ok((key, added.body["steps"][0]["version"].to_string()))
     }
 
@@ -1108,28 +1095,21 @@ impl World {
         let (key, _) = self.create_item(false).await?;
         let note = self
             .app
-            .send(
-                Method::GET,
-                &format!("{}/items/{key}", self.heap_path()),
-                Some(&self.owner.session),
-                None,
-            )
+            .get(&self.owner.session, &format!("{}/items/{key}", self.heap_path()))
             .await?;
-        let made = self
-            .app
-            .send(
-                Method::POST,
+        self.app
+            .post(
+                &self.owner.session,
                 &format!("{}/items", self.heap_path()),
-                Some(&self.owner.session),
-                Some(json!({
+                json!({
                     "title": "Made",
                     "need": "nice_to_have",
                     "kind": "task",
                     "origin": { "item_id": note.body["id"], "age": "keep" },
-                })),
+                }),
             )
-            .await?;
-        anyhow::ensure!(made.status == StatusCode::CREATED, "split failed: {}", made.body);
+            .await?
+            .ensure(StatusCode::CREATED, "split")?;
         Ok(key)
     }
 
@@ -1138,14 +1118,13 @@ impl World {
         let (key, _) = self.create_item(false).await?;
         let asked = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.owner.session,
                 &format!("{}/items/{key}/questions", self.heap_path()),
-                Some(&self.owner.session),
-                Some(json!({ "kind": "question", "text": "Which CA?" })),
+                json!({ "kind": "question", "text": "Which CA?" }),
             )
-            .await?;
-        anyhow::ensure!(asked.status == StatusCode::CREATED, "ask failed: {}", asked.body);
+            .await?
+            .ensure(StatusCode::CREATED, "ask")?;
         Ok((key, asked.body["questions"][0]["version"].to_string()))
     }
 
@@ -1160,18 +1139,13 @@ impl World {
         let (key, _) = self.create_item(false).await?;
         let published = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.owner.session,
                 &format!("{}/items/{key}/documents", self.heap_path()),
-                Some(&self.owner.session),
-                Some(json!({ "title": "Plan", "source": source })),
+                json!({ "title": "Plan", "source": source }),
             )
-            .await?;
-        anyhow::ensure!(
-            published.status == StatusCode::CREATED,
-            "publish failed: {}",
-            published.body
-        );
+            .await?
+            .ensure(StatusCode::CREATED, "publish")?;
         let block = published.body["blocks"][0]["key"].as_str().context("no block")?;
         Ok((key, block.to_owned()))
     }
@@ -1181,51 +1155,43 @@ impl World {
     async fn create_item_with_turn(&self, sender: &str, need: &str) -> Result<String> {
         let created = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.owner.session,
                 &format!("{}/items", self.heap_path()),
-                Some(&self.owner.session),
-                Some(json!({ "need": need, "title": "Target", "description": "Why and how" })),
+                json!({ "need": need, "title": "Target", "description": "Why and how" }),
             )
             .await?;
         let key = created.body["key"].as_str().context("item has no key")?.to_owned();
-        let joined = self
-            .app
-            .send(Method::PUT, &format!("{}/agent", self.heap_path()), Some(sender), None)
-            .await?;
-        anyhow::ensure!(joined.status == StatusCode::OK, "joining failed: {}", joined.body);
-        let sent = self
-            .app
-            .send(
-                Method::POST,
+        self.app
+            .put_empty(sender, &format!("{}/agent", self.heap_path()))
+            .await?
+            .ensure(StatusCode::OK, "joining")?;
+        self.app
+            .post(
+                sender,
                 &format!("{}/items/{key}/turn", self.heap_path()),
-                Some(sender),
-                Some(json!({ "reach": "one" })),
+                json!({ "reach": "one" }),
             )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
         Ok(key)
     }
 
     async fn end_run(&self, session: &str, run: &str) -> Result<()> {
         let path = format!("/api/v1/work/runs/{run}/finish");
-        let finished = self
-            .app
-            .send(
-                Method::POST,
-                &path,
-                Some(session),
-                Some(json!({ "failure": "crashed" })),
-            )
-            .await?;
-        anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+        self.app
+            .post(session, &path, json!({ "failure": "crashed" }))
+            .await?
+            .ensure(StatusCode::OK, "finish")?;
         Ok(())
     }
 
     async fn start_review(&self, session: &str, run: &str) -> Result<()> {
         let path = format!("/api/v1/work/runs/{run}/review");
-        let started = self.app.send(Method::POST, &path, Some(session), None).await?;
-        anyhow::ensure!(started.status == StatusCode::OK, "review failed: {}", started.body);
+        self.app
+            .post_empty(session, &path)
+            .await?
+            .ensure(StatusCode::OK, "review")?;
         Ok(())
     }
 
@@ -1234,10 +1200,7 @@ impl World {
     async fn claim_item(&self, session: &str, key: &str) -> Result<String> {
         let heaps = json!({ "heaps": [format!("{}/{}", self.team_slug, self.heap_slug)] });
         for _ in 0..50 {
-            let claimed = self
-                .app
-                .send(Method::POST, "/api/v1/work/runs", Some(session), Some(heaps.clone()))
-                .await?;
+            let claimed = self.app.post(session, "/api/v1/work/runs", heaps.clone()).await?;
             anyhow::ensure!(claimed.status.is_success(), "claim failed: {}", claimed.body);
             let run = &claimed.body["run"];
             anyhow::ensure!(!run.is_null(), "nothing left to claim");
@@ -1253,16 +1216,14 @@ impl World {
     async fn create_reached_item(&self) -> Result<String> {
         let key = self.create_item_with_turn(&self.owner.session, "critical").await?;
         let run = self.claim_item(&self.owner.session, &key).await?;
-        let reached = self
-            .app
-            .send(
-                Method::POST,
+        self.app
+            .post(
+                &self.owner.session,
                 &format!("/api/v1/work/runs/{run}/reached"),
-                Some(&self.owner.session),
-                Some(json!({ "result": "Added the context" })),
+                json!({ "result": "Added the context" }),
             )
-            .await?;
-        anyhow::ensure!(reached.status == StatusCode::OK, "reached failed: {}", reached.body);
+            .await?
+            .ensure(StatusCode::OK, "reached")?;
         Ok(key)
     }
 
@@ -1271,23 +1232,19 @@ impl World {
     async fn create_watching_turn(&self, sender: &str) -> Result<String> {
         let key = self.create_item_with_turn(sender, "critical").await?;
         let run = self.claim_item(sender, &key).await?;
-        let watched = self
-            .app
-            .send(
-                Method::POST,
+        self.app
+            .post(
+                sender,
                 &format!("/api/v1/work/runs/{run}/watch"),
-                Some(sender),
-                Some(json!({ "url": "https://example.test/acme/app/pull/1" })),
+                json!({ "url": "https://example.test/acme/app/pull/1" }),
             )
-            .await?;
-        anyhow::ensure!(watched.status == StatusCode::OK, "watch failed: {}", watched.body);
+            .await?
+            .ensure(StatusCode::OK, "watch")?;
         let watches = self
             .app
-            .send(
-                Method::GET,
+            .get(
+                sender,
                 &format!("/api/v1/work/watches?heaps={}/{}", self.team_slug, self.heap_slug),
-                Some(sender),
-                None,
             )
             .await?;
         let found = watches.body["watches"]
@@ -1303,16 +1260,14 @@ impl World {
         let key = self.create_item_with_turn(sender, "critical").await?;
         for _ in 0..3 {
             let run = self.claim_item(sender, &key).await?;
-            let finished = self
-                .app
-                .send(
-                    Method::POST,
+            self.app
+                .post(
+                    sender,
                     &format!("/api/v1/work/runs/{run}/finish"),
-                    Some(sender),
-                    Some(json!({ "failure": "crashed" })),
+                    json!({ "failure": "crashed" }),
                 )
-                .await?;
-            anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
+                .await?
+                .ensure(StatusCode::OK, "finish")?;
         }
         Ok(key)
     }
@@ -1321,11 +1276,10 @@ impl World {
     async fn create_tag(&self) -> Result<(String, String)> {
         let created = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.owner.session,
                 &format!("{}/tags", self.heap_path()),
-                Some(&self.owner.session),
-                Some(json!({ "name": self.unique_name("target") })),
+                json!({ "name": self.unique_name("target") }),
             )
             .await?;
         let id = created.body["id"].as_str().context("tag has no id")?.to_owned();
@@ -1336,11 +1290,10 @@ impl World {
     async fn create_team_tag(&self) -> Result<(String, String)> {
         let created = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.owner.session,
                 &format!("/api/v1/teams/{}/tags", self.team_slug),
-                Some(&self.owner.session),
-                Some(json!({ "name": self.unique_name("team-target") })),
+                json!({ "name": self.unique_name("team-target") }),
             )
             .await?;
         let id = created.body["id"].as_str().context("team tag has no id")?.to_owned();
@@ -1357,18 +1310,13 @@ impl World {
     async fn create_heap(&self) -> Result<Value> {
         let created = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.owner.session,
                 &format!("/api/v1/teams/{}/heaps", self.team_slug),
-                Some(&self.owner.session),
-                Some(json!({ "name": "Fresh" })),
+                json!({ "name": "Fresh" }),
             )
-            .await?;
-        anyhow::ensure!(
-            created.status == StatusCode::CREATED,
-            "create heap failed: {}",
-            created.body
-        );
+            .await?
+            .ensure(StatusCode::CREATED, "create heap")?;
         Ok(created.body)
     }
 
@@ -1376,12 +1324,7 @@ impl World {
         let (key, _) = self.create_item(false).await?;
         let found = self
             .app
-            .send(
-                Method::GET,
-                &format!("{}/items/{key}", self.heap_path()),
-                Some(&self.owner.session),
-                None,
-            )
+            .get(&self.owner.session, &format!("{}/items/{key}", self.heap_path()))
             .await?;
         Ok((key, found.body))
     }
@@ -1389,18 +1332,13 @@ impl World {
     async fn create_task(&self) -> Result<Value> {
         let created = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.owner.session,
                 &format!("{}/items", self.heap_path()),
-                Some(&self.owner.session),
-                Some(json!({ "need": "expected", "title": "A task", "kind": "task" })),
+                json!({ "need": "expected", "title": "A task", "kind": "task" }),
             )
-            .await?;
-        anyhow::ensure!(
-            created.status == StatusCode::CREATED,
-            "create task failed: {}",
-            created.body
-        );
+            .await?
+            .ensure(StatusCode::CREATED, "create task")?;
         Ok(created.body)
     }
 
@@ -1490,10 +1428,7 @@ impl World {
             Target::Nothing | Target::Heap => {}
             Target::Search => path.push_str("?q=rotate"),
             Target::HeapVersion => {
-                let heap = self
-                    .app
-                    .send(Method::GET, &self.heap_path(), Some(&self.owner.session), None)
-                    .await?;
+                let heap = self.app.get(&self.owner.session, &self.heap_path()).await?;
                 if_match = Some(heap.body["version"].to_string());
             }
             Target::FreshHeap => {
@@ -1505,18 +1440,13 @@ impl World {
             Target::Team => {
                 let team = self
                     .app
-                    .send(
-                        Method::GET,
-                        &format!("/api/v1/teams/{}", self.team_slug),
-                        Some(&self.owner.session),
-                        None,
-                    )
+                    .get(&self.owner.session, &format!("/api/v1/teams/{}", self.team_slug))
                     .await?;
                 if_match = Some(team.body["version"].to_string());
             }
             Target::Me => {
                 if let Some(session) = &session {
-                    let me = self.app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+                    let me = self.app.get(session, "/api/v1/me").await?;
                     if_match = Some(me.body["user"]["version"].to_string());
                 }
             }
@@ -1555,12 +1485,7 @@ impl World {
                 if let Some(session) = session.as_deref() {
                     let claimed = self
                         .app
-                        .send(
-                            Method::POST,
-                            "/api/v1/work/runs",
-                            Some(session),
-                            Some(json!({ "agent": "laptop" })),
-                        )
+                        .post(session, "/api/v1/work/runs", json!({ "agent": "laptop" }))
                         .await?;
                     anyhow::ensure!(claimed.status.is_success(), "claim failed: {}", claimed.body);
                 }
@@ -1609,12 +1534,7 @@ impl World {
                 let (key, _) = self.create_item(false).await?;
                 let item = self
                     .app
-                    .send(
-                        Method::GET,
-                        &format!("{}/items/{key}", self.heap_path()),
-                        Some(&self.owner.session),
-                        None,
-                    )
+                    .get(&self.owner.session, &format!("{}/items/{key}", self.heap_path()))
                     .await?;
                 let heap = self.create_heap().await?;
                 // The body reads both from here.
@@ -1646,38 +1566,26 @@ impl World {
             }
             Target::ItemWithTwoVersions => {
                 let key = self.create_item_with_document().await?;
-                let published = self
-                    .app
-                    .send(
-                        Method::POST,
+                self.app
+                    .post(
+                        &self.owner.session,
                         &format!("{}/items/{key}/documents/1/versions", self.heap_path()),
-                        Some(&self.owner.session),
-                        Some(json!({ "title": "Plan", "source": "# Plan\n\nDo it today.\n" })),
+                        json!({ "title": "Plan", "source": "# Plan\n\nDo it today.\n" }),
                     )
-                    .await?;
-                anyhow::ensure!(
-                    published.status == StatusCode::CREATED,
-                    "publish failed: {}",
-                    published.body
-                );
+                    .await?
+                    .ensure(StatusCode::CREATED, "publish")?;
                 path = path.replace("{item}", &key).replace("{document}", "1");
             }
             Target::ItemWithDocumentComment => {
                 let key = self.create_item_with_document().await?;
-                let commented = self
-                    .app
-                    .send(
-                        Method::POST,
+                self.app
+                    .post(
+                        &self.owner.session,
                         &format!("{}/items/{key}/documents/1/comments", self.heap_path()),
-                        Some(&self.owner.session),
-                        Some(json!({ "body": "A first comment." })),
+                        json!({ "body": "A first comment." }),
                     )
-                    .await?;
-                anyhow::ensure!(
-                    commented.status == StatusCode::CREATED,
-                    "comment failed: {}",
-                    commented.body
-                );
+                    .await?
+                    .ensure(StatusCode::CREATED, "comment")?;
                 path = path
                     .replace("{item}", &key)
                     .replace("{document}", "1")
@@ -1702,12 +1610,8 @@ impl World {
                         PNG.to_vec(),
                         &[common::CSRF],
                     )
-                    .await?;
-                anyhow::ensure!(
-                    uploaded.status == StatusCode::CREATED,
-                    "upload failed: {}",
-                    uploaded.body
-                );
+                    .await?
+                    .ensure(StatusCode::CREATED, "upload")?;
                 let sha = uploaded.body["address"]
                     .as_str()
                     .and_then(|address| address.strip_prefix("image:"))

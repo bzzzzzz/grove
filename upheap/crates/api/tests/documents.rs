@@ -16,17 +16,12 @@ async fn documents_path(app: &TestApp, heap: &str, key: &str) -> Result<String> 
 }
 
 async fn publish(app: &TestApp, session: &str, path: &str, title: &str, source: &str) -> Result<TestResponse> {
-    app.send(
-        Method::POST,
-        path,
-        Some(session),
-        Some(json!({ "title": title, "source": source })),
-    )
-    .await
+    app.post(session, path, json!({ "title": title, "source": source }))
+        .await
 }
 
 async fn get(app: &TestApp, session: &str, path: &str) -> Result<TestResponse> {
-    app.send(Method::GET, path, Some(session), None).await
+    app.get(session, path).await
 }
 
 fn keys(version: &Value) -> Vec<String> {
@@ -223,12 +218,7 @@ async fn bad_input_is_refused_and_unknown_things_are_not_found() -> Result<()> {
     let blank = publish(&app, &session, &path, "Plan", " \n").await?;
     let untitled = publish(&app, &session, &path, " ", "One.\n").await?;
     let unknown_field = app
-        .send(
-            Method::POST,
-            &path,
-            Some(&session),
-            Some(json!({ "title": "T", "source": "One.\n", "extra": 1 })),
-        )
+        .post(&session, &path, json!({ "title": "T", "source": "One.\n", "extra": 1 }))
         .await?;
     let no_document = get(&app, &session, &format!("{path}/9")).await?;
     let too_big = get(&app, &session, &format!("{path}/3000000000")).await?;
@@ -279,9 +269,7 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
     // Arrange
     let (app, session, heap, key) = note().await?;
     let path = documents_path(&app, &heap, &key).await?;
-    let item = app
-        .send(Method::GET, &path.replace("/documents", ""), Some(&session), None)
-        .await?;
+    let item = app.get(&session, &path.replace("/documents", "")).await?;
     let id = item.body["id"].as_str().context("no id")?.to_owned();
     app.clock.advance(domain::Duration::from_millis(1));
 
@@ -291,11 +279,9 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
     publish(&app, &session, &format!("{path}/1/versions"), "Plan 2", "Two.\n").await?;
     let entries = app.audit_entries(&id).await?;
     let history = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &format!("{}/audit?entity_id={id}", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
         )
         .await?;
 
@@ -329,11 +315,10 @@ async fn each_publish_writes_an_audit_entry_with_the_document_and_version() -> R
 async fn claim_run(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<String> {
     app.accept_heap(session, heap).await?;
     let sent = app
-        .send(
-            Method::POST,
+        .post(
+            session,
             &format!("{}/items/{key}/turn", app.heap_url(heap).await?),
-            Some(session),
-            Some(json!({ "reach": "one" })),
+            json!({ "reach": "one" }),
         )
         .await?;
     assert_that!(sent.status, eq(StatusCode::CREATED));
@@ -344,12 +329,7 @@ async fn claim_run(app: &TestApp, session: &str, heap: &str, key: &str) -> Resul
         .context("heap url")?
         .replace("/heaps/", "/");
     let claimed = app
-        .send(
-            Method::POST,
-            "/api/v1/work/runs",
-            Some(session),
-            Some(json!({ "heaps": [heap_ref] })),
-        )
+        .post(session, "/api/v1/work/runs", json!({ "heaps": [heap_ref] }))
         .await?;
     assert_that!(claimed.status, eq(StatusCode::CREATED));
     Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
@@ -421,7 +401,7 @@ const BLOCKS_V1: &str = "Block A.\n\nBlock B.\n";
 const BLOCKS_V2: &str = "Block A.\n\nBlock B, edited.\n";
 
 async fn post(app: &TestApp, session: &str, path: &str, body: Value) -> Result<TestResponse> {
-    app.send(Method::POST, path, Some(session), Some(body)).await
+    app.post(session, path, body).await
 }
 
 #[gtest]

@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ struct World {
 async fn world() -> Result<World> {
     let app = TestApp::start().await?;
     let (session, _) = app.register("ada@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
     let team = me.body["teams"][0]["id"].as_str().context("no team")?.to_owned();
     let mut world = World {
         app,
@@ -37,16 +37,11 @@ async fn world() -> Result<World> {
     let b = world.heap("Ccc archived child", Some(&world.parent)).await?;
     world.g = world.heap("Ddd grandchild", Some(&world.a)).await?;
     world.item(&b, json!({ "title": "In archived" })).await?;
-    let archived = world
+    world
         .app
-        .send(
-            Method::POST,
-            &format!("{}/archive", world.app.heap_url(&b).await?),
-            Some(&world.session),
-            None,
-        )
-        .await?;
-    anyhow::ensure!(archived.status == StatusCode::OK, "archive failed: {}", archived.body);
+        .post_empty(&world.session, &format!("{}/archive", world.app.heap_url(&b).await?))
+        .await?
+        .ensure(StatusCode::OK, "archive")?;
     Ok(world)
 }
 
@@ -58,14 +53,13 @@ impl World {
         }
         let created = self
             .app
-            .send(
-                Method::POST,
+            .post(
+                &self.session,
                 &format!("{}/heaps", self.app.team_url(&self.team).await?),
-                Some(&self.session),
-                Some(body),
+                body,
             )
-            .await?;
-        anyhow::ensure!(created.status == StatusCode::CREATED, "create failed: {}", created.body);
+            .await?
+            .ensure(StatusCode::CREATED, "create")?;
         Ok(created.body["id"].as_str().context("no id")?.to_owned())
     }
 
@@ -77,30 +71,27 @@ impl World {
     async fn list(&self, query: &str) -> Result<Value> {
         let list = self
             .app
-            .send(
-                Method::GET,
+            .get(
+                &self.session,
                 &format!("{}/items?{query}", self.app.heap_url(&self.parent).await?),
-                Some(&self.session),
-                None,
             )
-            .await?;
-        anyhow::ensure!(list.status == StatusCode::OK, "list failed: {}", list.body);
+            .await?
+            .ensure(StatusCode::OK, "list")?;
         Ok(list.body)
     }
 
     /// Moves a new item to in progress.
     async fn start(&self, item: &Value) -> Result<()> {
         let id = item["id"].as_str().context("no id")?;
-        let moved = self
-            .app
+        self.app
             .patch(
                 &self.session,
                 &self.app.item_url(id).await?,
                 &json!(1),
                 json!({ "state": "in_progress" }),
             )
-            .await?;
-        anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
+            .await?
+            .ensure(StatusCode::OK, "move")?;
         Ok(())
     }
 }
@@ -197,11 +188,10 @@ async fn a_filter_by_the_heaps_own_tag_matches_no_child_item_and_a_team_tag_matc
     let own = w.app.new_tag_id(&w.session, &w.parent, "own").await?;
     let team_tag = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{}/tags", w.app.team_url(&w.team).await?),
-            Some(&w.session),
-            Some(json!({ "name": "shared" })),
+            json!({ "name": "shared" }),
         )
         .await?;
     let team_tag = team_tag.body["id"].as_str().context("team tag id")?.to_owned();

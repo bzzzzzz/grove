@@ -24,18 +24,11 @@ fn id_of(response: &common::TestResponse) -> Result<String> {
 }
 
 async fn list(app: &TestApp, session: &str) -> Result<common::TestResponse> {
-    app.send(Method::GET, "/api/v1/me/personal-tokens", Some(session), None)
-        .await
+    app.get(session, "/api/v1/me/personal-tokens").await
 }
 
 async fn revoke(app: &TestApp, session: &str, id: &str) -> Result<common::TestResponse> {
-    app.send(
-        Method::DELETE,
-        &format!("/api/v1/me/personal-tokens/{id}"),
-        Some(session),
-        None,
-    )
-    .await
+    app.delete(session, &format!("/api/v1/me/personal-tokens/{id}")).await
 }
 
 #[gtest]
@@ -155,7 +148,7 @@ async fn an_expired_token_is_refused_and_not_listed() -> Result<()> {
     let secret = secret_of(&made)?;
     let id = id_of(&made)?;
 
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
     let user_id = domain::UserId::from_uuid(me.body["user"]["id"].as_str().context("no user id")?.parse()?);
 
     // Act
@@ -280,11 +273,10 @@ async fn a_field_the_token_request_does_not_have_is_refused_and_no_token_is_made
 
     // Act
     let made = app
-        .send(
-            Method::POST,
+        .post(
+            &session,
             "/api/v1/me/personal-tokens",
-            Some(&session),
-            Some(json!({ "name": "laptop", "expires": "never" })),
+            json!({ "name": "laptop", "expires": "never" }),
         )
         .await?;
     let listed = list(&app, &session).await?;

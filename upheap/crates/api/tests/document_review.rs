@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::Result;
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestResponse, World, code, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -21,20 +21,14 @@ impl World {
             } else {
                 format!("{base}/1/versions")
             };
-            let published = self
-                .app
-                .send(
-                    Method::POST,
+            self.app
+                .post(
+                    &self.session,
                     &path,
-                    Some(&self.session),
-                    Some(json!({ "title": "The plan", "source": format!("# Plan\n\nVersion {n}.\n") })),
+                    json!({ "title": "The plan", "source": format!("# Plan\n\nVersion {n}.\n") }),
                 )
-                .await?;
-            anyhow::ensure!(
-                published.status == StatusCode::CREATED,
-                "publish failed: {}",
-                published.body
-            );
+                .await?
+                .ensure(StatusCode::CREATED, "publish")?;
         }
         Ok(())
     }
@@ -91,11 +85,10 @@ async fn a_document_review_is_refused_by_hand_for_an_unknown_document_and_with_a
     w.publish(&key, 1).await?;
     let by_hand = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &format!("{}/questions", w.item_path(&key).await?),
-            Some(&w.session),
-            Some(json!({ "kind": "document_review", "text": "x", "document": 1 })),
+            json!({ "kind": "document_review", "text": "x", "document": 1 }),
         )
         .await?;
 
@@ -177,20 +170,18 @@ async fn any_question_may_point_at_a_document() -> Result<()> {
     // Act
     let asked = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &path,
-            Some(&w.session),
-            Some(json!({ "kind": "question", "text": "Which colour?", "document": 1 })),
+            json!({ "kind": "question", "text": "Which colour?", "document": 1 }),
         )
         .await?;
     let unknown = w
         .app
-        .send(
-            Method::POST,
+        .post(
+            &w.session,
             &path,
-            Some(&w.session),
-            Some(json!({ "kind": "question", "text": "Which colour?", "document": 4 })),
+            json!({ "kind": "question", "text": "Which colour?", "document": 4 }),
         )
         .await?;
 

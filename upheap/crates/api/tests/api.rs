@@ -18,7 +18,7 @@ async fn api_responses_are_not_cached_or_sniffed() -> Result<()> {
     let (session, _) = app.register("ada@example.test").await?;
 
     // Act
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
 
     // Assert
     let header = |name: &str| me.headers.get(name).and_then(|v| v.to_str().ok());
@@ -35,7 +35,7 @@ async fn a_new_account_has_a_personal_heap() -> Result<()> {
 
     // Act
     let (session, _) = app.register("ada@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
 
     // Assert
     expect_that!(me.status, eq(StatusCode::OK));
@@ -51,23 +51,21 @@ async fn items_are_ranked_with_contributors() -> Result<()> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     let items = format!("{}/items", app.heap_url(&heap).await?);
-    app.send(
-        Method::POST,
+    app.post(
+        &session,
         &items,
-        Some(&session),
-        Some(json!({ "need": "expected", "title": "Large", "effort": "xl", "impact": "l" })),
+        json!({ "need": "expected", "title": "Large", "effort": "xl", "impact": "l" }),
     )
     .await?;
-    app.send(
-        Method::POST,
+    app.post(
+        &session,
         &items,
-        Some(&session),
-        Some(json!({ "need": "expected", "title": "Small", "effort": "s", "impact": "l" })),
+        json!({ "need": "expected", "title": "Small", "effort": "s", "impact": "l" }),
     )
     .await?;
 
     // Act
-    let list = app.send(Method::GET, &items, Some(&session), None).await?;
+    let list = app.get(&session, &items).await?;
 
     // Assert
     expect_that!(list.status, eq(StatusCode::OK));
@@ -97,37 +95,25 @@ async fn a_new_item_with_a_field_the_server_does_not_have_is_refused_and_not_cre
     };
 
     // Act
-    let top = app
-        .send(
-            Method::POST,
-            &items,
-            Some(&session),
-            Some(with("step", json!(["Renew"]))),
-        )
-        .await?;
+    let top = app.post(&session, &items, with("step", json!(["Renew"]))).await?;
     let due = app
-        .send(
-            Method::POST,
+        .post(
+            &session,
             &items,
-            Some(&session),
-            Some(with(
-                "due",
-                json!({ "date": "2027-03-12", "firm": true, "time": "09:00" }),
-            )),
+            with("due", json!({ "date": "2027-03-12", "firm": true, "time": "09:00" })),
         )
         .await?;
     let origin = app
-        .send(
-            Method::POST,
+        .post(
+            &session,
             &items,
-            Some(&session),
-            Some(with(
+            with(
                 "origin",
                 json!({ "item_id": note["id"], "age": "keep", "why": "split" }),
-            )),
+            ),
         )
         .await?;
-    let list = app.send(Method::GET, &items, Some(&session), None).await?;
+    let list = app.get(&session, &items).await?;
 
     // Assert
     for refused in [&top, &due, &origin] {
@@ -147,25 +133,18 @@ async fn items_say_who_added_them_and_how_long_ago() -> Result<()> {
     let created = app
         .new_item(&session, &heap, json!({ "title": "Write the docs" }))
         .await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
     app.clock.advance(Duration::from_days(4));
 
     // Act
     let item = app
-        .send(
-            Method::GET,
+        .get(
+            &session,
             &app.item_url(created["id"].as_str().unwrap_or_default()).await?,
-            Some(&session),
-            None,
         )
         .await?;
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -187,11 +166,10 @@ async fn edits_need_the_current_version() -> Result<()> {
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     let created = app
-        .send(
-            Method::POST,
+        .post(
+            &session,
             &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            Some(json!({ "need": "expected", "title": "Task" })),
+            json!({ "need": "expected", "title": "Task" }),
         )
         .await?;
     let item = app.item_url(created.body["id"].as_str().unwrap_or_default()).await?;
@@ -240,11 +218,10 @@ async fn closed_items_reopen_only_within_a_week() -> Result<()> {
     let mut ids = Vec::new();
     for title in ["Early", "Late"] {
         let created = app
-            .send(
-                Method::POST,
+            .post(
+                &session,
                 &format!("{}/items", app.heap_url(&heap).await?),
-                Some(&session),
-                Some(json!({ "need": "expected", "title": title })),
+                json!({ "need": "expected", "title": title }),
             )
             .await?;
         let id = created.body["id"].as_str().unwrap_or_default().to_owned();
@@ -281,12 +258,7 @@ async fn closed_items_reopen_only_within_a_week() -> Result<()> {
         )
         .await?;
     let closed = app
-        .send(
-            Method::GET,
-            &format!("{}/items/closed", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -308,8 +280,8 @@ async fn close_item(
     let url = app.item_url(created["id"].as_str().unwrap_or_default()).await?;
     let closed = app
         .patch(session, &url, &created["version"], json!({ "state": state }))
-        .await?;
-    anyhow::ensure!(closed.status == StatusCode::OK, "close failed: {}", closed.body);
+        .await?
+        .ensure(StatusCode::OK, "close")?;
     Ok(closed.body)
 }
 
@@ -321,7 +293,7 @@ async fn closed_items_say_who_closed_them_and_are_grouped_by_day() -> Result<()>
     let app = TestApp::start().await?;
     let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
     let (sam, _) = app.register_as("sam@example.test", "Sam").await?;
-    let sam_me = app.send(Method::GET, "/api/v1/me", Some(&sam), None).await?;
+    let sam_me = app.get(&sam, "/api/v1/me").await?;
     let (team, heap) = app.shared_heap(&ada).await?;
     app.add_member(&team, sam_me.body["user"]["id"].as_str().unwrap_or_default())
         .await?;
@@ -337,19 +309,12 @@ async fn closed_items_say_who_closed_them_and_are_grouped_by_day() -> Result<()>
 
     // Act
     let closed = app
-        .send(
-            Method::GET,
-            &format!("{}/items/closed", app.heap_url(&heap).await?),
-            Some(&ada),
-            None,
-        )
+        .get(&ada, &format!("{}/items/closed", app.heap_url(&heap).await?))
         .await?;
     let mid = app
-        .send(
-            Method::GET,
+        .get(
+            &ada,
             &app.item_url(created[1]["id"].as_str().unwrap_or_default()).await?,
-            Some(&ada),
-            None,
         )
         .await?;
 
@@ -393,14 +358,9 @@ async fn reopening_clears_who_closed_an_item() -> Result<()> {
             &[common::CSRF, ("if-match", &closed["version"].to_string())],
         )
         .await?;
-    let item = app.send(Method::GET, &url, Some(&session), None).await?;
+    let item = app.get(&session, &url).await?;
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&session),
-            None,
-        )
+        .get(&session, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
 
     // Assert
@@ -423,19 +383,13 @@ async fn outsiders_get_not_found() -> Result<()> {
 
     // Act
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&outsider),
-            None,
-        )
+        .get(&outsider, &format!("{}/items", app.heap_url(&heap).await?))
         .await?;
     let create = app
-        .send(
-            Method::POST,
+        .post(
+            &outsider,
             &format!("{}/items", app.heap_url(&heap).await?),
-            Some(&outsider),
-            Some(json!({ "need": "expected", "title": "x" })),
+            json!({ "need": "expected", "title": "x" }),
         )
         .await?;
 
@@ -478,11 +432,10 @@ async fn sessions_expire_and_sign_out_ends_them() -> Result<()> {
     let second = second_session(&app, &session).await?;
 
     // Act
-    app.send(Method::POST, "/api/v1/auth/logout", Some(&session), None)
-        .await?;
-    let after_logout = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    app.post_empty(&session, "/api/v1/auth/logout").await?;
+    let after_logout = app.get(&session, "/api/v1/me").await?;
     app.clock.advance(Duration::from_days(31));
-    let after_expiry = app.send(Method::GET, "/api/v1/me", Some(&second), None).await?;
+    let after_expiry = app.get(&second, "/api/v1/me").await?;
 
     // Assert
     expect_that!(after_logout.status, eq(StatusCode::UNAUTHORIZED));
@@ -492,7 +445,7 @@ async fn sessions_expire_and_sign_out_ends_them() -> Result<()> {
 
 /// A second session of the user `session` is signed in as, which only a one-time code gives in the real server.
 async fn second_session(app: &TestApp, session: &str) -> Result<String> {
-    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+    let me = app.get(session, "/api/v1/me").await?;
     let id = me.body["user"]["id"].as_str().context("no user id")?.parse()?;
     new_session(app, domain::UserId::from_uuid(id)).await
 }
@@ -559,7 +512,7 @@ async fn starting_a_session_sweeps_expired_sessions() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (session, _) = app.register("ada@example.test").await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&session), None).await?;
+    let me = app.get(&session, "/api/v1/me").await?;
     let id = domain::UserId::from_uuid(me.body["user"]["id"].as_str().context("no user id")?.parse()?);
     app.clock.advance(Duration::from_days(31));
 

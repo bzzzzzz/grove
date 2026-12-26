@@ -3,7 +3,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::{TestApp, TestResponse};
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -15,30 +15,30 @@ async fn titled(app: &TestApp, session: &str, heap: &str, title: &str) -> Result
 /// The item with ID `item_id` as it is now.
 async fn get(app: &TestApp, session: &str, item_id: &str) -> Result<Value> {
     let found = app
-        .send(Method::GET, &app.item_url(item_id).await?, Some(session), None)
-        .await?;
-    anyhow::ensure!(found.status == StatusCode::OK, "get failed: {}", found.body);
+        .get(session, &app.item_url(item_id).await?)
+        .await?
+        .ensure(StatusCode::OK, "get")?;
     Ok(found.body)
 }
 
 /// What waits for the caller.
 async fn waiting(app: &TestApp, session: &str) -> Result<Value> {
-    let found = app.send(Method::GET, "/api/v1/me/waiting", Some(session), None).await?;
-    anyhow::ensure!(found.status == StatusCode::OK, "waiting failed: {}", found.body);
+    let found = app
+        .get(session, "/api/v1/me/waiting")
+        .await?
+        .ensure(StatusCode::OK, "waiting")?;
     Ok(found.body)
 }
 
 /// The history of the item with ID `entity` in `heap`, newest first.
 async fn history(app: &TestApp, session: &str, heap: &str, entity: &str) -> Result<Value> {
     let audit = app
-        .send(
-            Method::GET,
+        .get(
+            session,
             &format!("{}/audit?entity_id={entity}", app.heap_url(heap).await?),
-            Some(session),
-            None,
         )
-        .await?;
-    anyhow::ensure!(audit.status == StatusCode::OK, "history failed: {}", audit.body);
+        .await?
+        .ensure(StatusCode::OK, "history")?;
     Ok(audit.body)
 }
 
@@ -60,22 +60,17 @@ async fn block(app: &TestApp, session: &str, item: &Value, blocker: &Value) -> R
         item,
         json!({ "state": "blocked", "blocked_by_item_id": id(blocker)? }),
     )
-    .await?;
-    anyhow::ensure!(saved.status == StatusCode::OK, "block failed: {}", saved.body);
+    .await?
+    .ensure(StatusCode::OK, "block")?;
     Ok(saved.body)
 }
 
 /// The ranked list with blocked items shown, which are hidden by default.
 async fn ranked(app: &TestApp, session: &str, heap: &str) -> Result<Value> {
     let list = app
-        .send(
-            Method::GET,
-            &format!("{}/items?blocked=shown", app.heap_url(&heap).await?),
-            Some(session),
-            None,
-        )
-        .await?;
-    anyhow::ensure!(list.status == StatusCode::OK, "list failed: {}", list.body);
+        .get(session, &format!("{}/items?blocked=shown", app.heap_url(&heap).await?))
+        .await?
+        .ensure(StatusCode::OK, "list")?;
     Ok(list.body)
 }
 
@@ -147,9 +142,7 @@ async fn a_block_that_would_close_a_cycle_is_refused() -> Result<()> {
         json!({ "state": "blocked", "blocked_by_item_id": id(&a)? }),
     )
     .await?;
-    let unchanged = app
-        .send(Method::GET, &app.item_url(id(&a)?).await?, Some(&session), None)
-        .await?;
+    let unchanged = app.get(&session, &app.item_url(id(&a)?).await?).await?;
 
     // Assert
     expect_that!(around.status, eq(StatusCode::UNPROCESSABLE_ENTITY));

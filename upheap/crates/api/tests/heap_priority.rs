@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -35,22 +35,19 @@ async fn setup() -> Result<Setup> {
 
 impl Setup {
     async fn read(&self, session: &str) -> Result<Value> {
-        let response = self
-            .app
-            .send(Method::GET, &self.app.heap_url(&self.heap).await?, Some(session), None)
-            .await?;
+        let response = self.app.get(session, &self.app.heap_url(&self.heap).await?).await?;
         Ok(response.body)
     }
 
     /// The priority the user of `session` reads for the heap with `heap_id`.
     async fn priority_of(&self, session: &str, heap_id: &str) -> Result<Value> {
         let url = self.app.heap_url(heap_id).await?;
-        let response = self.app.send(Method::GET, &url, Some(session), None).await?;
+        let response = self.app.get(session, &url).await?;
         Ok(response.body["priority"].clone())
     }
 
     async fn user_id(&self, session: &str) -> Result<String> {
-        let me = self.app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+        let me = self.app.get(session, "/api/v1/me").await?;
         Ok(me.body["user"]["id"].as_str().context("no user")?.to_owned())
     }
 }
@@ -95,12 +92,7 @@ async fn a_priority_out_of_range_is_refused_and_saves_nothing() -> Result<()> {
     let path = format!("{}/priority", s.app.heap_url(&s.heap).await?);
     let unknown = s
         .app
-        .send(
-            Method::PUT,
-            &path,
-            Some(&s.admin),
-            Some(json!({ "priority": 2, "weight": 3 })),
-        )
+        .put(&s.admin, &path, json!({ "priority": 2, "weight": 3 }))
         .await?;
 
     // Assert
@@ -188,20 +180,12 @@ async fn setting_the_same_value_twice_records_one_entry_in_the_personal_team() -
 async fn a_priority_change_in_the_personal_log_names_the_heap_of_another_team() -> Result<()> {
     // Arrange
     let s = setup().await?;
-    let me = s.app.send(Method::GET, "/api/v1/me", Some(&s.member), None).await?;
+    let me = s.app.get(&s.member, "/api/v1/me").await?;
     let username = me.body["user"]["username"].as_str().context("no username")?.to_owned();
 
     // Act
     s.app.set_priority(&s.member, &s.heap, 4).await?;
-    let log = s
-        .app
-        .send(
-            Method::GET,
-            &format!("/api/v1/teams/{username}/audit"),
-            Some(&s.member),
-            None,
-        )
-        .await?;
+    let log = s.app.get(&s.member, &format!("/api/v1/teams/{username}/audit")).await?;
 
     // Assert
     expect_that!(log.status, eq(StatusCode::OK));
@@ -239,17 +223,13 @@ async fn a_heap_made_from_a_note_starts_with_each_persons_priority_for_the_notes
     // Act
     let made = s
         .app
-        .send(
-            Method::POST,
+        .post(
+            &s.admin,
             &heaps,
-            Some(&s.admin),
-            Some(json!({ "name": "Blog move", "origin_id": note["id"] })),
+            json!({ "name": "Blog move", "origin_id": note["id"] }),
         )
         .await?;
-    let plain = s
-        .app
-        .send(Method::POST, &heaps, Some(&s.admin), Some(json!({ "name": "Plain" })))
-        .await?;
+    let plain = s.app.post(&s.admin, &heaps, json!({ "name": "Plain" })).await?;
 
     // Assert: the made heap reads each person's priority for the note's heap, and the plain one the default.
     expect_that!(made.status, eq(StatusCode::CREATED));

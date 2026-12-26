@@ -5,7 +5,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ async fn the_longest_contexts_in_four_byte_characters_are_saved_and_replaced_who
         .await?;
     let item_url = app.item_url(note["id"].as_str().context("no id")?).await?;
     let heap_url = app.heap_url(&heap).await?;
-    let heap_version = app.send(Method::GET, &heap_url, Some(&session), None).await?.body["version"].clone();
+    let heap_version = app.get(&session, &heap_url).await?.body["version"].clone();
 
     // Act
     let described = app
@@ -47,11 +47,10 @@ async fn the_longest_contexts_in_four_byte_characters_are_saved_and_replaced_who
         )
         .await?;
     let stepped = app
-        .send(
-            Method::POST,
+        .post(
+            &session,
             &format!("{item_url}/steps"),
-            Some(&session),
-            Some(json!({ "title": "Run", "context": first })),
+            json!({ "title": "Run", "context": first }),
         )
         .await?;
     let step_version = stepped.body["steps"][0]["version"].clone();
@@ -74,8 +73,8 @@ async fn the_longest_contexts_in_four_byte_characters_are_saved_and_replaced_who
             json!({ "context": second }),
         )
         .await?;
-    let item = app.send(Method::GET, &item_url, Some(&session), None).await?.body;
-    let read_heap = app.send(Method::GET, &heap_url, Some(&session), None).await?.body;
+    let item = app.get(&session, &item_url).await?.body;
+    let read_heap = app.get(&session, &heap_url).await?.body;
 
     // Assert
     for response in [&described, &redescribed, &stepped, &restepped, &contexted, &recontexted] {
@@ -106,11 +105,10 @@ async fn the_longest_question_details_and_reply_comment_in_four_byte_characters_
 
     // Act
     let asked = app
-        .send(
-            Method::POST,
+        .post(
+            &session,
             &format!("{item_url}/questions"),
-            Some(&session),
-            Some(json!({ "kind": "question", "text": "Which CA?", "details": details })),
+            json!({ "kind": "question", "text": "Which CA?", "details": details }),
         )
         .await?;
     let replied = app
@@ -121,7 +119,7 @@ async fn the_longest_question_details_and_reply_comment_in_four_byte_characters_
             json!({ "reply": { "comment": comment } }),
         )
         .await?;
-    let item = app.send(Method::GET, &item_url, Some(&session), None).await?.body;
+    let item = app.get(&session, &item_url).await?.body;
 
     // Assert
     expect_that!(asked.status, eq(StatusCode::CREATED));
@@ -145,14 +143,9 @@ async fn the_longest_comment_in_four_byte_characters_is_stored_whole() -> Result
 
     // Act
     let added = app
-        .send(
-            Method::POST,
-            &format!("{item_url}/comments"),
-            Some(&session),
-            Some(json!({ "body": body })),
-        )
+        .post(&session, &format!("{item_url}/comments"), json!({ "body": body }))
         .await?;
-    let item = app.send(Method::GET, &item_url, Some(&session), None).await?.body;
+    let item = app.get(&session, &item_url).await?.body;
 
     // Assert
     expect_that!(added.status, eq(StatusCode::CREATED));

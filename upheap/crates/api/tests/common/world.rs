@@ -56,22 +56,22 @@ impl World {
             )
             .await?;
         let key = item["key"].as_str().context("no key")?.to_owned();
-        let made = self.edit(&key, json!({ "kind": "task" })).await?;
-        anyhow::ensure!(made.status == StatusCode::OK, "to task failed: {}", made.body);
+        self.edit(&key, json!({ "kind": "task" }))
+            .await?
+            .ensure(StatusCode::OK, "to task")?;
         for n in 1..=steps {
-            let step = self
-                .app
-                .send(
-                    Method::POST,
+            self.app
+                .post(
+                    &self.session,
                     &format!("{}/steps", self.item_path(&key).await?),
-                    Some(&self.session),
-                    Some(json!({ "title": format!("Step {n}") })),
+                    json!({ "title": format!("Step {n}") }),
                 )
-                .await?;
-            anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
+                .await?
+                .ensure(StatusCode::CREATED, "step")?;
         }
-        let defined = self.edit(&key, json!({ "stage": "defined" })).await?;
-        anyhow::ensure!(defined.status == StatusCode::OK, "stage failed: {}", defined.body);
+        self.edit(&key, json!({ "stage": "defined" }))
+            .await?
+            .ensure(StatusCode::OK, "stage")?;
         Ok(key)
     }
 
@@ -81,34 +81,22 @@ impl World {
     }
 
     pub async fn send_turn_with(&self, key: &str, body: Value) -> Result<()> {
-        let sent = self
-            .app
-            .send(
-                Method::POST,
-                &format!("{}/turn", self.item_path(key).await?),
-                Some(&self.session),
-                Some(body),
-            )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        self.app
+            .post(&self.session, &format!("{}/turn", self.item_path(key).await?), body)
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
         Ok(())
     }
 
     pub async fn claim(&self) -> Result<TestResponse> {
         self.app
-            .send(
-                Method::POST,
-                "/api/v1/work/runs",
-                Some(&self.session),
-                Some(json!({ "heaps": [self.heap_ref] })),
-            )
+            .post(&self.session, "/api/v1/work/runs", json!({ "heaps": [self.heap_ref] }))
             .await
     }
 
     /// Claims the next item and returns the run's ID.
     pub async fn claimed(&self) -> Result<String> {
-        let claimed = self.claim().await?;
-        anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
+        let claimed = self.claim().await?.ensure(StatusCode::CREATED, "claim")?;
         Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
     }
 
@@ -177,10 +165,7 @@ impl World {
 
     /// What waits for the person.
     pub async fn waiting(&self) -> Result<Value> {
-        let waiting = self
-            .app
-            .send(Method::GET, "/api/v1/me/waiting", Some(&self.session), None)
-            .await?;
+        let waiting = self.app.get(&self.session, "/api/v1/me/waiting").await?;
         Ok(waiting.body)
     }
 }

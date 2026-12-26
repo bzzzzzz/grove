@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -34,10 +34,7 @@ async fn setup() -> Result<Setup> {
 
 impl Setup {
     async fn me(&self) -> Result<Value> {
-        let me = self
-            .app
-            .send(Method::GET, "/api/v1/me", Some(&self.session), None)
-            .await?;
+        let me = self.app.get(&self.session, "/api/v1/me").await?;
         Ok(me.body)
     }
 

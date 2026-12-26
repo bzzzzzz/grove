@@ -38,9 +38,7 @@ impl Setup {
     }
 
     async fn get_heap(&self, session: &str) -> Result<TestResponse> {
-        self.app
-            .send(Method::GET, &self.heap_path().await?, Some(session), None)
-            .await
+        self.app.get(session, &self.heap_path().await?).await
     }
 
     async fn heap_version(&self) -> Result<Value> {
@@ -60,18 +58,13 @@ impl Setup {
 
     async fn preview(&self, session: &str, body: Value) -> Result<TestResponse> {
         let path = format!("{}/ranking/preview", self.heap_path().await?);
-        self.app.send(Method::POST, &path, Some(session), Some(body)).await
+        self.app.post(session, &path, body).await
     }
 
     async fn ranked_titles(&self) -> Result<Vec<String>> {
         let list = self
             .app
-            .send(
-                Method::GET,
-                &format!("{}/items", self.heap_path().await?),
-                Some(&self.admin),
-                None,
-            )
+            .get(&self.admin, &format!("{}/items", self.heap_path().await?))
             .await?;
         Ok(titles(&list.body["ranked"]))
     }
@@ -272,21 +265,14 @@ async fn the_history_and_activity_name_the_weights_that_changed() -> Result<()> 
     s.save(json!({ "need": 30 })).await?;
     let heap_history = s
         .app
-        .send(
-            Method::GET,
+        .get(
+            &s.admin,
             &format!("{}/audit?entity_id={}", s.heap_path().await?, s.heap),
-            Some(&s.admin),
-            None,
         )
         .await?;
     let team_activity = s
         .app
-        .send(
-            Method::GET,
-            &format!("{}/audit", s.app.team_url(&s.team).await?),
-            Some(&s.admin),
-            None,
-        )
+        .get(&s.admin, &format!("{}/audit", s.app.team_url(&s.team).await?))
         .await?;
 
     // Assert
@@ -395,22 +381,12 @@ async fn a_tag_order_and_weight_save_with_the_weights_and_rank_the_list() -> Res
     // Act
     let saved = s.save(json!({ "tags": 40, "tag_order": [billing, docs] })).await?;
     let again = s.save(json!({ "tags": 40, "tag_order": [billing, docs] })).await?;
-    let list = s
-        .app
-        .send(
-            Method::GET,
-            &format!("{}/items", s.heap_path().await?),
-            Some(&s.admin),
-            None,
-        )
-        .await?;
+    let list = s.app.get(&s.admin, &format!("{}/items", s.heap_path().await?)).await?;
     let history = s
         .app
-        .send(
-            Method::GET,
+        .get(
+            &s.admin,
             &format!("{}/audit?entity_id={}", s.heap_path().await?, s.heap),
-            Some(&s.admin),
-            None,
         )
         .await?;
 

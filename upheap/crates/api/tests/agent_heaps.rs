@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -37,17 +37,14 @@ impl Setup {
     async fn listed(&self) -> Result<Vec<String>> {
         let got = self
             .app
-            .send(Method::GET, "/api/v1/me/agent-heaps", Some(&self.session), None)
-            .await?;
-        anyhow::ensure!(got.status == StatusCode::OK, "list failed: {}", got.body);
+            .get(&self.session, "/api/v1/me/agent-heaps")
+            .await?
+            .ensure(StatusCode::OK, "list")?;
         ids(&got.body)
     }
 
     async fn user_id(&self) -> Result<String> {
-        let me = self
-            .app
-            .send(Method::GET, "/api/v1/me", Some(&self.session), None)
-            .await?;
+        let me = self.app.get(&self.session, "/api/v1/me").await?;
         Ok(me.body["user"]["id"].as_str().context("no user")?.to_owned())
     }
 
@@ -65,8 +62,7 @@ impl Setup {
 }
 
 async fn list(app: &TestApp, session: &str) -> Result<common::TestResponse> {
-    app.send(Method::GET, "/api/v1/me/agent-heaps", Some(session), None)
-        .await
+    app.get(session, "/api/v1/me/agent-heaps").await
 }
 
 fn ids(body: &Value) -> Result<Vec<String>> {
@@ -228,16 +224,10 @@ impl Setup {
             .await?;
         let key = item["key"].as_str().context("no key")?;
         let path = format!("{}/items/{key}/turn", self.app.heap_url(&self.first).await?);
-        let sent = self
-            .app
-            .send(
-                Method::POST,
-                &path,
-                Some(session),
-                Some(json!({ "reach": "one", "accept_heap": true })),
-            )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
+        self.app
+            .post(session, &path, json!({ "reach": "one", "accept_heap": true }))
+            .await?
+            .ensure(StatusCode::CREATED, "send")?;
         Ok(())
     }
 
@@ -252,7 +242,7 @@ async fn held_counts_the_callers_open_turns_in_the_heap_and_not_a_teammates() ->
     // Arrange
     let s = setup().await?;
     let (grace, _) = s.app.register("grace@example.test").await?;
-    let me = s.app.send(Method::GET, "/api/v1/me", Some(&grace), None).await?;
+    let me = s.app.get(&grace, "/api/v1/me").await?;
     let grace_id = me.body["user"]["id"].as_str().context("no user")?.to_owned();
     s.app.add_member(&s.team, &grace_id).await?;
     s.app.accept_heap(&s.session, &s.first).await?;
