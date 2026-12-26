@@ -11,11 +11,12 @@ use domain::step::{
 use domain::{ItemId, StepId, Version};
 
 use crate::access::{authorize_heap_write, read_item};
-use crate::audit::{describe_new_step, diff_steps};
+use crate::audit::diff_steps;
 use crate::error::check_version;
-use crate::items::{ItemChildren, ItemView, build_item_view, commit_if_in_run, in_run};
+use crate::item_writes::{commit_if_in_run, commit_item_view, in_run};
+use crate::items::{ItemView, read_item_view};
 use crate::work::find_own_run;
-use crate::{Principal, ServiceError, Services, commit};
+use crate::{Principal, ServiceError, Services};
 
 impl Services {
     /// Adds a step to a task, at the end or right after step `fields.after`. The new step is the one with the
@@ -67,20 +68,8 @@ impl Services {
             principal.run,
             now,
         );
-        store::steps::insert_step(&txn, &step).await?;
-        self.record_item(
-            &txn,
-            &heap,
-            principal,
-            AuditAction::StepAdded,
-            item.id,
-            describe_new_step(&step),
-            now,
-        )
-        .await?;
-        let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        commit(txn).await?;
+        self.insert_step(&txn, &heap, principal, &step, now).await?;
+        let view = commit_item_view(txn, &heap, principal, item, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -110,11 +99,7 @@ impl Services {
         patch: StepPatch,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.begin().await?;
-        let item = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         let steps = store::steps::list_steps(&txn, item.id).await?;
         let current = steps
@@ -146,14 +131,7 @@ impl Services {
             }
         }
         let Some(edited) = edited else {
-            let children = ItemChildren {
-                steps,
-                questions: store::questions::list_questions(&txn, item.id).await?,
-                comments: store::comments::list_comments(&txn, item.id).await?,
-                runs: store::runs::list_runs_for_item(&txn, item.id).await?,
-                open_turn: store::turns::find_open_turn(&txn, item.id).await?,
-            };
-            let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
+            let view = read_item_view(&txn, &heap, principal.user_id, item, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
@@ -178,9 +156,7 @@ impl Services {
             now,
         )
         .await?;
-        let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        commit(txn).await?;
+        let view = commit_item_view(txn, &heap, principal, item, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,

@@ -19,6 +19,7 @@ pub mod documents;
 mod error;
 pub mod handles;
 pub mod heaps;
+mod item_writes;
 pub mod items;
 pub mod me;
 pub mod moves;

@@ -16,10 +16,10 @@ use domain::validation::Field;
 use domain::{ItemId, QuestionId, Version};
 use store::StoreError;
 
-use crate::access::{authorize_heap_write, read_item};
 use crate::audit::{describe_new_question, describe_reply, describe_reply_change};
-use crate::items::{ItemChildren, ItemView, TurnOnClose, build_item_view, in_run};
-use crate::{Principal, ServiceError, Services, commit};
+use crate::item_writes::commit_item_view;
+use crate::items::{ItemView, TurnOnClose};
+use crate::{Principal, ServiceError, Services};
 
 impl Services {
     /// Asks a question or makes a request on an item. The new question is the one with the highest number in the
@@ -41,10 +41,7 @@ impl Services {
         fields: NewQuestion,
     ) -> Result<ItemView, ServiceError> {
         let asked = self.ask_question_in_txn(principal, item_id, fields).await;
-        match principal.run {
-            Some(run_id) => self.show_unshown_comments(principal, run_id, asked).await,
-            None => asked,
-        }
+        self.show_unshown_in_run(principal, asked).await
     }
 
     async fn ask_question_in_txn(
@@ -53,11 +50,7 @@ impl Services {
         item_id: ItemId,
         fields: NewQuestion,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.begin().await?;
-        let item = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         let run = self.check_run_write(&txn, principal, item_id, self.now()).await?;
         if let Some(scope) = &run {
             self.ensure_comments_shown(&txn, &scope.run).await?;
@@ -152,9 +145,7 @@ impl Services {
             now,
         )
         .await?;
-        let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        commit(txn).await?;
+        let view = commit_item_view(txn, &heap, principal, item, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -187,9 +178,7 @@ impl Services {
         comment: Option<Context>,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.begin().await?;
-        let item = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        let (txn, item, heap) = self.begin_item_write(principal, item_id).await?;
         let questions = store::questions::list_questions(&txn, item.id).await?;
         let current = questions
             .iter()
@@ -211,9 +200,7 @@ impl Services {
         }
 
         if current.is_same_reply(picked, comment.as_ref()) {
-            let children = ItemChildren::read(&txn, item.id).await?;
-            let view = build_item_view(&txn, &heap, principal.user_id, item, children, self.now()).await?;
-            commit(txn).await?;
+            let view = commit_item_view(txn, &heap, principal, item, self.now()).await?;
             return Ok(view);
         }
 
@@ -242,9 +229,7 @@ impl Services {
         } else {
             item
         };
-        let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        commit(txn).await?;
+        let view = commit_item_view(txn, &heap, principal, item, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,

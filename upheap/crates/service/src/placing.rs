@@ -3,14 +3,13 @@
 use domain::audit::AuditAction;
 use domain::item::{Item, ItemError, StateKind};
 use domain::ranking::{CURRENT_FORMULA, ItemForRanking, PlaceSide, placement_for};
-use domain::run::{RunError, RunForbidden};
 use domain::{ItemId, Timestamp, Version};
 
-use crate::access::{authorize_heap_write, read_item};
 use crate::audit::diff_placed;
 use crate::error::check_version;
-use crate::items::{ItemChildren, ItemView, build_item_view, ordered_tags};
-use crate::{Principal, ServiceError, Services, commit};
+use crate::item_writes::{commit_item_view, refuse_run};
+use crate::items::{ItemView, ordered_tags};
+use crate::{Principal, ServiceError, Services};
 
 impl Services {
     /// Places the item right above or below `anchor`, another item of its heap that ranks, if the item is still at
@@ -33,12 +32,8 @@ impl Services {
         requested_as_of: Option<Timestamp>,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        if principal.run.is_some() {
-            return Err(RunError::Forbidden(RunForbidden::Person).into());
-        }
-        let txn = self.begin().await?;
-        let item = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        refuse_run(principal)?;
+        let (txn, item, heap) = self.begin_item_write(principal, item_id).await?;
         check_placeable(&item, expected)?;
 
         let now = self.now();
@@ -66,9 +61,7 @@ impl Services {
             ..item.clone()
         };
         let saved = self.save_placement(&txn, &heap, principal, &item, placed, now).await?;
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
-        commit(txn).await?;
+        let view = commit_item_view(txn, &heap, principal, saved, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,
@@ -91,12 +84,8 @@ impl Services {
         item_id: ItemId,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        if principal.run.is_some() {
-            return Err(RunError::Forbidden(RunForbidden::Person).into());
-        }
-        let txn = self.begin().await?;
-        let item = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id).await?;
+        refuse_run(principal)?;
+        let (txn, item, heap) = self.begin_item_write(principal, item_id).await?;
         check_placeable(&item, expected)?;
 
         let now = self.now();
@@ -109,9 +98,7 @@ impl Services {
         } else {
             item
         };
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
-        commit(txn).await?;
+        let view = commit_item_view(txn, &heap, principal, saved, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,

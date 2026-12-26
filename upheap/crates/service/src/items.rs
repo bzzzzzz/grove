@@ -30,12 +30,11 @@ pub use store::items::ClosedCursor;
 
 use crate::access::{authorize_heap, authorize_heap_write, read_item};
 use crate::agent_heaps::takes_work_from;
-use crate::audit::{
-    GoalMetHow, describe_new_item, describe_new_step, describe_new_turn, describe_withdrawal, diff_freed, diff_items,
-};
+use crate::audit::{GoalMetHow, describe_new_item, diff_freed};
 use crate::documents::{DocumentView, build_document_views};
 use crate::error::check_version;
-use crate::work::split_in_turn;
+use crate::item_writes::{commit_if_in_run, commit_item_view};
+use crate::work::{split_in_turn, wrong_item};
 use crate::{Principal, RandomSource, ServiceError, Services, commit};
 
 /// A client may keep ranking at an `as_of` for at most this long. Older values are replaced by the current time.
@@ -811,8 +810,7 @@ impl Services {
             // A run splits only its own item, and gives no need above it (Moves §2 and §3).
             if let Some(origin) = &origin_item {
                 if origin.id != run.item_id {
-                    let held = read_item(&txn, run.item_id).await?;
-                    return Err(RunError::WrongItem { key: held.key }.into());
+                    return Err(wrong_item(&txn, run).await?);
                 }
                 if fields.need > origin.need {
                     return Err(run_forbidden(RunForbidden::NeedAboveOrigin { highest: origin.need }));
@@ -888,17 +886,7 @@ impl Services {
         )
         .await?;
         for step in &steps {
-            store::steps::insert_step(&txn, step).await?;
-            self.record_item(
-                &txn,
-                &heap,
-                recorded,
-                AuditAction::StepAdded,
-                item.id,
-                describe_new_step(step),
-                now,
-            )
-            .await?;
+            self.insert_step(&txn, &heap, recorded, step, now).await?;
         }
         // A send asks for the turn that opens: one turn, never two. Without one, a heap set so agents prepare gives
         // every new item a turn of one state, whoever added it (product.md, Working with agents §4). A new task's turn
@@ -922,17 +910,7 @@ impl Services {
                 principal.user_id,
                 now,
             );
-            store::turns::insert_turn(&txn, &turn).await?;
-            self.record_item(
-                &txn,
-                &heap,
-                principal,
-                AuditAction::TurnOpened,
-                item.id,
-                describe_new_turn(&turn),
-                now,
-            )
-            .await?;
+            self.insert_turn(&txn, &heap, principal, &turn, now).await?;
             Some(turn)
         } else {
             None
@@ -1047,26 +1025,7 @@ impl Services {
     pub async fn find_item(&self, principal: Principal, item_id: ItemId) -> Result<ItemView, ServiceError> {
         let item = read_item(&self.db, item_id).await?;
         let heap = authorize_heap(&self.db, principal, item.heap_id).await?;
-        let steps = store::steps::list_steps(&self.db, item.id).await?;
-        let questions = store::questions::list_questions(&self.db, item.id).await?;
-        let comments = store::comments::list_comments(&self.db, item.id).await?;
-        let runs = store::runs::list_runs_for_item(&self.db, item.id).await?;
-        let open_turn = store::turns::find_open_turn(&self.db, item.id).await?;
-        build_item_view(
-            &self.db,
-            &heap,
-            principal.user_id,
-            item,
-            ItemChildren {
-                steps,
-                questions,
-                comments,
-                runs,
-                open_turn,
-            },
-            self.now(),
-        )
-        .await
+        read_item_view(&self.db, &heap, principal.user_id, item, self.now()).await
     }
 
     /// Applies a partial edit if the item is still at version `expected`. New tags must belong to the item's
@@ -1085,11 +1044,7 @@ impl Services {
         patch: ItemPatch,
         expected: Version,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.begin().await?;
-        let current = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, current.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, current, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         if principal.run.is_some() {
             check_run_patch(&patch)?;
             self.check_run_write(&txn, principal, item_id, self.now()).await?;
@@ -1113,8 +1068,7 @@ impl Services {
             check_blocker(&txn, &current, blocker).await?;
         }
         let Some(edited) = edited else {
-            let children = ItemChildren::read(&txn, current.id).await?;
-            let view = build_item_view(&txn, &heap, principal.user_id, current, children, now).await?;
+            let view = read_item_view(&txn, &heap, principal.user_id, current, now).await?;
             // A write in a run that changes nothing still tells the run it was heard.
             commit_if_in_run(txn, principal).await?;
             return Ok(view);
@@ -1160,9 +1114,7 @@ impl Services {
                 .await?;
             }
         }
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, saved, children, now).await?;
-        commit(txn).await?;
+        let view = commit_item_view(txn, &heap, principal, saved, now).await?;
 
         tracing::info!(heap_id = %view.item.heap_id, item_id = %view.item.id, user_id = %principal.user_id, version = view.item.version.get(), turns_taken_back, questions_withdrawn, freed, "item updated");
         Ok(view)
@@ -1203,26 +1155,12 @@ impl Services {
         edited: &Item,
         now: Timestamp,
     ) -> Result<(Item, usize), ServiceError> {
-        // The caller checked that `current` is at the version the request expected.
-        let expected = current.version;
         let freed = if edited.state.kind() == StateKind::Done && !current.is_closed() {
             self.free_blocked_items(txn, heap, principal, current, now).await?
         } else {
             0
         };
-        let saved = store::items::update_item(txn, edited, expected, now)
-            .await?
-            .ok_or(ServiceError::written_since(expected))?;
-        self.record_item(
-            txn,
-            heap,
-            principal,
-            AuditAction::ItemUpdated,
-            saved.id,
-            diff_items(current, &saved),
-            now,
-        )
-        .await?;
+        let saved = self.write_item(txn, heap, principal, current, edited, now).await?;
         Ok((saved, freed))
     }
 
@@ -1268,25 +1206,13 @@ impl Services {
         now: Timestamp,
     ) -> Result<usize, ServiceError> {
         let questions = store::questions::list_questions(txn, item.id).await?;
-        let mut withdrawn_count = 0;
+        let mut withdrawn = 0;
         for question in questions.iter().filter(|q| q.state() == QuestionState::Open) {
-            let withdrawn = question.withdraw(principal.user_id, now);
-            store::questions::update_question(txn, &withdrawn, question.version)
-                .await?
-                .ok_or(ServiceError::written_since(question.version))?;
-            self.record_item(
-                txn,
-                heap,
-                principal,
-                AuditAction::QuestionWithdrawn,
-                item.id,
-                describe_withdrawal(question, TakeBackWhy::Closed),
-                now,
-            )
-            .await?;
-            withdrawn_count += 1;
+            self.withdraw_question(txn, heap, principal, question, TakeBackWhy::Closed, now)
+                .await?;
+            withdrawn += 1;
         }
-        Ok(withdrawn_count)
+        Ok(withdrawn)
     }
 }
 
@@ -1360,6 +1286,18 @@ pub(crate) async fn find_viewable_item(
         heap,
         team,
     }))
+}
+
+/// [`build_item_view`] of `item` with what it has now.
+pub(crate) async fn read_item_view(
+    db: &impl ConnectionTrait,
+    heap: &Heap,
+    viewer: UserId,
+    item: Item,
+    now: Timestamp,
+) -> Result<ItemView, ServiceError> {
+    let children = ItemChildren::read(db, item.id).await?;
+    build_item_view(db, heap, viewer, item, children, now).await
 }
 
 /// The view of `item`, with its steps, questions and comments, as the caller sees it in `heap` at `now`. It reads the heap's tags,
@@ -2224,26 +2162,6 @@ fn check_run_patch(patch: &ItemPatch) -> Result<(), ServiceError> {
         || blocked_reason.is_some();
     if refused {
         return Err(forbidden());
-    }
-    Ok(())
-}
-
-/// An archived heap read as a run's: its turn was taken back when the heap was archived, so the run is over.
-pub(crate) fn in_run(principal: Principal, error: ServiceError) -> ServiceError {
-    match error {
-        ServiceError::HeapArchived { .. } if principal.run.is_some() => RunError::Over.into(),
-        other => other,
-    }
-}
-
-/// Commits `txn` when the request is made in a run, so what the run's check wrote (that it was heard) is kept by a
-/// write that changed nothing. Other requests that change nothing leave their transaction to roll back.
-pub(crate) async fn commit_if_in_run(
-    txn: store::DatabaseTransaction,
-    principal: Principal,
-) -> Result<(), ServiceError> {
-    if principal.run.is_some() {
-        commit(txn).await?;
     }
     Ok(())
 }

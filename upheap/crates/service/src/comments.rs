@@ -11,10 +11,10 @@ use domain::item::Item;
 use domain::{CommentId, ItemId, Timestamp};
 use store::ConnectionTrait;
 
-use crate::access::{authorize_heap_write, read_item};
 use crate::audit::describe_new_comment;
-use crate::items::{ItemChildren, ItemView, build_item_view, in_run};
-use crate::{Principal, ServiceError, Services, commit};
+use crate::item_writes::commit_item_view;
+use crate::items::ItemView;
+use crate::{Principal, ServiceError, Services};
 
 impl Services {
     /// Adds a comment to an item, open or closed. The new comment is the one with the highest number in the
@@ -28,17 +28,11 @@ impl Services {
         item_id: ItemId,
         body: CommentBody,
     ) -> Result<ItemView, ServiceError> {
-        let txn = self.begin().await?;
-        let item = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         let now = self.now();
         let comment = self.write_comment(&txn, &heap, principal, &item, body, now).await?;
-        let children = ItemChildren::read(&txn, item.id).await?;
-        let view = build_item_view(&txn, &heap, principal.user_id, item, children, now).await?;
-        commit(txn).await?;
+        let view = commit_item_view(txn, &heap, principal, item, now).await?;
 
         tracing::info!(
             heap_id = %heap.id,

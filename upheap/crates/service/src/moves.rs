@@ -4,7 +4,6 @@ use domain::audit::AuditAction;
 use domain::heap::Heap;
 use domain::item::{ItemError, Kind};
 use domain::item_move::carry_over;
-use domain::run::{RunError, RunForbidden};
 use domain::turn::TakeBackWhy;
 use domain::{HeapId, ItemId, Timestamp, Version};
 
@@ -12,8 +11,9 @@ use crate::access::{authorize_heap, ensure_active, read_item};
 use crate::agent_heaps::{heaps_below, holder_takes_work_from};
 use crate::audit::{diff_moved, diff_moved_in, diff_moved_out};
 use crate::error::check_version;
-use crate::items::{ItemChildren, ItemView, build_item_view, new_item_key};
-use crate::{Principal, ServiceError, Services, commit};
+use crate::item_writes::{commit_item_view, refuse_run};
+use crate::items::{ItemView, new_item_key};
+use crate::{Principal, ServiceError, Services};
 
 /// What [`Services::move_item`] did, with the item as it is now.
 #[derive(Debug)]
@@ -66,9 +66,7 @@ impl Services {
         to_heap: HeapId,
         expected: Version,
     ) -> Result<MoveOutcome, ServiceError> {
-        if principal.run.is_some() {
-            return Err(RunError::Forbidden(RunForbidden::Person).into());
-        }
+        refuse_run(principal)?;
         let txn = self.begin().await?;
         let item = read_item(&txn, item_id).await?;
         let from_heap = item.heap_id;
@@ -140,9 +138,7 @@ impl Services {
         };
         self.record_item(&txn, &target, principal, AuditAction::ItemMoved, saved.id, diff, now)
             .await?;
-        let children = ItemChildren::read(&txn, saved.id).await?;
-        let view = build_item_view(&txn, &target, principal.user_id, saved, children, now).await?;
-        commit(txn).await?;
+        let view = commit_item_view(txn, &target, principal, saved, now).await?;
 
         tracing::info!(
             item_id = %item_id,

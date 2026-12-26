@@ -23,7 +23,7 @@ use store::{ConnectionTrait, StoreError};
 use crate::access::{authorize_heap, authorize_heap_write, read_item};
 use crate::audit::describe_new_document_version;
 use crate::diff_budget::DiffBudget;
-use crate::items::in_run;
+use crate::item_writes::in_run;
 use crate::{Principal, ServiceError, Services, commit};
 
 /// The most distinct images one version of a document may reference.
@@ -122,11 +122,7 @@ impl Services {
         if images.len() > MAX_IMAGES {
             return Err(ValidationError::TooManyImages { max: MAX_IMAGES }.into());
         }
-        let txn = self.begin().await?;
-        let item = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         // In the write's transaction, so an image found here is still there when the version that names it commits, and
         // from then on the version keeps it.

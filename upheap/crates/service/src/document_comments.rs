@@ -18,10 +18,8 @@ use domain::validation::ValidationError;
 use domain::{DocumentCommentId, DocumentVersionId, ItemId, UserId};
 use store::{ConnectionTrait, StoreError};
 
-use crate::access::{authorize_heap_write, read_item};
 use crate::audit::describe_new_document_comment;
 use crate::documents::{load_users, read_block_texts};
-use crate::items::in_run;
 use crate::{Principal, ServiceError, Services, commit};
 
 /// A comment on a document with what a client shows beside it.
@@ -157,11 +155,7 @@ impl Services {
         body: CommentBody,
         place: impl FnOnce(Vec<DocumentVersion>, &[DocumentComment]) -> Result<Placement, ServiceError>,
     ) -> Result<AddedDocumentComment, ServiceError> {
-        let txn = self.begin().await?;
-        let item = read_item(&txn, item_id).await?;
-        let heap = authorize_heap_write(&txn, principal, item.heap_id)
-            .await
-            .map_err(|error| in_run(principal, error))?;
+        let (txn, item, heap) = self.begin_item_write_in_run(principal, item_id).await?;
         self.check_run_write(&txn, principal, item_id, self.now()).await?;
         let document = store::documents::find_document(&txn, item.id, number)
             .await?

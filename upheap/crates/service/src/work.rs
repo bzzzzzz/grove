@@ -16,22 +16,21 @@ use domain::handle::{Handle, ItemKey};
 use domain::heap::{Heap, HeapPriority};
 use domain::item::{Item, Kind, NewItem, Stage, StateKind};
 use domain::list_view::ListView;
-use domain::question::QuestionState;
 use domain::run::{
     LAPSE_FAILURE, MAX_QUEUE_HEAPS, PullRequestLink, Run, RunEnd, RunError, RunForbidden, RunLink, RunReached,
     RunResult, RunReview, STARTED_BOOST, UnshownComments, default_failure, reached_check, reported_goal,
 };
-use domain::step::StepState;
 use domain::team::Team;
 use domain::turn::{TakeBackWhy, Turn, Watch};
 use domain::validation::Field;
 use domain::{HeapId, ItemId, RunId, TeamId, Timestamp, TurnId, UserId, ValidationError};
-use store::ConnectionTrait;
+use store::{ConnectionTrait, DatabaseTransaction};
 
 use crate::access::{authorize_heap, authorize_heap_write, ensure_active, read_item};
-use crate::agent_heaps::{holder_takes_work_from, with_made_heaps, working_set};
-use crate::audit::{GoalMetHow, describe_hand_back, describe_new_turn, describe_reached, describe_watch};
+use crate::agent_heaps::{with_made_heaps, working_set};
+use crate::audit::{GoalMetHow, describe_hand_back, describe_reached, describe_watch};
 use crate::auth::TokenSecret;
+use crate::item_writes::{count_live_steps, count_open_questions, move_to_stage};
 use crate::items::{CommentView, OpenRanking, build_comment_views, rank_open_items};
 use crate::waiting::list_gone_blockers;
 use crate::{Principal, ServiceError, Services, commit};
@@ -410,16 +409,8 @@ impl Services {
         self.ensure_comments_shown(&txn, &run).await?;
         let goal = reported_goal(turn.goal, stage)?;
         let item = read_item(&txn, run.item_id).await?;
-        let open_questions = store::questions::list_questions(&txn, item.id)
-            .await?
-            .iter()
-            .filter(|question| question.state() == domain::question::QuestionState::Open)
-            .count();
-        let live_steps = store::steps::list_steps(&txn, item.id)
-            .await?
-            .iter()
-            .filter(|step| step.state != StepState::Dropped)
-            .count();
+        let open_questions = count_open_questions(&txn, item.id).await?;
+        let live_steps = count_live_steps(&txn, item.id).await?;
         if let Err(missed) = reached_check(&item, goal, open_questions, live_steps) {
             // The run is plainly still going, so it was heard from.
             store::runs::touch_run(&txn, run.id, now).await?;
@@ -438,17 +429,7 @@ impl Services {
         let ended_turn = turn.reached(principal.user_id, now);
         store::turns::end_turn(&txn, &ended_turn).await?;
         let before = item.stage;
-        let item = if after == before {
-            item
-        } else {
-            let edited = Item {
-                stage: after,
-                ..item.clone()
-            };
-            store::items::update_item(&txn, &edited, item.version, now)
-                .await?
-                .ok_or(ServiceError::written_since(item.version))?
-        };
+        let item = move_to_stage(&txn, item, after, now).await?;
         let in_run = Principal {
             run: Some(run.id),
             ..principal
@@ -465,24 +446,7 @@ impl Services {
         .await?;
         // A turn sent all the way goes on: the next one opens in the same transaction, so the item is never the
         // person's in between.
-        let next = if holder_takes_work_from(&txn, turn.opened_by, heap.id).await? {
-            turn.follow_on(TurnId::from_uuid(self.new_id(now)), &item, now)
-        } else {
-            None
-        };
-        if let Some(next) = &next {
-            store::turns::insert_turn(&txn, next).await?;
-            self.record_item(
-                &txn,
-                &heap,
-                in_run,
-                AuditAction::TurnOpened,
-                item.id,
-                describe_new_turn(next),
-                now,
-            )
-            .await?;
-        }
+        let next = self.open_next_turn(&txn, &heap, in_run, &turn, &item, now).await?;
         let view = self.run_view(&txn, ended_run).await?;
         commit(txn).await?;
 
@@ -514,17 +478,28 @@ impl Services {
         self.show_unshown_comments(principal, run_id, ended).await
     }
 
+    /// Begins an end write of the caller's live run `run_id`, which must have been shown its item's new comments.
+    async fn begin_run_end(
+        &self,
+        principal: Principal,
+        run_id: RunId,
+        now: Timestamp,
+    ) -> Result<(DatabaseTransaction, Heap, RunScope), ServiceError> {
+        let txn = self.begin().await?;
+        let (run, heap) = find_own_run(&txn, principal, run_id).await?;
+        let turn = self.ensure_live(&txn, &run, now).await?;
+        self.ensure_comments_shown(&txn, &run).await?;
+        Ok((txn, heap, RunScope { run, turn }))
+    }
+
     async fn hand_back_in_txn(
         &self,
         principal: Principal,
         run_id: RunId,
         reason: RunResult,
     ) -> Result<RunView, ServiceError> {
-        let txn = self.begin().await?;
-        let (run, heap) = find_own_run(&txn, principal, run_id).await?;
         let now = self.now();
-        let turn = self.ensure_live(&txn, &run, now).await?;
-        self.ensure_comments_shown(&txn, &run).await?;
+        let (txn, heap, RunScope { run, turn }) = self.begin_run_end(principal, run_id, now).await?;
 
         let ended_run = run.ended_as(RunEnd::HandedBack, now, Some(reason.clone()), Vec::new(), None);
         store::runs::end_run(&txn, &ended_run).await?;
@@ -581,16 +556,9 @@ impl Services {
         run_id: RunId,
         url: PullRequestLink,
     ) -> Result<RunView, ServiceError> {
-        let txn = self.begin().await?;
-        let (run, heap) = find_own_run(&txn, principal, run_id).await?;
         let now = self.now();
-        let turn = self.ensure_live(&txn, &run, now).await?;
-        self.ensure_comments_shown(&txn, &run).await?;
-        let asking = store::questions::list_questions(&txn, run.item_id)
-            .await?
-            .iter()
-            .any(|question| question.state() == QuestionState::Open);
-        if asking {
+        let (txn, heap, RunScope { run, turn }) = self.begin_run_end(principal, run_id, now).await?;
+        if count_open_questions(&txn, run.item_id).await? > 0 {
             return Err(RunError::WatchWhileAsking.into());
         }
 
@@ -907,6 +875,18 @@ impl Services {
         Ok(())
     }
 
+    /// [`Self::show_unshown_comments`] for a write that also a person may make, in no run.
+    pub(crate) async fn show_unshown_in_run<T>(
+        &self,
+        principal: Principal,
+        result: Result<T, ServiceError>,
+    ) -> Result<T, ServiceError> {
+        match principal.run {
+            Some(run_id) => self.show_unshown_comments(principal, run_id, result).await,
+            None => result,
+        }
+    }
+
     /// Passes `result`, an end write's, on; except when it was refused for unshown comments, which it replaces with
     /// the same refusal carrying them, after marking them shown in a transaction of their own, so the run's next try
     /// goes through.
@@ -990,8 +970,7 @@ impl Services {
                 None => false,
             };
         if !allowed {
-            let held = read_item(txn, run.item_id).await?;
-            return Err(RunError::WrongItem { key: held.key }.into());
+            return Err(wrong_item(txn, &run).await?);
         }
         store::runs::touch_run(txn, run.id, now).await?;
         Ok(Some(RunScope { run, turn }))
@@ -1064,8 +1043,7 @@ impl Services {
         let (run, _) = find_own_run(txn, principal, run_id).await?;
         self.ensure_live(txn, &run, now).await?;
         if run.item_id != origin {
-            let held = read_item(txn, run.item_id).await?;
-            return Err(RunError::WrongItem { key: held.key }.into());
+            return Err(wrong_item(txn, &run).await?);
         }
         store::runs::touch_run(txn, run.id, now).await?;
         Ok(())
@@ -1389,6 +1367,12 @@ pub(crate) async fn split_in_turn(db: &impl ConnectionTrait, item: &Item, run: &
             .is_some_and(|maker| maker.turn_id == run.turn_id),
         None => false,
     })
+}
+
+/// The refusal of a write on another item than the one `run` works on, which it names.
+pub(crate) async fn wrong_item(db: &impl ConnectionTrait, run: &Run) -> Result<ServiceError, ServiceError> {
+    let held = read_item(db, run.item_id).await?;
+    Ok(RunError::WrongItem { key: held.key }.into())
 }
 
 /// The run `run_id` as the caller's, with the heap of its item. Fails with [`ServiceError::NotFound`] unless the caller
