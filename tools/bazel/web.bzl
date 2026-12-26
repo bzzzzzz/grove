@@ -15,6 +15,25 @@ load(":programs.bzl", "programs_folder")
 
 _BUILT = ["dist/**", "node_modules/**", "playwright-report/**", "test-results/**", "*.tsbuildinfo"]
 
+def _built_here_impl(ctx):
+    folder = ctx.actions.declare_directory(ctx.label.name)
+    built = ctx.file.folder
+    ctx.actions.run_shell(
+        inputs = [built],
+        outputs = [folder],
+        arguments = [built.path, folder.path],
+        command = 'cp -RL "$1/." "$2/"',
+        mnemonic = "WebAppFolder",
+    )
+    return [DefaultInfo(files = depset([folder]), runfiles = ctx.runfiles([folder]))]
+
+# A web app is the same on every platform, but Vite has native code, which npm has as a package for each platform. So
+# Vite is built for the computer that runs it, also when the program that embeds the app is for another one.
+_built_here = rule(
+    implementation = _built_here_impl,
+    attrs = {"folder": attr.label(mandatory = True, allow_single_file = True, cfg = "exec")},
+)
+
 def web_checks(name, srcs):
     """What `pnpm run lint` and `pnpm run format:check` do.
 
@@ -63,16 +82,22 @@ def web_app(programs, shards = 1, webkit = False):
     )
 
     vite.vite(
-        name = "dist",
+        name = "built",
         srcs = [":sources"],
-        args = ["build"],
+        args = ["build", "--outDir", "built"],
         chdir = native.package_name(),
         # Rolldown follows the sandbox's links to the files themselves, and then they aren't in the app's folder. So
         # nothing stops it from reading a file that isn't declared here, and only a build from cold, as in CI, finds that.
         # Tailwind, which searches folders, is kept to `src` by each app's index.css.
         execution_requirements = {"no-sandbox": "1"},
         mnemonic = "Vite",
-        out_dirs = ["dist"],
+        out_dirs = ["built"],
+        # Only through `dist`, which has it built for this computer.
+        tags = ["manual"],
+    )
+    _built_here(
+        name = "dist",
+        folder = ":built",
         visibility = ["//visibility:public"],
     )
 
