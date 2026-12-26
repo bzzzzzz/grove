@@ -2,11 +2,12 @@
 //! again clears that; rows are never deleted and outlive a team membership.
 
 use domain::{HeapId, Timestamp, UserId};
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
 use crate::entities::agent_heaps::{self, Column};
+use crate::queries::{SetColumns, put_in_set, take_out_of_set};
 
 const TABLE: &str = "agent_heaps";
 
@@ -32,33 +33,17 @@ pub async fn add_agent_heap(
     heap_id: HeapId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    let (user, heap) = (id_to_db(user_id), id_to_db(heap_id));
-    let stored = agent_heaps::Entity::find_by_id((user.clone(), heap.clone()))
-        .one(db)
-        .await?;
-    match stored {
-        Some(row) if row.removed_at.is_none() => Ok(false),
-        Some(_) => {
-            agent_heaps::Entity::update_many()
-                .col_expr(Column::AddedAt, now.as_millis().into())
-                .col_expr(Column::RemovedAt, sea_orm::sea_query::Expr::value(None::<i64>))
-                .filter(Column::UserId.eq(user))
-                .filter(Column::HeapId.eq(heap))
-                .exec(db)
-                .await?;
-            Ok(true)
-        }
-        None => {
-            let row = agent_heaps::ActiveModel {
-                user_id: Set(user),
-                heap_id: Set(heap),
-                added_at: Set(now.as_millis()),
-                removed_at: Set(None),
-            };
-            agent_heaps::Entity::insert(row).exec_without_returning(db).await?;
-            Ok(true)
-        }
-    }
+    let row = agent_heaps::ActiveModel {
+        user_id: Set(id_to_db(user_id)),
+        heap_id: Set(id_to_db(heap_id)),
+        added_at: Set(now.as_millis()),
+        removed_at: Set(None),
+    };
+    let columns = SetColumns {
+        added_at: Column::AddedAt,
+        removed_at: Column::RemovedAt,
+    };
+    put_in_set(db, member(user_id, heap_id), columns, row, now).await
 }
 
 /// Takes `heap_id` out of `user_id`'s set at `now`. Returns whether it changed: false when it wasn't in.
@@ -68,12 +53,12 @@ pub async fn remove_agent_heap(
     heap_id: HeapId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    let result = agent_heaps::Entity::update_many()
-        .col_expr(Column::RemovedAt, now.as_millis().into())
-        .filter(Column::UserId.eq(id_to_db(user_id)))
-        .filter(Column::HeapId.eq(id_to_db(heap_id)))
-        .filter(Column::RemovedAt.is_null())
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected == 1)
+    take_out_of_set::<agent_heaps::Entity>(db, member(user_id, heap_id), Column::RemovedAt, now).await
+}
+
+/// The row of `heap_id` in `user_id`'s set.
+fn member(user_id: UserId, heap_id: HeapId) -> Condition {
+    Condition::all()
+        .add(Column::UserId.eq(id_to_db(user_id)))
+        .add(Column::HeapId.eq(id_to_db(heap_id)))
 }

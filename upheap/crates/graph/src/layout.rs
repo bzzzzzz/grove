@@ -56,24 +56,31 @@ struct Node {
     created_at: i64,
 }
 
+impl Node {
+    /// A record that only holds others: it has no row, and its name is its own.
+    fn folder(id: String, parent: Option<String>, on: On, title: &str) -> Self {
+        Node {
+            record: Record {
+                id,
+                parent,
+                name: String::new(),
+                kind: None,
+                fields: Map::new(),
+                text: None,
+                blob: None,
+                path: String::new(),
+            },
+            on,
+            title: title.to_owned(),
+            suffix: String::new(),
+            fixed: true,
+            created_at: 0,
+        }
+    }
+}
+
 fn layout(loaded: &Loaded) -> Result<Records, GraphError> {
-    let mut nodes = vec![Node {
-        record: Record {
-            id: ROOT.to_owned(),
-            parent: None,
-            name: String::new(),
-            kind: None,
-            fields: Map::new(),
-            text: None,
-            blob: None,
-            path: String::new(),
-        },
-        on: On::Root,
-        title: String::new(),
-        suffix: String::new(),
-        fixed: true,
-        created_at: 0,
-    }];
+    let mut nodes = vec![Node::folder(ROOT.to_owned(), None, On::Root, "")];
     let mut index = HashMap::from([(ROOT.to_owned(), 0)]);
     for part in PARTS.iter().filter(|part| part.group.is_none()) {
         let table = &loaded.tables[part.table];
@@ -221,23 +228,7 @@ fn ensure_folder(parent: &str, name: &str, nodes: &mut Vec<Node>, index: &mut Ha
     let id = folder_id(parent, name);
     if !index.contains_key(&id) {
         index.insert(id.clone(), nodes.len());
-        nodes.push(Node {
-            record: Record {
-                id: id.clone(),
-                parent: Some(parent.to_owned()),
-                name: String::new(),
-                kind: None,
-                fields: Map::new(),
-                text: None,
-                blob: None,
-                path: String::new(),
-            },
-            on: On::Document,
-            title: name.to_owned(),
-            suffix: String::new(),
-            fixed: true,
-            created_at: 0,
-        });
+        nodes.push(Node::folder(id.clone(), Some(parent.to_owned()), On::Document, name));
     }
     id
 }
@@ -400,11 +391,7 @@ mod tests {
     }
 
     fn root() -> Node {
-        let mut root = node("", "", "", "", 0);
-        root.record.parent = None;
-        root.on = On::Root;
-        root.fixed = true;
-        root
+        Node::folder(ROOT.to_owned(), None, On::Root, "")
     }
 
     #[gtest]

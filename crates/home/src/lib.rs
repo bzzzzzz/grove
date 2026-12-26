@@ -77,10 +77,7 @@ fn url(page: &Page) -> Result<String, Failure> {
 }
 
 fn open(page: &Page) -> Result<(), Failure> {
-    own_link::open(&url(page)?)?;
-    // Not the link, which is spent.
-    println!("Opened {} in the browser.", page.path);
-    Ok(())
+    Ok(own_link::open_page(&url(page)?, &page.path)?)
 }
 
 /// What `--describe` prints: what `grove` and its apps know of this extension.

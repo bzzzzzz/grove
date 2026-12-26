@@ -97,6 +97,13 @@ pub fn open(link: &str) -> Result<(), Fault> {
     webbrowser::open(link).map_err(|source| Fault::Said(format!("cannot run the browser: {source}")))
 }
 
+/// Opens `link`, which leads to `page`, and says so with the page alone: the link is spent.
+pub fn open_page(link: &str, page: impl std::fmt::Display) -> Result<(), Fault> {
+    open(link)?;
+    println!("Opened {page} in the browser.");
+    Ok(())
+}
+
 /// The server's side: makes a code for who has the secret, and the page it is to land on. The page is kept with the
 /// code, not named in the link, so a link leads nowhere but to the app.
 pub fn answer(codes: &Codes<AppPath>, secret: &str, headers: &HeaderMap, ask: &Ask) -> Response {

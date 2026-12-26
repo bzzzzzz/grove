@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiProblem, unwrap, type HeapRef } from "../client";
 import type { Item, SendToAgentRequest } from "../schema";
 import { agentHeapsKey, itemKey, dropStuckRow, refreshLists, writeListedItem } from "./keys";
@@ -35,6 +35,12 @@ export function useSendToAgent() {
   });
 }
 
+/** Writes the item a stuck turn was settled on, and takes its row out of Waiting for me. */
+async function writeSettledItem(queryClient: QueryClient, heap: HeapRef, saved: Item) {
+  await writeListedItem(queryClient, heap, saved);
+  dropStuckRow(queryClient, saved.id);
+}
+
 /**
  * Takes the item back from the agent. Taking back what no agent has is not an error: the item comes back as it is. A
  * stuck item's row leaves Waiting for me at once; the refetch below confirms it, and the questions the agent asked.
@@ -48,10 +54,7 @@ export function useTakeBack(heap: HeapRef) {
           params: { path: { ...heap, item: item.key } },
         }),
       ),
-    onSuccess: async (saved) => {
-      await writeListedItem(queryClient, heap, saved);
-      dropStuckRow(queryClient, saved.id);
-    },
+    onSuccess: (saved) => writeSettledItem(queryClient, heap, saved),
     onSettled: () => {
       refreshLists(queryClient);
     },
@@ -72,10 +75,7 @@ export function useRetryTurn(heap: HeapRef) {
           params: { path: { ...heap, item: item.key } },
         }),
       ),
-    onSuccess: async (saved) => {
-      await writeListedItem(queryClient, heap, saved);
-      dropStuckRow(queryClient, saved.id);
-    },
+    onSuccess: (saved) => writeSettledItem(queryClient, heap, saved),
     onError: (_error, item) => {
       void queryClient.invalidateQueries({ queryKey: itemKey(heap, item.key) });
     },

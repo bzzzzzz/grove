@@ -6,11 +6,14 @@ use domain::agent::Agent;
 use domain::device_name::DeviceName;
 use domain::{AgentId, HeapId, Timestamp, UserId};
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+};
 
 use crate::StoreError;
 use crate::codes::{RowReader, id_to_db};
 use crate::entities::{agent_own_heaps, agents};
+use crate::queries::{SetColumns, put_in_set, take_out_of_set};
 
 const TABLE: &str = "agents";
 
@@ -168,42 +171,24 @@ async fn read_own_heaps(db: &impl ConnectionTrait, agent_ids: Vec<String>) -> Re
         .collect()
 }
 
-/// Puts `heap_id` in `agent_id`'s own set at `now`. Returns whether it changed: false when it was already in,
-///.
+/// Puts `heap_id` in `agent_id`'s own set at `now`. Returns whether it changed: false when it was already in.
 pub async fn add_own_heap(
     db: &impl ConnectionTrait,
     agent_id: AgentId,
     heap_id: HeapId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    use agent_own_heaps::Column;
-    let (agent, heap) = (id_to_db(agent_id), id_to_db(heap_id));
-    let stored = agent_own_heaps::Entity::find_by_id((agent.clone(), heap.clone()))
-        .one(db)
-        .await?;
-    match stored {
-        Some(row) if row.removed_at.is_none() => Ok(false),
-        Some(_) => {
-            agent_own_heaps::Entity::update_many()
-                .col_expr(Column::AddedAt, now.as_millis().into())
-                .col_expr(Column::RemovedAt, Expr::value(None::<i64>))
-                .filter(Column::AgentId.eq(agent))
-                .filter(Column::HeapId.eq(heap))
-                .exec(db)
-                .await?;
-            Ok(true)
-        }
-        None => {
-            let row = agent_own_heaps::ActiveModel {
-                agent_id: Set(agent),
-                heap_id: Set(heap),
-                added_at: Set(now.as_millis()),
-                removed_at: Set(None),
-            };
-            agent_own_heaps::Entity::insert(row).exec_without_returning(db).await?;
-            Ok(true)
-        }
-    }
+    let row = agent_own_heaps::ActiveModel {
+        agent_id: Set(id_to_db(agent_id)),
+        heap_id: Set(id_to_db(heap_id)),
+        added_at: Set(now.as_millis()),
+        removed_at: Set(None),
+    };
+    let columns = SetColumns {
+        added_at: agent_own_heaps::Column::AddedAt,
+        removed_at: agent_own_heaps::Column::RemovedAt,
+    };
+    put_in_set(db, own_heap(agent_id, heap_id), columns, row, now).await
 }
 
 /// Takes `heap_id` out of `agent_id`'s own set at `now`. Returns whether it changed: false when it wasn't in.
@@ -213,13 +198,13 @@ pub async fn remove_own_heap(
     heap_id: HeapId,
     now: Timestamp,
 ) -> Result<bool, StoreError> {
-    use agent_own_heaps::Column;
-    let result = agent_own_heaps::Entity::update_many()
-        .col_expr(Column::RemovedAt, now.as_millis().into())
-        .filter(Column::AgentId.eq(id_to_db(agent_id)))
-        .filter(Column::HeapId.eq(id_to_db(heap_id)))
-        .filter(Column::RemovedAt.is_null())
-        .exec(db)
-        .await?;
-    Ok(result.rows_affected == 1)
+    take_out_of_set::<agent_own_heaps::Entity>(db, own_heap(agent_id, heap_id), agent_own_heaps::Column::RemovedAt, now)
+        .await
+}
+
+/// The row of `heap_id` in `agent_id`'s set.
+fn own_heap(agent_id: AgentId, heap_id: HeapId) -> Condition {
+    Condition::all()
+        .add(agent_own_heaps::Column::AgentId.eq(id_to_db(agent_id)))
+        .add(agent_own_heaps::Column::HeapId.eq(id_to_db(heap_id)))
 }

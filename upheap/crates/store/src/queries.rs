@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
+use domain::Timestamp;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, JoinType, QueryFilter,
     QuerySelect, Select,
@@ -104,4 +106,50 @@ pub(crate) async fn write_where<A: ActiveModelTrait>(
 pub(crate) fn after<C: ColumnTrait>(time: C, millis: i64, id_column: C, id: impl Into<Uuid>) -> Condition {
     let same_time = Condition::all().add(time.eq(millis)).add(id_column.lt(id_to_db(id)));
     Condition::any().add(time.lt(millis)).add(same_time)
+}
+
+/// The columns of a set's rows that say since when a row is in it, and when it was taken out: such a row stays.
+pub(crate) struct SetColumns<C> {
+    pub added_at: C,
+    pub removed_at: C,
+}
+
+/// Puts the row that matches `member` in its set at `now`, and inserts `row` when there is none yet. Returns whether it
+/// changed: false when it was already in.
+pub(crate) async fn put_in_set<A: ActiveModelTrait>(
+    db: &impl ConnectionTrait,
+    member: Condition,
+    columns: SetColumns<<A::Entity as EntityTrait>::Column>,
+    row: A,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let back = A::Entity::update_many()
+        .col_expr(columns.added_at, now.as_millis().into())
+        .col_expr(columns.removed_at, Expr::value(None::<i64>))
+        .filter(member.clone().add(columns.removed_at.is_not_null()))
+        .exec(db)
+        .await?;
+    if back.rows_affected == 1 {
+        return Ok(true);
+    }
+    if A::Entity::find().filter(member).one(db).await?.is_some() {
+        return Ok(false);
+    }
+    A::Entity::insert(row).exec_without_returning(db).await?;
+    Ok(true)
+}
+
+/// Takes the row that matches `member` out of its set at `now`. Returns whether it changed: false when it wasn't in.
+pub(crate) async fn take_out_of_set<E: EntityTrait>(
+    db: &impl ConnectionTrait,
+    member: Condition,
+    removed_at: E::Column,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    let result = E::update_many()
+        .col_expr(removed_at, now.as_millis().into())
+        .filter(member.add(removed_at.is_null()))
+        .exec(db)
+        .await?;
+    Ok(result.rows_affected == 1)
 }

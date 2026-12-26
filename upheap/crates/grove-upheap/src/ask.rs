@@ -88,10 +88,10 @@ pub async fn url(page: &Page) -> Result<(), Failure> {
 pub async fn open(page: &Page) -> Result<(), Failure> {
     let server = Server::find()?;
     let link = server.link(page).await?;
-    own_link::open(&link)?;
-    // Not the link, which is spent.
-    println!("Opened {}{} in the browser.", server.base, page.path);
-    Ok(())
+    Ok(own_link::open_page(
+        &link,
+        format_args!("{}{}", server.base, page.path),
+    )?)
 }
 
 /// Prints what the web app's Waiting for me counts: open questions, reviews among them, agents that are stuck and
