@@ -25,6 +25,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 googletest.workspace = true
+grove-testing.workspace = true
 # A database for the tests of the code that reads and writes one.
 # `test-util` to pause time, so a test of the wait for a diff permit doesn't take the wait.
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, history_actions};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -95,13 +95,6 @@ async fn history(app: &TestApp, session: &str, heap: &str, entity: &str) -> Resu
 /// The changes of an audit entry.
 fn changes(entry: &Value) -> Vec<Value> {
     entry["changes"].as_array().cloned().unwrap_or_default()
-}
-
-fn actions(history: &Value) -> Vec<&str> {
-    history["entries"]
-        .as_array()
-        .map(|entries| entries.iter().filter_map(|e| e["action"].as_str()).collect())
-        .unwrap_or_default()
 }
 
 fn allowed(item: &Value) -> Vec<&str> {
@@ -375,7 +368,7 @@ async fn the_history_follows_the_item_to_the_new_heap() -> Result<()> {
     // Assert
     expect_that!(moved.status, eq(StatusCode::OK));
     expect_that!(
-        actions(&log),
+        history_actions(&log),
         elements_are![
             eq(&"item_updated"),
             eq(&"item_moved"),
@@ -415,7 +408,7 @@ async fn the_history_follows_the_item_to_the_new_heap() -> Result<()> {
             None,
         )
         .await?;
-    expect_that!(actions(&old_heap_log.body), not(contains(eq(&"item_moved"))));
+    expect_that!(history_actions(&old_heap_log.body), not(contains(eq(&"item_moved"))));
     Ok(())
 }
 
@@ -642,7 +635,10 @@ async fn items_left_behind_keep_the_moved_blocker_and_wait_for_the_person() -> R
     expect_that!(a_after.body["waits_for_you"], eq(&json!(true)));
     // Nothing was written to A: its blocker went, and A stayed as it was.
     expect_that!(a_after.body["version"], eq(&json!(2)));
-    expect_that!(actions(&a_log), elements_are![eq(&"item_updated"), eq(&"item_created")]);
+    expect_that!(
+        history_actions(&a_log),
+        elements_are![eq(&"item_updated"), eq(&"item_created")]
+    );
     expect_that!(waiting.body["count"], eq(&json!(1)));
     expect_that!(waiting.body["rows"][0]["kind"], eq(&json!("blocker_gone")));
     expect_that!(waiting.body["rows"][0]["item"]["id"], eq(&json!(id(&a))));
@@ -914,8 +910,8 @@ async fn across() -> Result<Across> {
     let (grace, _) = app.register("grace@example.test").await?;
     let (team_a, from) = app.shared_heap(&ada).await?;
     let (team_b, to) = app.shared_heap(&ada).await?;
-    app.add_member(&team_a, &user_id(&app, &bob).await?).await?;
-    app.add_member(&team_b, &user_id(&app, &grace).await?).await?;
+    app.add_member(&team_a, &app.user_id(&bob).await?).await?;
+    app.add_member(&team_b, &app.user_id(&grace).await?).await?;
     let item = app
         .new_item(&ada, &from, json!({ "title": "Rotate the certs" }))
         .await?;
@@ -928,11 +924,6 @@ async fn across() -> Result<Across> {
         to,
         item,
     })
-}
-
-async fn user_id(app: &TestApp, session: &str) -> Result<String> {
-    let me = get(app, session, "/api/v1/me").await?;
-    Ok(me.body["user"]["id"].as_str().context("no user")?.to_owned())
 }
 
 impl Across {
@@ -1024,7 +1015,7 @@ async fn history_reads_each_teams_part_by_who_the_reader_is() -> Result<()> {
 
     // Assert
     expect_that!(
-        actions(&both),
+        history_actions(&both),
         elements_are![eq(&"item_moved"), eq(&"item_moved"), eq(&"item_created")]
     );
     expect_that!(
@@ -1035,13 +1026,13 @@ async fn history_reads_each_teams_part_by_who_the_reader_is() -> Result<()> {
     expect_that!(both["entries"][0]["changes"][0]["before"], eq(&Value::Null));
     expect_that!(both["entries"][0]["changes"][0]["after"], eq(&json!("Shared")));
     expect_that!(both["entries"][1]["changes"][0]["after"], eq(&Value::Null));
-    expect_that!(actions(&new_team), elements_are![eq(&"item_moved")]);
+    expect_that!(history_actions(&new_team), elements_are![eq(&"item_moved")]);
     expect_that!(
         new_team["entries"][0]["entity"]["label"],
         eq(&json!("Rotate the certs"))
     );
     expect_that!(
-        actions(&old_team),
+        history_actions(&old_team),
         elements_are![eq(&"item_moved"), eq(&"item_created")]
     );
     expect_that!(

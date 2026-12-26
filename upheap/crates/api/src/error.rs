@@ -187,13 +187,8 @@ fn classify_service(err: &ServiceError) -> Classified {
             ..simple(StatusCode::UNAUTHORIZED, "token_expired", Category::Permission)
         },
         ServiceError::Busy { .. } => simple(StatusCode::SERVICE_UNAVAILABLE, "busy", Category::Dependency),
-        ServiceError::EmailTaken => Classified {
-            field: Some(Field::Email.as_str()),
-            ..simple(StatusCode::CONFLICT, "email_taken", Category::Conflict)
-        },
-        ServiceError::HandleTaken { field, hint } => Classified {
-            field: Some(field.as_str()),
-            hint: hint.as_ref().map(|hint| hint.to_string()),
+        ServiceError::HandleTaken => Classified {
+            field: Some(Field::Slug.as_str()),
             ..simple(StatusCode::CONFLICT, "handle_taken", Category::Conflict)
         },
         ServiceError::HeapArchived { .. } => simple(StatusCode::CONFLICT, "heap_archived", Category::Conflict),
@@ -482,7 +477,6 @@ fn classify_validation(err: &ValidationError) -> Classified {
         ValidationError::TooManyTags { .. } => ("too_many_tags", Some("tag_ids")),
         ValidationError::WeightOutOfRange { .. } => ("weight_out_of_range", Some("weight")),
         ValidationError::PriorityOutOfRange { .. } => ("priority_out_of_range", Some("priority")),
-        ValidationError::TagLinkedAndUnlinked => ("tag_linked_and_unlinked", Some("link")),
         ValidationError::DuplicateTag => ("duplicate_tag", Some("tag_order")),
         ValidationError::DuplicateLinkName => ("duplicate_link_name", Some("links")),
         ValidationError::LimitOutOfRange { .. } => ("limit_out_of_range", Some("limit")),

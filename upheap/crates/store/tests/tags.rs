@@ -1,48 +1,14 @@
 //! Tag storage rules that the service's own checks would otherwise hide.
 
-use anyhow::{Context, Result};
-use domain::handle::Handle;
-use domain::heap::{Heap, HeapPolicy};
-use domain::tag::{NewTag, Tag, TagColor, TagName, TagOwner};
-use domain::team::Team;
-use domain::text::Name;
-use domain::validation::Field;
-use domain::{HeapId, TagId, TeamId, Timestamp, Version};
-use googletest::prelude::*;
-use store::{DatabaseConnection, StoreError};
-use uuid::Uuid;
+mod common;
 
-async fn heap_in_new_database() -> Result<(DatabaseConnection, HeapId)> {
-    let db = store::open().await?;
-    let now = Timestamp::from_millis(0).context("in range")?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: now,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
-    let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
-        policy: HeapPolicy::default(),
-        context: None,
-        links: Vec::new(),
-        tag_order: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
-    };
-    store::heaps::insert_heap(&db, &heap, now).await?;
-    Ok((db, heap.id))
-}
+use anyhow::Result;
+use common::{World, at, world};
+use domain::tag::{NewTag, Tag, TagColor, TagName, TagOwner};
+use domain::{HeapId, TagId};
+use googletest::prelude::*;
+use store::StoreError;
+use uuid::Uuid;
 
 fn tag(heap_id: HeapId, name: &str) -> Result<Tag> {
     let fields = NewTag {
@@ -55,7 +21,7 @@ fn tag(heap_id: HeapId, name: &str) -> Result<Tag> {
         TagOwner::Heap(heap_id),
         fields,
         TagColor::Blue,
-        Timestamp::from_millis(0).context("in range")?,
+        at(0)?,
     ))
 }
 
@@ -65,11 +31,11 @@ fn tag(heap_id: HeapId, name: &str) -> Result<Tag> {
 #[tokio::test]
 async fn a_second_tag_with_the_same_key_is_a_duplicate() -> Result<()> {
     // Arrange
-    let (db, heap_id) = heap_in_new_database().await?;
-    store::tags::insert_tag(&db, &tag(heap_id, "Infra")?).await?;
+    let World { db, heap, .. } = world().await?;
+    store::tags::insert_tag(&db, &tag(heap.id, "Infra")?).await?;
 
     // Act
-    let second = store::tags::insert_tag(&db, &tag(heap_id, "infra")?).await;
+    let second = store::tags::insert_tag(&db, &tag(heap.id, "infra")?).await;
 
     // Assert
     expect_that!(second, err(matches_pattern!(StoreError::Duplicate(_))));
@@ -80,12 +46,12 @@ async fn a_second_tag_with_the_same_key_is_a_duplicate() -> Result<()> {
 #[tokio::test]
 async fn names_differing_only_in_accents_are_different_tags() -> Result<()> {
     // Arrange
-    let (db, heap_id) = heap_in_new_database().await?;
-    store::tags::insert_tag(&db, &tag(heap_id, "resume")?).await?;
+    let World { db, heap, .. } = world().await?;
+    store::tags::insert_tag(&db, &tag(heap.id, "resume")?).await?;
 
     // Act
-    let accented = store::tags::insert_tag(&db, &tag(heap_id, "Résumé")?).await;
-    let found = store::tags::find_tag_by_name(&db, heap_id, &TagName::parse("RÉSUMÉ")?).await?;
+    let accented = store::tags::insert_tag(&db, &tag(heap.id, "Résumé")?).await;
+    let found = store::tags::find_tag_by_name(&db, heap.id, &TagName::parse("RÉSUMÉ")?).await?;
 
     // Assert
     expect_that!(accented, ok(anything()));
@@ -97,8 +63,8 @@ async fn names_differing_only_in_accents_are_different_tags() -> Result<()> {
 #[tokio::test]
 async fn a_tags_colour_is_stored_and_changed() -> Result<()> {
     // Arrange
-    let (db, heap_id) = heap_in_new_database().await?;
-    let tag = tag(heap_id, "Infra")?;
+    let World { db, heap, .. } = world().await?;
+    let tag = tag(heap.id, "Infra")?;
     store::tags::insert_tag(&db, &tag).await?;
 
     // Act

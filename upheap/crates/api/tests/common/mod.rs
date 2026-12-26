@@ -3,11 +3,12 @@
 //! Each test binary uses a different part of the harness, so unused items are expected.
 #![allow(dead_code)]
 
+mod world;
+
 use std::sync::Arc;
-use std::time::Duration as StdDuration;
 
 use anyhow::{Context, Result};
-use api::{AppState, CookieSettings};
+use api::AppState;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -16,9 +17,11 @@ use domain::{Duration, TeamId, Timestamp, UserId};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use service::auth::NewAccount;
-use service::{Clock, ManualClock, RandomSource, Services, Settings, SystemRandom};
+use service::{Clock, ManualClock, RandomSource, Services, Settings};
 use store::{ConnectionTrait, DatabaseConnection, Statement};
 use tower::ServiceExt;
+#[allow(unused_imports)] // Not every test file uses it.
+pub use world::{World, world};
 
 /// The header every write from the app carries.
 pub const CSRF: (&str, &str) = ("x-csrf-protection", "1");
@@ -65,67 +68,41 @@ fn test_settings() -> Settings {
     }
 }
 
-/// The session cookie settings every test server shares.
-fn test_cookies() -> CookieSettings {
-    CookieSettings {
-        secure: true,
-        max_age: StdDuration::from_secs(3600),
-    }
-}
-
 impl TestApp {
     pub async fn start() -> Result<Self> {
-        Self::start_with_random(Arc::new(SystemRandom)).await
+        Self::start_with(|services| services).await
     }
 
     /// [`TestApp::start`], with item keys drawn from `random`.
     pub async fn start_with_random(random: Arc<dyn RandomSource>) -> Result<Self> {
-        Self::start_with(
-            random,
-            domain::item::MAX_HEAP_OPEN_ITEMS,
-            service::across_heaps::MAX_HEAPS_PER_REQUEST,
-        )
-        .await
+        Self::start_with(|services| services.with_random(random)).await
     }
 
     /// [`TestApp::start`], with a heap capped at `max_open_items` non-closed items.
     pub async fn start_with_max_open_items(max_open_items: usize) -> Result<Self> {
-        Self::start_with(
-            Arc::new(SystemRandom),
-            max_open_items,
-            service::across_heaps::MAX_HEAPS_PER_REQUEST,
-        )
-        .await
+        Self::start_with(|services| services.with_max_open_items(max_open_items)).await
     }
 
     /// [`TestApp::start`], with a request ranking at most `max_heaps_per_request` heaps.
     pub async fn start_with_max_heaps_per_request(max_heaps_per_request: usize) -> Result<Self> {
-        Self::start_with(
-            Arc::new(SystemRandom),
-            domain::item::MAX_HEAP_OPEN_ITEMS,
-            max_heaps_per_request,
-        )
-        .await
+        Self::start_with(|services| services.with_max_heaps_per_request(max_heaps_per_request)).await
     }
 
-    async fn start_with(
-        random: Arc<dyn RandomSource>,
-        max_open_items: usize,
-        max_heaps_per_request: usize,
-    ) -> Result<Self> {
+    /// [`TestApp::start`], with pages of `page_size` rows.
+    pub async fn start_with_page_size(page_size: u64) -> Result<Self> {
+        Self::start_with(|services| services.with_page_size(page_size)).await
+    }
+
+    async fn start_with(configure: impl FnOnce(Services) -> Services) -> Result<Self> {
         init_tracing();
         let db = store::open().await?;
         let clock = Arc::new(ManualClock::new(
             Timestamp::from_millis(START).context("start in range")?,
         ));
-        let services = Services::new(db.clone(), clock.clone(), test_settings())
-            .with_random(random)
-            .with_max_open_items(max_open_items)
-            .with_max_heaps_per_request(max_heaps_per_request);
+        let services = configure(Services::new(db.clone(), clock.clone(), test_settings()));
         Ok(Self {
             router: api::router(AppState {
                 services: services.clone(),
-                cookies: test_cookies(),
             }),
             services,
             clock,
@@ -138,26 +115,8 @@ impl TestApp {
         TestApp {
             router: api::router(AppState {
                 services: services.clone(),
-                cookies: test_cookies(),
             }),
             services,
-            clock: self.clock.clone(),
-            db: self.db.clone(),
-        }
-    }
-
-    /// The same server reached over plain HTTP: a second router over the same database and clock, whose cookies are
-    /// neither `Secure` nor `__Host-` prefixed.
-    pub fn with_plain_http(&self) -> TestApp {
-        TestApp {
-            router: api::router(AppState {
-                services: self.services.clone(),
-                cookies: CookieSettings {
-                    secure: false,
-                    ..test_cookies()
-                },
-            }),
-            services: self.services.clone(),
             clock: self.clock.clone(),
             db: self.db.clone(),
         }
@@ -209,10 +168,11 @@ impl TestApp {
             run: None,
             review: None,
         };
+        let services = self.services.clone().with_page_size(page_size);
         let mut pages = Vec::new();
         let mut after = None;
         loop {
-            let page = self.services.list_results_paged(principal, after, page_size).await?;
+            let page = services.list_results(principal, after).await?;
             pages.push(page.rows.iter().map(|row| row.run.id.to_string()).collect());
             after = page.next;
             if after.is_none() {
@@ -231,6 +191,17 @@ impl TestApp {
             .await?
             .context("no run row")?;
         Ok(row.try_get("", "reached")?)
+    }
+
+    /// When the one personal token there is was last used, as stored.
+    pub async fn token_last_used_at(&self) -> Result<i64> {
+        let sql = "SELECT last_used_at FROM personal_tokens";
+        let row = self
+            .db
+            .query_one_raw(Statement::from_string(self.db.get_database_backend(), sql))
+            .await?
+            .context("no token")?;
+        Ok(row.try_get("", "last_used_at")?)
     }
 
     /// The agent the run `run_id` was claimed by, as stored.
@@ -293,7 +264,7 @@ impl TestApp {
             request = request.header(*name, *value);
         }
         if let Some(session) = session {
-            request = request.header(header::COOKIE, format!("__Host-heap_session={session}"));
+            request = request.header(header::COOKIE, format!("heap_session={session}"));
         }
         let request = match body {
             Some(body) => request
@@ -321,7 +292,7 @@ impl TestApp {
             request = request.header(*name, *value);
         }
         if let Some(session) = session {
-            request = request.header(header::COOKIE, format!("__Host-heap_session={session}"));
+            request = request.header(header::COOKIE, format!("heap_session={session}"));
         }
         self.dispatch(request.body(Body::from(bytes))?).await
     }
@@ -333,7 +304,6 @@ impl TestApp {
             .headers()
             .get(header::SET_COOKIE)
             .and_then(|v| v.to_str().ok())
-            .map(|v| v.strip_prefix("__Host-").unwrap_or(v))
             .and_then(|v| v.strip_prefix("heap_session="))
             .and_then(|v| v.split(';').next())
             .filter(|v| !v.is_empty())
@@ -580,6 +550,40 @@ impl TestApp {
         Ok(format!("{}/heaps/{slug}", self.team_url(&team_id).await?))
     }
 
+    /// `…/items/{key}` for the item with `key` in the heap with `heap_id`.
+    pub async fn item_path(&self, heap_id: &str, key: &str) -> Result<String> {
+        Ok(format!("{}/items/{key}", self.heap_url(heap_id).await?))
+    }
+
+    /// The item with `key` in the heap with `heap_id`.
+    pub async fn get_item(&self, session: &str, heap_id: &str, key: &str) -> Result<Value> {
+        let path = self.item_path(heap_id, key).await?;
+        Ok(self.send(Method::GET, &path, Some(session), None).await?.body)
+    }
+
+    /// `team/heap` by slug, as the queue and the CLI name the heap with `heap_id`.
+    pub async fn heap_ref(&self, heap_id: &str) -> Result<String> {
+        let url = self.heap_url(heap_id).await?;
+        Ok(url
+            .strip_prefix("/api/v1/teams/")
+            .context("heap url")?
+            .replace("/heaps/", "/"))
+    }
+
+    /// The ID of the user of `session`.
+    pub async fn user_id(&self, session: &str) -> Result<String> {
+        let me = self.send(Method::GET, "/api/v1/me", Some(session), None).await?;
+        Ok(me.body["user"]["id"].as_str().context("no user id")?.to_owned())
+    }
+
+    /// Changes `item` with `body`, which must succeed, and returns it as it is now.
+    pub async fn change_item(&self, session: &str, item: &Value, body: Value) -> Result<Value> {
+        let path = self.item_url(item["id"].as_str().context("id")?).await?;
+        let saved = self.patch(session, &path, &item["version"], body).await?;
+        anyhow::ensure!(saved.status == StatusCode::OK, "patch failed: {}", saved.body);
+        Ok(saved.body)
+    }
+
     /// `…/items/{key}` for the item with `item_id`, from the handles in the database.
     pub async fn item_url(&self, item_id: impl AsRef<str>) -> Result<String> {
         let id: uuid::Uuid = item_id.as_ref().parse()?;
@@ -771,4 +775,61 @@ pub fn username_for(email: &str) -> String {
             }
         })
         .collect()
+}
+
+/// The code of a refusal.
+pub fn code(response: &TestResponse) -> Option<&str> {
+    response.body["code"].as_str()
+}
+
+/// What the caller may do with an item, a step, a comment or a question.
+pub fn allowed_actions(value: &Value) -> Vec<&str> {
+    value["allowed_actions"]
+        .as_array()
+        .map(|actions| actions.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// The actions of the entries of a history, in its order.
+pub fn history_actions(log: &Value) -> Vec<&str> {
+    log["entries"]
+        .as_array()
+        .map(|entries| entries.iter().filter_map(|e| e["action"].as_str()).collect())
+        .unwrap_or_default()
+}
+
+/// The titles of one group of a heap's list.
+pub fn titles(group: &Value) -> Vec<String> {
+    group
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .map(|entry| entry["item"]["title"].as_str().unwrap_or_default().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn key_of(item: &Value) -> &str {
+    item["key"].as_str().unwrap_or_default()
+}
+
+/// The names of the tags in `field`.
+pub fn names<'a>(list: &'a Value, field: &str) -> Vec<&'a str> {
+    list[field]
+        .as_array()
+        .map(|tags| tags.iter().filter_map(|t| t["name"].as_str()).collect())
+        .unwrap_or_default()
+}
+
+/// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
+pub async fn note() -> Result<(TestApp, String, String, String)> {
+    let app = TestApp::start().await?;
+    let (session, heap) = app.register("ada@example.test").await?;
+    let item = app
+        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
+        .await?;
+    let key = item["key"].as_str().context("no key")?.to_owned();
+    Ok((app, session, heap, key))
 }

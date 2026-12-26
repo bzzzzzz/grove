@@ -1,7 +1,6 @@
 //! The one-time link that opens the web app signed in. `grove upheap url` asks for a code with the owner's token, and
 //! the browser spends it (`grove_local::sign_in`).
 
-use api::CookieSettings;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -14,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use service::auth::TokenSecret;
 use service::{ServiceError, Services};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What the codes are asked for at, and spent at.
 pub const ASK_PATH: &str = "/api/v1/local/sign-in-codes";
@@ -23,16 +22,17 @@ pub const SPEND_PATH: &str = "/local/sign-in";
 #[derive(Clone)]
 struct Shared {
     services: Services,
-    cookies: CookieSettings,
+    /// How long a session is good for.
+    good_for: Duration,
     /// Each for the owner, and the page to land on.
     codes: Arc<Codes<(UserId, AppPath)>>,
 }
 
 /// The two routes, to be merged with the API's.
-pub fn routes(services: Services, cookies: CookieSettings) -> Router {
+pub fn routes(services: Services, good_for: Duration) -> Router {
     let state = Shared {
         services,
-        cookies,
+        good_for,
         codes: Arc::default(),
     };
     Router::new()
@@ -105,7 +105,7 @@ async fn spend(State(state): State<Shared>, Query(spent): Query<Spent>) -> Respo
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Some(cookie) = api::session_cookie(&grant.token, &state.cookies) else {
+    let Some(cookie) = api::session_cookie(&grant.token, state.good_for) else {
         tracing::error!("the session token is not a cookie value");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };

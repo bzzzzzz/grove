@@ -5,124 +5,18 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{TestResponse, World, code, world};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
 const PR1: &str = "https://example.test/pull/1";
 const PR2: &str = "https://example.test/pull/2";
 
-/// A user with a personal heap.
-struct World {
-    app: TestApp,
-    session: String,
-    heap: String,
-    heap_ref: String,
-}
-
-async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.accept_heap(&session, &heap).await?;
-    let url = app.heap_url(&heap).await?;
-    let heap_ref = url
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/");
-    Ok(World {
-        app,
-        session,
-        heap,
-        heap_ref,
-    })
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
-}
-
 fn title(response: &TestResponse) -> &str {
     response.body["title"].as_str().unwrap_or_default()
 }
 
 impl World {
-    async fn item_path(&self, key: &str) -> Result<String> {
-        Ok(format!("{}/items/{key}", self.app.heap_url(&self.heap).await?))
-    }
-
-    async fn get(&self, key: &str) -> Result<Value> {
-        let fetched = self
-            .app
-            .send(Method::GET, &self.item_path(key).await?, Some(&self.session), None)
-            .await?;
-        Ok(fetched.body)
-    }
-
-    async fn edit(&self, key: &str, body: Value) -> Result<TestResponse> {
-        let version = self.get(key).await?["version"].clone();
-        self.app
-            .patch(&self.session, &self.item_path(key).await?, &version, body)
-            .await
-    }
-
-    /// A task with context and `steps` steps, defined, so a turn sent now goes to done. Returns its key.
-    async fn defined_task(&self, title: &str, steps: usize) -> Result<String> {
-        let item = self
-            .app
-            .new_item(
-                &self.session,
-                &self.heap,
-                json!({ "title": title, "description": "Why and how" }),
-            )
-            .await?;
-        let key = item["key"].as_str().context("no key")?.to_owned();
-        let made = self.edit(&key, json!({ "kind": "task" })).await?;
-        anyhow::ensure!(made.status == StatusCode::OK, "to task failed: {}", made.body);
-        for n in 1..=steps {
-            let step = self
-                .app
-                .send(
-                    Method::POST,
-                    &format!("{}/steps", self.item_path(&key).await?),
-                    Some(&self.session),
-                    Some(json!({ "title": format!("Step {n}") })),
-                )
-                .await?;
-            anyhow::ensure!(step.status == StatusCode::CREATED, "step failed: {}", step.body);
-        }
-        let defined = self.edit(&key, json!({ "stage": "defined" })).await?;
-        anyhow::ensure!(defined.status == StatusCode::OK, "stage failed: {}", defined.body);
-        Ok(key)
-    }
-
-    async fn send_turn(&self, key: &str) -> Result<()> {
-        let sent = self
-            .app
-            .send(
-                Method::POST,
-                &format!("{}/turn", self.item_path(key).await?),
-                Some(&self.session),
-                Some(json!({ "reach": "one" })),
-            )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
-        Ok(())
-    }
-
-    async fn claimed(&self) -> Result<String> {
-        let claimed = self
-            .app
-            .send(
-                Method::POST,
-                "/api/v1/work/runs",
-                Some(&self.session),
-                Some(json!({ "heaps": [self.heap_ref] })),
-            )
-            .await?;
-        anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
-        Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
-    }
-
     async fn finish(&self, run: &str) -> Result<()> {
         let finished = self
             .app
@@ -137,35 +31,6 @@ impl World {
         Ok(())
     }
 
-    async fn in_run(
-        &self,
-        run: &str,
-        method: Method,
-        path: &str,
-        if_match: Option<&Value>,
-        body: Option<Value>,
-    ) -> Result<TestResponse> {
-        let version = if_match.map(Value::to_string);
-        let mut headers = vec![CSRF, ("upheap-run", run)];
-        if let Some(version) = &version {
-            headers.push(("if-match", version));
-        }
-        self.app
-            .send_with(method, path, Some(&self.session), body, &headers)
-            .await
-    }
-
-    async fn ask_in_run(&self, run: &str, key: &str, body: Value) -> Result<TestResponse> {
-        self.in_run(
-            run,
-            Method::POST,
-            &format!("{}/questions", self.item_path(key).await?),
-            None,
-            Some(body),
-        )
-        .await
-    }
-
     async fn review(&self, run: &str, key: &str, link: &str, piece: Option<&str>) -> Result<TestResponse> {
         let mut body = json!({ "kind": "review", "text": "The change", "link": link });
         if let Some(piece) = piece {
@@ -176,27 +41,6 @@ impl World {
 
     async fn propose_done(&self, run: &str, key: &str) -> Result<TestResponse> {
         self.ask_in_run(run, key, json!({ "kind": "done_proposal", "text": "Nothing is left" }))
-            .await
-    }
-
-    /// The person's reply to question `number`, picking `pick`.
-    async fn reply(&self, key: &str, number: u64, pick: u32, comment: Option<&str>) -> Result<TestResponse> {
-        let item = self.get(key).await?;
-        let question = item["questions"]
-            .as_array()
-            .and_then(|all| all.iter().find(|q| q["number"] == json!(number)))
-            .context("no such question")?;
-        let mut reply = json!({ "picked": [pick] });
-        if let Some(comment) = comment {
-            reply["comment"] = json!(comment);
-        }
-        self.app
-            .patch(
-                &self.session,
-                &format!("{}/questions/{number}", self.item_path(key).await?),
-                &question["version"],
-                json!({ "reply": reply }),
-            )
             .await
     }
 
@@ -215,14 +59,6 @@ impl World {
             anyhow::ensure!(ticked.status == StatusCode::OK, "tick failed: {}", ticked.body);
         }
         Ok(())
-    }
-
-    /// A task with a done turn and a live run on it. Returns the key and the run.
-    async fn task_in_a_done_run(&self, steps: usize) -> Result<(String, String)> {
-        let key = self.defined_task("Paint the fence", steps).await?;
-        self.send_turn(&key).await?;
-        let run = self.claimed().await?;
-        Ok((key, run))
     }
 }
 
@@ -497,7 +333,7 @@ async fn an_agent_never_closes_a_task() -> Result<()> {
 
     // Act
     let done = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &path,
@@ -506,7 +342,7 @@ async fn an_agent_never_closes_a_task() -> Result<()> {
         )
         .await?;
     let wont = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &path,
@@ -784,7 +620,7 @@ async fn an_agent_in_a_run_cannot_ask_for_changes() -> Result<()> {
 
     // Act
     let refused = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{}/turn/redo", w.item_path(&key).await?),

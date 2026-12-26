@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, names};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -80,13 +80,6 @@ impl World {
             )
             .await
     }
-}
-
-fn names<'a>(list: &'a Value, field: &str) -> Vec<&'a str> {
-    list[field]
-        .as_array()
-        .map(|tags| tags.iter().filter_map(|t| t["name"].as_str()).collect())
-        .unwrap_or_default()
 }
 
 fn titles(response: &TestResponse) -> Vec<&str> {

@@ -15,7 +15,7 @@ use std::time::Duration as StdDuration;
 mod round_trip;
 
 use anyhow::{Context, Result};
-use api::{AppState, CookieSettings};
+use api::AppState;
 use cli::{
     AgentTools, Deps, Environment, HttpClients, Interrupt, MemoryTokenStore, PullRequestError, PullRequests, Tool,
     ToolError, ToolReport, ToolStart, WorkDeps,
@@ -262,10 +262,6 @@ impl TestServer {
         let services = Services::new(db.clone(), clock.clone(), settings).with_random(random);
         let router = api::router(AppState {
             services: services.clone(),
-            cookies: CookieSettings {
-                secure: false,
-                max_age: std::time::Duration::from_secs(3600),
-            },
         });
         let heard = Arc::new(AtomicUsize::new(0));
         let counted = heard.clone();

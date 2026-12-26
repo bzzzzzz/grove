@@ -5,7 +5,6 @@ use domain::handle::Handle;
 use domain::heap::{Heap, HeapPolicy};
 use domain::team::{Membership, Team};
 use domain::text::Name;
-use domain::validation::Field;
 use domain::{HeapId, TeamId, Timestamp, Version};
 use serde_json::json;
 use store::{StoreError, TransactionTrait};
@@ -58,7 +57,7 @@ impl Services {
             .ok_or(ServiceError::Unauthenticated)?;
         store::teams::insert_team(&txn, &team)
             .await
-            .map_err(|e| handle_taken_on_duplicate(e, Field::Slug))?;
+            .map_err(handle_taken_on_duplicate)?;
         store::teams::insert_membership(&txn, &membership).await?;
         let root = Heap {
             id: HeapId::from_uuid(self.new_id(now)),
@@ -154,7 +153,7 @@ impl Services {
         };
         let saved = store::teams::update_team(&txn, &renamed, expected)
             .await
-            .map_err(|e| handle_taken_on_duplicate(e, Field::Slug))?
+            .map_err(handle_taken_on_duplicate)?
             .ok_or(ServiceError::VersionConflict {
                 expected,
                 current: expected.next(),

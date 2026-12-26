@@ -82,18 +82,17 @@ pub struct AccountEvent {
 }
 
 impl Services {
-    /// The caller's changes to their own settings, newest first. `limit` is clamped to 1..=[`crate::audit_log::MAX_AUDIT_PAGE`].
+    /// The caller's changes to their own settings, newest first.
     pub async fn list_account_history(
         &self,
         principal: Principal,
         after: Option<AuditCursor>,
-        limit: u64,
         tz: &TimeZone,
     ) -> Result<AccountHistoryPage, ServiceError> {
         let user = store::users::find_user(&self.db, principal.user_id)
             .await?
             .ok_or(ServiceError::Unauthenticated)?;
-        self.read_account_history(principal, &user, after, limit, tz).await
+        self.read_account_history(principal, &user, after, tz).await
     }
 
     /// A page of `user`'s account history.
@@ -102,14 +101,12 @@ impl Services {
         principal: Principal,
         user: &User,
         after: Option<AuditCursor>,
-        limit: u64,
         tz: &TimeZone,
     ) -> Result<AccountHistoryPage, ServiceError> {
         let personal_team = self.load_personal_team(&self.db, user).await?;
         let request = AuditRequest {
             entity_id: Some(*user.id.as_uuid()),
             after,
-            limit,
         };
         let (entries, next) = self
             .read_page(AuditScope::Team(personal_team), &ACCOUNT_ACTIONS, request)

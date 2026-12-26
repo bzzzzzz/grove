@@ -11,6 +11,8 @@ pub mod document;
 pub mod document_diff;
 pub mod document_image;
 pub mod due;
+#[cfg(test)]
+mod fixtures;
 pub mod handle;
 pub mod heap;
 pub mod ids;

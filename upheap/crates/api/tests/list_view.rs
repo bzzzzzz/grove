@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -37,19 +37,6 @@ async fn list(app: &TestApp, session: &str, heap: &str, query: &str) -> Result<T
         None,
     )
     .await
-}
-
-/// The titles of one group of the list.
-fn titles(group: &Value) -> Vec<String> {
-    group
-        .as_array()
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|entry| entry["item"]["title"].as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// A heap with an open, an in-progress and a blocked item.

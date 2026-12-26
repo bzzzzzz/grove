@@ -24,6 +24,7 @@ use api_types::work::{
 use clap::Args;
 use domain::comment::CommentBody;
 use domain::run::{PullRequestLink, STOPPED_BY_PERSON};
+use domain::turn::Goal;
 use futures_util::future::join_all;
 use reqwest::Url;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -32,7 +33,8 @@ use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 
 use super::brief::{
-    AboveHeap, BriefParts, KnownGoal, ReviewBriefParts, SharedParts, build_brief, build_review_brief, random_marker,
+    AboveHeap, BriefParts, ReviewBriefParts, SharedParts, access_for, build_brief, build_review_brief, known_goal,
+    random_marker,
 };
 use super::condense::{EMPTY, condense};
 use super::heaps::read_agent_heaps;
@@ -750,7 +752,7 @@ impl Shared<'_> {
     }
 
     async fn work_claimed(&self, run: RunDto, run_token: Option<String>) -> Result<Next, CliError> {
-        let Some(goal) = KnownGoal::from_dto(run.item.goal) else {
+        let Some(goal) = known_goal(run.item.goal) else {
             let failure = "This version of upheap doesn't know this turn's goal. Update upheap.";
             let request = FinishRequestDto {
                 cost_usd: None,
@@ -777,7 +779,7 @@ impl Shared<'_> {
     }
 
     /// Runs the tool on the claimed `run`, keeps the claim alive meanwhile, and records how it ended.
-    async fn work_one(&self, run: RunDto, goal: KnownGoal, run_token: Option<&str>) -> Result<Next, CliError> {
+    async fn work_one(&self, run: RunDto, goal: Goal, run_token: Option<&str>) -> Result<Next, CliError> {
         self.note_started(&run);
         let handle = HeapHandle {
             team: run.item.heap.team_slug.clone(),
@@ -837,11 +839,11 @@ impl Shared<'_> {
             .map(|config_dir| logs::log_path(config_dir, &run.id.to_string()));
         let start = ToolStart {
             tool: self.tool,
-            access: goal.access(),
+            access: access_for(goal),
             brief,
             env: tool_env(("UPHEAP_RUN", run.id.to_string()), run_token, &self.server, &handle),
             dir: None,
-            allow: self.allow.for_access(goal.access()),
+            allow: self.allow.for_access(access_for(goal)),
             log: log.clone(),
             model: self.model.clone(),
         };
@@ -993,7 +995,7 @@ impl Shared<'_> {
     async fn review_run(
         &self,
         run: &RunDto,
-        goal: KnownGoal,
+        goal: Goal,
         config_dir: &Path,
         item_dir: Option<&Path>,
         run_token: Option<&str>,
@@ -1100,7 +1102,7 @@ impl Shared<'_> {
     async fn run_review_tool(
         &self,
         run: &RunDto,
-        goal: KnownGoal,
+        goal: Goal,
         log: &str,
         review_log: &Path,
         item_dir: Option<&Path>,

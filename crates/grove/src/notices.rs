@@ -5,7 +5,7 @@
 
 use crate::access::Chain;
 use crate::config::Config;
-use crate::{Failure, extension, state};
+use crate::{Failure, state};
 use grove_elsewhere::name::split_extension;
 use grove_elsewhere::{REMOTE, SHARE};
 use grove_pages::app_path::AppPath;
@@ -73,7 +73,7 @@ pub fn run(home: &Path, chain: &Chain, graph: Option<PathBuf>, input: &mut dyn R
         code: "not_an_extension",
         message: "a notice is an extension's, and no extension ran this: GROVE_EXTENSION is not set".to_owned(),
     })?;
-    if !extension::is_name(extension) {
+    if !grove_elsewhere::name::is_name(extension) {
         return Err(Failure::Denied {
             code: "invalid_name",
             message: format!("{extension:?} isn't a name: letters, digits, - and _"),

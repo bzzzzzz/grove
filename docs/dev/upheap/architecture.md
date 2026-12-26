@@ -34,7 +34,7 @@ This doc explains mechanisms and reasons. What the code states, it doesn't repea
 | Schema        | One SQL file, embedded in the binary and run on the empty database at startup                                                                                                      |
 | Auth          | An own session table with hashed random tokens for the web app, started by a one-time link `grove upheap open` makes; personal tokens for the CLI and for machines with no browser |
 | Web app       | React, Vite, TanStack Query and Router, Tailwind, React Aria Components, Motion; embedded in the binary with rust-embed                                                            |
-| Observability | `tracing` with JSON logs, request IDs, `/healthz` and `/readyz`                                                                                                                    |
+| Observability | `tracing` to the service's log, and request IDs                                                                                                                                     |
 | Testing       | Rust tests with googletest matchers, proptest for ranking invariants, Playwright end to end, all run by Bazel                                                                      |
 | Packaging     | `grove-upheap`, an extension of Grove with the web app embedded in it; the CLI is a static binary of its own                                                                       |
 
@@ -264,15 +264,15 @@ Display names, team names and heap names stay free text that can repeat. Only ha
 1. **A username is the slug of its user's personal team**, so one unique index covers both and `/teams/ada` is
    always Ada's personal team. The personal team is private, and its slug can't change, since usernames never do.
 2. **Format.** Input is checked, never fixed silently: `My-Team` is refused with `my-team` as the hint. A team or
-   heap created without a slug gets one derived from its name, with `-2`, `-3`… where that's taken. Only a slug the caller chose is ever refused as taken.
+   heap created without a slug gets one derived from its name, with `-2`, `-3`… where that's taken. Only a slug the
+   caller chose is ever refused as taken.
 3. **Item keys** are five random characters, easy to read aloud and type, that can't spell real words, and say
    nothing about when an item was made or how many a heap has. The key is checked against the unique index, and a
-   clash is drawn again. The service draws the bytes from the random
-   source it's given, like its clock, so tests can script them. An item that moves keeps its key unless the target
+   clash is drawn again. The service draws the bytes from the random source it's given, like its clock, so tests can script them. An item that moves keeps its key unless the target
    heap has an item with it.
 4. **Nothing is reserved.** Every handle sits after a fixed word in the URL (`teams/`, `heaps/`, `items/`), so it
    can't clash with a page the app has now or adds later. Teams start at `/teams/` rather than at the root because
-   the root holds the app's own pages and the server's paths (`/api`, `/healthz`). API paths have the
+   the root holds the app's own pages and the server's paths (`/api`). API paths have the
    same shape under `/api/v1`, so a web URL becomes its API call by adding the prefix.
 5. **Short links.** `/h/my-team/backlog/k3x9a` is the short form, one handle per position: team, then heap, then
    item, and `/h/my-team/backlog/k3x9a/d1` a document of it. The web app's router replaces it with the full URL as it
@@ -416,7 +416,7 @@ a fixed time.
 
 ## API
 
-1. Everything is under `/api/v1`, JSON over HTTPS. The spec is `openapi.json`.
+1. Everything is under `/api/v1`, JSON over HTTP on this computer. The spec is `openapi.json`.
 2. Errors are `application/problem+json` with a stable `code`, mapped in one place (`crates/api/src/error.rs`),
    where every error variant must be classified or the build fails.
 3. Paths name things by handle. Tags keep their IDs, checked against the heap in the
@@ -545,9 +545,7 @@ personal token that a person makes in the web app, or that `grove upheap setup` 
 2. On start `serve` takes a lock on the graph, makes an empty SQLite database in memory, fills it from the
    graph, makes the owner when the graph has none, and serves the API and the web app on one port, on localhost. After a
    request that changes something it writes the graph back before it answers.
-3. **Health checks:** `/healthz` answers while the process is up, and `/readyz` once the database answers. Neither needs
-   authentication, and neither reveals versions or configuration.
-4. **Shutdown:** on SIGTERM or Ctrl-C it stops accepting connections and drains in-flight requests.
+3. **Shutdown:** on SIGTERM or Ctrl-C it stops accepting connections and drains in-flight requests.
 
 ## CLI
 

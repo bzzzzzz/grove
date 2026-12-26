@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, code};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -86,10 +86,6 @@ impl Ada {
     async fn archived(&self, heap: &str) -> Result<bool> {
         Ok(!self.get(heap).await?["archived_at"].is_null())
     }
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
 }
 
 /// The `parent_id` of the heap as `GET /me` lists it.

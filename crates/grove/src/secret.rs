@@ -5,9 +5,9 @@
 //!
 //! Where there is no Keychain, each is a file that only the person can read.
 
+use crate::Failure;
 use crate::access::Chain;
 use crate::cli::SecretStep;
-use crate::{Failure, extension};
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
@@ -35,7 +35,7 @@ pub fn run(step: &SecretStep, chain: &Chain, input: &mut dyn Read, out: &mut dyn
     let (SecretStep::Set { name } | SecretStep::Get { name } | SecretStep::Has { name } | SecretStep::Delete { name }) =
         step;
     for part in [extension, name] {
-        if !extension::is_name(part) {
+        if !grove_elsewhere::name::is_name(part) {
             return Err(Failure::Denied {
                 code: "invalid_name",
                 message: format!("{part:?} isn't a name: letters, digits, - and _"),

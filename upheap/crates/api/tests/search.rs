@@ -15,20 +15,6 @@ async fn item(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<V
         .await
 }
 
-/// Changes `item` with `body` and returns it as it is now.
-async fn patch(app: &TestApp, session: &str, item: &Value, body: Value) -> Result<Value> {
-    let saved = app
-        .patch(
-            session,
-            &app.item_url(item["id"].as_str().context("id")?).await?,
-            &item["version"],
-            body,
-        )
-        .await?;
-    anyhow::ensure!(saved.status == StatusCode::OK, "patch failed: {}", saved.body);
-    Ok(saved.body)
-}
-
 /// `GET /me/search` for `q`, sent as it is.
 async fn search(app: &TestApp, session: &str, q: &str) -> Result<Value> {
     let response = app
@@ -94,7 +80,8 @@ async fn an_item_with_the_key_comes_first_and_is_not_repeated_by_its_title() -> 
     let (session, heap) = app.register("ada@example.test").await?;
     let target = item(&app, &session, &heap, "Target").await?;
     let key = target["key"].as_str().context("key")?.to_owned();
-    patch(&app, &session, &target, json!({ "title": format!("Target {key}") })).await?;
+    app.change_item(&session, &target, json!({ "title": format!("Target {key}") }))
+        .await?;
     app.clock.advance(Duration::from_minutes(1));
     item(&app, &session, &heap, &format!("Mentions {key}")).await?;
 
@@ -142,9 +129,9 @@ async fn orders_open_items_newest_first_then_closed_ones_most_recently_closed_fi
     app.clock.advance(Duration::from_minutes(1));
     item(&app, &session, &heap, "x third").await?;
     app.clock.advance(Duration::from_minutes(1));
-    patch(&app, &session, &second, json!({ "state": "done" })).await?;
+    app.change_item(&session, &second, json!({ "state": "done" })).await?;
     app.clock.advance(Duration::from_minutes(1));
-    patch(&app, &session, &first, json!({ "state": "wont_do" })).await?;
+    app.change_item(&session, &first, json!({ "state": "wont_do" })).await?;
 
     // Act
     let found = search(&app, &session, "x ").await?;

@@ -3,28 +3,20 @@
 //! tests check the merge across chunks; a single `IN` list of 2,000 IDs would also pass on every backend's
 //! bound-parameter limit.
 
-use std::collections::BTreeSet;
+mod common;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
+use common::{at, insert_heap, insert_team, insert_user, new_heap, note};
 use domain::audit::{AuditAction, EntityType};
-use domain::handle::{Handle, ItemKey};
-use domain::heap::{Heap, HeapPolicy};
-use domain::item::{Description, Item, ItemState, Kind, Need, NewItem, Title};
-use domain::team::Team;
-use domain::text::Name;
-use domain::user::{DisplayName, Email, User};
-use domain::validation::Field;
-use domain::{HeapId, ItemId, TeamId, Timestamp, UserId, Version};
+use domain::handle::ItemKey;
+use domain::item::{Item, ItemState};
+use domain::{HeapId, ItemId, TeamId, UserId};
 use googletest::prelude::*;
 use store::DatabaseConnection;
 use store::audit::{AuditCursor, AuditQuery, AuditScope, NewAuditEntry};
 use uuid::Uuid;
 
 const HEAPS: usize = 2_000;
-
-fn at(millis: i64) -> Result<Timestamp> {
-    Timestamp::from_millis(millis).context("in range")
-}
 
 struct Fixture {
     db: DatabaseConnection,
@@ -35,73 +27,23 @@ struct Fixture {
 
 async fn team_with_heaps() -> Result<Fixture> {
     let db = store::open().await?;
-    let user = User {
-        id: UserId::from_uuid(Uuid::now_v7()),
-        username: Handle::parse("sam", Field::Username)?,
-        email: Email::parse("sam@example.com")?,
-        display_name: DisplayName::parse("Sam")?,
-        created_at: at(0)?,
-        version: Version::INITIAL,
-    };
-    store::users::insert_user(&db, &user).await?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: at(0)?,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
+    let user = insert_user(&db).await?;
+    let team = insert_team(&db, "team").await?;
     let mut heaps = Vec::with_capacity(HEAPS);
     for number in 0..HEAPS {
-        let heap = Heap {
-            id: HeapId::from_uuid(Uuid::now_v7()),
-            team_id: team.id,
-            slug: Handle::parse(&format!("heap-{number}"), Field::Slug)?,
-            name: Name::parse(&format!("Heap {number}"))?,
-            policy: HeapPolicy::default(),
-            context: None,
-            links: Vec::new(),
-            tag_order: Vec::new(),
-            agents_prepare: false,
-            origin_id: None,
-            archived_at: None,
-            parent_id: None,
-            archived_with_id: None,
-            version: Version::INITIAL,
-        };
-        store::heaps::insert_heap(&db, &heap, at(0)?).await?;
+        let heap = insert_heap(&db, new_heap(team, &format!("heap-{number}"))?).await?;
         heaps.push(heap.id);
     }
-    Ok(Fixture {
-        db,
-        user: user.id,
-        team: team.id,
-        heaps,
-    })
+    Ok(Fixture { db, user, team, heaps })
 }
 
 /// Adds an item titled `title` to `heap_id`, closed at `closed_at` when given.
 async fn add_item(f: &Fixture, heap_id: HeapId, key: &str, title: &str, closed_at: Option<i64>) -> Result<ItemId> {
-    let fields = NewItem {
-        kind: Kind::Note,
-        title: Title::parse(title)?,
-        description: Description::parse("")?,
-        need: Need::Expected,
-        effort: None,
-        impact: None,
-        due: None,
-        arrives_at: None,
-        tags: BTreeSet::new(),
-        origin: None,
-        blocked_by: None,
-    };
     let mut item = Item::new(
         ItemId::from_uuid(Uuid::now_v7()),
         heap_id,
         ItemKey::parse(key)?,
-        fields,
+        note(title)?,
         f.user,
         at(0)?,
     );

@@ -12,8 +12,7 @@ use serde_json::json;
 use store::audit::NewAuditEntry;
 use store::{ConnectionTrait, StoreError, TransactionTrait};
 
-use crate::error::handle_taken_on_duplicate;
-use crate::handles::{free_heap_slug, free_username};
+use crate::handles::free_heap_slug;
 use crate::{Principal, ServiceError, Services};
 
 /// Everyone's first heap, in their personal team.
@@ -29,8 +28,7 @@ pub(crate) struct PersonalUser {
 
 impl Services {
     /// Inserts a new user, their personal team with `username` as its slug and them as its only member, and a first
-    /// heap in it, with an audit entry for each. Fails with [`ServiceError::EmailTaken`] when the email is taken and
-    /// [`ServiceError::HandleTaken`] when the username is, with a free one as its hint.
+    /// heap in it, with an audit entry for each.
     pub(crate) async fn insert_personal_user(
         &self,
         txn: &impl ConnectionTrait,
@@ -78,22 +76,8 @@ impl Services {
             version: Version::INITIAL,
         };
 
-        store::users::insert_user(txn, &user).await.map_err(|e| match e {
-            StoreError::Duplicate(_) => ServiceError::EmailTaken,
-            other => other.into(),
-        })?;
-        // Looked up first, while the transaction can still read (a refused insert ends it on Postgres), to offer a
-        // free username. A sign-up running alongside can still take it first; then the index refuses this one,
-        // without a hint.
-        if store::teams::find_team_by_slug(txn, &team.slug).await?.is_some() {
-            return Err(ServiceError::HandleTaken {
-                field: Field::Username,
-                hint: free_username(txn, &team.slug).await?,
-            });
-        }
-        store::teams::insert_team(txn, &team)
-            .await
-            .map_err(|e| handle_taken_on_duplicate(e, Field::Username))?;
+        store::users::insert_user(txn, &user).await?;
+        store::teams::insert_team(txn, &team).await?;
         store::teams::insert_membership(txn, &membership).await?;
         store::heaps::insert_heap(txn, &heap, now).await?;
         let entry = |action, entity_type, entity_id, heap_id, diff| NewAuditEntry {

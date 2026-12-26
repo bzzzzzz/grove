@@ -8,62 +8,7 @@ use common::TestApp;
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::json;
-use service::ServiceError;
-use service::auth::{NewAccount, SessionToken};
-
-#[gtest]
-#[tokio::test]
-async fn health_probes_answer_without_a_session() -> Result<()> {
-    // Arrange
-    let app = TestApp::start().await?;
-
-    // Act
-    let live = app.send(Method::GET, "/healthz", None, None).await?;
-    let ready = app.send(Method::GET, "/readyz", None, None).await?;
-
-    // Assert
-    expect_that!(live.status, eq(StatusCode::OK));
-    expect_that!(ready.status, eq(StatusCode::OK));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_request_id_is_kept_only_when_well_formed() -> Result<()> {
-    // Arrange
-    let app = TestApp::start().await?;
-    let longest = "a".repeat(64);
-    let too_long = "a".repeat(65);
-    let huge = "a".repeat(10_000);
-
-    for id in ["abc-123_x.y", longest.as_str()] {
-        // Act
-        let kept = app
-            .send_with(Method::GET, "/healthz", None, None, &[("x-request-id", id)])
-            .await?;
-
-        // Assert
-        expect_that!(
-            kept.headers.get("x-request-id").map(|v| v.as_bytes()),
-            some(eq(id.as_bytes()))
-        );
-    }
-    for id in [too_long.as_str(), huge.as_str(), "has space", "a<b", ""] {
-        // Act
-        let replaced = app
-            .send_with(Method::GET, "/healthz", None, None, &[("x-request-id", id)])
-            .await?;
-
-        // Assert
-        let fresh = replaced.headers.get("x-request-id").and_then(|v| v.to_str().ok());
-        expect_that!(
-            fresh.map(|id| uuid::Uuid::parse_str(id).is_ok()),
-            some(eq(true)),
-            "{id:?}"
-        );
-    }
-    Ok(())
-}
+use service::auth::SessionToken;
 
 #[gtest]
 #[tokio::test]
@@ -96,28 +41,6 @@ async fn a_new_account_has_a_personal_heap() -> Result<()> {
     expect_that!(me.status, eq(StatusCode::OK));
     expect_that!(me.body["teams"][0]["heaps"].as_array().map(Vec::len), some(eq(1)));
     expect_that!(me.body["allowed_actions"], eq(&json!(["sign_out", "create_team"])));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn duplicate_email_is_rejected() -> Result<()> {
-    // Arrange
-    let app = TestApp::start().await?;
-    app.register("ada@example.test").await?;
-
-    // Act
-    let again = app
-        .services
-        .create_account(NewAccount {
-            email: "ADA@example.test",
-            username: "ada2",
-            display_name: "Ada",
-        })
-        .await;
-
-    // Assert
-    expect_that!(again, err(matches_pattern!(ServiceError::EmailTaken)));
     Ok(())
 }
 
@@ -578,16 +501,6 @@ async fn new_session(app: &TestApp, user_id: domain::UserId) -> Result<String> {
     Ok(app.services.start_session(user_id).await?.token.expose().to_owned())
 }
 
-/// The `Set-Cookie` value that stores the session `token`, for cookies that are `Secure` or not.
-fn session_cookie(token: &str, secure: bool) -> Result<String> {
-    let settings = api::CookieSettings {
-        secure,
-        max_age: std::time::Duration::from_secs(3600),
-    };
-    let cookie = api::session_cookie(&SessionToken::from_client(token.to_owned()), &settings);
-    Ok(cookie.context("no cookie")?.to_str()?.to_owned())
-}
-
 /// The username of whoever a request with the `Cookie` header `cookie` is signed in as.
 async fn me(app: &TestApp, cookie: String) -> Result<serde_json::Value> {
     let response = app
@@ -598,62 +511,16 @@ async fn me(app: &TestApp, cookie: String) -> Result<serde_json::Value> {
 
 #[gtest]
 #[tokio::test]
-async fn secure_session_cookies_are_host_prefixed_and_unprefixed_ones_are_ignored() -> Result<()> {
+async fn the_session_cookie_signs_in_and_signing_out_clears_it() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
     let (ada, _) = app.register("ada@example.test").await?;
-    let (planted, _) = app.register("eve@example.test").await?;
+    let hour = std::time::Duration::from_secs(3600);
 
     // Act
-    let planted_first = me(&app, format!("heap_session={planted}; __Host-heap_session={ada}")).await?;
-    let planted_last = me(&app, format!("__Host-heap_session={ada}; heap_session={planted}")).await?;
-    let unprefixed_only = me(&app, format!("heap_session={ada}")).await?;
-    let signed_out = app
-        .send_with(
-            Method::POST,
-            "/api/v1/auth/logout",
-            None,
-            None,
-            &[common::CSRF, ("cookie", &format!("__Host-heap_session={ada}"))],
-        )
-        .await?;
-
-    // Assert
-    expect_that!(
-        session_cookie(&ada, true)?,
-        eq(&format!(
-            "__Host-heap_session={ada}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600; Secure"
-        ))
-    );
-    expect_that!(planted_first, eq(&json!("ada")));
-    expect_that!(planted_last, eq(&json!("ada")));
-    expect_that!(unprefixed_only, eq(&serde_json::Value::Null));
-    let cleared: Vec<_> = signed_out
-        .headers
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .collect();
-    expect_that!(
-        cleared,
-        elements_are![eq(
-            &"__Host-heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"
-        )]
-    );
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn plain_http_session_cookies_are_unprefixed() -> Result<()> {
-    // Arrange
-    let secure = TestApp::start().await?;
-    let (ada, _) = secure.register("ada@example.test").await?;
-    let app = secure.with_plain_http();
-
-    // Act
-    let unprefixed = me(&app, format!("heap_session={ada}")).await?;
-    let prefixed = me(&app, format!("__Host-heap_session={ada}")).await?;
+    let set = api::session_cookie(&SessionToken::from_client(ada.clone()), hour).context("no cookie")?;
+    let signed_in = me(&app, format!("other=1; heap_session={ada}")).await?;
+    let other = me(&app, format!("__Host-heap_session={ada}")).await?;
     let signed_out = app
         .send_with(
             Method::POST,
@@ -666,13 +533,13 @@ async fn plain_http_session_cookies_are_unprefixed() -> Result<()> {
 
     // Assert
     expect_that!(
-        session_cookie(&ada, false)?,
+        set.to_str()?,
         eq(&format!(
             "heap_session={ada}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600"
         ))
     );
-    expect_that!(unprefixed, eq(&json!("ada")));
-    expect_that!(prefixed, eq(&serde_json::Value::Null));
+    expect_that!(signed_in, eq(&json!("ada")));
+    expect_that!(other, eq(&serde_json::Value::Null));
     let cleared: Vec<_> = signed_out
         .headers
         .get_all(header::SET_COOKIE)

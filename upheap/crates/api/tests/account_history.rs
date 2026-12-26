@@ -84,7 +84,7 @@ async fn another_users_events_are_not_listed() -> Result<()> {
 #[tokio::test]
 async fn pages_continue_with_the_cursor_without_repeats() -> Result<()> {
     // Arrange: three events at different times.
-    let app = TestApp::start().await?;
+    let app = TestApp::start_with_page_size(1).await?;
     let (session, _) = app.register(EMAIL).await?;
     put_item_opening(&app, &session, "full_screen").await?;
     app.clock.advance(Duration::from_minutes(1));
@@ -93,18 +93,18 @@ async fn pages_continue_with_the_cursor_without_repeats() -> Result<()> {
     put_item_opening(&app, &session, "full_screen").await?;
 
     // Act
-    let first = history(&app, &session, "?limit=1").await?;
+    let first = history(&app, &session, "").await?;
     let cursor = |page: &TestResponse| page.body["next_cursor"].as_str().map(str::to_owned);
     let second = history(
         &app,
         &session,
-        &format!("?limit=1&cursor={}", cursor(&first).unwrap_or_default()),
+        &format!("?cursor={}", cursor(&first).unwrap_or_default()),
     )
     .await?;
     let third = history(
         &app,
         &session,
-        &format!("?limit=1&cursor={}", cursor(&second).unwrap_or_default()),
+        &format!("?cursor={}", cursor(&second).unwrap_or_default()),
     )
     .await?;
     let bad = history(&app, &session, "?cursor=garbage").await?;
@@ -165,11 +165,6 @@ async fn the_time_label_is_in_the_requests_time_zone() -> Result<()> {
     Ok(())
 }
 
-async fn user_id(app: &TestApp, session: &str) -> Result<String> {
-    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
-    Ok(me.body["user"]["id"].as_str().context("no user")?.to_owned())
-}
-
 #[gtest]
 #[tokio::test]
 async fn a_priority_change_is_listed_for_the_person_who_made_it_only() -> Result<()> {
@@ -178,7 +173,7 @@ async fn a_priority_change_is_listed_for_the_person_who_made_it_only() -> Result
     let (ada, _) = app.register(EMAIL).await?;
     let (bob, _) = app.register("bob@example.test").await?;
     let (team, heap) = app.shared_heap(&ada).await?;
-    app.add_member(&team, &user_id(&app, &bob).await?).await?;
+    app.add_member(&team, &app.user_id(&bob).await?).await?;
     app.clock.advance(Duration::from_minutes(1));
 
     // Act
@@ -209,7 +204,7 @@ async fn an_entry_without_a_name_reads_the_heaps_current_name() -> Result<()> {
     let (ada, _) = app.register(EMAIL).await?;
     let (_, heap) = app.shared_heap(&ada).await?;
     app.set_priority(&ada, &heap, 3).await?;
-    app.strip_audit_names(&user_id(&app, &ada).await?).await?;
+    app.strip_audit_names(&app.user_id(&ada).await?).await?;
     let heap_path = app.heap_url(&heap).await?;
     let read = app.send(Method::GET, &heap_path, Some(&ada), None).await?;
 
@@ -278,7 +273,7 @@ async fn a_default_heap_entry_without_names_reads_the_heaps_current_name() -> Re
     let (ada, _) = app.register(EMAIL).await?;
     let (_, heap) = app.shared_heap(&ada).await?;
     app.set_default(&ada, &heap).await?;
-    app.strip_audit_names(&user_id(&app, &ada).await?).await?;
+    app.strip_audit_names(&app.user_id(&ada).await?).await?;
     let heap_path = app.heap_url(&heap).await?;
     let read = app.send(Method::GET, &heap_path, Some(&ada), None).await?;
     app.patch(&ada, &heap_path, &read.body["version"], json!({ "name": "Renamed" }))

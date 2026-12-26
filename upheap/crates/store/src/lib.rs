@@ -63,8 +63,3 @@ pub async fn open() -> Result<DatabaseConnection, StoreError> {
     db.execute_unprepared(SCHEMA).await?;
     Ok(db)
 }
-
-/// Checks that the database answers.
-pub async fn ping(db: &DatabaseConnection) -> Result<(), StoreError> {
-    db.ping().await.map_err(StoreError::from)
-}

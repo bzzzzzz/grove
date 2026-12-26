@@ -39,9 +39,6 @@ use crate::{Principal, RandomSource, ServiceError, Services};
 /// A client may keep ranking at an `as_of` for at most this long. Older values are replaced by the current time.
 pub const MAX_AS_OF_AGE: Duration = Duration::from_hours(24);
 
-/// Largest page of closed items.
-pub const MAX_CLOSED_PAGE: u64 = 200;
-
 /// How many items a ranking preview lists when the request doesn't say.
 pub const DEFAULT_PREVIEW_LIMIT: usize = 5;
 
@@ -61,7 +58,7 @@ pub struct ItemView {
     pub blocker_gone: Option<GoneBlocker>,
     /// The items made from it, oldest first, in any state and heap: `Some` in a single-item response and in the
     /// closed list, `None` in the ranked list and other lists. A split makes a handful of items, and the closed list
-    /// is at most [`MAX_CLOSED_PAGE`] rows, so one query reads them for the whole page.
+    /// is at most [`PAGE_SIZE`](crate::PAGE_SIZE) rows, so one query reads them for the whole page.
     pub became: Option<Vec<MadeItem>>,
     /// The steps of other tasks made from it, oldest first: `Some` where `became` is, `None` in other lists.
     pub became_steps: Option<Vec<MadeStep>>,
@@ -670,10 +667,9 @@ impl Services {
         principal: Principal,
         heap_id: HeapId,
         after: Option<ClosedCursor>,
-        limit: u64,
     ) -> Result<ClosedPage, ServiceError> {
         let access = authorize_heap(&self.db, principal, heap_id).await?;
-        let limit = limit.clamp(1, MAX_CLOSED_PAGE);
+        let limit = self.page_size;
         // One extra row tells whether another page follows.
         let mut items = store::items::list_closed_items(&self.db, heap_id, after, limit + 1).await?;
         let has_more = items.len() as u64 > limit;

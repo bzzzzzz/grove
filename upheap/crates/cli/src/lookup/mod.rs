@@ -108,10 +108,6 @@ pub enum LookupError {
     RootHasNoParent { heap: String },
     #[error("{heap} is its team's root heap, which can't be archived; archive the heaps under it instead")]
     RootNotArchived { heap: String },
-    #[error(
-        "every heap sits under its team's root heap, so --no-parent is gone; to put {heap} there, give --parent {root}"
-    )]
-    NoTopLevel { heap: String, root: String },
     #[error("you have no personal team: say which team with --team")]
     NoPersonalTeam,
     #[error("more than one of your teams has a heap `{slug}`: say which with {}", candidates.join(" or "))]

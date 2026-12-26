@@ -12,7 +12,6 @@ mod dto;
 mod due_choices;
 mod error;
 mod extract;
-mod health;
 mod heaps;
 mod items;
 mod me;
@@ -24,8 +23,6 @@ mod tags;
 mod teams;
 mod turns;
 mod work;
-
-use std::time::Duration;
 
 use api_types::list_view::{BlockedLayoutDto, ChildrenModeDto, RemindersModeDto, SortDto, StateModeDto};
 use api_types::turns::AgentStateDto;
@@ -49,19 +46,6 @@ pub use extract::session_cookie;
 #[derive(Clone)]
 pub struct AppState {
     pub services: Services,
-    /// How signing in sets the session cookie. The caller is found from that cookie, or from a personal or run token
-    /// in an `Authorization: Bearer` header.
-    pub cookies: CookieSettings,
-}
-
-/// How the session cookie is issued.
-#[derive(Clone, Debug)]
-pub struct CookieSettings {
-    /// Adds the `Secure` attribute and the `__Host-` prefix to the names. On unless the server is reached over plain
-    /// HTTP.
-    pub secure: bool,
-    /// Lifetime of the cookie; matches the session lifetime.
-    pub max_age: Duration,
 }
 
 #[derive(OpenApi)]
@@ -97,10 +81,7 @@ impl utoipa::Modify for SessionCookieScheme {
         let components = openapi.components.get_or_insert_with(Default::default);
         components.add_security_scheme(
             "session",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
-                extract::SESSION_COOKIE,
-                "Named `__Host-heap_session` when the server is reached over HTTPS.",
-            ))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(extract::SESSION_COOKIE))),
         );
     }
 }
@@ -168,20 +149,15 @@ fn api_router() -> OpenApiRouter<AppState> {
 
 /// The OpenAPI document for the API. The checked-in `openapi.json` is generated from this.
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    split_api_router().1
-}
-
-fn split_api_router() -> (Router<AppState>, utoipa::openapi::OpenApi) {
-    let (api, mut spec) = api_router().split_for_parts();
+    let (_, mut spec) = api_router().split_for_parts();
     add_bearer_scheme(&mut spec);
-    (api, spec)
+    spec
 }
 
-/// The API and health routes with request IDs, tracing and the request timeout applied. Every response gets `nosniff`,
+/// The API routes with request IDs, tracing and the request timeout applied. Every response gets `nosniff`,
 /// and `no-store` unless the handler set a `Cache-Control`.
 pub fn router(state: AppState) -> Router {
-    let (api, spec) = split_api_router();
-    let spec_json = serde_json::to_string(&spec).unwrap_or_default();
+    let (api, _) = api_router().split_for_parts();
     let observed = ServiceBuilder::new()
         .layer(SetResponseHeaderLayer::overriding(
             axum::http::header::X_CONTENT_TYPE_OPTIONS,
@@ -191,7 +167,6 @@ pub fn router(state: AppState) -> Router {
             axum::http::header::CACHE_CONTROL,
             axum::http::HeaderValue::from_static("no-store"),
         ))
-        .layer(middleware::map_request(request_id::drop_foreign_request_id))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http().make_span_with(|request: &Request| {
             let route = request.extensions().get::<MatchedPath>().map_or(request.uri().path(), MatchedPath::as_str);
@@ -202,15 +177,5 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(request_id::scope_request_id))
         .layer(TimeoutLayer::with_status_code(axum::http::StatusCode::REQUEST_TIMEOUT, std::time::Duration::from_secs(30)));
 
-    Router::new()
-        .merge(api)
-        .route(
-            "/api/v1/openapi.json",
-            axum::routing::get(
-                move || async move { ([(axum::http::header::CONTENT_TYPE, "application/json")], spec_json) },
-            ),
-        )
-        .merge(health::routes())
-        .with_state(state)
-        .layer(observed)
+    Router::new().merge(api).with_state(state).layer(observed)
 }

@@ -347,7 +347,7 @@ fn look_again(home: &Path, chain: &Chain, name: &str, asked: Asked) -> Result<Ro
 
 /// Asks the extension a person names what it is. One whose program is gone is an error, unless `may_be_gone`.
 fn ask_one(name: &str, may_be_gone: bool) -> Result<Asked, Failure> {
-    if !extension::is_name(name) {
+    if !grove_elsewhere::name::is_name(name) {
         return Err(Failure::NoExtension { name: name.to_owned() });
     }
     match extension::find(name) {

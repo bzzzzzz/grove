@@ -84,8 +84,6 @@ pub enum MeActionDto {
 pub struct AccountHistoryQueryDto {
     /// `next_cursor` from the previous page.
     pub cursor: Option<String>,
-    /// Page size, 1 to 200. Defaults to 50.
-    pub limit: Option<u64>,
 }
 
 /// What happened to the account.
@@ -140,12 +138,8 @@ pub struct PersonalTokenDto {
     pub created_at: i64,
     /// The day it was made, in the request's timezone: "today", "yesterday", "3 Nov", or "3 Nov 2025".
     pub created_label: String,
-    /// UTC milliseconds. `null` for a token that never expires.
-    pub expires_at: Option<i64>,
     /// The day it stops working, worded like `created_label`. `null` for a token that never expires.
     pub expires_label: Option<String>,
-    /// UTC milliseconds, precise to a minute. `null` until it is first used.
-    pub last_used_at: Option<i64>,
     /// How long ago it was last used, in calendar days in the request's timezone: "today", "2 days ago". `null`
     /// until it is first used.
     pub last_used_label: Option<String>,

@@ -593,9 +593,10 @@ fn two_pictures_are_made_at_once_also_for_pages_that_have_gone_on() {
     let site = answered(&answer());
     let _server = site.serve();
     let session = site.sign_in();
+    // It ends with the test's folder too, or one that is started as the test ends would never end.
     site.program(
         "qlmanage",
-        "echo x >> \"$SEEN/started\"; while [ ! -e \"$SEEN/go\" ]; do sleep 0.05; done",
+        "echo x >> \"$SEEN/started\"; while [ -d \"$SEEN\" ] && [ ! -e \"$SEEN/go\" ]; do sleep 0.05; done",
     );
 
     for _ in 0..5 {

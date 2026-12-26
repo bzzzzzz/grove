@@ -418,10 +418,7 @@ async fn get_closed_items(
 ) -> Result<Json<AcrossHeapsClosedDto>, ApiError> {
     let cursor = query.cursor.as_deref().map(crate::items::parse_cursor).transpose()?;
     let team = resolve_team(&state, principal, query.team.as_deref()).await?;
-    let page = state
-        .services
-        .list_closed_across_heaps(principal, team, cursor, query.limit.unwrap_or(50))
-        .await?;
+    let page = state.services.list_closed_across_heaps(principal, team, cursor).await?;
     let now = state.services.now();
     Ok(Json(AcrossHeapsClosedDto {
         items: page
@@ -455,7 +452,6 @@ async fn get_audit(
     let request = AuditRequest {
         entity_id: None,
         after: query.cursor.as_deref().map(crate::audit::parse_cursor).transpose()?,
-        limit: query.limit.unwrap_or(50),
     };
     let team = resolve_team(&state, principal, query.team.as_deref()).await?;
     let page = state

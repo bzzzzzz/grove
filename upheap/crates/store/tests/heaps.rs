@@ -1,13 +1,13 @@
 //! Heap storage rules the service's own checks would otherwise hide.
 
+mod common;
+
 use anyhow::{Context, Result};
-use domain::handle::Handle;
+use common::{insert_heap, insert_team, new_heap};
 use domain::heap::{Heap, HeapPolicy};
-use domain::team::Team;
-use domain::text::{Context as HeapContext, Name};
-use domain::validation::Field;
+use domain::text::Context as HeapContext;
 use domain::weight::Weight;
-use domain::{HeapId, TagId, TeamId, Timestamp, Version};
+use domain::{TagId, Version};
 use googletest::prelude::*;
 use store::{ConnectionTrait, StoreError};
 use uuid::Uuid;
@@ -17,21 +17,8 @@ use uuid::Uuid;
 async fn weights_round_trip_and_a_stored_weight_over_100_is_a_corrupt_row() -> Result<()> {
     // Arrange
     let db = store::open().await?;
-    let now = Timestamp::from_millis(0).context("in range")?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: now,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
+    let team = insert_team(&db, "team").await?;
     let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
         policy: HeapPolicy {
             need_weight: Weight::parse(100)?,
             age_weight: Weight::parse(0)?,
@@ -39,16 +26,9 @@ async fn weights_round_trip_and_a_stored_weight_over_100_is_a_corrupt_row() -> R
             ..HeapPolicy::default()
         },
         tag_order: vec![TagId::from_uuid(Uuid::now_v7()), TagId::from_uuid(Uuid::now_v7())],
-        context: None,
-        links: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
+        ..new_heap(team, "heap")?
     };
-    store::heaps::insert_heap(&db, &heap, now).await?;
+    let heap = insert_heap(&db, heap).await?;
 
     // Act
     let read = store::heaps::find_heap(&db, heap.id).await?;
@@ -70,33 +50,12 @@ async fn weights_round_trip_and_a_stored_weight_over_100_is_a_corrupt_row() -> R
 async fn an_empty_tag_order_is_stored_as_null_and_a_malformed_one_is_a_corrupt_row() -> Result<()> {
     // Arrange
     let db = store::open().await?;
-    let now = Timestamp::from_millis(0).context("in range")?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: now,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
+    let team = insert_team(&db, "team").await?;
     let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
-        policy: HeapPolicy::default(),
         tag_order: vec![TagId::from_uuid(Uuid::now_v7())],
-        context: None,
-        links: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
+        ..new_heap(team, "heap")?
     };
-    store::heaps::insert_heap(&db, &heap, now).await?;
+    let heap = insert_heap(&db, heap).await?;
     let cleared = Heap {
         tag_order: Vec::new(),
         ..heap.clone()
@@ -136,33 +95,12 @@ async fn an_empty_tag_order_is_stored_as_null_and_a_malformed_one_is_a_corrupt_r
 async fn a_context_round_trips_through_insert_and_update() -> Result<()> {
     // Arrange
     let db = store::open().await?;
-    let now = Timestamp::from_millis(0).context("in range")?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: now,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
+    let team = insert_team(&db, "team").await?;
     let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
-        policy: HeapPolicy::default(),
-        tag_order: Vec::new(),
         context: HeapContext::parse("Line one\n\tline two")?,
-        links: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
+        ..new_heap(team, "heap")?
     };
-    store::heaps::insert_heap(&db, &heap, now).await?;
+    let heap = insert_heap(&db, heap).await?;
 
     // Act
     let inserted = store::heaps::find_heap(&db, heap.id).await?;

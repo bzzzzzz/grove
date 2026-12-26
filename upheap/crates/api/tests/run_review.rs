@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, code};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -104,10 +104,6 @@ impl Scene {
         let path = format!("{}/items", self.app.heap_url(&self.heap).await?);
         self.post(&path, Some(body), &[("upheap-review", &self.run)]).await
     }
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
 }
 
 #[gtest]

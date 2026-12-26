@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, history_actions, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -22,9 +22,7 @@ async fn setup() -> Result<Setup> {
     let (admin, _) = app.register("ada@example.test").await?;
     let (member, _) = app.register("bob@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
-    let member_id = me.body["user"]["id"].as_str().context("no user")?.to_owned();
-    app.add_member(&team, &member_id).await?;
+    app.add_member(&team, &app.user_id(&member).await?).await?;
     Ok(Setup {
         app,
         admin,
@@ -88,25 +86,6 @@ impl Setup {
             .map(|(action, _)| action)
             .collect())
     }
-}
-
-fn titles(group: &Value) -> Vec<String> {
-    group
-        .as_array()
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|entry| entry["item"]["title"].as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn actions(log: &Value) -> Vec<&str> {
-    log["entries"]
-        .as_array()
-        .map(|entries| entries.iter().filter_map(|e| e["action"].as_str()).collect())
-        .unwrap_or_default()
 }
 
 fn preview_titles(preview: &Value) -> Vec<String> {
@@ -319,7 +298,7 @@ async fn the_history_and_activity_name_the_weights_that_changed() -> Result<()> 
             &json!([{ "field": "need_weight", "label": "Need weight", "before": "10", "after": "30", "text_diff": null }])
         )
     );
-    expect_that!(actions(&team_activity.body), contains(eq(&"heap_updated")));
+    expect_that!(history_actions(&team_activity.body), contains(eq(&"heap_updated")));
     Ok(())
 }
 

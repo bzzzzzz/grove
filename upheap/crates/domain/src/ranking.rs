@@ -1791,21 +1791,13 @@ mod tests {
 
     fn reminder(created_day: i64, arrives_day: i64) -> Item {
         use crate::handle::ItemKey;
-        use crate::item::{Kind, NewItem, Title};
+        use crate::item::{Kind, NewItem};
         use crate::{HeapId, UserId};
 
         let fields = NewItem {
             kind: Kind::Reminder,
-            title: Title::parse("Renew the domain").expect("valid"),
-            description: None,
-            need: Need::Expected,
-            effort: None,
-            impact: None,
-            due: None,
             arrives_at: Some(day(arrives_day)),
-            tags: Default::default(),
-            origin: None,
-            blocked_by: None,
+            ..crate::fixtures::new_note("Renew the domain")
         };
         Item::new(
             id(1),

@@ -1,7 +1,7 @@
 //! `grove ask`: which agent a graph has, which models may read it, and what the agent gets.
 
 use googletest::prelude::*;
-use grove_testing::{Answer, answer, make_executable, read_request, run_with};
+use grove_testing::{Answer, answer, make_executable, read_request, run_with, write_file};
 use serde_json::{Value, json};
 use std::fs;
 use std::net::TcpListener;
@@ -41,9 +41,7 @@ impl Home {
     }
 
     fn write(&self, path: &str, content: &str) {
-        let path = self.path(path);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
-        fs::write(path, content).expect("a file");
+        write_file(&self.path(path), content);
     }
 
     fn seen(&self, what: &str) -> String {

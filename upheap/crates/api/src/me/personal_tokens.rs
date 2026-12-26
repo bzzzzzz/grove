@@ -45,9 +45,7 @@ fn to_personal_token_dto(token: PersonalToken, as_of: Timestamp, tz: &TimeZone) 
         name: token.name,
         created_at: token.created_at.as_millis(),
         created_label: describe_date(token.created_at, as_of, tz),
-        expires_at: token.expires_at.map(Timestamp::as_millis),
         expires_label: token.expires_at.map(|at| describe_date(at, as_of, tz)),
-        last_used_at: token.last_used_at.map(Timestamp::as_millis),
         last_used_label: token.last_used_at.map(|at| describe_ago(at, as_of, tz)),
     }
 }

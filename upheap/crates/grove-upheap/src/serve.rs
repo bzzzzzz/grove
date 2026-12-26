@@ -18,7 +18,7 @@ use crate::secret;
 use crate::sign_in;
 use crate::watch;
 use crate::{Failure, assets};
-use api::{AppState, CookieSettings};
+use api::AppState;
 use api_types::problem::Problem;
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -118,15 +118,11 @@ pub async fn serve() -> Result<(), Failure> {
     // Watched after the import, and anything that came between is found by the snapshot.
     let watched = watch::watch(&graph).map_err(|source| Failure::Said(format!("can't watch the graph: {source}")))?;
     let notices = Notices::new(services.clone(), db, owner, secret::grove()?, graph.clone());
-    let cookies = CookieSettings {
-        secure: false,
-        max_age: Duration::from_secs(u64::from(SESSION_DAYS) * 24 * 60 * 60),
-    };
+    let good_for = Duration::from_secs(u64::from(SESSION_DAYS) * 24 * 60 * 60);
     let app = api::router(AppState {
         services: services.clone(),
-        cookies: cookies.clone(),
     })
-    .merge(sign_in::routes(services.clone(), cookies));
+    .merge(sign_in::routes(services.clone(), good_for));
     let state = (Arc::clone(&server), Arc::new(notices));
     let inside = outside::Inside {
         port: served.port,

@@ -7,13 +7,17 @@
 
 mod http;
 mod process;
+mod texts;
 
 pub use http::{Request, answer, read_request};
 pub use process::{
     Answer, Killed, Running, describe, free_port, free_port_below, make_executable, run_with, wait_for, wait_until,
 };
 
+pub use texts::{random_words, reordered_pair};
+
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The absolute path of a program of this repository, such as `grove`. All that a test may run are in one folder, as
@@ -40,6 +44,16 @@ pub fn program(name: &str) -> String {
 pub fn repository(path: &str) -> String {
     let root = env::var_os("GROVE_TEST_ROOT").map_or_else(cargo_workspace, PathBuf::from);
     text(&root.join(path))
+}
+
+/// Writes a file, and makes the folders it is in.
+///
+/// # Panics
+///
+/// When it can't.
+pub fn write_file(path: &Path, content: &str) {
+    fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
+    fs::write(path, content).expect("a file");
 }
 
 /// `target/debug`, from the test in `target/debug/deps`.

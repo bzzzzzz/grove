@@ -247,7 +247,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::item::{Due, Kind, Need, NewItem, Title};
+    use crate::fixtures::new_note;
+    use crate::item::{Due, Need};
     use crate::{HeapId, ItemId, Timestamp};
 
     fn tag(n: u128) -> TagId {
@@ -255,19 +256,7 @@ mod tests {
     }
 
     fn item(n: u128) -> Item {
-        let fields = NewItem {
-            kind: Kind::Note,
-            title: Title::parse(&format!("Item {n}")).expect("valid"),
-            description: None,
-            need: Need::Expected,
-            effort: None,
-            impact: None,
-            due: None,
-            arrives_at: None,
-            tags: BTreeSet::new(),
-            origin: None,
-            blocked_by: None,
-        };
+        let fields = new_note(&format!("Item {n}"));
         let created = Timestamp::from_millis(0).expect("in range");
         Item::new(
             ItemId::from_uuid(Uuid::from_u128(n)),

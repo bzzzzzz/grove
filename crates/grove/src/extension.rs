@@ -6,6 +6,7 @@
 use crate::access::{self, Chain};
 use crate::config::Config;
 use crate::{API, Failure, secret};
+use grove_elsewhere::name::is_name;
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,15 +102,6 @@ impl Unusable {
     pub fn gone(name: &str) -> Unusable {
         Unusable::Fault(format!("there is no grove-{name} beside grove or on the PATH"))
     }
-}
-
-/// Whether this can be the name of an extension or a secret, and nothing more, such as a path.
-pub fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('-')
-        && name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
 /// The folder of the running `grove`, its links followed, so one linked from elsewhere finds the extensions that came

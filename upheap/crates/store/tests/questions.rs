@@ -1,89 +1,20 @@
 //! Question storage: the round trip, the version check and the long texts.
 
-use std::collections::BTreeSet;
+mod common;
 
 use anyhow::{Context as _, Result};
+use common::{at, item_in_new_database};
 use domain::document::{DocumentNumber, VersionNumber};
-use domain::handle::{Handle, ItemKey};
-use domain::heap::{Heap, HeapPolicy};
-use domain::item::{Item, Kind, Need, NewItem, Title};
+use domain::item::Item;
 use domain::question::{NewQuestion, Question, QuestionKind, QuestionNumber, QuestionState, QuestionText, ReviewInput};
 use domain::run::RunLink;
 use domain::step::StepNumber;
-use domain::team::Team;
-use domain::text::{Context, Name};
-use domain::user::{DisplayName, Email, User};
+use domain::text::Context;
 use domain::validation::Field;
-use domain::{HeapId, ItemId, QuestionId, TeamId, Timestamp, UserId, Version};
+use domain::{HeapId, ItemId, QuestionId, UserId};
 use googletest::prelude::*;
 use store::DatabaseConnection;
 use uuid::Uuid;
-
-fn now() -> Result<Timestamp> {
-    Timestamp::from_millis(0).context("in range")
-}
-
-async fn item_in_new_database() -> Result<(DatabaseConnection, ItemId, UserId)> {
-    let db = store::open().await?;
-    let user = User {
-        id: UserId::from_uuid(Uuid::now_v7()),
-        username: Handle::parse("sam", Field::Username)?,
-        email: Email::parse("sam@example.com")?,
-        display_name: DisplayName::parse("Sam")?,
-        created_at: now()?,
-        version: Version::INITIAL,
-    };
-    store::users::insert_user(&db, &user).await?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: now()?,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
-    let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
-        policy: HeapPolicy::default(),
-        context: None,
-        links: Vec::new(),
-        tag_order: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
-    };
-    store::heaps::insert_heap(&db, &heap, now()?).await?;
-    let fields = NewItem {
-        kind: Kind::Note,
-        title: Title::parse("Rotate the certs")?,
-        description: None,
-        need: Need::Expected,
-        effort: None,
-        impact: None,
-        due: None,
-        arrives_at: None,
-        tags: BTreeSet::new(),
-        origin: None,
-        blocked_by: None,
-    };
-    let item = Item::new(
-        ItemId::from_uuid(Uuid::now_v7()),
-        heap.id,
-        ItemKey::parse("k3x9a")?,
-        fields,
-        user.id,
-        now()?,
-    );
-    store::items::insert_item(&db, &item).await?;
-    Ok((db, item.id, user.id))
-}
 
 fn question(
     item_id: ItemId,
@@ -109,7 +40,7 @@ fn question(
         QuestionNumber::new(number).context("positive")?,
         fields,
         asker,
-        now()?,
+        at(0)?,
     ))
 }
 
@@ -155,7 +86,7 @@ async fn a_reply_round_trips_and_moves_the_version() -> Result<()> {
     let (db, item_id, asker) = item_in_new_database().await?;
     let open = question(item_id, asker, 1, QuestionKind::Question, &["A", "B", "C"], true)?;
     store::questions::insert_question(&db, &open).await?;
-    let answered = open.reply(&[2, 0], Context::parse("Both, please")?, asker, now()?)?;
+    let answered = open.reply(&[2, 0], Context::parse("Both, please")?, asker, at(0)?)?;
 
     // Act
     let saved = store::questions::update_question(&db, &answered, open.version)
@@ -181,7 +112,7 @@ async fn a_stale_version_writes_nothing() -> Result<()> {
     let (db, item_id, asker) = item_in_new_database().await?;
     let open = question(item_id, asker, 1, QuestionKind::Request, &[], false)?;
     store::questions::insert_question(&db, &open).await?;
-    let answered = open.reply(&[0], None, asker, now()?)?;
+    let answered = open.reply(&[0], None, asker, at(0)?)?;
     store::questions::update_question(&db, &answered, open.version).await?;
 
     // Act
@@ -224,7 +155,7 @@ async fn twenty_thousand_four_byte_characters_fit_in_details_and_a_comment() -> 
         &[],
         Context::parse_as(&long, domain::validation::Field::Comment)?,
         asker,
-        now()?,
+        at(0)?,
     )?;
 
     // Act
@@ -255,12 +186,12 @@ async fn close(db: &DatabaseConnection, item_id: ItemId, by: UserId) -> Result<(
     let item = store::items::find_item(db, item_id).await?.context("item")?;
     let closed = Item {
         state: domain::item::ItemState::Done {
-            closed_at: now()?,
+            closed_at: at(0)?,
             closed_by: Some(by),
         },
         ..item.clone()
     };
-    store::items::update_item(db, &closed, item.version, now()?)
+    store::items::update_item(db, &closed, item.version, at(0)?)
         .await?
         .context("saved")?;
     Ok(())
@@ -274,7 +205,7 @@ async fn the_open_questions_query_skips_answered_questions_and_closed_items() ->
     let heap_id = store::items::find_item(&db, item_id).await?.context("item")?.heap_id;
     let answered = question(item_id, asker, 1, QuestionKind::Question, &[], false)?;
     store::questions::insert_question(&db, &answered).await?;
-    let reply = answered.reply(&[], Context::parse_as("Yes", Field::Comment)?, asker, now()?)?;
+    let reply = answered.reply(&[], Context::parse_as("Yes", Field::Comment)?, asker, at(0)?)?;
     store::questions::update_question(&db, &reply, answered.version)
         .await?
         .context("saved")?;
@@ -305,7 +236,7 @@ async fn open_questions_are_counted_per_item() -> Result<()> {
     let (db, item_id, asker) = item_in_new_database().await?;
     let answered = question(item_id, asker, 1, QuestionKind::Question, &[], false)?;
     store::questions::insert_question(&db, &answered).await?;
-    let reply = answered.reply(&[], Context::parse_as("Yes", Field::Comment)?, asker, now()?)?;
+    let reply = answered.reply(&[], Context::parse_as("Yes", Field::Comment)?, asker, at(0)?)?;
     store::questions::update_question(&db, &reply, answered.version)
         .await?
         .context("saved")?;
@@ -333,7 +264,7 @@ async fn a_withdrawn_question_round_trips_and_is_no_longer_open() -> Result<()> 
     let open = question(item_id, asker, 1, QuestionKind::Question, &[], false)?;
     store::questions::insert_question(&db, &open).await?;
     store::questions::insert_question(&db, &question(item_id, asker, 2, QuestionKind::Question, &[], false)?).await?;
-    let withdrawn = open.withdraw(asker, now()?);
+    let withdrawn = open.withdraw(asker, at(0)?);
 
     // Act
     let saved = store::questions::update_question(&db, &withdrawn, open.version)
@@ -380,7 +311,7 @@ async fn a_review_round_trips_with_its_link_piece_and_round() -> Result<()> {
         QuestionNumber::FIRST,
         fields,
         asker,
-        now()?,
+        at(0)?,
     )
     .in_round(2);
 
@@ -430,7 +361,7 @@ async fn a_document_review_round_trips_with_its_document_and_version() -> Result
         ask(QuestionKind::DocumentReview, None)?
             .of_document("k3x9a.d3", RunLink::parse("https://example.com/h/ada/work/k3x9a/d3")?),
         asker,
-        now()?,
+        at(0)?,
     )
     .in_round(2)
     .on_version(VersionNumber::new(4).context("positive")?);
@@ -440,7 +371,7 @@ async fn a_document_review_round_trips_with_its_document_and_version() -> Result
         QuestionNumber::new(2).context("positive")?,
         ask(QuestionKind::Question, None)?,
         asker,
-        now()?,
+        at(0)?,
     );
 
     // Act

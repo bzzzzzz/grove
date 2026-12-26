@@ -83,8 +83,7 @@ pub struct NewAccount<'a> {
 
 impl Services {
     /// Creates an account with its personal team and heap. Nobody signs in to it with a password: the caller gives it
-    /// a way in. A taken username fails with [`ServiceError::HandleTaken`], and a taken address with
-    /// [`ServiceError::EmailTaken`].
+    /// a way in.
     ///
     /// The team is named after the user and takes their username as its slug, and the user is its owner. Its first
     /// heap is `personal`.

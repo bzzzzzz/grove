@@ -723,14 +723,14 @@ pub fn limit_held_until(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
 
     use googletest::prelude::*;
     use uuid::Uuid;
 
     use super::*;
+    use crate::fixtures::{item_of, new_note};
     use crate::heap::HeapPolicy;
-    use crate::item::{Description, ItemState, Need, NewItem, Title};
+    use crate::item::{Description, ItemState};
     use crate::text::{Context, Name};
     use crate::{HeapId, TeamId, Version};
 
@@ -760,27 +760,7 @@ mod tests {
     }
 
     fn item() -> Item {
-        let fields = NewItem {
-            kind: Kind::Note,
-            title: Title::parse("Rotate the certs").expect("valid"),
-            description: None,
-            need: Need::Expected,
-            effort: None,
-            impact: None,
-            due: None,
-            arrives_at: None,
-            tags: BTreeSet::new(),
-            origin: None,
-            blocked_by: None,
-        };
-        Item::new(
-            ItemId::from_uuid(Uuid::from_u128(3)),
-            HeapId::from_uuid(Uuid::from_u128(2)),
-            ItemKey::parse("k3x9a").expect("valid"),
-            fields,
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
-        )
+        item_of(new_note("Rotate the certs"))
     }
 
     fn with_context(mut item: Item) -> Item {

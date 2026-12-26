@@ -110,6 +110,9 @@ impl Default for Settings {
     }
 }
 
+/// The rows of a page: of closed items, of a history, or of what the person's agents did.
+pub(crate) const PAGE_SIZE: u64 = 50;
+
 /// Entry point to every use case. Cheap to clone.
 #[derive(Clone)]
 pub struct Services {
@@ -121,6 +124,8 @@ pub struct Services {
     max_open_items: usize,
     /// The most heaps one request ranks.
     max_heaps_per_request: usize,
+    /// The rows of a page: of closed items, of a history, or of what the person's agents did.
+    page_size: u64,
     settings: Arc<Settings>,
     /// Counts IDs made in the same millisecond, so they still sort in the order they were made.
     id_context: Arc<Mutex<uuid::ContextV7>>,
@@ -142,6 +147,7 @@ impl Services {
             random: Arc::new(SystemRandom),
             max_open_items: MAX_HEAP_OPEN_ITEMS,
             max_heaps_per_request: MAX_HEAPS_PER_REQUEST,
+            page_size: PAGE_SIZE,
             settings: Arc::new(settings),
             id_context: Arc::new(Mutex::new(uuid::ContextV7::new())),
             diff_permits,
@@ -172,6 +178,13 @@ impl Services {
         self
     }
 
+    /// Pages of `n` rows in place of [`PAGE_SIZE`], so paging can be tested without making that many.
+    #[must_use]
+    pub fn with_page_size(mut self, n: u64) -> Self {
+        self.page_size = n;
+        self
+    }
+
     /// The current time from the injected clock.
     pub fn now(&self) -> Timestamp {
         self.clock.now()
@@ -180,16 +193,6 @@ impl Services {
     /// The limits on a document's images.
     pub fn document_limits(&self) -> DocumentLimits {
         self.settings.documents
-    }
-
-    /// The address links the server shows start with: `BASE_URL`, without a trailing slash.
-    pub fn base_url(&self) -> &str {
-        &self.settings.base_url
-    }
-
-    /// Checks the database answers. Used by the readiness probe.
-    pub async fn check_database(&self) -> Result<(), ServiceError> {
-        store::ping(&self.db).await.map_err(ServiceError::from)
     }
 
     /// A new UUIDv7 whose time part comes from the injected clock, so IDs sort with `created_at`. IDs made in the

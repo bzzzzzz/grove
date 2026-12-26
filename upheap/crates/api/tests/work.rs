@@ -5,46 +5,12 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, World, allowed_actions, code, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-/// A user with a personal heap.
-struct World {
-    app: TestApp,
-    session: String,
-    heap: String,
-    /// `team/heap` by slug, as the queue names it.
-    heap_ref: String,
-}
-
-async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let heap_ref = heap_ref(&app, &heap).await?;
-    app.accept_heap(&session, &heap).await?;
-    Ok(World {
-        app,
-        session,
-        heap,
-        heap_ref,
-    })
-}
-
-async fn heap_ref(app: &TestApp, heap: &str) -> Result<String> {
-    let url = app.heap_url(heap).await?;
-    Ok(url
-        .strip_prefix("/api/v1/teams/")
-        .context("heap url")?
-        .replace("/heaps/", "/"))
-}
-
 impl World {
-    async fn item_path(&self, key: &str) -> Result<String> {
-        Ok(format!("{}/items/{key}", self.app.heap_url(&self.heap).await?))
-    }
-
     /// Adds a note with `fields` and returns its key.
     async fn add(&self, title: &str, fields: Value) -> Result<String> {
         let mut body = json!({ "title": title });
@@ -62,43 +28,9 @@ impl World {
         Ok(key)
     }
 
-    async fn send_turn(&self, key: &str) -> Result<()> {
-        self.send_turn_with(key, json!({ "reach": "one" })).await
-    }
-
     /// Sends the item to an agent, all the way, with a line.
     async fn send_all_the_way(&self, key: &str) -> Result<()> {
         self.send_turn_with(key, json!({ "reach": "all_the_way", "line": "Use the new CA." }))
-            .await
-    }
-
-    async fn send_turn_with(&self, key: &str, body: Value) -> Result<()> {
-        let sent = self
-            .app
-            .send(
-                Method::POST,
-                &format!("{}/turn", self.item_path(key).await?),
-                Some(&self.session),
-                Some(body),
-            )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
-        Ok(())
-    }
-
-    async fn get(&self, key: &str) -> Result<Value> {
-        let fetched = self
-            .app
-            .send(Method::GET, &self.item_path(key).await?, Some(&self.session), None)
-            .await?;
-        Ok(fetched.body)
-    }
-
-    /// Edits the item as the person.
-    async fn edit(&self, key: &str, body: Value) -> Result<TestResponse> {
-        let version = self.get(key).await?["version"].clone();
-        self.app
-            .patch(&self.session, &self.item_path(key).await?, &version, body)
             .await
     }
 
@@ -124,10 +56,6 @@ impl World {
             .await
     }
 
-    async fn claim(&self) -> Result<TestResponse> {
-        self.claim_as(&self.session).await
-    }
-
     async fn claim_as(&self, session: &str) -> Result<TestResponse> {
         self.app
             .send(
@@ -139,36 +67,10 @@ impl World {
             .await
     }
 
-    /// Claims and returns the run's ID.
-    async fn claimed(&self) -> Result<String> {
-        let claimed = self.claim().await?;
-        anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
-        Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
-    }
-
-    /// A request in `run`.
-    async fn in_run(
-        &self,
-        run: &str,
-        method: Method,
-        path: &str,
-        if_match: Option<&Value>,
-        body: Option<Value>,
-    ) -> Result<TestResponse> {
-        let version = if_match.map(Value::to_string);
-        let mut headers = vec![CSRF, ("upheap-run", run)];
-        if let Some(version) = &version {
-            headers.push(("if-match", version));
-        }
-        self.app
-            .send_with(method, path, Some(&self.session), body, &headers)
-            .await
-    }
-
     /// Sets the item's context in `run`, with its current version.
     async fn write_context(&self, run: &str, key: &str, text: &str) -> Result<TestResponse> {
         let version = self.get(key).await?["version"].clone();
-        self.in_run(
+        self.in_run_at(
             run,
             Method::PATCH,
             &self.item_path(key).await?,
@@ -194,7 +96,7 @@ impl World {
         let path = self.item_path(key).await?;
         let version = self.get(key).await?["version"].clone();
         let task = self
-            .in_run(
+            .in_run_at(
                 run,
                 Method::PATCH,
                 &path,
@@ -204,7 +106,7 @@ impl World {
             .await?;
         anyhow::ensure!(task.status == StatusCode::OK, "to task failed: {}", task.body);
         let step = self
-            .in_run(
+            .in_run_at(
                 run,
                 Method::POST,
                 &format!("{path}/steps"),
@@ -241,25 +143,6 @@ impl World {
         anyhow::ensure!(finished.status == StatusCode::OK, "finish failed: {}", finished.body);
         Ok(run)
     }
-
-    async fn waiting(&self) -> Result<Value> {
-        let waiting = self
-            .app
-            .send(Method::GET, "/api/v1/me/waiting", Some(&self.session), None)
-            .await?;
-        Ok(waiting.body)
-    }
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
-}
-
-fn actions(value: &Value) -> Vec<&str> {
-    value["allowed_actions"]
-        .as_array()
-        .map(|actions| actions.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
 }
 
 #[gtest]
@@ -393,7 +276,7 @@ async fn next_lists_the_waiting_items_by_heap() -> Result<()> {
             created.body
         );
         let id = created.body["id"].as_str().context("heap id")?.to_owned();
-        refs.push(heap_ref(&w.app, &id).await?);
+        refs.push(w.app.heap_ref(&id).await?);
         w.app.accept_heap(&w.session, &id).await?;
         heap_ids.push(id);
     }
@@ -539,7 +422,7 @@ async fn the_heaps_list_is_validated() -> Result<()> {
     // Arrange
     let w = world().await?;
     let other = w.app.register("bob@example.test").await?;
-    let other_ref = heap_ref(&w.app, &other.1).await?;
+    let other_ref = w.app.heap_ref(&other.1).await?;
     let archived = w
         .app
         .send(
@@ -693,7 +576,7 @@ async fn a_golden_turn_takes_a_note_to_with_context() -> Result<()> {
     expect_that!(item["turn"], eq(&Value::Null));
     expect_that!(item["with_agent"], eq(false));
     expect_that!(item["next_goal"], eq(&json!("defined")));
-    expect_that!(actions(&item), contains(eq(&"send_to_agent")));
+    expect_that!(allowed_actions(&item), contains(eq(&"send_to_agent")));
     expect_that!(finished.status, eq(StatusCode::OK));
     expect_that!(finished.body["end"], eq(&json!("reached")));
     expect_that!(finished.body["cost_usd"], eq(&json!(0.31)));
@@ -797,7 +680,7 @@ async fn a_turn_sent_all_the_way_goes_on_to_defined_and_then_to_done() -> Result
     let run = w.claimed().await?;
     let version = w.get(&key).await?["version"].clone();
     let made_task = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &w.item_path(&key).await?,
@@ -806,7 +689,7 @@ async fn a_turn_sent_all_the_way_goes_on_to_defined_and_then_to_done() -> Result
         )
         .await?;
     let step = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{}/steps", w.item_path(&key).await?),
@@ -849,7 +732,7 @@ async fn a_note_sent_straight_to_defined_becomes_a_defined_task_and_goes_back_to
     let path = w.item_path(&key).await?;
     let written = w.write_context(&run, &key, "Why and how").await?;
     let made_task = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &path,
@@ -858,7 +741,7 @@ async fn a_note_sent_straight_to_defined_becomes_a_defined_task_and_goes_back_to
         )
         .await?;
     let step = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{path}/steps"),
@@ -996,7 +879,7 @@ async fn a_miss_names_the_first_condition_and_leaves_the_run_live() -> Result<()
     let still_live = w.next().await?;
     let _ = w.write_context(&run, &key, "Why and how").await?;
     let asked = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{}/questions", w.item_path(&key).await?),
@@ -1037,7 +920,7 @@ async fn defined_needs_a_task_with_context_and_a_step() -> Result<()> {
     let note = w.reached(&run).await?;
     let version = w.get(&key).await?["version"].clone();
     let made_task = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &w.item_path(&key).await?,
@@ -1047,7 +930,7 @@ async fn defined_needs_a_task_with_context_and_a_step() -> Result<()> {
         .await?;
     let no_steps = w.reached(&run).await?;
     let step = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{}/steps", w.item_path(&key).await?),
@@ -1090,7 +973,7 @@ async fn a_turn_to_with_context_may_report_defined_for_a_task_with_a_step() -> R
     let (key, run) = note_in_a_turn_to_with_context(&w).await?;
     let path = w.item_path(&key).await?;
     let made_task = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &path,
@@ -1099,7 +982,7 @@ async fn a_turn_to_with_context_may_report_defined_for_a_task_with_a_step() -> R
         )
         .await?;
     let step = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{path}/steps"),
@@ -1200,7 +1083,7 @@ async fn an_agent_neither_reaches_done_nor_closes_a_task() -> Result<()> {
     // Act
     let reached = w.reached(&run).await?;
     let done = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &w.item_path(&key).await?,
@@ -1296,7 +1179,7 @@ async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else(
     // Act
     let context = w.write_context(&run, &key, "Why and how").await?;
     let to_task = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &path,
@@ -1305,7 +1188,7 @@ async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else(
         )
         .await?;
     let step = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{path}/steps"),
@@ -1315,7 +1198,7 @@ async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else(
         .await?;
     let step_version = step.body["steps"][0]["version"].clone();
     let ticked = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &format!("{path}/steps/1"),
@@ -1324,7 +1207,7 @@ async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else(
         )
         .await?;
     let dropped = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &format!("{path}/steps/1"),
@@ -1333,7 +1216,7 @@ async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else(
         )
         .await?;
     let asked = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{path}/questions"),
@@ -1342,7 +1225,7 @@ async fn a_run_may_write_the_context_steps_questions_and_start_but_nothing_else(
         )
         .await?;
     let started = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &path,
@@ -1378,7 +1261,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     let path = w.item_path(&key).await?;
     let run = w.claimed().await?;
     let asked = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{path}/questions"),
@@ -1410,12 +1293,14 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
         ("a mix", json!({ "description": "ok", "title": "Other" })),
     ];
     for (name, body) in patches {
-        let response = w.in_run(&run, Method::PATCH, &path, Some(&version), Some(body)).await?;
+        let response = w
+            .in_run_at(&run, Method::PATCH, &path, Some(&version), Some(body))
+            .await?;
         refused(name, response);
     }
     refused(
         "reply",
-        w.in_run(
+        w.in_run_at(
             &run,
             Method::PATCH,
             &format!("{path}/questions/1"),
@@ -1426,7 +1311,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     );
     refused(
         "send",
-        w.in_run(
+        w.in_run_at(
             &run,
             Method::POST,
             &format!("{path}/turn"),
@@ -1437,17 +1322,17 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     );
     refused(
         "take back",
-        w.in_run(&run, Method::DELETE, &format!("{path}/turn"), None, None)
+        w.in_run_at(&run, Method::DELETE, &format!("{path}/turn"), None, None)
             .await?,
     );
     refused(
         "retry",
-        w.in_run(&run, Method::POST, &format!("{path}/turn/retry"), None, None)
+        w.in_run_at(&run, Method::POST, &format!("{path}/turn/retry"), None, None)
             .await?,
     );
     refused(
         "new tag",
-        w.in_run(
+        w.in_run_at(
             &run,
             Method::POST,
             &format!("{heap_path}/tags"),
@@ -1459,7 +1344,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     let team_path = heap_path.split("/heaps/").next().context("heap url")?;
     refused(
         "new team tag",
-        w.in_run(
+        w.in_run_at(
             &run,
             Method::POST,
             &format!("{team_path}/tags"),
@@ -1470,7 +1355,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     );
     refused(
         "team tag patch",
-        w.in_run(
+        w.in_run_at(
             &run,
             Method::PATCH,
             &format!("{team_path}/tags/{}", uuid::Uuid::new_v4()),
@@ -1482,7 +1367,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     let heap = w.app.send(Method::GET, &heap_path, Some(&w.session), None).await?;
     refused(
         "heap patch",
-        w.in_run(
+        w.in_run_at(
             &run,
             Method::PATCH,
             &heap_path,
@@ -1493,7 +1378,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
     );
     refused(
         "claim",
-        w.in_run(
+        w.in_run_at(
             &run,
             Method::POST,
             "/api/v1/work/runs",
@@ -1503,7 +1388,7 @@ async fn every_other_write_in_a_run_is_refused() -> Result<()> {
         .await?,
     );
     // Reading is always allowed.
-    let read = w.in_run(&run, Method::GET, &path, None, None).await?;
+    let read = w.in_run_at(&run, Method::GET, &path, None, None).await?;
     expect_that!(read.status, eq(StatusCode::OK));
     Ok(())
 }
@@ -1603,7 +1488,7 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
         .await?;
     let run = w.claimed().await?;
     let step = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{path}/steps"),
@@ -1611,7 +1496,7 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
             Some(json!({ "title": "Order the certs" })),
         )
         .await?;
-    w.in_run(
+    w.in_run_at(
         &run,
         Method::PATCH,
         &format!("{path}/steps/1"),
@@ -1620,7 +1505,7 @@ async fn taking_the_item_back_mid_run_ends_the_run_and_withdraws_the_agents_ques
     )
     .await?;
     let agent = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{path}/questions"),
@@ -1696,7 +1581,7 @@ async fn a_stale_version_in_a_run_conflicts_and_passes_after_a_fresh_read() -> R
 
     // Act
     let conflict = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::PATCH,
             &path,
@@ -1723,7 +1608,7 @@ async fn a_run_that_asked_ends_as_asked_and_forgives_earlier_failures() -> Resul
     w.fail_once().await?;
     let run = w.claimed().await?;
     let asked = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{}/questions", w.item_path(&key).await?),
@@ -2078,7 +1963,7 @@ async fn setting_the_stage_to_the_goal_mid_run_takes_the_run_back_and_withdraws_
     let path = w.item_path(&key).await?;
     let run = w.claimed().await?;
     let agent = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{path}/questions"),
@@ -2457,8 +2342,8 @@ async fn three_lapsed_runs_make_the_turn_stuck_and_a_retry_puts_it_back() -> Res
     );
     expect_that!(item["waits_for_you"], eq(true));
     expect_that!(item["with_agent"], eq(false));
-    expect_that!(actions(&item), contains(eq(&"retry")));
-    expect_that!(actions(&item), contains(eq(&"take_back")));
+    expect_that!(allowed_actions(&item), contains(eq(&"retry")));
+    expect_that!(allowed_actions(&item), contains(eq(&"take_back")));
     expect_that!(waiting["count"], eq(&json!(1)));
     let row = &waiting["rows"][0];
     expect_that!(row["kind"], eq(&json!("stuck")));
@@ -2527,7 +2412,7 @@ async fn a_run_belongs_to_the_user_who_claimed_it() -> Result<()> {
     app.add_member(&team, me.body["user"]["id"].as_str().context("id")?)
         .await?;
     let _ = member_heap;
-    let heap_ref = heap_ref(&app, &heap).await?;
+    let heap_ref = app.heap_ref(&heap).await?;
     app.accept_heap(&admin, &heap).await?;
     let w = World {
         app,
@@ -2630,7 +2515,7 @@ async fn archiving_the_heap_ends_live_runs_as_taken_back() -> Result<()> {
     let child = w.app.child_heap(&w.session, &w.heap, "Work").await?;
     w.app.accept_heap(&w.session, &child).await?;
     let w = World {
-        heap_ref: heap_ref(&w.app, &child).await?,
+        heap_ref: w.app.heap_ref(&child).await?,
         heap: child,
         ..w
     };
@@ -2720,7 +2605,7 @@ async fn a_run_comments_on_its_own_item_and_not_on_another() -> Result<()> {
 
     // Act
     let own = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{}/comments", w.item_path(&mine).await?),
@@ -2729,7 +2614,7 @@ async fn a_run_comments_on_its_own_item_and_not_on_another() -> Result<()> {
         )
         .await?;
     let wrong_item = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{}/comments", w.item_path(&other).await?),
@@ -2962,7 +2847,7 @@ async fn a_heaps_priority_multiplies_its_scores_in_the_queue() -> Result<()> {
         )
         .await?;
     let garage = created.body["id"].as_str().context("heap id")?.to_owned();
-    let garage_ref = heap_ref(&w.app, &garage).await?;
+    let garage_ref = w.app.heap_ref(&garage).await?;
     w.app.accept_heap(&w.session, &garage).await?;
     let in_personal = w.add("In personal", json!({ "need": "critical" })).await?;
     w.send_turn(&in_personal).await?;
@@ -3183,7 +3068,7 @@ async fn queue_orders_heaps_by_the_persons_priority() -> Result<()> {
         )
         .await?;
     let garage = created.body["id"].as_str().context("heap id")?.to_owned();
-    let garage_ref = heap_ref(&w.app, &garage).await?;
+    let garage_ref = w.app.heap_ref(&garage).await?;
     w.app.accept_heap(&w.session, &garage).await?;
     let in_personal = w.add("In personal", json!({ "need": "critical" })).await?;
     w.send_turn(&in_personal).await?;
@@ -3402,7 +3287,7 @@ async fn a_run_that_asked_cannot_also_watch_and_nothing_is_written() -> Result<(
     let key = w.add_sent("Rotate the certs").await?;
     let run = w.claimed().await?;
     let asked = w
-        .in_run(
+        .in_run_at(
             &run,
             Method::POST,
             &format!("{}/questions", w.item_path(&key).await?),
@@ -3554,7 +3439,7 @@ async fn shared_pair() -> Result<(World, String)> {
     let me = app.send(Method::GET, "/api/v1/me", Some(&bob), None).await?;
     app.add_member(&team, me.body["user"]["id"].as_str().context("id")?)
         .await?;
-    let heap_ref = heap_ref(&app, &heap).await?;
+    let heap_ref = app.heap_ref(&heap).await?;
     app.accept_heap(&ada, &heap).await?;
     app.accept_heap(&bob, &heap).await?;
     Ok((

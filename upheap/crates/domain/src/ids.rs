@@ -208,7 +208,6 @@ mod tests {
                 "impact",
                 "due",
                 "tags",
-                "weight",
                 "need_weight",
                 "age_weight",
                 "deadline_weight",
@@ -225,7 +224,6 @@ mod tests {
                 "username",
                 "archived_at",
                 "merged",
-                "email",
                 "url",
                 "parent",
                 "archived_with",
@@ -277,7 +275,6 @@ mod tests {
                 "heap_archived",
                 "moved",
                 "agent_heap_removed",
-                "access_lost",
                 "goal_met",
                 "handed_back"
             ]

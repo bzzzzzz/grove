@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::TestApp;
+use common::{TestApp, titles};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -103,18 +103,6 @@ impl World {
         anyhow::ensure!(moved.status == StatusCode::OK, "move failed: {}", moved.body);
         Ok(())
     }
-}
-
-fn titles(group: &Value) -> Vec<String> {
-    group
-        .as_array()
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|entry| entry["item"]["title"].as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn positions(group: &Value) -> Vec<u64> {

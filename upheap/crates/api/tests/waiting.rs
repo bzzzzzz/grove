@@ -8,10 +8,6 @@ use common::TestApp;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-async fn item_path(app: &TestApp, heap: &str, key: &str) -> Result<String> {
-    Ok(format!("{}/items/{key}", app.heap_url(heap).await?))
-}
-
 /// Makes an item of `need` in `heap` and returns its key.
 async fn item(app: &TestApp, session: &str, heap: &str, title: &str, need: &str) -> Result<String> {
     let created = app
@@ -25,7 +21,7 @@ async fn ask(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -
     let asked = app
         .send(
             Method::POST,
-            &format!("{}/questions", item_path(app, heap, key).await?),
+            &format!("{}/questions", app.item_path(heap, key).await?),
             Some(session),
             Some(body),
         )
@@ -43,20 +39,13 @@ async fn reply(app: &TestApp, session: &str, heap: &str, key: &str, number: u32,
     let replied = app
         .patch(
             session,
-            &format!("{}/questions/{number}", item_path(app, heap, key).await?),
+            &format!("{}/questions/{number}", app.item_path(heap, key).await?),
             version,
             json!({ "reply": { "comment": "Fine" } }),
         )
         .await?;
     anyhow::ensure!(replied.status == StatusCode::OK, "reply failed: {}", replied.body);
     Ok(replied.body)
-}
-
-async fn get_item(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
-    let fetched = app
-        .send(Method::GET, &item_path(app, heap, key).await?, Some(session), None)
-        .await?;
-    Ok(fetched.body)
 }
 
 async fn waiting(app: &TestApp, session: &str) -> Result<Value> {
@@ -150,10 +139,10 @@ async fn rows_are_ordered_by_score_across_heaps_and_leave_out_what_cannot_be_ans
     )
     .await?;
     // The closed item's question stays open but doesn't wait.
-    let closing = get_item(&app, &session, &personal, &closed).await?;
+    let closing = app.get_item(&session, &personal, &closed).await?;
     app.patch(
         &session,
-        &item_path(&app, &personal, &closed).await?,
+        &app.item_path(&personal, &closed).await?,
         &closing["version"],
         json!({ "state": "done" }),
     )
@@ -235,8 +224,8 @@ async fn a_row_carries_the_title_of_the_step_its_question_names() -> Result<()> 
     let app = TestApp::start().await?;
     let (session, heap) = app.register("ada@example.test").await?;
     let key = item(&app, &session, &heap, "Release", "expected").await?;
-    let item_url = item_path(&app, &heap, &key).await?;
-    let note = get_item(&app, &session, &heap, &key).await?;
+    let item_url = app.item_path(&heap, &key).await?;
+    let note = app.get_item(&session, &heap, &key).await?;
     app.patch(&session, &item_url, &note["version"], json!({ "kind": "task" }))
         .await?;
     app.send(
@@ -275,20 +264,20 @@ async fn an_item_waits_for_you_while_it_is_open_with_an_open_question_in_an_acti
     let (session, heap) = app.register("ada@example.test").await?;
     let key = item(&app, &session, &heap, "Rotate the certs", "expected").await?;
     let quiet = item(&app, &session, &heap, "Nothing to ask", "expected").await?;
-    let before = get_item(&app, &session, &heap, &key).await?;
+    let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
     let asked = ask_text(&app, &session, &heap, &key, "Which CA?").await?;
     let waits_in_list = listed_waits(&app, &session, &heap, &key).await?;
     let quiet_waits_in_list = listed_waits(&app, &session, &heap, &quiet).await?;
-    let read = get_item(&app, &session, &heap, &key).await?;
+    let read = app.get_item(&session, &heap, &key).await?;
     let replied = reply(&app, &session, &heap, &key, 1, &asked["questions"][0]["version"]).await?;
     let waits_after_reply = listed_waits(&app, &session, &heap, &key).await?;
     let asked_again = ask_text(&app, &session, &heap, &key, "And then?").await?;
     let closed = app
         .patch(
             &session,
-            &item_path(&app, &heap, &key).await?,
+            &app.item_path(&heap, &key).await?,
             &asked_again["version"],
             json!({ "state": "done" }),
         )
@@ -302,7 +291,7 @@ async fn an_item_waits_for_you_while_it_is_open_with_an_open_question_in_an_acti
         )
         .await?;
     app.set_heap_archived(&heap, true).await?;
-    let archived_read = get_item(&app, &session, &heap, &quiet).await?;
+    let archived_read = app.get_item(&session, &heap, &quiet).await?;
 
     // Assert
     expect_that!(before["waits_for_you"], eq(&json!(false)));
@@ -333,7 +322,7 @@ async fn an_item_in_an_archived_heap_does_not_wait_in_the_list_or_on_its_own() -
 
     // Act
     let in_list = listed_waits(&app, &session, &heap, &key).await?;
-    let read = get_item(&app, &session, &heap, &key).await?;
+    let read = app.get_item(&session, &heap, &key).await?;
     let waiting = waiting(&app, &session).await?;
 
     // Assert
@@ -416,12 +405,12 @@ async fn a_waiting_blocker_ranks_with_what_it_blocks() -> Result<()> {
     let plain = item(&app, &session, &heap, "Plain expected", "expected").await?;
     ask_text(&app, &session, &heap, &blocker, "Can you?").await?;
     ask_text(&app, &session, &heap, &plain, "Which?").await?;
-    let blocker_item = get_item(&app, &session, &heap, &blocker).await?;
-    let blocked_item = get_item(&app, &session, &heap, &blocked).await?;
+    let blocker_item = app.get_item(&session, &heap, &blocker).await?;
+    let blocked_item = app.get_item(&session, &heap, &blocked).await?;
     let saved = app
         .patch(
             &session,
-            &item_path(&app, &heap, &blocked).await?,
+            &app.item_path(&heap, &blocked).await?,
             &blocked_item["version"],
             json!({ "state": "blocked", "blocked_by_item_id": blocker_item["id"] }),
         )

@@ -29,9 +29,7 @@ impl Setup {
     }
 
     fn write(&self, path: &str, content: &str) {
-        let path = self.path(path);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
-        fs::write(path, content).expect("a file");
+        grove_testing::write_file(&self.path(path), content);
     }
 
     fn read(&self, path: &str) -> String {

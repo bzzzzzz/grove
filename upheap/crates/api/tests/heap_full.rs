@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, code};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -26,10 +26,6 @@ async fn world() -> Result<World> {
 
 fn id(body: &Value) -> &str {
     body["id"].as_str().unwrap_or_default()
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
 }
 
 impl World {

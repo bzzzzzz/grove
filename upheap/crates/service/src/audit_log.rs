@@ -31,9 +31,6 @@ use crate::diff_budget::{DiffBudget, run_off_workers};
 use crate::items::{ItemOrigin, find_viewable_item};
 use crate::{Principal, ServiceError, Services};
 
-/// The largest page of audit entries.
-pub const MAX_AUDIT_PAGE: u64 = 200;
-
 /// A page of audit entries, newest first.
 #[derive(Debug)]
 pub struct AuditPage {
@@ -116,8 +113,6 @@ pub struct AuditRequest {
     /// Only the history of this item, tag, heap or team, when given.
     pub entity_id: Option<Uuid>,
     pub after: Option<AuditCursor>,
-    /// Clamped to 1..=[`MAX_AUDIT_PAGE`].
-    pub limit: u64,
 }
 
 impl Services {
@@ -369,7 +364,7 @@ impl Services {
         actions: &[AuditAction],
         request: AuditRequest,
     ) -> Result<(Vec<AuditEntry>, Option<AuditCursor>), ServiceError> {
-        let limit = request.limit.clamp(1, MAX_AUDIT_PAGE);
+        let limit = self.page_size;
         // One extra row tells whether another page follows.
         let query = AuditQuery {
             scope,
@@ -781,7 +776,6 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Impact => "Impact",
         AuditField::Due => "Due",
         AuditField::Tags => "Tags",
-        AuditField::Weight => "Weight",
         AuditField::NeedWeight => "Need weight",
         AuditField::AgeWeight => "Age weight",
         AuditField::DeadlineWeight => "Deadline weight",
@@ -792,7 +786,6 @@ const fn describe_field(field: AuditField, entity_type: EntityType) -> &'static 
         AuditField::Username => "Username",
         AuditField::Priority => "Priority",
         AuditField::HeapId => "Heap",
-        AuditField::Email => "Email",
         AuditField::Url => "Pull request",
         AuditField::Parent => "Under heap",
         AuditField::ArchivedWith => "Archived with",
@@ -910,7 +903,6 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         | AuditField::Name
         | AuditField::DisplayName
         | AuditField::BlockedReason
-        | AuditField::Weight
         | AuditField::NeedWeight
         | AuditField::AgeWeight
         | AuditField::DeadlineWeight
@@ -920,7 +912,6 @@ fn reading(field: AuditField, entity_type: EntityType) -> Reading {
         | AuditField::Priority
         | AuditField::Slug
         | AuditField::Username
-        | AuditField::Email
         | AuditField::Url => shown(Form::Plain),
     }
 }
@@ -998,7 +989,8 @@ mod tests {
 
     use super::*;
     use crate::diff_budget::READ_DIFF_BUDGET;
-    use crate::diff_budget::costly::{SLACK, random_words, reordered_pair};
+    use crate::diff_budget::costly::SLACK;
+    use grove_testing::{random_words, reordered_pair};
 
     fn piece(kind: DiffPieceKind, text: &str) -> DiffPiece {
         DiffPiece {
@@ -1604,7 +1596,7 @@ mod tests {
             EntityType::Item,
             json!({ "description": { "before": before, "after": after } }),
         );
-        let entries = vec![edit; usize::try_from(MAX_AUDIT_PAGE).unwrap_or(0)];
+        let entries = vec![edit; usize::try_from(crate::PAGE_SIZE).unwrap_or(0)];
         let started = Instant::now();
 
         let page = present_page(entries, None, &Names::default(), &HashMap::new(), &TimeZone::UTC);

@@ -137,7 +137,7 @@ built, and [CLAUDE.md](../../../upheap/CLAUDE.md#docs) holds the rules for the d
    validated at startup.
 2. **Fail at startup, not at runtime.** Bad configuration, or a database that can't be made or filled stops the
    process with a clear message.
-3. **Observable by default:** health and readiness endpoints, structured logs, and a request ID on every response
+3. **Observable by default:** structured logs, and a request ID on every response
    so a user can quote it.
 4. **Structured logging only,** with the level set from the environment. Each request gets a span with its request
    ID, user and route. Logs are diagnostics, never a substitute for a response.
@@ -430,7 +430,7 @@ Handles`). Never a doc in `docs/dev/work/`: it goes once the work is built.
 
 #### Health
 
-1. **`/healthz` says the process is up; `/readyz` says its dependencies answer.**
+1. **No health endpoints:** nothing watches a server on the person's own computer, and its database is in its memory.
 2. **Every response carries a request ID** that the logs carry too.
 
 ### CLI

@@ -6,7 +6,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, code};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ async fn world() -> Result<World> {
     let (ada, _) = app.register("ada@example.test").await?;
     let (bob, _) = app.register("bob@example.test").await?;
     let (team, heap) = app.shared_heap(&ada).await?;
-    let bob_id = user_id(&app, &bob).await?;
+    let bob_id = app.user_id(&bob).await?;
     app.add_member(&team, &bob_id).await?;
     let url = app.heap_url(&heap).await?;
     let heap_ref = url
@@ -42,15 +42,6 @@ async fn world() -> Result<World> {
         heap,
         heap_ref,
     })
-}
-
-async fn user_id(app: &TestApp, session: &str) -> Result<String> {
-    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
-    Ok(me.body["user"]["id"].as_str().context("no user id")?.to_owned())
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
 }
 
 impl World {
@@ -223,7 +214,7 @@ async fn a_send_outside_the_set_is_refused_and_with_accept_heap_adds_the_heap() 
         .send(&w.ada, &again, json!({ "reach": "one", "accept_heap": true }))
         .await?;
     let set = w.agent_heaps(&w.ada).await?;
-    let entries = w.app.audit_entries(&user_id(&w.app, &w.ada).await?).await?;
+    let entries = w.app.audit_entries(&w.app.user_id(&w.ada).await?).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
@@ -312,7 +303,7 @@ async fn a_heap_a_run_makes_from_its_item_joins_the_persons_agent_heaps_and_stay
         .await?;
     let made_id = made.body["id"].as_str().context("made heap id")?.to_owned();
     let set = w.agent_heaps(&w.ada).await?;
-    let entries = w.app.audit_entries(&user_id(&w.app, &w.ada).await?).await?;
+    let entries = w.app.audit_entries(&w.app.user_id(&w.ada).await?).await?;
     let left = w.leave(&w.ada, true).await?;
     let set_after_leaving = w.agent_heaps(&w.ada).await?;
 
@@ -439,7 +430,7 @@ async fn changes_asked_by_someone_outside_the_set_are_refused_and_with_accept_he
     expect_that!(accepted.status, eq(StatusCode::CREATED));
     expect_that!(
         accepted.body["turn"]["opened_by"]["id"],
-        eq(&json!(user_id(&w.app, &w.bob).await?))
+        eq(&json!(w.app.user_id(&w.bob).await?))
     );
     expect_that!(w.agent_heaps(&w.bob).await?, elements_are![eq(&w.heap)]);
     Ok(())

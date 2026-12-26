@@ -1,101 +1,20 @@
 //! Run storage: the round trip, ending a run once, the cost, hearing from a run, counts and failures, and the
 //! failures a turn has had.
 
-use std::collections::BTreeSet;
+mod common;
 
 use anyhow::{Context as _, Result};
-use domain::handle::{Handle, ItemKey};
-use domain::heap::{Heap, HeapPolicy};
-use domain::item::{Item, Kind, Need, NewItem, Title};
+use common::{World, at, note, world};
+use domain::item::Item;
 use domain::run::{Run, RunEnd, RunLink, RunResult};
-use domain::team::Team;
-use domain::text::Name;
 use domain::turn::{Reach, Turn, TurnSource, goal_for};
-use domain::user::{DisplayName, Email, User};
-use domain::validation::Field;
-use domain::{HeapId, RunId, TeamId, Timestamp, TurnId, UserId, Version};
+use domain::{HeapId, RunId, TurnId};
 use googletest::prelude::*;
-use store::DatabaseConnection;
 use uuid::Uuid;
-
-fn at(millis: i64) -> Result<Timestamp> {
-    Timestamp::from_millis(millis).context("in range")
-}
-
-struct World {
-    db: DatabaseConnection,
-    heap: Heap,
-    user: UserId,
-}
-
-async fn world() -> Result<World> {
-    let db = store::open().await?;
-    let user = User {
-        id: UserId::from_uuid(Uuid::now_v7()),
-        username: Handle::parse("sam", Field::Username)?,
-        email: Email::parse("sam@example.com")?,
-        display_name: DisplayName::parse("Sam")?,
-        created_at: at(1_000)?,
-        version: Version::INITIAL,
-    };
-    store::users::insert_user(&db, &user).await?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: at(1_000)?,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
-    let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
-        policy: HeapPolicy::default(),
-        context: None,
-        links: Vec::new(),
-        tag_order: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
-    };
-    store::heaps::insert_heap(&db, &heap, at(1_000)?).await?;
-    Ok(World {
-        db,
-        heap,
-        user: user.id,
-    })
-}
 
 /// An item with an open turn, and a run started on it at `started`.
 async fn run_on_new_item(world: &World, key: &str, started: i64) -> Result<(Item, Turn, Run)> {
-    let fields = NewItem {
-        kind: Kind::Note,
-        title: Title::parse("Rotate the certs")?,
-        description: None,
-        need: Need::Expected,
-        effort: None,
-        impact: None,
-        due: None,
-        arrives_at: None,
-        tags: BTreeSet::new(),
-        origin: None,
-        blocked_by: None,
-    };
-    let item = Item::new(
-        domain::ItemId::from_uuid(Uuid::now_v7()),
-        world.heap.id,
-        ItemKey::parse(key)?,
-        fields,
-        world.user,
-        at(1_000)?,
-    );
-    store::items::insert_item(&world.db, &item).await?;
+    let item = world.add(key, note("Rotate the certs")?).await?;
     let turn = Turn::open(
         TurnId::from_uuid(Uuid::now_v7()),
         &item,

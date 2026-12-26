@@ -10,7 +10,6 @@ use googletest::prelude::*;
 use serde_json::json;
 
 const EMAIL: &str = "ada@example.test";
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 fn problem_code(response: &common::TestResponse) -> &str {
     response.body["code"].as_str().unwrap_or_default()
@@ -55,17 +54,14 @@ async fn a_made_token_is_listed_without_its_secret_and_expires_in_ninety_days() 
     expect_that!(made.status, eq(StatusCode::CREATED));
     expect_that!(secret_of(&made)?, starts_with("uph_"));
     expect_that!(made.body["token"]["name"], eq(&json!("ci")));
-    let created = made.body["token"]["created_at"].as_i64().context("no created_at")?;
-    expect_that!(made.body["token"]["expires_at"], eq(&json!(created + 90 * DAY_MS)));
+    expect_that!(made.body["token"]["expires_label"].is_string(), eq(true));
     expect_that!(never.status, eq(StatusCode::CREATED));
-    expect_that!(never.body["token"]["expires_at"], eq(&json!(null)));
     expect_that!(never.body["token"]["expires_label"], eq(&json!(null)));
     expect_that!(listed.status, eq(StatusCode::OK));
     let tokens = listed.body["tokens"].as_array().context("no tokens")?;
     expect_that!(tokens.len(), eq(2));
     expect_that!(tokens[0]["name"], eq(&json!("laptop")));
     expect_that!(tokens[1]["name"], eq(&json!("ci")));
-    expect_that!(tokens[1]["last_used_at"], eq(&json!(null)));
     expect_that!(tokens[1]["last_used_label"], eq(&json!(null)));
     expect_that!(tokens[1]["created_label"], eq(&json!("today")));
     expect_that!(tokens[1].get("secret"), none());
@@ -91,7 +87,6 @@ async fn the_secret_works_as_a_bearer_token_and_records_its_use() -> Result<()> 
     // Assert
     expect_that!(me.status, eq(StatusCode::OK));
     expect_that!(me.body["user"]["email"], eq(&json!(EMAIL)));
-    expect_that!(listed.body["tokens"][0]["last_used_at"], not(eq(&json!(null))));
     expect_that!(listed.body["tokens"][0]["last_used_label"], eq(&json!("today")));
     Ok(())
 }
@@ -104,19 +99,19 @@ async fn last_used_is_written_at_most_once_a_minute() -> Result<()> {
     let (session, _) = app.register(EMAIL).await?;
     let secret = secret_of(&app.make_personal_token(&session, "ci", None).await?)?;
     app.send_bearer(Method::GET, "/api/v1/me", &secret, None).await?;
-    let first = list(&app, &session).await?.body["tokens"][0]["last_used_at"].clone();
+    let first = app.token_last_used_at().await?;
 
     // Act
     app.clock.advance(Duration::from_millis(30_000));
     app.send_bearer(Method::GET, "/api/v1/me", &secret, None).await?;
-    let within = list(&app, &session).await?.body["tokens"][0]["last_used_at"].clone();
+    let within = app.token_last_used_at().await?;
     app.clock.advance(Duration::from_millis(31_000));
     app.send_bearer(Method::GET, "/api/v1/me", &secret, None).await?;
-    let after = list(&app, &session).await?.body["tokens"][0]["last_used_at"].clone();
+    let after = app.token_last_used_at().await?;
 
     // Assert
-    expect_that!(within, eq(&first));
-    expect_that!(after.as_i64(), some(eq(first.as_i64().context("never used")? + 61_000)));
+    expect_that!(within, eq(first));
+    expect_that!(after, eq(first + 61_000));
     Ok(())
 }
 

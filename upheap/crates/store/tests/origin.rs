@@ -1,102 +1,32 @@
 //! Item origins: the link to the item an item was made from, and the lookup of what was made from an item.
 
-use std::collections::BTreeSet;
+mod common;
 
 use anyhow::{Context as _, Result};
-use domain::handle::{Handle, ItemKey};
-use domain::heap::{Heap, HeapPolicy};
-use domain::item::{Age, Item, ItemState, Kind, Need, NewItem, NewOrigin, Title};
-use domain::team::Team;
-use domain::text::Name;
-use domain::user::{DisplayName, Email, User};
-use domain::validation::Field;
-use domain::{HeapId, ItemId, TeamId, Timestamp, UserId, Version};
+use common::{at, note, world};
+use domain::handle::ItemKey;
+use domain::item::{Age, Item, ItemState, Kind, NewItem, NewOrigin};
+use domain::{ItemId, UserId};
 use googletest::prelude::*;
 use store::DatabaseConnection;
 use uuid::Uuid;
 
-fn now() -> Result<Timestamp> {
-    Timestamp::from_millis(0).context("in range")
-}
-
 async fn item_in_new_database() -> Result<(DatabaseConnection, Item, UserId)> {
-    let db = store::open().await?;
-    let user = User {
-        id: UserId::from_uuid(Uuid::now_v7()),
-        username: Handle::parse("sam", Field::Username)?,
-        email: Email::parse("sam@example.com")?,
-        display_name: DisplayName::parse("Sam")?,
-        created_at: now()?,
-        version: Version::INITIAL,
-    };
-    store::users::insert_user(&db, &user).await?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: now()?,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
-    let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
-        policy: HeapPolicy::default(),
-        context: None,
-        links: Vec::new(),
-        tag_order: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
-    };
-    store::heaps::insert_heap(&db, &heap, now()?).await?;
-    let fields = NewItem {
-        kind: Kind::Note,
-        title: Title::parse("Rotate the certs")?,
-        description: None,
-        need: Need::Expected,
-        effort: None,
-        impact: None,
-        due: None,
-        arrives_at: None,
-        tags: BTreeSet::new(),
-        origin: None,
-        blocked_by: None,
-    };
-    let item = Item::new(
-        ItemId::from_uuid(Uuid::now_v7()),
-        heap.id,
-        ItemKey::parse("k3x9a")?,
-        fields,
-        user.id,
-        now()?,
-    );
-    store::items::insert_item(&db, &item).await?;
-    Ok((db, item, user.id))
+    let w = world().await?;
+    let item = w.add("k3x9a", note("Rotate the certs")?).await?;
+    Ok((w.db, item, w.user))
 }
 
 fn made_from(note: &Item, key: &str, by: UserId, ms: i64, blocked_by: Option<ItemId>) -> Result<Item> {
     let fields = NewItem {
         kind: Kind::Task,
-        title: Title::parse("Rotate staging")?,
-        description: None,
-        need: Need::Expected,
-        effort: None,
-        impact: None,
-        due: None,
-        arrives_at: Some(Timestamp::from_millis(0).context("in range")?),
-        tags: BTreeSet::new(),
+        arrives_at: Some(at(0)?),
         origin: Some(NewOrigin {
             item_id: note.id,
             age: Age::Keep,
         }),
         blocked_by,
+        ..common::note("Rotate staging")?
     };
     Ok(Item::new(
         ItemId::from_uuid(Uuid::now_v7()),
@@ -104,7 +34,7 @@ fn made_from(note: &Item, key: &str, by: UserId, ms: i64, blocked_by: Option<Ite
         ItemKey::parse(key)?,
         fields,
         by,
-        Timestamp::from_millis(ms).context("in range")?,
+        at(ms)?,
     ))
 }
 
@@ -144,7 +74,7 @@ async fn items_made_from_a_note_read_back_oldest_first_with_their_origin() -> Re
 async fn a_note_that_became_reads_back_as_became() -> Result<()> {
     // Arrange
     let (db, note, user) = item_in_new_database().await?;
-    let closed_at = Timestamp::from_millis(5).context("in range")?;
+    let closed_at = at(5)?;
     let became = note.became(user, closed_at)?.context("changed")?;
 
     // Act

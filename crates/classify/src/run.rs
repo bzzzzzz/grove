@@ -4,7 +4,7 @@
 
 use crate::agent::Agent;
 use crate::graph::{Record, Refusal, Tg, Tree};
-use crate::on::{FIELD, is_declared, try_agent};
+use crate::on::{FIELD, try_agent};
 use crate::question::{self, Answer, INBOX, Place};
 use crate::{Failure, filing, print, tell};
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ pub enum Outcome {
 
 /// Takes all that wait, and says what it left and why. An agent that can't be run ends it.
 pub fn run(grove: &Tg, agent: &Agent) -> Result<(), Failure> {
-    let (captures, skipped) = list_waiting(grove, &read_tree(grove)?)?;
+    let (captures, skipped) = list_waiting(grove, &crate::review::ready(grove)?)?;
     let mut counts = [0; 4];
     for (path, why) in &skipped {
         print(&format!("left    {path}: {why}"))?;
@@ -44,7 +44,7 @@ pub fn run(grove: &Tg, agent: &Agent) -> Result<(), Failure> {
 /// Takes all that wait, and prints only how many became what, and nothing when none was taken: it is run at each change,
 /// and what it prints goes to the service's log, which holds no record's name and nothing said of one.
 pub fn take_waiting(grove: &Tg, agent: &Agent) -> Result<(), Failure> {
-    let (captures, _) = list_waiting(grove, &read_tree(grove)?)?;
+    let (captures, _) = list_waiting(grove, &crate::review::ready(grove)?)?;
     let mut counts = [0; 4];
     let end = captures.iter().try_for_each(|path| {
         counts[file(grove, agent, path)?.0 as usize] += 1;
@@ -64,7 +64,7 @@ pub fn take_waiting(grove: &Tg, agent: &Agent) -> Result<(), Failure> {
 
 /// Takes the capture named, also one that was answered; or describes the record named and all below it.
 pub fn run_on(grove: &Tg, agent: &Agent, reference: &str) -> Result<(), Failure> {
-    let tree = read_tree(grove)?;
+    let tree = crate::review::ready(grove)?;
     let named = grove.get(reference)?;
     if named.path == INBOX {
         return keep_end(grove, run(grove, agent));
@@ -78,15 +78,6 @@ pub fn run_on(grove: &Tg, agent: &Agent, reference: &str) -> Result<(), Failure>
     let mut counts = [0; 4];
     counts[take(grove, agent, &named.path)? as usize] += 1;
     print_counts(counts)
-}
-
-/// The graph, if it is set up for this.
-fn read_tree(grove: &Tg) -> Result<Tree, Failure> {
-    let tree = grove.tree()?;
-    if !is_declared(tree.record.declares.as_ref(), FIELD) {
-        return Err(Failure::NotOn);
-    }
-    Ok(tree)
 }
 
 fn print_counts([filed, unsure, failed, left]: [usize; 4]) -> Result<(), Failure> {

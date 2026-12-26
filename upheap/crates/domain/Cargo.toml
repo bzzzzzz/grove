@@ -11,7 +11,6 @@ publish.workspace = true
 grove-pages.workspace = true
 jiff.workspace = true
 pulldown-cmark.workspace = true
-serde_json.workspace = true
 sha2.workspace = true
 similar.workspace = true
 thiserror.workspace = true

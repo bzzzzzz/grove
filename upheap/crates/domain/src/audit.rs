@@ -116,7 +116,6 @@ coded_enum! {
         Impact = "impact",
         Due = "due",
         Tags = "tags",
-        Weight = "weight",
         NeedWeight = "need_weight",
         AgeWeight = "age_weight",
         DeadlineWeight = "deadline_weight",
@@ -133,7 +132,6 @@ coded_enum! {
         Username = "username",
         ArchivedAt = "archived_at",
         Merged = "merged",
-        Email = "email",
         Url = "url",
         /// The heap a heap sits under, as `{"id", "name"}`.
         Parent = "parent",

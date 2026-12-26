@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, code};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -104,10 +104,6 @@ impl Scene {
     async fn path_of(&self, heap: &str, key: &str) -> Result<String> {
         Ok(format!("{}/items/{key}", self.app.heap_url(heap).await?))
     }
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
 }
 
 async fn set_prepare(app: &TestApp, session: &str, heap: &str) -> Result<()> {

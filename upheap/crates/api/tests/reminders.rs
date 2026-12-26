@@ -6,26 +6,13 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{START, TestApp, TestResponse};
+use common::{START, TestResponse, World, code, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
 /// 23:00 UTC on 4 Jan 2027: the start of 5 Jan in Berlin.
 const JOINS_ON_THE_5TH: i64 = START + 3 * 86_400_000 + 11 * 3_600_000;
-
-struct World {
-    app: TestApp,
-    session: String,
-    heap: String,
-}
-
-async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.accept_heap(&session, &heap).await?;
-    Ok(World { app, session, heap })
-}
 
 impl World {
     /// Adds a reminder for `date` and returns the response.
@@ -36,25 +23,6 @@ impl World {
                 &self.heap,
                 json!({ "title": title, "kind": "reminder", "due": { "date": date, "firm": false } }),
             )
-            .await
-    }
-
-    async fn item_path(&self, key: &str) -> Result<String> {
-        Ok(format!("{}/items/{key}", self.app.heap_url(&self.heap).await?))
-    }
-
-    async fn get(&self, key: &str) -> Result<Value> {
-        let fetched = self
-            .app
-            .send(Method::GET, &self.item_path(key).await?, Some(&self.session), None)
-            .await?;
-        Ok(fetched.body)
-    }
-
-    async fn edit(&self, key: &str, body: Value) -> Result<TestResponse> {
-        let version = self.get(key).await?["version"].clone();
-        self.app
-            .patch(&self.session, &self.item_path(key).await?, &version, body)
             .await
     }
 
@@ -109,10 +77,6 @@ fn keys(items: &Value) -> Vec<&str> {
         .as_array()
         .map(|items| items.iter().filter_map(|item| item["key"].as_str()).collect())
         .unwrap_or_default()
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
 }
 
 #[gtest]

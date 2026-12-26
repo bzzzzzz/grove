@@ -9,11 +9,6 @@ use common::{CSRF, TestApp, TestResponse};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
-async fn user_id(app: &TestApp, session: &str) -> Result<String> {
-    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
-    Ok(me.body["user"]["id"].as_str().context("user has no id")?.to_owned())
-}
-
 async fn create_team(app: &TestApp, session: &str, name: &str) -> Result<Value> {
     let created = app
         .send(
@@ -190,7 +185,7 @@ async fn changing_the_display_name_shows_in_every_team() -> Result<()> {
     create_team(&app, &ada, "Platform").await?;
     let me = app.send(Method::GET, "/api/v1/me", Some(&ada), None).await?;
     let version = me.body["user"]["version"].clone();
-    let ada_id = user_id(&app, &ada).await?;
+    let ada_id = app.user_id(&ada).await?;
 
     // Act
     let changed = app

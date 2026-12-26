@@ -23,9 +23,7 @@ async fn setup() -> Result<Setup> {
     let (admin, _) = app.register("ada@example.test").await?;
     let (member, _) = app.register("bob@example.test").await?;
     let (team, heap) = app.shared_heap(&admin).await?;
-    let me = app.send(Method::GET, "/api/v1/me", Some(&member), None).await?;
-    let member_id = me.body["user"]["id"].as_str().context("no user")?.to_owned();
-    app.add_member(&team, &member_id).await?;
+    app.add_member(&team, &app.user_id(&member).await?).await?;
     Ok(Setup {
         app,
         admin,

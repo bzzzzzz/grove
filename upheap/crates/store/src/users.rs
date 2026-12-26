@@ -38,14 +38,6 @@ pub async fn find_user(db: &impl ConnectionTrait, id: UserId) -> Result<Option<U
     Ok(to_users(db, row.into_iter().collect()).await?.pop())
 }
 
-pub async fn find_user_by_email(db: &impl ConnectionTrait, email: &Email) -> Result<Option<User>, StoreError> {
-    let row = users::Entity::find()
-        .filter(users::Column::Email.eq(email.as_str()))
-        .one(db)
-        .await?;
-    Ok(to_users(db, row.into_iter().collect()).await?.pop())
-}
-
 /// The users among `ids`, in no particular order. Unknown IDs are left out.
 pub async fn list_users(db: &impl ConnectionTrait, ids: &[UserId]) -> Result<Vec<User>, StoreError> {
     if ids.is_empty() {

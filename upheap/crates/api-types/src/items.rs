@@ -389,8 +389,6 @@ pub struct RankedListDto {
 pub struct ClosedQuery {
     /// `next_cursor` from the previous page.
     pub cursor: Option<String>,
-    /// Page size, 1 to 200. Defaults to 50.
-    pub limit: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -413,9 +411,6 @@ pub struct AcrossHeapsClosedQuery {
     /// `next_cursor` from the previous page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
-    /// Page size, 1 to 200. Defaults to 50.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u64>,
 }
 
 /// A page of the closed items of all the caller's heaps.

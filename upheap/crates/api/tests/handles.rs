@@ -28,15 +28,6 @@ async fn create(app: &TestApp, email: &str, username: &str) -> Result<User, Serv
         .await
 }
 
-/// The hint the refusal of a username gives for a free one.
-fn hint_of(refused: &Result<User, ServiceError>) -> Option<String> {
-    match refused {
-        Err(ServiceError::Invalid(ValidationError::HandleInvalid { hint, .. })) => hint.clone(),
-        Err(ServiceError::HandleTaken { hint, .. }) => hint.as_ref().map(ToString::to_string),
-        _ => None,
-    }
-}
-
 async fn post(app: &TestApp, session: &str, path: &str, body: Value) -> Result<common::TestResponse> {
     app.send(Method::POST, path, Some(session), Some(body)).await
 }
@@ -71,16 +62,12 @@ async fn a_new_user_gets_a_personal_team_named_by_their_username_and_a_personal_
 
 #[gtest]
 #[tokio::test]
-async fn a_username_must_be_well_formed_and_free_of_teams_too() -> Result<()> {
+async fn a_username_must_be_well_formed() -> Result<()> {
     // Arrange
     let app = TestApp::start().await?;
-    let (ada, _) = app.register_as("ada@example.test", "Ada").await?;
-    post(&app, &ada, "/api/v1/teams", json!({ "name": "Platform" })).await?;
 
     // Act
     let shouting = create(&app, "grace@example.test", "Grace-Hopper").await;
-    let users_name = create(&app, "grace@example.test", "ada").await;
-    let teams_name = create(&app, "grace@example.test", "platform").await;
 
     // Assert
     expect_that!(
@@ -88,45 +75,10 @@ async fn a_username_must_be_well_formed_and_free_of_teams_too() -> Result<()> {
         err(matches_pattern!(ServiceError::Invalid(matches_pattern!(
             ValidationError::HandleInvalid {
                 field: eq(&Field::Username),
-                ..
+                hint: some(eq("grace-hopper")),
             }
         ))))
     );
-    expect_that!(hint_of(&shouting), some(eq("grace-hopper")));
-    for taken in [&users_name, &teams_name] {
-        expect_that!(
-            taken,
-            err(matches_pattern!(ServiceError::HandleTaken {
-                field: eq(&Field::Username),
-                ..
-            }))
-        );
-    }
-    expect_that!(hint_of(&users_name), some(eq("ada-2")));
-    expect_that!(hint_of(&teams_name), some(eq("platform-2")));
-    Ok(())
-}
-
-#[gtest]
-#[tokio::test]
-async fn a_taken_username_hints_at_a_free_one_that_fits() -> Result<()> {
-    // Arrange: `sam-2` is a team's slug and `sam-3` a username, so the first free one is `sam-4`.
-    let app = TestApp::start().await?;
-    let (sam, _) = app.register_as("sam@example.test", "Sam").await?;
-    post(&app, &sam, "/api/v1/teams", json!({ "name": "Ops", "slug": "sam-2" })).await?;
-    create(&app, "sam3@example.test", "sam-3").await?;
-    let long = "a".repeat(39);
-    create(&app, "long@example.test", &long).await?;
-
-    // Act
-    let skipped = create(&app, "grace@example.test", "sam").await;
-    let shortened = create(&app, "grace@example.test", &long).await;
-
-    // Assert
-    expect_that!(skipped, err(matches_pattern!(ServiceError::HandleTaken { .. })));
-    expect_that!(hint_of(&skipped), some(eq("sam-4")));
-    expect_that!(shortened, err(matches_pattern!(ServiceError::HandleTaken { .. })));
-    expect_that!(hint_of(&shortened), some(eq(&format!("{}-2", "a".repeat(37)))));
     Ok(())
 }
 

@@ -26,7 +26,6 @@ fn to_audit_request(query: &AuditQueryDto) -> Result<AuditRequest, ApiError> {
     Ok(AuditRequest {
         entity_id: query.entity_id,
         after: query.cursor.as_deref().map(parse_cursor).transpose()?,
-        limit: query.limit.unwrap_or(50),
     })
 }
 

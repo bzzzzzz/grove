@@ -22,16 +22,7 @@ async fn setup() -> Result<Setup> {
     let app = TestApp::start().await?;
     let (session, _) = app.register("ada@example.test").await?;
     let (team, first) = app.shared_heap(&session).await?;
-    let team_url = app.team_url(&team).await?;
-    let made = app
-        .send(
-            Method::POST,
-            &format!("{team_url}/heaps"),
-            Some(&session),
-            Some(json!({ "name": "Second" })),
-        )
-        .await?;
-    let second = made.body["id"].as_str().context("no heap id")?.to_owned();
+    let second = app.child_heap(&session, &first, "Second").await?;
     Ok(Setup {
         app,
         session,

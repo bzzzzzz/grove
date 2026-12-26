@@ -1,7 +1,7 @@
 //! `grove search` over what files hold, and by meaning, with a small server in the place of Ollama.
 
 use googletest::prelude::*;
-use grove_testing::{Running, answer, make_executable, read_request, wait_until};
+use grove_testing::{Running, answer, make_executable, read_request, wait_until, write_file};
 use serde_json::{Value, json};
 use std::fs;
 use std::net::TcpListener;
@@ -50,9 +50,7 @@ impl Home {
     }
 
     fn write(&self, path: &str, content: &str) {
-        let path = self.path(path);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
-        fs::write(path, content).expect("a file");
+        write_file(&self.path(path), content);
     }
 
     fn command(&self, args: &[&str]) -> Command {

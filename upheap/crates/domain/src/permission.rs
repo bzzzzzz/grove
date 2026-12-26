@@ -278,6 +278,7 @@ mod tests {
     use crate::TeamId;
     use crate::UserId;
     use crate::Version;
+    use crate::fixtures::{item_of, new_note};
     use crate::handle::Handle;
     use crate::text::Name;
     use crate::validation::Field;
@@ -391,30 +392,9 @@ mod tests {
     }
 
     fn item(kind: Kind, closed: bool) -> Item {
-        use crate::item::{ItemState, NewItem, Title};
-        use std::collections::BTreeSet;
+        use crate::item::ItemState;
 
-        let fields = NewItem {
-            kind: Kind::Note,
-            title: Title::parse("Rotate the certs").expect("valid"),
-            description: None,
-            need: crate::item::Need::Expected,
-            effort: None,
-            impact: None,
-            due: None,
-            arrives_at: None,
-            tags: BTreeSet::new(),
-            origin: None,
-            blocked_by: None,
-        };
-        let mut item = Item::new(
-            crate::ItemId::from_uuid(Uuid::from_u128(3)),
-            crate::HeapId::from_uuid(Uuid::from_u128(2)),
-            crate::handle::ItemKey::parse("k3x9a").expect("valid"),
-            fields,
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
-        );
+        let mut item = item_of(new_note("Rotate the certs"));
         item.kind = kind;
         if closed {
             item.state = ItemState::Done {

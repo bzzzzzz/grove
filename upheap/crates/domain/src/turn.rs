@@ -124,8 +124,6 @@ coded_enum! {
         Moved = "moved",
         /// The heap was taken out of the holder's agent heaps.
         AgentHeapRemoved = "agent_heap_removed",
-        /// The holder lost access to the heap.
-        AccessLost = "access_lost",
         /// Only for withdrawn questions: the turn ended because the item reached its goal.
         GoalMet = "goal_met",
         /// Only for withdrawn questions: the run handed the turn back.
@@ -143,7 +141,6 @@ impl TakeBackWhy {
             Self::HeapArchived => "Heap archived",
             Self::Moved => "Moved to another team",
             Self::AgentHeapRemoved => "Heap taken out of the agent's heaps",
-            Self::AccessLost => "Access to the heap ended",
             Self::GoalMet => "Goal met",
             Self::HandedBack => "Handed back",
         }
@@ -567,7 +564,6 @@ pub const fn agent_state(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
 
     use googletest::prelude::*;
     use uuid::Uuid;
@@ -575,32 +571,16 @@ mod tests {
     use super::*;
     use crate::HeapId;
     use crate::Version;
-    use crate::handle::{Handle, ItemKey};
-    use crate::item::{ItemState, Need, NewItem, Title};
+    use crate::fixtures::{item_of, new_note};
+    use crate::handle::Handle;
+    use crate::item::{ItemState, NewItem};
     use crate::text::Name;
 
     fn item(kind: Kind, stage: Stage) -> Item {
-        let fields = NewItem {
+        let mut item = item_of(NewItem {
             kind,
-            title: Title::parse("Rotate the certs").expect("valid"),
-            description: None,
-            need: Need::Expected,
-            effort: None,
-            impact: None,
-            due: None,
-            arrives_at: None,
-            tags: BTreeSet::new(),
-            origin: None,
-            blocked_by: None,
-        };
-        let mut item = Item::new(
-            ItemId::from_uuid(Uuid::from_u128(3)),
-            HeapId::from_uuid(Uuid::from_u128(2)),
-            ItemKey::parse("k3x9a").expect("valid"),
-            fields,
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
-        );
+            ..new_note("Rotate the certs")
+        });
         item.stage = stage;
         item
     }
@@ -1124,38 +1104,16 @@ mod tests {
 
 #[cfg(test)]
 mod run_tests {
-    use std::collections::BTreeSet;
 
     use googletest::prelude::*;
     use uuid::Uuid;
 
     use super::*;
-    use crate::HeapId;
-    use crate::handle::ItemKey;
-    use crate::item::{Need, NewItem, Title};
+
+    use crate::fixtures::{item_of, new_note};
 
     fn note() -> Item {
-        let fields = NewItem {
-            kind: Kind::Note,
-            title: Title::parse("Rotate the certs").expect("valid"),
-            description: None,
-            need: Need::Expected,
-            effort: None,
-            impact: None,
-            due: None,
-            arrives_at: None,
-            tags: BTreeSet::new(),
-            origin: None,
-            blocked_by: None,
-        };
-        Item::new(
-            ItemId::from_uuid(Uuid::from_u128(3)),
-            HeapId::from_uuid(Uuid::from_u128(2)),
-            ItemKey::parse("k3x9a").expect("valid"),
-            fields,
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
-        )
+        item_of(new_note("Rotate the certs"))
     }
 
     fn open_turn() -> Turn {

@@ -706,7 +706,7 @@ async fn heap_priority_refuses_a_number_out_of_range_on_the_command_line() -> Re
 
 #[gtest]
 #[tokio::test]
-async fn heap_edit_puts_a_heap_under_another_and_refuses_no_parent() -> Result<()> {
+async fn heap_edit_puts_a_heap_under_another() -> Result<()> {
     // Arrange
     let server = TestServer::start().await?;
     let ada = ada_with_teams(&server).await?;
@@ -719,8 +719,6 @@ async fn heap_edit_puts_a_heap_under_another_and_refuses_no_parent() -> Result<(
     let stored_under = stored_heap(&server, &ada, "infra/website").await?;
     let listed = cli.run(&["heap", "list"]).await;
     let again = cli.run(&["heap", "edit", "infra/website", "--parent", "ops"]).await;
-    let top = cli.run(&["heap", "edit", "infra/website", "--no-parent"]).await;
-    let stored_top = stored_heap(&server, &ada, "infra/website").await?;
     let quiet = cli
         .run(&["heap", "edit", "infra/website", "--parent", "ops", "-q"])
         .await;
@@ -730,11 +728,6 @@ async fn heap_edit_puts_a_heap_under_another_and_refuses_no_parent() -> Result<(
     expect_that!(stored_under["parent_id"], eq(&parent_id));
     expect_that!(listed.stdout, contains_substring("    infra/website"));
     expect_that!(again.stdout, eq("No change to infra/website.\n"));
-    // Every heap but the team's root sits under a parent: refused before the request, naming the root to give instead.
-    expect_that!(top.exited(3), eq(true));
-    expect_that!(top.stdout, eq(""));
-    expect_that!(top.stderr, contains_substring("give --parent infra/infra"));
-    expect_that!(stored_top["parent_id"], eq(&parent_id));
     expect_that!(quiet.stdout, eq(""));
     Ok(())
 }
@@ -766,9 +759,6 @@ async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()
         .run(&["heap", "edit", "infra/website", "--parent", "infra/backlog"])
         .await;
     let kept = stored_heap(&server, &ada, "infra/website").await?;
-    let conflict = cli
-        .run(&["heap", "edit", "infra/website", "--parent", "ops", "--no-parent"])
-        .await;
 
     // Assert
     expect_that!(
@@ -778,7 +768,6 @@ async fn heap_edit_changes_the_context_and_the_parent_in_one_call() -> Result<()
     expect_that!(stored["context"].as_str(), some(eq("The public site")));
     expect_that!(parent_only.stdout, eq("Put infra/website under infra/backlog.\n"));
     expect_that!(kept["context"].as_str(), some(eq("The public site")));
-    expect_that!(conflict.exited(2), eq(true));
     Ok(())
 }
 

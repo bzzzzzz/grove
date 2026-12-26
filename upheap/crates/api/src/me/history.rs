@@ -58,9 +58,6 @@ async fn get_history(
     ApiQuery(query): ApiQuery<AccountHistoryQueryDto>,
 ) -> Result<Json<AccountHistoryDto>, ApiError> {
     let after = query.cursor.as_deref().map(parse_cursor).transpose()?;
-    let page = state
-        .services
-        .list_account_history(principal, after, query.limit.unwrap_or(50), &tz)
-        .await?;
+    let page = state.services.list_account_history(principal, after, &tz).await?;
     Ok(Json(to_account_history_dto(page)))
 }

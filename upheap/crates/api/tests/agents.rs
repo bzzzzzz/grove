@@ -4,53 +4,15 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestResponse, World, key_of, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::Clock;
 
-/// A user with a personal heap.
-struct World {
-    app: TestApp,
-    session: String,
-    heap: String,
-}
-
-async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.accept_heap(&session, &heap).await?;
-    Ok(World { app, session, heap })
-}
-
-fn key_of(item: &Value) -> &str {
-    item["key"].as_str().unwrap_or_default()
-}
-
 impl World {
     async fn item_path_in(&self, heap: &str, key: &str) -> Result<String> {
         Ok(format!("{}/items/{key}", self.app.heap_url(heap).await?))
-    }
-
-    async fn item_path(&self, key: &str) -> Result<String> {
-        self.item_path_in(&self.heap, key).await
-    }
-
-    async fn heap_ref(&self, heap: &str) -> Result<String> {
-        let url = self.app.heap_url(heap).await?;
-        Ok(url
-            .strip_prefix("/api/v1/teams/")
-            .context("heap url")?
-            .replace("/heaps/", "/"))
-    }
-
-    async fn user_id(&self) -> Result<String> {
-        let me = self
-            .app
-            .send(Method::GET, "/api/v1/me", Some(&self.session), None)
-            .await?;
-        Ok(me.body["user"]["id"].as_str().context("user id")?.to_owned())
     }
 
     /// Adds an item with a context in `heap` and returns it.
@@ -68,22 +30,7 @@ impl World {
         self.add_in(&self.heap, title, "expected").await
     }
 
-    async fn get(&self, key: &str) -> Result<Value> {
-        let fetched = self
-            .app
-            .send(Method::GET, &self.item_path(key).await?, Some(&self.session), None)
-            .await?;
-        Ok(fetched.body)
-    }
-
-    async fn edit(&self, key: &str, body: Value) -> Result<TestResponse> {
-        let version = self.get(key).await?["version"].clone();
-        self.app
-            .patch(&self.session, &self.item_path(key).await?, &version, body)
-            .await
-    }
-
-    async fn send_turn(&self, heap: &str, key: &str) -> Result<()> {
+    async fn send_turn_in(&self, heap: &str, key: &str) -> Result<()> {
         self.send_turn_reaching(heap, key, "one").await
     }
 
@@ -110,7 +57,7 @@ impl World {
                 Method::POST,
                 "/api/v1/work/runs",
                 Some(&self.session),
-                Some(json!({ "heaps": [self.heap_ref(heap).await?] })),
+                Some(json!({ "heaps": [self.app.heap_ref(heap).await?] })),
             )
             .await?;
         anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
@@ -136,7 +83,7 @@ impl World {
 
     /// Sends the note in `heap` to an agent, and has the agent reach its goal. Returns the run's ID.
     async fn reach_in(&self, heap: &str, key: &str) -> Result<String> {
-        self.send_turn(heap, key).await?;
+        self.send_turn_in(heap, key).await?;
         let run = self.claim_in(heap).await?;
         self.reached_with(&run, json!({ "result": "Added the context" }))
             .await?;
@@ -148,13 +95,6 @@ impl World {
         let note = self.add(title).await?;
         let run = self.reach_in(&self.heap, key_of(&note)).await?;
         Ok((key_of(&note).to_owned(), run))
-    }
-
-    /// A request in `run`, as the CLI makes it.
-    async fn in_run(&self, run: &str, method: Method, path: &str, body: Option<Value>) -> Result<TestResponse> {
-        self.app
-            .send_with(method, path, Some(&self.session), body, &[CSRF, ("upheap-run", run)])
-            .await
     }
 
     async fn results(&self, query: &str) -> Result<TestResponse> {
@@ -225,7 +165,7 @@ async fn a_run_records_what_it_reached_and_the_other_ends_record_nothing() -> Re
     let (_, with_context) = w.reached_note("Rotate the certs").await?;
 
     let past = w.add("Rotate the keys").await?;
-    w.send_turn(&w.heap, key_of(&past)).await?;
+    w.send_turn_in(&w.heap, key_of(&past)).await?;
     let past_run = w.claim_in(&w.heap).await?;
     let path = w.item_path(key_of(&past)).await?;
     let version = w.get(key_of(&past)).await?["version"].clone();
@@ -256,12 +196,12 @@ async fn a_run_records_what_it_reached_and_the_other_ends_record_nothing() -> Re
     w.became_note("Rotate the locks").await?;
 
     let failing = w.add("Rotate the seals").await?;
-    w.send_turn(&w.heap, key_of(&failing)).await?;
+    w.send_turn_in(&w.heap, key_of(&failing)).await?;
     let failed = w.claim_in(&w.heap).await?;
     w.run_call(&failed, "finish", json!({ "failure": "The tool crashed" }))
         .await?;
     let handing = w.add("Rotate the bolts").await?;
-    w.send_turn(&w.heap, key_of(&handing)).await?;
+    w.send_turn_in(&w.heap, key_of(&handing)).await?;
     let handed = w.claim_in(&w.heap).await?;
     let handed_back = w
         .run_call(&handed, "hand-back", json!({ "reason": "Nothing to do" }))
@@ -321,12 +261,12 @@ async fn results_hold_reached_runs_newest_first_with_what_they_reached() -> Resu
     let (first, first_run) = w.reached_note("First note").await?;
     w.app.clock.advance(Duration::from_minutes(5));
     let failing = w.add("Failing note").await?;
-    w.send_turn(&w.heap, key_of(&failing)).await?;
+    w.send_turn_in(&w.heap, key_of(&failing)).await?;
     let failed = w.claim_in(&w.heap).await?;
     w.run_call(&failed, "finish", json!({ "failure": "Crashed" })).await?;
     w.app.clock.advance(Duration::from_minutes(5));
     let second = w.add("Second note").await?;
-    w.send_turn(&w.heap, key_of(&second)).await?;
+    w.send_turn_in(&w.heap, key_of(&second)).await?;
     // The failed note is claimed first: take it back so the queue offers the second.
     w.app
         .send(
@@ -402,7 +342,7 @@ async fn results_page_by_cursor_and_stop_at_thirty_days() -> Result<()> {
         )
         .await?;
     // Act
-    let pages = w.app.results_in_pages(&w.user_id().await?, 2).await?;
+    let pages = w.app.results_in_pages(&w.app.user_id(&w.session).await?, 2).await?;
     let first = w.results("").await?;
     let bad = w.results("?cursor=nonsense").await?;
 
@@ -444,7 +384,7 @@ async fn results_leave_out_heaps_the_caller_cannot_view_and_read_an_unrecorded_r
             Method::POST,
             "/api/v1/work/runs",
             Some(&bob_session),
-            Some(json!({ "heaps": [w.heap_ref(&bob_heap).await?] })),
+            Some(json!({ "heaps": [w.app.heap_ref(&bob_heap).await?] })),
         )
         .await?;
     let bobs_run = claimed.body["run"]["id"].as_str().context("run")?.to_owned();

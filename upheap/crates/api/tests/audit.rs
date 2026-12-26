@@ -4,16 +4,9 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::TestApp;
+use common::{TestApp, history_actions};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-fn actions(log: &Value) -> Vec<&str> {
-    log["entries"]
-        .as_array()
-        .map(|entries| entries.iter().filter_map(|e| e["action"].as_str()).collect())
-        .unwrap_or_default()
-}
 
 /// The caller's first team and their user ID, from `/me`.
 async fn team_and_user(app: &TestApp, session: &str) -> Result<(String, String)> {
@@ -57,7 +50,7 @@ async fn an_items_history_reads_newest_first_with_names_for_ids() -> Result<()> 
     // Assert
     expect_that!(history.status, eq(StatusCode::OK));
     expect_that!(
-        actions(&history.body),
+        history_actions(&history.body),
         elements_are![eq(&"item_updated"), eq(&"item_created")]
     );
     let edit = &history.body["entries"][0];
@@ -100,7 +93,7 @@ async fn an_items_history_reads_newest_first_with_names_for_ids() -> Result<()> 
 #[tokio::test]
 async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
+    let app = TestApp::start_with_page_size(2).await?;
     let (session, heap) = app.register("ada@example.test").await?;
     for n in 0..4 {
         app.new_item(&session, &heap, json!({ "title": format!("Item {n}") }))
@@ -112,11 +105,11 @@ async fn pages_follow_on_without_gaps_or_repeats() -> Result<()> {
     let mut cursor: Option<String> = None;
     let mut pages = 0;
     loop {
-        let after = cursor.as_ref().map(|c| format!("&cursor={c}")).unwrap_or_default();
+        let after = cursor.as_ref().map(|c| format!("?cursor={c}")).unwrap_or_default();
         let page = app
             .send(
                 Method::GET,
-                &format!("{}/audit?limit=2{after}", app.heap_url(&heap).await?),
+                &format!("{}/audit{after}", app.heap_url(&heap).await?),
                 Some(&session),
                 None,
             )
@@ -183,7 +176,7 @@ async fn a_teams_log_has_its_heaps_as_wholes_but_not_what_is_in_them() -> Result
 
     // Assert
     expect_that!(
-        actions(&heap_history.body),
+        history_actions(&heap_history.body),
         elements_are![eq(&"heap_updated"), eq(&"heap_created")]
     );
     expect_that!(heap_history.body["entries"][0]["entity"]["label"], eq(&json!("Work")));
@@ -204,7 +197,7 @@ async fn get(app: &TestApp, session: &str, path: &str) -> Result<Value> {
 #[tokio::test]
 async fn pages_follow_on_across_different_times() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
+    let app = TestApp::start_with_page_size(2).await?;
     let (session, heap) = app.register("ada@example.test").await?;
     for n in 0..3 {
         app.clock.advance(domain::Duration::from_hours(1));
@@ -213,12 +206,12 @@ async fn pages_follow_on_across_different_times() -> Result<()> {
     }
 
     // Act
-    let first = get(&app, &session, &format!("{}/audit?limit=2", app.heap_url(&heap).await?)).await?;
+    let first = get(&app, &session, &format!("{}/audit", app.heap_url(&heap).await?)).await?;
     let cursor = first["next_cursor"].as_str().context("no cursor")?;
     let second = get(
         &app,
         &session,
-        &format!("{}/audit?limit=2&cursor={cursor}", app.heap_url(&heap).await?),
+        &format!("{}/audit?cursor={cursor}", app.heap_url(&heap).await?),
     )
     .await?;
 
@@ -402,7 +395,7 @@ async fn a_context_change_is_visible_to_members_and_described_as_context() -> Re
         .await?;
 
     // Assert
-    expect_that!(actions(&member_log.body), contains(eq(&"heap_context_updated")));
+    expect_that!(history_actions(&member_log.body), contains(eq(&"heap_context_updated")));
     let entry = member_log.body["entries"]
         .as_array()
         .and_then(|entries| entries.iter().find(|e| e["action"] == "heap_context_updated"))

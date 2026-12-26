@@ -88,7 +88,7 @@ pub(crate) async fn run_off_workers<T: Send + 'static>(work: impl FnOnce() -> T 
         .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()))
 }
 
-/// Texts whose word diff is costly, for tests.
+/// What the tests of costly diffs share.
 #[cfg(test)]
 pub(crate) mod costly {
     use std::time::Duration;
@@ -97,26 +97,6 @@ pub(crate) mod costly {
     /// fraction of a second in a debug build, and the full diffs a test makes would take tens of seconds or more. 5 s
     /// tells those apart with room for a slow or loaded runner.
     pub(crate) const SLACK: Duration = Duration::from_secs(5);
-
-    /// `count` one-letter words, from a fixed linear congruential sequence: they read as random, but every run is the
-    /// same. 10,000 is the most a 20,000-character text holds.
-    pub(crate) fn random_words(count: usize) -> Vec<String> {
-        let mut state: u32 = 1;
-        (0..count)
-            .map(|_| {
-                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                let letter = u8::try_from((state >> 16) % 26).unwrap_or(0);
-                char::from(b'a' + letter).to_string()
-            })
-            .collect()
-    }
-
-    /// The words, and the same words with the last `reversed` of them in reverse order.
-    pub(crate) fn reordered_pair(words: &[String], reversed: usize) -> (String, String) {
-        let (kept, tail) = words.split_at(words.len() - reversed);
-        let after: Vec<&str> = kept.iter().chain(tail.iter().rev()).map(String::as_str).collect();
-        (words.join(" "), after.join(" "))
-    }
 }
 
 #[cfg(test)]
@@ -125,8 +105,8 @@ mod tests {
 
     use googletest::prelude::*;
 
-    use super::costly::{random_words, reordered_pair};
     use super::*;
+    use grove_testing::{random_words, reordered_pair};
 
     #[gtest]
     fn a_diff_that_misses_its_deadline_is_dropped() {

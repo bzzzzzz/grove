@@ -5,28 +5,10 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{TestResponse, World, code, key_of, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-/// A user with a personal heap.
-struct World {
-    app: TestApp,
-    session: String,
-    heap: String,
-}
-
-async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.accept_heap(&session, &heap).await?;
-    Ok(World { app, session, heap })
-}
-
-fn code(response: &TestResponse) -> Option<&str> {
-    response.body["code"].as_str()
-}
 
 fn id(item: &Value) -> Value {
     item["id"].clone()
@@ -35,10 +17,6 @@ fn id(item: &Value) -> Value {
 impl World {
     async fn items_path(&self) -> Result<String> {
         Ok(format!("{}/items", self.app.heap_url(&self.heap).await?))
-    }
-
-    async fn item_path(&self, key: &str) -> Result<String> {
-        Ok(format!("{}/{key}", self.items_path().await?))
     }
 
     /// Adds a note with a context, set at the stage "with context", and returns it.
@@ -71,67 +49,8 @@ impl World {
         Ok((note, run))
     }
 
-    async fn send_turn(&self, key: &str) -> Result<()> {
-        self.send_turn_reaching(key, "one").await
-    }
-
     async fn send_turn_reaching(&self, key: &str, reach: &str) -> Result<()> {
-        let sent = self
-            .app
-            .send(
-                Method::POST,
-                &format!("{}/turn", self.item_path(key).await?),
-                Some(&self.session),
-                Some(json!({ "reach": reach })),
-            )
-            .await?;
-        anyhow::ensure!(sent.status == StatusCode::CREATED, "send failed: {}", sent.body);
-        Ok(())
-    }
-
-    async fn claimed(&self) -> Result<String> {
-        let heap_ref = self.heap_ref().await?;
-        let claimed = self
-            .app
-            .send(
-                Method::POST,
-                "/api/v1/work/runs",
-                Some(&self.session),
-                Some(json!({ "heaps": [heap_ref] })),
-            )
-            .await?;
-        anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
-        Ok(claimed.body["run"]["id"].as_str().context("no run")?.to_owned())
-    }
-
-    async fn heap_ref(&self) -> Result<String> {
-        let url = self.app.heap_url(&self.heap).await?;
-        Ok(url
-            .strip_prefix("/api/v1/teams/")
-            .context("heap url")?
-            .replace("/heaps/", "/"))
-    }
-
-    async fn get(&self, key: &str) -> Result<Value> {
-        let fetched = self
-            .app
-            .send(Method::GET, &self.item_path(key).await?, Some(&self.session), None)
-            .await?;
-        Ok(fetched.body)
-    }
-
-    async fn edit(&self, key: &str, body: Value) -> Result<TestResponse> {
-        let version = self.get(key).await?["version"].clone();
-        self.app
-            .patch(&self.session, &self.item_path(key).await?, &version, body)
-            .await
-    }
-
-    /// A request made in `run`, as the CLI makes it.
-    async fn in_run(&self, run: &str, method: Method, path: &str, body: Option<Value>) -> Result<TestResponse> {
-        self.app
-            .send_with(method, path, Some(&self.session), body, &[CSRF, ("upheap-run", run)])
-            .await
+        self.send_turn_with(key, json!({ "reach": reach })).await
     }
 
     /// Makes a task from `note` as the person.
@@ -207,18 +126,6 @@ impl World {
             )
             .await
     }
-
-    async fn waiting(&self) -> Result<Value> {
-        let waiting = self
-            .app
-            .send(Method::GET, "/api/v1/me/waiting", Some(&self.session), None)
-            .await?;
-        Ok(waiting.body)
-    }
-}
-
-fn key_of(item: &Value) -> &str {
-    item["key"].as_str().unwrap_or_default()
 }
 
 #[gtest]
@@ -279,7 +186,7 @@ async fn a_run_splits_a_note_into_two_tasks_and_the_note_became() -> Result<()> 
         .app
         .send(
             Method::GET,
-            &format!("/api/v1/work/next?heaps={}", w.heap_ref().await?),
+            &format!("/api/v1/work/next?heaps={}", w.heap_ref),
             Some(&w.session),
             None,
         )
@@ -349,7 +256,7 @@ async fn a_note_sent_all_the_way_passes_its_turn_to_the_tasks_split_from_it() ->
     expect_that!(w.get(key_of(&note)).await?["turn"], eq(&Value::Null));
 
     // Assert: B is blocked, so A is next.
-    let next_path = format!("/api/v1/work/next?heaps={}", w.heap_ref().await?);
+    let next_path = format!("/api/v1/work/next?heaps={}", w.heap_ref);
     let next = w.app.send(Method::GET, &next_path, Some(&w.session), None).await?;
     expect_that!(next.body["item"]["key"], eq(&a["key"]));
 
@@ -1371,7 +1278,14 @@ async fn a_run_with_an_open_question_on_its_note_does_not_make_it_a_step() -> Re
 
 impl World {
     async fn team_slug(&self) -> Result<String> {
-        Ok(self.heap_ref().await?.split('/').next().unwrap_or_default().to_owned())
+        Ok(self
+            .app
+            .heap_ref(&self.heap)
+            .await?
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned())
     }
 
     /// `/api/v1/teams/{team}/heaps`, the team's heaps.
@@ -1796,7 +1710,7 @@ async fn the_queue_takes_items_from_a_heap_made_from_a_note_in_a_named_heap() ->
         .app
         .send(
             Method::GET,
-            &format!("/api/v1/work/next?heaps={}", w.heap_ref().await?),
+            &format!("/api/v1/work/next?heaps={}", w.heap_ref),
             Some(&w.session),
             None,
         )
@@ -1807,7 +1721,7 @@ async fn the_queue_takes_items_from_a_heap_made_from_a_note_in_a_named_heap() ->
             Method::POST,
             "/api/v1/work/runs",
             Some(&w.session),
-            Some(json!({ "heaps": [w.heap_ref().await?] })),
+            Some(json!({ "heaps": [w.heap_ref] })),
         )
         .await?;
 

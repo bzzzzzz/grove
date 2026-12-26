@@ -157,7 +157,7 @@ async fn list_closed(
     let cursor = query.cursor.as_deref().map(parse_cursor).transpose()?;
     let page = state
         .services
-        .list_closed(path.principal, path.heap.heap_id, cursor, query.limit.unwrap_or(50))
+        .list_closed(path.principal, path.heap.heap_id, cursor)
         .await?;
     let now = state.services.now();
     Ok(Json(ClosedItemsDto {

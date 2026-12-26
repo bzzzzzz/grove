@@ -13,9 +13,6 @@ pub use store::runs::ReachedCursor;
 
 use crate::{Principal, ServiceError, Services};
 
-/// How many runs a page of the history holds.
-pub const RESULTS_PAGE_SIZE: u64 = 50;
-
 /// How far back the history goes.
 pub const RESULTS_DAYS: i64 = 30;
 
@@ -43,24 +40,14 @@ pub struct ResultsPage {
 
 impl Services {
     /// The runs that ended as reached in the last [`RESULTS_DAYS`] days, on turns the caller opened, on the items of
-    /// the caller's active heaps, newest first, [`RESULTS_PAGE_SIZE`] a page, starting after `after`. Any member may
+    /// the caller's active heaps, newest first, starting after `after`. Any member may
     /// ask; nobody sees a heap outside their teams.
     pub async fn list_results(
         &self,
         principal: Principal,
         after: Option<ReachedCursor>,
     ) -> Result<ResultsPage, ServiceError> {
-        self.list_results_paged(principal, after, RESULTS_PAGE_SIZE).await
-    }
-
-    /// [`list_results`](Self::list_results) with `page_size` runs a page in place of [`RESULTS_PAGE_SIZE`], so paging
-    /// can be tested without a page of runs.
-    pub async fn list_results_paged(
-        &self,
-        principal: Principal,
-        after: Option<ReachedCursor>,
-        page_size: u64,
-    ) -> Result<ResultsPage, ServiceError> {
+        let page_size = self.page_size;
         let viewable = self.list_viewable_heaps(principal).await?;
         let heap_ids: Vec<HeapId> = viewable.iter().map(|viewable| viewable.heap.id).collect();
         let since = self

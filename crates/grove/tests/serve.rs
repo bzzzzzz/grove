@@ -1,7 +1,7 @@
 //! `grove serve`: which extensions run, and when.
 
 use googletest::prelude::*;
-use grove_testing::{Running, make_executable};
+use grove_testing::{Running, make_executable, write_file};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -73,9 +73,7 @@ impl Setup {
     }
 
     fn write(&self, path: &str, content: &str) {
-        let path = self.path(path);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
-        fs::write(path, content).expect("a file");
+        write_file(&self.path(path), content);
     }
 
     fn program(&self, name: &str, body: &str) {

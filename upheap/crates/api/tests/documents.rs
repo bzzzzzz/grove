@@ -4,23 +4,12 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 use service::{DocumentLimits, Settings};
 
 const FIRST: &str = "# Plan\n\nFirst paragraph.\n\n- one\n- two\n\n```mermaid\ngraph TD; A-->B\n```\n";
-
-/// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
-async fn note() -> Result<(TestApp, String, String, String)> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let item = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let key = item["key"].as_str().context("no key")?.to_owned();
-    Ok((app, session, heap, key))
-}
 
 async fn documents_path(app: &TestApp, heap: &str, key: &str) -> Result<String> {
     Ok(format!("{}/items/{key}/documents", app.heap_url(heap).await?))
@@ -790,7 +779,6 @@ async fn an_image_is_uploaded_once_and_the_same_bytes_answer_the_same() -> Resul
 
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));
-    expect_that!(first.body["content_type"], eq(&json!("image/png")));
     let address = first.body["address"].as_str().context("no address")?;
     expect_that!(address.len(), eq("image:".len() + 64));
     expect_that!(again.status, eq(StatusCode::CREATED));

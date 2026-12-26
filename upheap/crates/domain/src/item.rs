@@ -855,19 +855,7 @@ mod tests {
     }
 
     fn sample_new() -> NewItem {
-        NewItem {
-            kind: Kind::Note,
-            title: Title::parse("Write tests").expect("valid"),
-            description: None,
-            need: Need::Expected,
-            effort: None,
-            impact: None,
-            due: None,
-            arrives_at: None,
-            tags: BTreeSet::new(),
-            origin: None,
-            blocked_by: None,
-        }
+        crate::fixtures::new_note("Write tests")
     }
 
     fn sample_item() -> Item {

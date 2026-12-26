@@ -171,7 +171,6 @@ impl CliError {
                 | LookupError::ParentInOtherTeam { .. }
                 | LookupError::RootHasNoParent { .. }
                 | LookupError::RootNotArchived { .. }
-                | LookupError::NoTopLevel { .. }
                 | LookupError::UnknownDueChoice { .. }
                 | LookupError::AmbiguousHeap { .. }
                 | LookupError::NoPersonalTeam

@@ -50,19 +50,6 @@ async fn make_heap(app: &TestApp, session: &str, team_id: &str, name: &str) -> R
     Ok(made.body["id"].as_str().context("heap id")?.to_owned())
 }
 
-async fn patch_state(app: &TestApp, session: &str, item: &Value, body: Value) -> Result<Value> {
-    let saved = app
-        .patch(
-            session,
-            &app.item_url(item["id"].as_str().context("id")?).await?,
-            &item["version"],
-            body,
-        )
-        .await?;
-    anyhow::ensure!(saved.status == StatusCode::OK, "patch failed: {}", saved.body);
-    Ok(saved.body)
-}
-
 #[gtest]
 #[tokio::test]
 async fn nothing_listed_is_an_empty_list() -> Result<()> {
@@ -212,9 +199,11 @@ async fn in_progress_items_are_pinned_and_blocked_ones_hidden_unless_shown() -> 
     let (session, personal) = app.register("ada@example.test").await?;
     let (_, shared) = app.shared_heap(&session).await?;
     let started = item(&app, &session, &personal, "Started", "idea").await?;
-    patch_state(&app, &session, &started, json!({ "state": "in_progress" })).await?;
+    app.change_item(&session, &started, json!({ "state": "in_progress" }))
+        .await?;
     let also_started = item(&app, &session, &shared, "Also started", "critical").await?;
-    patch_state(&app, &session, &also_started, json!({ "state": "in_progress" })).await?;
+    app.change_item(&session, &also_started, json!({ "state": "in_progress" }))
+        .await?;
     item(&app, &session, &personal, "Plain", "expected").await?;
     let blocker = item(&app, &session, &personal, "The blocker", "idea").await?;
     for (heap, title) in [(&personal, "Blocked here"), (&shared, "Blocked there")] {
@@ -224,8 +213,7 @@ async fn in_progress_items_are_pinned_and_blocked_ones_hidden_unless_shown() -> 
         } else {
             item(&app, &session, heap, "Its blocker", "idea").await?
         };
-        patch_state(
-            &app,
+        app.change_item(
             &session,
             &waiting,
             json!({ "state": "blocked", "blocked_by_item_id": on["id"] }),

@@ -4,25 +4,10 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestResponse, World, world};
 use domain::Duration;
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-/// A user with a personal heap in their set and one note sent to an agent.
-struct World {
-    app: TestApp,
-    session: String,
-    /// The personal heap, in the default set.
-    heap: String,
-}
-
-async fn world() -> Result<World> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    app.accept_heap(&session, &heap).await?;
-    Ok(World { app, session, heap })
-}
 
 impl World {
     /// Adds a note and sends it to an agent.
@@ -118,12 +103,12 @@ impl World {
     /// The key of the item a claim by `agent` gets, `None` when it gets nothing.
     async fn claimed_key(&self, agent: Option<&str>) -> Result<Option<String>> {
         let body = agent.map_or_else(|| json!({}), |name| json!({ "agent": name }));
-        let claimed = self.claim(body).await?;
+        let claimed = self.claim_with(body).await?;
         anyhow::ensure!(claimed.status.is_success(), "claim failed: {}", claimed.body);
         Ok(claimed.body["run"]["item"]["key"].as_str().map(str::to_owned))
     }
 
-    async fn claim(&self, body: Value) -> Result<TestResponse> {
+    async fn claim_with(&self, body: Value) -> Result<TestResponse> {
         self.app
             .send(Method::POST, "/api/v1/work/runs", Some(&self.session), Some(body))
             .await
@@ -132,7 +117,7 @@ impl World {
     /// Claims as `agent` and ends the run as limited with `limit` fields added to the finish body. Returns the run's
     /// item key.
     async fn limited_run(&self, agent: &str, limit: Value) -> Result<String> {
-        let claimed = self.claim(json!({ "agent": agent })).await?;
+        let claimed = self.claim_with(json!({ "agent": agent })).await?;
         anyhow::ensure!(claimed.status == StatusCode::CREATED, "claim failed: {}", claimed.body);
         let run = claimed.body["run"]["id"].as_str().context("no run")?;
         let mut body = limit;
@@ -168,7 +153,7 @@ impl World {
 async fn a_claim_that_names_an_agent_makes_it() -> Result<()> {
     let w = world().await?;
 
-    let claimed = w.claim(json!({ "agent": "laptop" })).await?;
+    let claimed = w.claim_with(json!({ "agent": "laptop" })).await?;
 
     expect_that!(claimed.status, eq(StatusCode::OK));
     let now = w.app.services.now().as_millis();
@@ -184,7 +169,7 @@ async fn a_claim_that_names_an_agent_makes_it() -> Result<()> {
 #[tokio::test]
 async fn the_agents_list_says_in_days_how_long_ago_a_claim_named_the_agent() -> Result<()> {
     let w = world().await?;
-    w.claim(json!({ "agent": "laptop" })).await?;
+    w.claim_with(json!({ "agent": "laptop" })).await?;
 
     let agents = w.agents().await?;
 
@@ -196,12 +181,12 @@ async fn the_agents_list_says_in_days_how_long_ago_a_claim_named_the_agent() -> 
 #[tokio::test]
 async fn the_same_name_is_one_agent_and_each_claim_moves_its_last_claim() -> Result<()> {
     let w = world().await?;
-    w.claim(json!({ "agent": "laptop" })).await?;
+    w.claim_with(json!({ "agent": "laptop" })).await?;
     let made_at = w.app.services.now().as_millis();
     w.app.clock.advance(Duration::from_minutes(5));
 
-    w.claim(json!({ "agent": " laptop " })).await?;
-    w.claim(json!({ "agent": "Desk" })).await?;
+    w.claim_with(json!({ "agent": " laptop " })).await?;
+    w.claim_with(json!({ "agent": "Desk" })).await?;
 
     let agents = w.agents().await?;
     let names: Vec<&str> = agents
@@ -223,8 +208,8 @@ async fn a_run_records_the_agent_that_claimed_it_and_none_without_one() -> Resul
     w.send_note("First").await?;
     w.send_note("Second").await?;
 
-    let named = w.claim(json!({ "agent": "laptop" })).await?;
-    let unnamed = w.claim(json!({})).await?;
+    let named = w.claim_with(json!({ "agent": "laptop" })).await?;
+    let unnamed = w.claim_with(json!({})).await?;
 
     expect_that!(named.status, eq(StatusCode::CREATED));
     expect_that!(unnamed.status, eq(StatusCode::CREATED));
@@ -245,9 +230,9 @@ async fn a_run_records_the_agent_that_claimed_it_and_none_without_one() -> Resul
 async fn a_claim_without_a_name_makes_no_agent() -> Result<()> {
     let w = world().await?;
 
-    w.claim(json!({})).await?;
-    w.claim(json!({ "agent": null })).await?;
-    w.claim(json!({ "agent": "  " })).await?;
+    w.claim_with(json!({})).await?;
+    w.claim_with(json!({ "agent": null })).await?;
+    w.claim_with(json!({ "agent": "  " })).await?;
 
     expect_that!(w.app.count_rows("agents").await?, eq(0));
     Ok(())
@@ -259,7 +244,7 @@ async fn a_name_that_is_too_long_or_has_a_control_character_is_refused() -> Resu
     let w = world().await?;
 
     for name in ["x".repeat(65), "lap\ttop".to_owned()] {
-        let claimed = w.claim(json!({ "agent": name })).await?;
+        let claimed = w.claim_with(json!({ "agent": name })).await?;
 
         expect_that!(claimed.status, eq(StatusCode::UNPROCESSABLE_ENTITY), "{name:?}");
         expect_that!(claimed.body["code"], eq(&json!("invalid_fields")));
@@ -310,7 +295,7 @@ async fn only_the_callers_agents_are_listed() -> Result<()> {
             Some(json!({ "agent": "bobs" })),
         )
         .await?;
-    w.claim(json!({ "agent": "laptop" })).await?;
+    w.claim_with(json!({ "agent": "laptop" })).await?;
 
     let agents = w.agents().await?;
 
@@ -386,7 +371,7 @@ async fn a_send_counts_a_heap_that_is_only_in_an_agents_own_heaps() -> Result<()
 async fn the_agents_list_has_each_agents_own_heaps_and_adding_twice_changes_nothing() -> Result<()> {
     let w = world().await?;
     let h = w.make_heap("Blog").await?;
-    w.claim(json!({ "agent": "desk" })).await?;
+    w.claim_with(json!({ "agent": "desk" })).await?;
 
     let first = w.add_own(&h, "laptop").await?;
     let second = w.add_own(&h, "laptop").await?;
@@ -574,7 +559,7 @@ async fn heap_made_in_a_run(w: &World, agent: Option<&str>) -> Result<String> {
         )
         .await?;
     let claimed = w
-        .claim(agent.map_or_else(|| json!({}), |name| json!({ "agent": name })))
+        .claim_with(agent.map_or_else(|| json!({}), |name| json!({ "agent": name })))
         .await?;
     let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
     let heaps = w
@@ -626,7 +611,7 @@ async fn a_heap_a_run_makes_joins_its_agents_own_heaps_when_it_has_some() -> Res
             Some(json!({ "reach": "one" })),
         )
         .await?;
-    let claimed = w.claim(json!({ "agent": "laptop" })).await?;
+    let claimed = w.claim_with(json!({ "agent": "laptop" })).await?;
     let run = claimed.body["run"]["id"].as_str().context("no run")?.to_owned();
     let heaps = default_heaps(&w).await?;
     let team = heaps[0]["team_slug"].as_str().context("no team")?.to_owned();
@@ -719,12 +704,12 @@ async fn a_person_has_at_most_fifty_live_agents_and_naming_an_existing_one_still
 
     // Act
     let new_by_add = w.add_own(&w.heap, "one-more").await?;
-    let new_by_claim = w.claim(json!({ "agent": "one-more" })).await?;
-    let existing_by_claim = w.claim(json!({ "agent": "host-0" })).await?;
-    let without_name = w.claim(json!({})).await?;
+    let new_by_claim = w.claim_with(json!({ "agent": "one-more" })).await?;
+    let existing_by_claim = w.claim_with(json!({ "agent": "host-0" })).await?;
+    let without_name = w.claim_with(json!({})).await?;
     let removed = w.remove_agent("host-1", true).await?;
-    let after_removing = w.claim(json!({ "agent": "one-more" })).await?;
-    let revived = w.claim(json!({ "agent": "host-1" })).await?;
+    let after_removing = w.claim_with(json!({ "agent": "one-more" })).await?;
+    let revived = w.claim_with(json!({ "agent": "host-1" })).await?;
 
     // Assert
     expect_that!(new_by_add.status, eq(StatusCode::CONFLICT));
@@ -744,7 +729,7 @@ async fn a_person_has_at_most_fifty_live_agents_and_naming_an_existing_one_still
 async fn an_agent_with_no_limited_run_has_no_last_limit() -> Result<()> {
     let w = world().await?;
     w.send_note("First").await?;
-    w.claim(json!({ "agent": "laptop" })).await?;
+    w.claim_with(json!({ "agent": "laptop" })).await?;
 
     let agents = w.agents().await?;
 
@@ -807,7 +792,7 @@ async fn a_limited_run_that_said_nothing_about_the_limit_shows_with_nulls() -> R
 async fn the_limit_fields_are_ignored_for_a_run_that_does_not_end_as_limited() -> Result<()> {
     let w = world().await?;
     w.send_note("First").await?;
-    let claimed = w.claim(json!({ "agent": "laptop" })).await?;
+    let claimed = w.claim_with(json!({ "agent": "laptop" })).await?;
     let run = claimed.body["run"]["id"].as_str().context("no run")?;
 
     let finished = w

@@ -1,101 +1,16 @@
 //! Turn storage: the round trip, ending a turn once, the open turns of a heap, and the heap's prepare setting.
 
-use std::collections::BTreeSet;
+mod common;
 
-use anyhow::{Context as _, Result};
-use domain::handle::{Handle, ItemKey};
-use domain::heap::{Heap, HeapPolicy};
-use domain::item::{Item, Kind, Need, NewItem, Title};
+use anyhow::Result;
+use common::{at, note, world};
+use domain::heap::Heap;
+use domain::item::Item;
 use domain::run::PullRequestLink;
-use domain::team::Team;
-use domain::text::Name;
 use domain::turn::{Reach, Turn, TurnLine, TurnSource, Watch, goal_for};
-use domain::user::{DisplayName, Email, User};
-use domain::validation::Field;
-use domain::{HeapId, ItemId, TeamId, Timestamp, TurnId, UserId, Version};
+use domain::{HeapId, TurnId, UserId};
 use googletest::prelude::*;
-use store::DatabaseConnection;
 use uuid::Uuid;
-
-fn now() -> Result<Timestamp> {
-    Timestamp::from_millis(1_000).context("in range")
-}
-
-struct World {
-    db: DatabaseConnection,
-    heap: Heap,
-    user: UserId,
-}
-
-async fn world() -> Result<World> {
-    let db = store::open().await?;
-    let user = User {
-        id: UserId::from_uuid(Uuid::now_v7()),
-        username: Handle::parse("sam", Field::Username)?,
-        email: Email::parse("sam@example.com")?,
-        display_name: DisplayName::parse("Sam")?,
-        created_at: now()?,
-        version: Version::INITIAL,
-    };
-    store::users::insert_user(&db, &user).await?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: now()?,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
-    let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
-        policy: HeapPolicy::default(),
-        context: None,
-        links: Vec::new(),
-        tag_order: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
-    };
-    store::heaps::insert_heap(&db, &heap, now()?).await?;
-    Ok(World {
-        db,
-        heap,
-        user: user.id,
-    })
-}
-
-async fn item(world: &World, key: &str) -> Result<Item> {
-    let fields = NewItem {
-        kind: Kind::Note,
-        title: Title::parse("Rotate the certs")?,
-        description: None,
-        need: Need::Expected,
-        effort: None,
-        impact: None,
-        due: None,
-        arrives_at: None,
-        tags: BTreeSet::new(),
-        origin: None,
-        blocked_by: None,
-    };
-    let item = Item::new(
-        ItemId::from_uuid(Uuid::now_v7()),
-        world.heap.id,
-        ItemKey::parse(key)?,
-        fields,
-        world.user,
-        now()?,
-    );
-    store::items::insert_item(&world.db, &item).await?;
-    Ok(item)
-}
 
 fn turn(item: &Item, user: UserId, line: Option<&str>) -> Result<Turn> {
     Ok(Turn::open(
@@ -106,7 +21,7 @@ fn turn(item: &Item, user: UserId, line: Option<&str>) -> Result<Turn> {
         line.map(TurnLine::parse).transpose()?.flatten(),
         TurnSource::GoAhead,
         user,
-        now()?,
+        at(1_000)?,
     ))
 }
 
@@ -115,7 +30,7 @@ fn turn(item: &Item, user: UserId, line: Option<&str>) -> Result<Turn> {
 async fn an_open_turn_reads_back_as_written() -> Result<()> {
     // Arrange
     let world = world().await?;
-    let item = item(&world, "k3x9a").await?;
+    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
     let opened = turn(&item, world.user, Some("Use the new CA.\nPlease."))?;
 
     // Act
@@ -136,12 +51,12 @@ async fn an_open_turn_reads_back_as_written() -> Result<()> {
 async fn a_watch_is_set_and_cleared_on_an_open_turn_only() -> Result<()> {
     // Arrange
     let world = world().await?;
-    let item = item(&world, "k3x9a").await?;
+    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
     let opened = turn(&item, world.user, None)?;
     store::turns::insert_turn(&world.db, &opened).await?;
     let watch = Watch {
         url: PullRequestLink::parse("https://github.com/acme/app/pull/12")?,
-        since: now()?,
+        since: at(1_000)?,
     };
 
     // Act
@@ -149,7 +64,7 @@ async fn a_watch_is_set_and_cleared_on_an_open_turn_only() -> Result<()> {
     let watched = store::turns::find_open_turn(&world.db, item.id).await?;
     let cleared = store::turns::set_turn_watch(&world.db, opened.id, None).await?;
     let unwatched = store::turns::find_open_turn(&world.db, item.id).await?;
-    store::turns::end_turn(&world.db, &opened.take_back(world.user, now()?)).await?;
+    store::turns::end_turn(&world.db, &opened.take_back(world.user, at(1_000)?)).await?;
     let after_end = store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
 
     // Assert
@@ -166,12 +81,12 @@ async fn a_watch_is_set_and_cleared_on_an_open_turn_only() -> Result<()> {
 async fn a_watch_stored_with_an_at_sign_in_its_authority_still_reads() -> Result<()> {
     // Arrange: an address the parse now refuses, as rows written before the rule may hold.
     let world = world().await?;
-    let item = item(&world, "k3x9a").await?;
+    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
     let opened = turn(&item, world.user, None)?;
     store::turns::insert_turn(&world.db, &opened).await?;
     let watch = Watch {
         url: PullRequestLink::from_stored("https://github.com@evil.example/acme/app/pull/12")?,
-        since: now()?,
+        since: at(1_000)?,
     };
     store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
 
@@ -188,17 +103,17 @@ async fn a_watch_stored_with_an_at_sign_in_its_authority_still_reads() -> Result
 async fn a_turn_that_ends_while_watching_keeps_no_watch() -> Result<()> {
     // Arrange
     let world = world().await?;
-    let item = item(&world, "k3x9a").await?;
+    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
     let opened = turn(&item, world.user, None)?;
     store::turns::insert_turn(&world.db, &opened).await?;
     let watch = Watch {
         url: PullRequestLink::parse("https://github.com/acme/app/pull/12")?,
-        since: now()?,
+        since: at(1_000)?,
     };
     store::turns::set_turn_watch(&world.db, opened.id, Some(&watch)).await?;
 
     // Act
-    store::turns::end_turn(&world.db, &opened.take_back(world.user, now()?)).await?;
+    store::turns::end_turn(&world.db, &opened.take_back(world.user, at(1_000)?)).await?;
     let ended = store::turns::find_turn(&world.db, opened.id).await?;
 
     // Assert
@@ -211,10 +126,10 @@ async fn a_turn_that_ends_while_watching_keeps_no_watch() -> Result<()> {
 async fn a_turn_ends_once_and_is_then_not_open_but_stays() -> Result<()> {
     // Arrange
     let world = world().await?;
-    let item = item(&world, "k3x9a").await?;
+    let item = world.add("k3x9a", note("Rotate the certs")?).await?;
     let opened = turn(&item, world.user, None)?;
     store::turns::insert_turn(&world.db, &opened).await?;
-    let ended = opened.take_back(world.user, now()?);
+    let ended = opened.take_back(world.user, at(1_000)?);
 
     // Act
     let first = store::turns::end_turn(&world.db, &ended).await?;
@@ -235,16 +150,16 @@ async fn a_turn_ends_once_and_is_then_not_open_but_stays() -> Result<()> {
 async fn the_open_turns_of_a_heap_are_listed_and_ended_ones_are_not() -> Result<()> {
     // Arrange
     let world = world().await?;
-    let first = item(&world, "k3x9a").await?;
-    let second = item(&world, "m4y8b").await?;
-    let third = item(&world, "p5z7c").await?;
+    let first = world.add("k3x9a", note("Rotate the certs")?).await?;
+    let second = world.add("m4y8b", note("Rotate the certs")?).await?;
+    let third = world.add("p5z7c", note("Rotate the certs")?).await?;
     let open = turn(&first, world.user, None)?;
     let other = turn(&second, world.user, Some("A line"))?;
     let past = turn(&third, world.user, None)?;
     for turn in [&open, &other, &past] {
         store::turns::insert_turn(&world.db, turn).await?;
     }
-    store::turns::end_turn(&world.db, &past.take_back(world.user, now()?)).await?;
+    store::turns::end_turn(&world.db, &past.take_back(world.user, at(1_000)?)).await?;
 
     // Act
     let in_heap = store::turns::list_open_turns_in_heap(&world.db, world.heap.id).await?;

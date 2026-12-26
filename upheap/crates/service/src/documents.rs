@@ -291,7 +291,7 @@ impl Services {
         principal: Principal,
         item_id: ItemId,
         bytes: Vec<u8>,
-    ) -> Result<(ImageAddress, ImageType), ServiceError> {
+    ) -> Result<ImageAddress, ServiceError> {
         let image_type = ImageType::sniff(&bytes).ok_or(ValidationError::UnsupportedImage)?;
         let address = ImageAddress::from_bytes(&bytes);
         let txn = self.db.begin().await.map_err(StoreError::from)?;
@@ -320,7 +320,7 @@ impl Services {
         store::documents::insert_image(&txn, self.new_id(now), item_id, &address, image_type, bytes, now).await?;
         txn.commit().await.map_err(StoreError::from)?;
         tracing::info!(item_id = %item_id, user_id = %principal.user_id, image = address.sha(), "document image uploaded");
-        Ok((address, image_type))
+        Ok(address)
     }
 
     /// The type and bytes of the image of the item with hash `sha`. [`ServiceError::NotFound`] if the item has no
@@ -536,7 +536,8 @@ mod tests {
 
     use super::*;
     use crate::diff_budget::READ_DIFF_BUDGET;
-    use crate::diff_budget::costly::{SLACK, random_words, reordered_pair};
+    use crate::diff_budget::costly::SLACK;
+    use grove_testing::{random_words, reordered_pair};
 
     fn paragraph(key: String, text: String) -> BlockSide {
         BlockSide {

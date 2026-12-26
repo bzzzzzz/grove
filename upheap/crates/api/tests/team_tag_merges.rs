@@ -5,7 +5,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, history_actions, names};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -113,24 +113,10 @@ impl World {
     }
 }
 
-fn names<'a>(list: &'a Value, field: &str) -> Vec<&'a str> {
-    list[field]
-        .as_array()
-        .map(|tags| tags.iter().filter_map(|t| t["name"].as_str()).collect())
-        .unwrap_or_default()
-}
-
 fn tag_ids(item: &Value) -> Vec<&str> {
     item["tags"]
         .as_array()
         .map(|tags| tags.iter().filter_map(|t| t["id"].as_str()).collect())
-        .unwrap_or_default()
-}
-
-fn actions(history: &Value) -> Vec<&str> {
-    history["entries"]
-        .as_array()
-        .map(|entries| entries.iter().filter_map(|e| e["action"].as_str()).collect())
         .unwrap_or_default()
 }
 
@@ -287,7 +273,7 @@ async fn a_closed_item_is_merged_and_its_history_says_so() -> Result<()> {
     expect_that!(made.status, eq(StatusCode::CREATED));
     expect_that!(tag_ids(&closed), elements_are![eq(&id(&made.body))]);
     expect_that!(
-        actions(&history),
+        history_actions(&history),
         elements_are![eq(&"tag_merged"), eq(&"item_updated"), eq(&"item_created")]
     );
     let merged = &history["entries"][0];
@@ -308,7 +294,7 @@ async fn a_closed_item_is_merged_and_its_history_says_so() -> Result<()> {
             &json!({ "field": "tags", "label": "Tags", "before": null, "after": "billing", "text_diff": null })
         ))
     );
-    expect_that!(actions(&team_activity.body), contains(eq(&"tag_merged")));
+    expect_that!(history_actions(&team_activity.body), contains(eq(&"tag_merged")));
     expect_that!(moved.status, eq(StatusCode::OK));
     let moved = w.read_item(&mover).await?;
     let mut expected = vec![id(&team_infra), infra_b.as_str()];
@@ -565,7 +551,7 @@ async fn a_member_reads_a_team_tags_history_with_its_merge_naming_the_heap_tags(
     expect_that!(renamed.status, eq(StatusCode::OK));
     expect_that!(history.status, eq(StatusCode::OK));
     expect_that!(
-        actions(&history.body),
+        history_actions(&history.body),
         elements_are![
             eq(&"tag_merged"),
             eq(&"tag_updated"),

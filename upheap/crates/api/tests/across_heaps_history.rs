@@ -117,7 +117,7 @@ async fn closed_items_of_every_heap_come_most_recently_closed_first_each_with_it
 #[tokio::test]
 async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
+    let app = TestApp::start_with_page_size(2).await?;
     let (session, personal) = app.register("ada@example.test").await?;
     let (_, shared) = app.shared_heap(&session).await?;
     for (heap, title) in [(&personal, "One"), (&shared, "Two"), (&personal, "Three")] {
@@ -125,14 +125,9 @@ async fn closed_items_page_by_cursor_across_heaps() -> Result<()> {
     }
 
     // Act
-    let first = get(&app, &session, "/api/v1/me/items/closed?limit=2").await?;
+    let first = get(&app, &session, "/api/v1/me/items/closed").await?;
     let cursor = first["next_cursor"].as_str().context("no cursor")?;
-    let second = get(
-        &app,
-        &session,
-        &format!("/api/v1/me/items/closed?limit=2&cursor={cursor}"),
-    )
-    .await?;
+    let second = get(&app, &session, &format!("/api/v1/me/items/closed?cursor={cursor}")).await?;
     let bad = app
         .send(Method::GET, "/api/v1/me/items/closed?cursor=nope", Some(&session), None)
         .await?;
@@ -202,7 +197,7 @@ async fn a_team_the_caller_is_not_in_is_not_found() -> Result<()> {
 #[tokio::test]
 async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> Result<()> {
     // Arrange
-    let app = TestApp::start().await?;
+    let app = TestApp::start_with_page_size(2).await?;
     let (session, personal) = app.register("ada@example.test").await?;
     let (_, shared) = app.shared_heap(&session).await?;
     app.clock.advance(domain::Duration::from_minutes(1));
@@ -211,23 +206,22 @@ async fn history_of_every_heap_comes_newest_first_each_entry_with_its_heap() -> 
     closed_item(&app, &session, &shared, "Plan the launch").await?;
 
     // Act
-    let all = get(&app, &session, "/api/v1/me/audit?limit=2").await?;
+    let all = get(&app, &session, "/api/v1/me/audit").await?;
     let cursor = all["next_cursor"].as_str().context("no cursor")?;
-    let next = get(&app, &session, &format!("/api/v1/me/audit?limit=1&cursor={cursor}")).await?;
+    let next = get(&app, &session, &format!("/api/v1/me/audit?cursor={cursor}")).await?;
     let scoped = get(&app, &session, "/api/v1/me/audit?team=shared").await?;
     let own = get(&app, &session, &format!("{}/audit", app.heap_url(&shared).await?)).await?;
 
     // Assert
     let entry = |heap: &str, action: &str, label: &str| (heap.to_owned(), action.to_owned(), label.to_owned());
-    expect_that!(
-        history_rows(&all),
-        eq(&vec![
-            entry("Shared", "item_updated", "Plan the launch"),
-            entry("Shared", "item_created", "Plan the launch"),
-        ])
-    );
-    expect_that!(history_rows(&next).len(), eq(1));
-    expect_that!(history_rows(&next)[0].2.as_str(), eq("Rotate the certs"));
+    let first_page = history_rows(&all);
+    expect_that!(first_page.len(), eq(4));
+    expect_that!(first_page[0], eq(&entry("Shared", "item_updated", "Plan the launch")));
+    expect_that!(first_page[1], eq(&entry("Shared", "item_created", "Plan the launch")));
+    expect_that!(first_page[2].2.as_str(), eq("Rotate the certs"));
+    let second_page = history_rows(&next);
+    expect_that!(second_page, not(is_empty()));
+    expect_that!(second_page.iter().any(|row| first_page.contains(row)), eq(false));
     // With a team, the entries are its heaps' own, each as the heap's history gives it.
     let scoped_entries: Vec<&Value> = scoped["entries"]
         .as_array()

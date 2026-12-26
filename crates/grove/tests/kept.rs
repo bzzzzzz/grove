@@ -1,7 +1,7 @@
 //! The graphs `grove serve` keeps: a command asked of it says what one that reads the folder itself says.
 
 use googletest::prelude::*;
-use grove_testing::{Running, make_executable};
+use grove_testing::{Running, make_executable, write_file};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -39,9 +39,7 @@ impl Home {
     }
 
     fn write(&self, path: &str, content: &str) {
-        let path = self.path(path);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
-        fs::write(path, content).expect("a file");
+        write_file(&self.path(path), content);
     }
 
     fn command(&self, args: &[&str]) -> Command {

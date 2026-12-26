@@ -25,9 +25,6 @@ pub enum ValidationError {
     WeightOutOfRange { max: u16 },
     #[error("priority must be from {min} to {max}")]
     PriorityOutOfRange { min: u8, max: u8 },
-    /// A change of a heap's tag links names a tag to link and to unlink.
-    #[error("a tag may not be both linked and unlinked")]
-    TagLinkedAndUnlinked,
     /// A heap's links name the same link more than once.
     #[error("each link name may be listed once")]
     DuplicateLinkName,
@@ -108,8 +105,6 @@ pub enum Field {
     Name,
     /// A tag's colour.
     Color,
-    /// An option of a custom parameter.
-    Label,
     Username,
     /// A team's or heap's slug.
     Slug,
@@ -201,7 +196,6 @@ impl Field {
             Self::DisplayName => "display_name",
             Self::Name => "name",
             Self::Color => "color",
-            Self::Label => "label",
             Self::Username => "username",
             Self::Slug => "slug",
             Self::Email => "email",

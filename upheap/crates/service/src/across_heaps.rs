@@ -10,7 +10,7 @@ use domain::list_view::{Group, ListView};
 use domain::team::Team;
 use domain::{TeamId, Timestamp};
 
-use crate::items::{ClosedCursor, ItemView, MAX_CLOSED_PAGE, RankedEntry, RankedList, finish_group};
+use crate::items::{ClosedCursor, ItemView, RankedEntry, RankedList, finish_group};
 use crate::{Principal, ServiceError, Services};
 
 /// Most rows [`Services::list_ranked_across_heaps`] returns, in all groups together. A person has tens to a few
@@ -120,14 +120,13 @@ impl Services {
         principal: Principal,
         team: Option<TeamId>,
         after: Option<ClosedCursor>,
-        limit: u64,
     ) -> Result<AcrossHeapsClosedPage, ServiceError> {
         let mut viewable = self.list_viewable_heaps(principal).await?;
         if let Some(team) = team {
             viewable.retain(|viewable| viewable.team.id == team);
         }
         let heap_ids: Vec<_> = viewable.iter().map(|viewable| viewable.heap.id).collect();
-        let limit = limit.clamp(1, MAX_CLOSED_PAGE);
+        let limit = self.page_size;
         // One extra row tells whether another page follows.
         let mut items = store::items::list_closed_items_of_heaps(&self.db, &heap_ids, after, limit + 1).await?;
         let has_more = items.len() as u64 > limit;

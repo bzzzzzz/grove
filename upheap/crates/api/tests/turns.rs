@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, allowed_actions};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -24,14 +24,10 @@ async fn add(app: &TestApp, session: &str, heap: &str, title: &str) -> Result<St
     Ok(item["key"].as_str().context("no key")?.to_owned())
 }
 
-async fn item_path(app: &TestApp, heap: &str, key: &str) -> Result<String> {
-    Ok(format!("{}/items/{key}", app.heap_url(heap).await?))
-}
-
 async fn send(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
     app.send(
         Method::POST,
-        &format!("{}/turn", item_path(app, heap, key).await?),
+        &format!("{}/turn", app.item_path(heap, key).await?),
         Some(session),
         Some(body),
     )
@@ -41,18 +37,11 @@ async fn send(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) 
 async fn take_back(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<TestResponse> {
     app.send(
         Method::DELETE,
-        &format!("{}/turn", item_path(app, heap, key).await?),
+        &format!("{}/turn", app.item_path(heap, key).await?),
         Some(session),
         None,
     )
     .await
-}
-
-async fn get(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
-    let fetched = app
-        .send(Method::GET, &item_path(app, heap, key).await?, Some(session), None)
-        .await?;
-    Ok(fetched.body)
 }
 
 /// The row of the item with `key` in the heap's list.
@@ -75,8 +64,8 @@ async fn listed(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<V
 }
 
 async fn patch_item(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
-    let path = item_path(app, heap, key).await?;
-    let version = get(app, session, heap, key).await?["version"].clone();
+    let path = app.item_path(heap, key).await?;
+    let version = app.get_item(session, heap, key).await?["version"].clone();
     app.patch(session, &path, &version, body).await
 }
 
@@ -89,13 +78,6 @@ async fn audit_actions(app: &TestApp, item: &Value) -> Result<Vec<String>> {
         .into_iter()
         .map(|(action, _)| action)
         .collect())
-}
-
-fn actions(value: &Value) -> Vec<&str> {
-    value["allowed_actions"]
-        .as_array()
-        .map(|actions| actions.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
 }
 
 /// Turns the heap's `agents_prepare` setting to `on` as the heap's admin and returns the response.
@@ -116,7 +98,7 @@ async fn set_prepare(app: &TestApp, session: &str, heap: &str, on: bool) -> Resu
 async fn sending_opens_a_turn_and_leaves_the_items_version_alone() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let before = get(&app, &session, &heap, &key).await?;
+    let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
     let sent = send(
@@ -127,7 +109,7 @@ async fn sending_opens_a_turn_and_leaves_the_items_version_alone() -> Result<()>
         json!({ "reach": "all_the_way", "line": "  Use the new CA.  " }),
     )
     .await?;
-    let read = get(&app, &session, &heap, &key).await?;
+    let read = app.get_item(&session, &heap, &key).await?;
     let entries = app.audit_entries(before["id"].as_str().context("no id")?).await?;
 
     // Assert
@@ -147,11 +129,11 @@ async fn sending_opens_a_turn_and_leaves_the_items_version_alone() -> Result<()>
     expect_that!(sent.body["with_agent"], eq(&json!(true)));
     expect_that!(sent.body["version"], eq(&before["version"]));
     expect_that!(sent.body["waits_for_you"], eq(&json!(false)));
-    expect_that!(actions(&sent.body), contains(eq(&"take_back")));
-    expect_that!(actions(&sent.body), not(contains(eq(&"send_to_agent"))));
+    expect_that!(allowed_actions(&sent.body), contains(eq(&"take_back")));
+    expect_that!(allowed_actions(&sent.body), not(contains(eq(&"send_to_agent"))));
     expect_that!(before["turn"], eq(&Value::Null));
     expect_that!(before["with_agent"], eq(&json!(false)));
-    expect_that!(actions(&before), contains(eq(&"send_to_agent")));
+    expect_that!(allowed_actions(&before), contains(eq(&"send_to_agent")));
     expect_that!(read["turn"], eq(&sent.body["turn"]));
     let last = entries.last().context("no entries")?;
     expect_that!(last.0, eq("turn_opened"));
@@ -176,7 +158,7 @@ async fn an_item_an_agent_has_cannot_be_sent_again() -> Result<()> {
 
     // Act
     let again = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
-    let read = get(&app, &session, &heap, &key).await?;
+    let read = app.get_item(&session, &heap, &key).await?;
 
     // Assert
     expect_that!(again.status, eq(StatusCode::CONFLICT));
@@ -262,7 +244,7 @@ async fn taking_back_ends_the_turn_and_a_second_take_back_is_a_no_op() -> Result
     // Arrange
     let (app, session, heap, key) = note().await?;
     send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
-    let before = get(&app, &session, &heap, &key).await?;
+    let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
     let taken = take_back(&app, &session, &heap, &key).await?;
@@ -274,7 +256,7 @@ async fn taking_back_ends_the_turn_and_a_second_take_back_is_a_no_op() -> Result
     expect_that!(taken.body["turn"], eq(&Value::Null));
     expect_that!(taken.body["with_agent"], eq(&json!(false)));
     expect_that!(taken.body["version"], eq(&before["version"]));
-    expect_that!(actions(&taken.body), contains(eq(&"send_to_agent")));
+    expect_that!(allowed_actions(&taken.body), contains(eq(&"send_to_agent")));
     expect_that!(again.status, eq(StatusCode::OK));
     expect_that!(again.body, eq(&taken.body));
     let kinds: Vec<&str> = entries.iter().map(|(action, _)| action.as_str()).collect();
@@ -291,7 +273,7 @@ async fn taking_back_ends_the_turn_and_a_second_take_back_is_a_no_op() -> Result
 async fn starting_and_closing_take_the_turn_back_but_blocking_and_editing_do_not() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let id = get(&app, &session, &heap, &key).await?["id"]
+    let id = app.get_item(&session, &heap, &key).await?["id"]
         .as_str()
         .context("no id")?
         .to_owned();
@@ -349,7 +331,7 @@ async fn reopening_finds_no_turn() -> Result<()> {
     expect_that!(reopened.status, eq(StatusCode::OK));
     expect_that!(reopened.body["turn"], eq(&Value::Null));
     expect_that!(reopened.body["with_agent"], eq(&json!(false)));
-    expect_that!(actions(&reopened.body), contains(eq(&"send_to_agent")));
+    expect_that!(allowed_actions(&reopened.body), contains(eq(&"send_to_agent")));
     Ok(())
 }
 
@@ -367,7 +349,7 @@ async fn a_task_added_in_a_prepare_heap_gets_a_turn_to_define_it() -> Result<()>
         .new_item(&admin, &heap, json!({ "title": "Rotate the certs", "kind": "task" }))
         .await?;
     let key = created["key"].as_str().context("no key")?;
-    let prepared = get(&app, &admin, &heap, key).await?;
+    let prepared = app.get_item(&admin, &heap, key).await?;
 
     // Assert
     expect_that!(prepared["kind"], eq(&json!("task")));
@@ -410,7 +392,9 @@ async fn a_note_added_with_a_send_has_its_turn_in_the_same_request() -> Result<(
             json!({ "title": "Rotate the certs", "send": { "reach": "one", "line": "  Use the new CA.  " } }),
         )
         .await?;
-    let read = get(&app, &session, &heap, created["key"].as_str().context("no key")?).await?;
+    let read = app
+        .get_item(&session, &heap, created["key"].as_str().context("no key")?)
+        .await?;
     let entries = audit_actions(&app, &created).await?;
 
     // Assert
@@ -420,7 +404,7 @@ async fn a_note_added_with_a_send_has_its_turn_in_the_same_request() -> Result<(
     expect_that!(created["turn"]["line"], eq(&json!("Use the new CA.")));
     expect_that!(created["turn"]["opened_by"]["display_name"], eq(&json!("Tester")));
     expect_that!(created["with_agent"], eq(&json!(true)));
-    expect_that!(actions(&created), contains(eq(&"take_back")));
+    expect_that!(allowed_actions(&created), contains(eq(&"take_back")));
     expect_that!(read["turn"], eq(&created["turn"]));
     expect_that!(entries, eq(&vec!["item_created".to_owned(), "turn_opened".to_owned()]));
     Ok(())
@@ -589,7 +573,7 @@ async fn archiving_a_heap_takes_back_every_open_turn() -> Result<()> {
     let third = add(&app, &session, &heap, "Third").await?;
     send(&app, &session, &heap, &first, json!({ "reach": "one" })).await?;
     send(&app, &session, &heap, &second, json!({ "reach": "all_the_way" })).await?;
-    let second_id = get(&app, &session, &heap, &second).await?["id"]
+    let second_id = app.get_item(&session, &heap, &second).await?["id"]
         .as_str()
         .context("no id")?
         .to_owned();
@@ -611,9 +595,9 @@ async fn archiving_a_heap_takes_back_every_open_turn() -> Result<()> {
             None,
         )
         .await?;
-    let first_read = get(&app, &session, &heap, &first).await?;
-    let second_read = get(&app, &session, &heap, &second).await?;
-    let third_read = get(&app, &session, &heap, &third).await?;
+    let first_read = app.get_item(&session, &heap, &first).await?;
+    let second_read = app.get_item(&session, &heap, &second).await?;
+    let third_read = app.get_item(&session, &heap, &third).await?;
     let entries = app.audit_entries(&second_id).await?;
 
     // Assert
@@ -663,7 +647,7 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
     send(&app, &session, &heap, &waiting, json!({ "reach": "one" })).await?;
     app.send(
         Method::POST,
-        &format!("{}/questions", item_path(&app, &heap, &waiting).await?),
+        &format!("{}/questions", app.item_path(&heap, &waiting).await?),
         Some(&session),
         Some(json!({ "kind": "question", "text": "Which CA?" })),
     )
@@ -689,13 +673,13 @@ async fn list_rows_carry_the_turn_and_a_waiting_row_is_not_with_an_agent() -> Re
     // Assert
     expect_that!(with_row["with_agent"], eq(&json!(true)));
     expect_that!(with_row["turn"]["goal"], eq(&json!("with_context")));
-    expect_that!(actions(&with_row), contains(eq(&"take_back")));
+    expect_that!(allowed_actions(&with_row), contains(eq(&"take_back")));
     expect_that!(waiting_row["waits_for_you"], eq(&json!(true)));
     expect_that!(waiting_row["with_agent"], eq(&json!(false)));
     expect_that!(waiting_row["turn"]["reach"], eq(&json!("one")));
     expect_that!(without_row["with_agent"], eq(&json!(false)));
     expect_that!(without_row["turn"], eq(&Value::Null));
-    expect_that!(actions(&without_row), contains(eq(&"send_to_agent")));
+    expect_that!(allowed_actions(&without_row), contains(eq(&"send_to_agent")));
     let closed_rows = closed_list.body["items"].as_array().context("no closed items")?;
     expect_that!(closed_rows[0]["turn"], eq(&Value::Null));
     expect_that!(closed_rows[0]["with_agent"], eq(&json!(false)));
@@ -756,7 +740,7 @@ async fn an_item_with_an_open_question_may_be_sent_and_stays_waiting() -> Result
     let (app, session, heap, key) = note().await?;
     app.send(
         Method::POST,
-        &format!("{}/questions", item_path(&app, &heap, &key).await?),
+        &format!("{}/questions", app.item_path(&heap, &key).await?),
         Some(&session),
         Some(json!({ "kind": "question", "text": "Which CA?" })),
     )
@@ -782,13 +766,13 @@ async fn a_blocked_item_is_sent_and_its_turn_waits_until_it_is_unblocked() -> Re
 
     // Act
     let sent = send(&app, &session, &heap, &key, json!({ "reach": "one" })).await?;
-    let read = get(&app, &session, &heap, &key).await?;
+    let read = app.get_item(&session, &heap, &key).await?;
     let audit = audit_actions(&app, &read).await?;
     patch_item(&app, &session, &heap, &key, json!({ "state": "open" })).await?;
-    let unblocked = get(&app, &session, &heap, &key).await?;
+    let unblocked = app.get_item(&session, &heap, &key).await?;
 
     // Assert
-    expect_that!(actions(&blocked.body), contains(eq(&"send_to_agent")));
+    expect_that!(allowed_actions(&blocked.body), contains(eq(&"send_to_agent")));
     expect_that!(sent.status, eq(StatusCode::CREATED));
     expect_that!(sent.body["agent_state"], eq(&json!("blocked")));
     expect_that!(sent.body["with_agent"], eq(&json!(true)));
@@ -830,7 +814,7 @@ async fn someone_outside_the_team_finds_nothing() -> Result<()> {
     // Arrange
     let (app, _session, heap, key) = note().await?;
     let (outsider, _) = app.register("eve@example.test").await?;
-    let path = format!("{}/turn", item_path(&app, &heap, &key).await?);
+    let path = format!("{}/turn", app.item_path(&heap, &key).await?);
 
     // Act
     let sent = app
@@ -866,8 +850,8 @@ async fn an_item_lists_the_goals_it_may_be_sent_to() -> Result<()> {
         .await?;
 
     // Act
-    let note = get(&app, &session, &heap, &note_key).await?;
-    let task = get(&app, &session, &heap, &task).await?;
+    let note = app.get_item(&session, &heap, &note_key).await?;
+    let task = app.get_item(&session, &heap, &task).await?;
 
     // Assert
     expect_that!(note["goal_choices"], eq(&json!(["with_context", "defined"])));
@@ -881,7 +865,7 @@ async fn an_item_lists_the_goals_it_may_be_sent_to() -> Result<()> {
 async fn a_note_as_written_may_be_sent_straight_to_defined_in_one_turn() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let before = get(&app, &session, &heap, &key).await?;
+    let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
     let sent = send(

@@ -1,6 +1,6 @@
 //! What is elsewhere is named with its server: a graph `home:Life`, an extension `classify@home`.
 
-/// Whether this can be the name of a server, an extension or a device, and nothing more, such as a path.
+/// Whether this can be the name of a server, an extension, a secret or a device, and nothing more, such as a path.
 pub fn is_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')

@@ -187,8 +187,6 @@ pub struct DocumentVersionSummaryDto {
 pub struct DocumentImageDto {
     /// What a document's Markdown names it by: `image:` and the SHA-256 of its bytes, in 64 lowercase hex characters.
     pub address: String,
-    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
-    pub content_type: String,
 }
 
 /// One version of a document, in full.

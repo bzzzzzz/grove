@@ -4,47 +4,18 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, allowed_actions, note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-/// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
-async fn note() -> Result<(TestApp, String, String, String)> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let item = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let key = item["key"].as_str().context("no key")?.to_owned();
-    Ok((app, session, heap, key))
-}
-
-async fn item_path(app: &TestApp, heap: &str, key: &str) -> Result<String> {
-    Ok(format!("{}/items/{key}", app.heap_url(heap).await?))
-}
 
 async fn comment(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
     app.send(
         Method::POST,
-        &format!("{}/comments", item_path(app, heap, key).await?),
+        &format!("{}/comments", app.item_path(heap, key).await?),
         Some(session),
         Some(body),
     )
     .await
-}
-
-async fn get(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
-    let fetched = app
-        .send(Method::GET, &item_path(app, heap, key).await?, Some(session), None)
-        .await?;
-    Ok(fetched.body)
-}
-
-fn actions(value: &Value) -> Vec<&str> {
-    value["allowed_actions"]
-        .as_array()
-        .map(|actions| actions.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
 }
 
 #[gtest]
@@ -52,7 +23,7 @@ fn actions(value: &Value) -> Vec<&str> {
 async fn comments_are_numbered_in_order_and_leave_the_items_version_alone() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let before = get(&app, &session, &heap, &key).await?;
+    let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
     let first = comment(
@@ -65,7 +36,7 @@ async fn comments_are_numbered_in_order_and_leave_the_items_version_alone() -> R
     .await?;
     app.clock.advance(domain::Duration::from_days(2));
     let second = comment(&app, &session, &heap, &key, json!({ "body": "Done." })).await?;
-    let after = get(&app, &session, &heap, &key).await?;
+    let after = app.get_item(&session, &heap, &key).await?;
 
     // Assert
     expect_that!(first.status, eq(StatusCode::CREATED));
@@ -96,11 +67,11 @@ async fn comments_are_numbered_in_order_and_leave_the_items_version_alone() -> R
 async fn a_closed_item_takes_a_comment_and_offers_it() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let item = get(&app, &session, &heap, &key).await?;
+    let item = app.get_item(&session, &heap, &key).await?;
     let closed = app
         .patch(
             &session,
-            &item_path(&app, &heap, &key).await?,
+            &app.item_path(&heap, &key).await?,
             &item["version"],
             json!({ "state": "done" }),
         )
@@ -114,7 +85,10 @@ async fn a_closed_item_takes_a_comment_and_offers_it() -> Result<()> {
     expect_that!(added.status, eq(StatusCode::CREATED));
     expect_that!(added.body["state"], eq(&json!("done")));
     expect_that!(added.body["comments"][0]["body"], eq(&json!("Rotated on Friday.")));
-    expect_that!(actions(&added.body), elements_are![eq(&"reopen"), eq(&"comment")]);
+    expect_that!(
+        allowed_actions(&added.body),
+        elements_are![eq(&"reopen"), eq(&"comment")]
+    );
     Ok(())
 }
 
@@ -125,10 +99,10 @@ async fn an_open_item_offers_the_comment_action() -> Result<()> {
     let (app, session, heap, key) = note().await?;
 
     // Act
-    let item = get(&app, &session, &heap, &key).await?;
+    let item = app.get_item(&session, &heap, &key).await?;
 
     // Assert
-    expect_that!(actions(&item), contains(eq(&"comment")));
+    expect_that!(allowed_actions(&item), contains(eq(&"comment")));
     Ok(())
 }
 
@@ -141,12 +115,12 @@ async fn a_comment_in_an_archived_heap_is_refused() -> Result<()> {
 
     // Act
     let refused = comment(&app, &session, &heap, &key, json!({ "body": "Too late" })).await?;
-    let item = get(&app, &session, &heap, &key).await?;
+    let item = app.get_item(&session, &heap, &key).await?;
 
     // Assert
     expect_that!(refused.status, eq(StatusCode::CONFLICT));
     expect_that!(refused.body["code"], eq(&json!("heap_archived")));
-    expect_that!(actions(&item), not(contains(eq(&"comment"))));
+    expect_that!(allowed_actions(&item), not(contains(eq(&"comment"))));
     Ok(())
 }
 
@@ -199,7 +173,7 @@ async fn an_item_has_at_most_two_hundred_comments() -> Result<()> {
 
     // Act
     let one_more = comment(&app, &session, &heap, &key, json!({ "body": "One more" })).await?;
-    let item = get(&app, &session, &heap, &key).await?;
+    let item = app.get_item(&session, &heap, &key).await?;
 
     // Assert
     expect_that!(one_more.status, eq(StatusCode::CONFLICT));
@@ -240,7 +214,7 @@ async fn list_rows_carry_no_comments() -> Result<()> {
 async fn an_items_history_says_who_commented_and_what() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let item = get(&app, &session, &heap, &key).await?;
+    let item = app.get_item(&session, &heap, &key).await?;
     let id = item["id"].as_str().context("no id")?;
     app.clock.advance(domain::Duration::from_millis(1));
     comment(&app, &session, &heap, &key, json!({ "body": "Use the internal CA." })).await?;
@@ -282,7 +256,7 @@ async fn a_comment_written_in_a_run_names_the_run_and_a_persons_names_none() -> 
     // Arrange: the note is sent to an agent, and a run claims it.
     let (app, session, heap, key) = note().await?;
     app.accept_heap(&session, &heap).await?;
-    let path = item_path(&app, &heap, &key).await?;
+    let path = app.item_path(&heap, &key).await?;
     let sent = app
         .send(
             Method::POST,
@@ -326,7 +300,7 @@ async fn a_comment_written_in_a_run_names_the_run_and_a_persons_names_none() -> 
     // Assert
     assert_that!(by_agent.status, eq(StatusCode::CREATED));
     assert_that!(by_person.status, eq(StatusCode::CREATED));
-    let read = get(&app, &session, &heap, &key).await?;
+    let read = app.get_item(&session, &heap, &key).await?;
     expect_that!(read["comments"][0]["run_id"], eq(&run));
     expect_that!(read["comments"][1]["run_id"], eq(&Value::Null));
     Ok(())

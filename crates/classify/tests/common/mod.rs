@@ -3,7 +3,7 @@
 // Each test file uses a part of it.
 #![allow(dead_code)]
 
-use grove_testing::make_executable;
+use grove_testing::{make_executable, write_file};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -63,9 +63,7 @@ impl Setup {
     }
 
     pub fn write(&self, path: &str, content: &str) {
-        let path = self.path(path);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
-        fs::write(path, content).expect("a file");
+        write_file(&self.path(path), content);
     }
 
     /// Writes a script that can be run.

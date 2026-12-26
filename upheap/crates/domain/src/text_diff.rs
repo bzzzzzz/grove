@@ -179,6 +179,7 @@ fn is_blank(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
+    use grove_testing::{random_words, reordered_pair};
     use proptest::prelude::*;
     use std::time::Duration;
 
@@ -347,26 +348,6 @@ mod tests {
     fn a_rewrite_with_the_same_words_in_another_order_is_still_judged_by_the_diff() {
         // Every word is shared, so the count lets it through, but the diff keeps only two of six.
         expect_that!(diff_of("a b c d e f", "f e d c b a"), none());
-    }
-
-    /// `count` one-letter words, from a fixed linear congruential sequence: they read as random, but every run is the
-    /// same. 10,000 is the most a 20,000-character text holds.
-    fn random_words(count: usize) -> Vec<String> {
-        let mut state: u32 = 1;
-        (0..count)
-            .map(|_| {
-                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                let letter = u8::try_from((state >> 16) % 26).unwrap_or(0);
-                char::from(b'a' + letter).to_string()
-            })
-            .collect()
-    }
-
-    /// The words, and the same words with the last `reversed` of them in reverse order.
-    fn reordered_pair(words: &[String], reversed: usize) -> (String, String) {
-        let (kept, tail) = words.split_at(words.len() - reversed);
-        let after: Vec<&str> = kept.iter().chain(tail.iter().rev()).map(String::as_str).collect();
-        (words.join(" "), after.join(" "))
     }
 
     #[gtest]

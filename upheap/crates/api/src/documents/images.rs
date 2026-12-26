@@ -54,7 +54,7 @@ async fn upload_image(
     if bytes.len() > limit {
         return Err(ApiError::ImageTooLarge);
     }
-    let (address, image_type) = state
+    let address = state
         .services
         .upload_document_image(path.principal, path.item_id, bytes.into())
         .await?;
@@ -62,7 +62,6 @@ async fn upload_image(
         StatusCode::CREATED,
         Json(DocumentImageDto {
             address: address.to_string(),
-            content_type: image_type.content_type().to_owned(),
         }),
     ))
 }

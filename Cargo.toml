@@ -84,7 +84,7 @@ rand = "0.9"
 # The CLI's HTTP client. rustls with ring, which sea-orm's driver already uses, and both the bundled and the system's
 # root certificates, so a self-hosted server with a private CA works.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots"] }
-sea-orm = { version = "2.0", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "with-json"] }
+sea-orm = { version = "2.0", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite"] }
 # Query strings; already in the tree through axum and reqwest.
 serde_urlencoded = "0.7"
 # Word diffs of edited texts in history.

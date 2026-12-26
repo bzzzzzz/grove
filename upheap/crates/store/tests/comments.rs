@@ -1,86 +1,13 @@
 //! Comment storage: the round trip, the order and the long text.
 
-use std::collections::BTreeSet;
+mod common;
 
 use anyhow::{Context as _, Result};
+use common::{at, item_in_new_database};
 use domain::comment::{Comment, CommentBody, CommentNumber};
-use domain::handle::{Handle, ItemKey};
-use domain::heap::{Heap, HeapPolicy};
-use domain::item::{Item, Kind, Need, NewItem, Title};
-use domain::team::Team;
-use domain::text::Name;
-use domain::user::{DisplayName, Email, User};
-use domain::validation::Field;
-use domain::{CommentId, HeapId, ItemId, TeamId, Timestamp, UserId, Version};
+use domain::{CommentId, ItemId, UserId};
 use googletest::prelude::*;
-use store::DatabaseConnection;
 use uuid::Uuid;
-
-fn now() -> Result<Timestamp> {
-    Timestamp::from_millis(0).context("in range")
-}
-
-async fn item_in_new_database() -> Result<(DatabaseConnection, ItemId, UserId)> {
-    let db = store::open().await?;
-    let user = User {
-        id: UserId::from_uuid(Uuid::now_v7()),
-        username: Handle::parse("sam", Field::Username)?,
-        email: Email::parse("sam@example.com")?,
-        display_name: DisplayName::parse("Sam")?,
-        created_at: now()?,
-        version: Version::INITIAL,
-    };
-    store::users::insert_user(&db, &user).await?;
-    let team = Team {
-        id: TeamId::from_uuid(Uuid::now_v7()),
-        slug: Handle::parse("team", Field::Slug)?,
-        name: Name::parse("Team")?,
-        personal_user: None,
-        created_at: now()?,
-        version: Version::INITIAL,
-    };
-    store::teams::insert_team(&db, &team).await?;
-    let heap = Heap {
-        id: HeapId::from_uuid(Uuid::now_v7()),
-        team_id: team.id,
-        slug: Handle::parse("heap", Field::Slug)?,
-        name: Name::parse("Heap")?,
-        policy: HeapPolicy::default(),
-        context: None,
-        links: Vec::new(),
-        tag_order: Vec::new(),
-        agents_prepare: false,
-        origin_id: None,
-        archived_at: None,
-        parent_id: None,
-        archived_with_id: None,
-        version: Version::INITIAL,
-    };
-    store::heaps::insert_heap(&db, &heap, now()?).await?;
-    let fields = NewItem {
-        kind: Kind::Note,
-        title: Title::parse("Rotate the certs")?,
-        description: None,
-        need: Need::Expected,
-        effort: None,
-        impact: None,
-        due: None,
-        arrives_at: None,
-        tags: BTreeSet::new(),
-        origin: None,
-        blocked_by: None,
-    };
-    let item = Item::new(
-        ItemId::from_uuid(Uuid::now_v7()),
-        heap.id,
-        ItemKey::parse("k3x9a")?,
-        fields,
-        user.id,
-        now()?,
-    );
-    store::items::insert_item(&db, &item).await?;
-    Ok((db, item.id, user.id))
-}
 
 fn comment(item_id: ItemId, author: UserId, number: u32, body: &str) -> Result<Comment> {
     Ok(Comment::new(
@@ -89,7 +16,7 @@ fn comment(item_id: ItemId, author: UserId, number: u32, body: &str) -> Result<C
         CommentNumber::new(number).context("positive")?,
         CommentBody::parse(body)?,
         author,
-        now()?,
+        at(0)?,
     ))
 }
 

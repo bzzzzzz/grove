@@ -4,7 +4,7 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{CSRF, TestApp, TestResponse};
+use common::{CSRF, TestApp, TestResponse, allowed_actions};
 use googletest::prelude::*;
 use serde_json::{Value, json};
 
@@ -85,13 +85,6 @@ fn step_version(item: &Value, number: u64) -> Value {
         .map_or(Value::Null, |step| step["version"].clone())
 }
 
-fn actions(value: &Value) -> Vec<&str> {
-    value["allowed_actions"]
-        .as_array()
-        .map(|actions| actions.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
-}
-
 #[gtest]
 #[tokio::test]
 async fn steps_are_numbered_in_the_order_they_were_added_and_leave_the_items_version_alone() -> Result<()> {
@@ -122,7 +115,7 @@ async fn steps_are_numbered_in_the_order_they_were_added_and_leave_the_items_ver
     expect_that!(second.body["steps"][1]["allowed_actions"], eq(&json!(["edit"])));
     expect_that!(second.body["step_progress"], eq(&json!({ "ticked": 0, "total": 2 })));
     expect_that!(second.body["version"], eq(&before["version"]));
-    expect_that!(actions(&second.body), contains(eq(&"add_step")));
+    expect_that!(allowed_actions(&second.body), contains(eq(&"add_step")));
     Ok(())
 }
 
@@ -432,7 +425,7 @@ async fn a_note_has_no_steps_and_does_not_offer_adding_one() -> Result<()> {
     expect_that!(refused.body["code"], eq(&json!("steps_need_task")));
     expect_that!(note["steps"], eq(&json!([])));
     expect_that!(note["step_progress"], eq(&Value::Null));
-    expect_that!(actions(&note), not(contains(eq(&"add_step"))));
+    expect_that!(allowed_actions(&note), not(contains(eq(&"add_step"))));
     Ok(())
 }
 
@@ -484,7 +477,7 @@ async fn a_closed_task_keeps_its_steps_read_only_until_it_is_reopened() -> Resul
 
     // Assert
     expect_that!(closed.body["steps"][0]["allowed_actions"], eq(&json!([])));
-    expect_that!(actions(&closed.body), not(contains(eq(&"add_step"))));
+    expect_that!(allowed_actions(&closed.body), not(contains(eq(&"add_step"))));
     expect_that!(adding.status, eq(StatusCode::CONFLICT));
     expect_that!(adding.body["code"], eq(&json!("item_closed")));
     expect_that!(editing.status, eq(StatusCode::CONFLICT));
@@ -730,10 +723,10 @@ async fn the_lists_carry_each_tasks_progress_but_not_its_steps() -> Result<()> {
     // Assert
     expect_that!(listed_task["steps"], eq(&Value::Null));
     expect_that!(listed_task["step_progress"], eq(&json!({ "ticked": 1, "total": 1 })));
-    expect_that!(actions(listed_task), contains(eq(&"add_step")));
+    expect_that!(allowed_actions(listed_task), contains(eq(&"add_step")));
     expect_that!(listed_note["steps"], eq(&Value::Null));
     expect_that!(listed_note["step_progress"], eq(&Value::Null));
-    expect_that!(actions(listed_note), not(contains(eq(&"add_step"))));
+    expect_that!(allowed_actions(listed_note), not(contains(eq(&"add_step"))));
 
     // Act: close the task and read the closed list.
     let fetched = get(&app, &session, &heap, &key).await?;
@@ -796,7 +789,7 @@ async fn an_archived_heap_refuses_step_writes() -> Result<()> {
     expect_that!(adding.body["code"], eq(&json!("heap_archived")));
     expect_that!(editing.body["code"], eq(&json!("heap_archived")));
     expect_that!(fetched["steps"][0]["allowed_actions"], eq(&json!([])));
-    expect_that!(actions(&fetched), not(contains(eq(&"add_step"))));
+    expect_that!(allowed_actions(&fetched), not(contains(eq(&"add_step"))));
     Ok(())
 }
 

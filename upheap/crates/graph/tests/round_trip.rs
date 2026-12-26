@@ -262,7 +262,7 @@ async fn count(db: &DatabaseConnection, table: &str) -> Result<i64> {
 #[tokio::test]
 async fn a_live_database_is_rebuilt_and_loses_what_pointed_at_what_the_graph_no_longer_has() -> Result<()> {
     // Arrange: the graph has the small database; the live one has also a team, a heap and an item the graph lacks,
-    // with a notification and an audit entry that point at them, and a session of a person the graph has.
+    // with a membership and an audit entry that point at them, and a session of a person the graph has.
     let (folder, grove) = new_graph()?;
     write_now(&grove, &small_database().await?).await?;
     let live = small_database().await?;
@@ -270,7 +270,7 @@ async fn a_live_database_is_rebuilt_and_loses_what_pointed_at_what_the_graph_no_
         "INSERT INTO teams (id, slug, name, created_at, version) VALUES ('t2', 'gone', 'Gone', 1000, 1)",
         "INSERT INTO heaps (id, team_id, slug, name, need_weight, age_weight, deadline_weight, value_weight, tags_weight, agents_prepare, created_at, version) VALUES ('h3', 't2', 'gone', 'Gone', 1, 1, 1, 1, 1, 0, 2000, 1)",
         "INSERT INTO items (id, heap_id, key, title, state, kind, stage, need, created_at, made_in_split, version) VALUES ('i3', 'h3', 'GONE-1', 'Gone', 'open', 'note', 'as_written', 'soon', 3000, 0, 1)",
-        "INSERT INTO notifications (id, user_id, kind, team_id, created_at) VALUES ('n1', 'u1', 'added_to_team', 't2', 3500)",
+        "INSERT INTO team_members (team_id, user_id, joined_at) VALUES ('t2', 'u1', 3500)",
         "INSERT INTO audit_log (id, team_id, heap_id, actor_user_id, action, entity_type, entity_id, diff, created_at) VALUES ('a1', 't2', 'h3', 'u1', 'item_created', 'item', 'i3', '{}', 3000)",
         "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ('s1', 'u1', 3000, 9000)",
     ];
@@ -285,7 +285,7 @@ async fn a_live_database_is_rebuilt_and_loses_what_pointed_at_what_the_graph_no_
 
     // Assert
     expect_that!(rows(&live).await?, eq(&rows(&small_database().await?).await?));
-    expect_that!(count(&live, "notifications").await?, eq(0));
+    expect_that!(count(&live, "team_members").await?, eq(1));
     expect_that!(count(&live, "audit_log").await?, eq(0));
     expect_that!(count(&live, "sessions").await?, eq(1));
     drop(folder);

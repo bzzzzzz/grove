@@ -1410,7 +1410,7 @@ impl World {
 
     /// A second session of the account's user.
     async fn sign_in(&self, account: &Account) -> Result<String> {
-        let id = user_id(&self.app, &account.session).await?;
+        let id = self.app.user_id(&account.session).await?;
         let grant = self
             .app
             .services
@@ -1774,11 +1774,6 @@ impl World {
         }
         response
     }
-}
-
-async fn user_id(app: &TestApp, session: &str) -> Result<String> {
-    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
-    Ok(me.body["user"]["id"].as_str().context("user has no id")?.to_owned())
 }
 
 #[gtest]

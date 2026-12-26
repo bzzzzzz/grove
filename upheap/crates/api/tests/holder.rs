@@ -23,8 +23,8 @@ async fn world() -> Result<World> {
     let (ada, _) = app.register("ada@example.test").await?;
     let (ben, _) = app.register("ben@example.test").await?;
     let (team, heap) = app.shared_heap(&ada).await?;
-    let ada_id = user_id(&app, &ada).await?;
-    let ben_id = user_id(&app, &ben).await?;
+    let ada_id = app.user_id(&ada).await?;
+    let ben_id = app.user_id(&ben).await?;
     app.add_member(&team, &ben_id).await?;
     for session in [&ada, &ben] {
         let accepted = app.accept_heap(session, &heap).await?;
@@ -38,11 +38,6 @@ async fn world() -> Result<World> {
         ben_id,
         heap,
     })
-}
-
-async fn user_id(app: &TestApp, session: &str) -> Result<String> {
-    let me = app.send(Method::GET, "/api/v1/me", Some(session), None).await?;
-    Ok(me.body["user"]["id"].as_str().context("no user id")?.to_owned())
 }
 
 impl World {

@@ -845,38 +845,18 @@ pub fn check_task_ask(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
 
     use googletest::prelude::*;
     use uuid::Uuid;
 
     use super::*;
-    use crate::HeapId;
-    use crate::handle::ItemKey;
-    use crate::item::{ItemState, Need, NewItem, Title};
+
+    use crate::fixtures::{item_of, new_note};
+
+    use crate::item::ItemState;
 
     fn sample_item(closed: bool) -> Item {
-        let fields = NewItem {
-            kind: Kind::Note,
-            title: Title::parse("Rotate the certs").expect("valid"),
-            description: None,
-            need: Need::Expected,
-            effort: None,
-            impact: None,
-            due: None,
-            arrives_at: None,
-            tags: BTreeSet::new(),
-            origin: None,
-            blocked_by: None,
-        };
-        let mut item = Item::new(
-            ItemId::from_uuid(Uuid::from_u128(3)),
-            HeapId::from_uuid(Uuid::from_u128(2)),
-            ItemKey::parse("k3x9a").expect("valid"),
-            fields,
-            UserId::from_uuid(Uuid::from_u128(10)),
-            Timestamp::EPOCH,
-        );
+        let mut item = item_of(new_note("Rotate the certs"));
         item.kind = Kind::Task;
         if closed {
             item.state = ItemState::Done {

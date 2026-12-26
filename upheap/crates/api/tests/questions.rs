@@ -4,29 +4,14 @@ mod common;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use common::{TestApp, TestResponse};
+use common::{TestApp, TestResponse, allowed_actions, note};
 use googletest::prelude::*;
 use serde_json::{Value, json};
-
-/// Registers a user and makes an open note in their heap. Returns the app, the session, the heap and the item's key.
-async fn note() -> Result<(TestApp, String, String, String)> {
-    let app = TestApp::start().await?;
-    let (session, heap) = app.register("ada@example.test").await?;
-    let item = app
-        .new_item(&session, &heap, json!({ "title": "Rotate the certs" }))
-        .await?;
-    let key = item["key"].as_str().context("no key")?.to_owned();
-    Ok((app, session, heap, key))
-}
-
-async fn item_path(app: &TestApp, heap: &str, key: &str) -> Result<String> {
-    Ok(format!("{}/items/{key}", app.heap_url(heap).await?))
-}
 
 async fn ask(app: &TestApp, session: &str, heap: &str, key: &str, body: Value) -> Result<TestResponse> {
     app.send(
         Method::POST,
-        &format!("{}/questions", item_path(app, heap, key).await?),
+        &format!("{}/questions", app.item_path(heap, key).await?),
         Some(session),
         Some(body),
     )
@@ -44,32 +29,18 @@ async fn reply(
 ) -> Result<TestResponse> {
     app.patch(
         session,
-        &format!("{}/questions/{number}", item_path(app, heap, key).await?),
+        &format!("{}/questions/{number}", app.item_path(heap, key).await?),
         version,
         body,
     )
     .await
 }
 
-async fn get(app: &TestApp, session: &str, heap: &str, key: &str) -> Result<Value> {
-    let fetched = app
-        .send(Method::GET, &item_path(app, heap, key).await?, Some(session), None)
-        .await?;
-    Ok(fetched.body)
-}
-
-fn actions(value: &Value) -> Vec<&str> {
-    value["allowed_actions"]
-        .as_array()
-        .map(|actions| actions.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
-}
-
 /// Closes the item and returns the response.
 async fn close(app: &TestApp, session: &str, heap: &str, key: &str, version: &Value) -> Result<TestResponse> {
     app.patch(
         session,
-        &item_path(app, heap, key).await?,
+        &app.item_path(heap, key).await?,
         version,
         json!({ "state": "done" }),
     )
@@ -81,7 +52,7 @@ async fn close(app: &TestApp, session: &str, heap: &str, key: &str, version: &Va
 async fn questions_are_numbered_in_order_and_leave_the_items_version_alone() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let before = get(&app, &session, &heap, &key).await?;
+    let before = app.get_item(&session, &heap, &key).await?;
 
     // Act
     let first = ask(
@@ -129,7 +100,7 @@ async fn questions_are_numbered_in_order_and_leave_the_items_version_alone() -> 
     expect_that!(request["choices"], eq(&json!(["Done", "Can't be done"])));
     expect_that!(request["details"], eq(&Value::Null));
     expect_that!(second.body["version"], eq(&before["version"]));
-    expect_that!(actions(&second.body), contains(eq(&"ask_question")));
+    expect_that!(allowed_actions(&second.body), contains(eq(&"ask_question")));
     expect_that!(before["questions"], eq(&json!([])));
     Ok(())
 }
@@ -176,8 +147,8 @@ async fn list_rows_carry_no_questions() -> Result<()> {
 async fn a_question_names_a_step_of_the_item_even_a_dropped_one() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let item = get(&app, &session, &heap, &key).await?;
-    let item_url = item_path(&app, &heap, &key).await?;
+    let item = app.get_item(&session, &heap, &key).await?;
+    let item_url = app.item_path(&heap, &key).await?;
     app.patch(&session, &item_url, &item["version"], json!({ "kind": "task" }))
         .await?;
     for title in ["One", "Two"] {
@@ -640,7 +611,7 @@ async fn a_stale_version_is_refused_and_so_is_a_reply_after_someone_elses() -> R
 async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_both_replies() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let id = get(&app, &session, &heap, &key).await?["id"]
+    let id = app.get_item(&session, &heap, &key).await?["id"]
         .as_str()
         .context("no id")?
         .to_owned();
@@ -675,7 +646,7 @@ async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_
         json!({ "reply": { "picked": [1], "comment": "Cheaper" } }),
     )
     .await?;
-    let item = get(&app, &session, &heap, &key).await?;
+    let item = app.get_item(&session, &heap, &key).await?;
     let history = app
         .send(
             Method::GET,
@@ -724,7 +695,7 @@ async fn an_answered_question_is_changed_with_its_version_and_the_history_keeps_
 async fn the_same_reply_changes_nothing_and_writes_no_history() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let id = get(&app, &session, &heap, &key).await?["id"]
+    let id = app.get_item(&session, &heap, &key).await?["id"]
         .as_str()
         .context("no id")?
         .to_owned();
@@ -860,7 +831,7 @@ async fn a_closed_item_takes_no_questions_and_reopening_does_not_bring_withdrawn
     let reopened = app
         .patch(
             &session,
-            &item_path(&app, &heap, &key).await?,
+            &app.item_path(&heap, &key).await?,
             &closed.body["version"],
             json!({ "state": "open" }),
         )
@@ -884,7 +855,7 @@ async fn a_closed_item_takes_no_questions_and_reopening_does_not_bring_withdrawn
     expect_that!(withdrawn["withdrawn_by"]["display_name"], eq(&json!("Tester")));
     expect_that!(withdrawn["withdrawn_at"].is_i64(), eq(true));
     expect_that!(withdrawn["allowed_actions"], eq(&json!([])));
-    expect_that!(actions(&closed.body), not(contains(eq(&"ask_question"))));
+    expect_that!(allowed_actions(&closed.body), not(contains(eq(&"ask_question"))));
     expect_that!(asking.status, eq(StatusCode::CONFLICT));
     expect_that!(asking.body["code"], eq(&json!("item_closed")));
     expect_that!(replying.status, eq(StatusCode::CONFLICT));
@@ -1002,7 +973,7 @@ async fn an_archived_heap_refuses_question_writes_and_offers_nothing() -> Result
         json!({ "reply": { "comment": "x" } }),
     )
     .await?;
-    let read = get(&app, &session, &heap, &key).await?;
+    let read = app.get_item(&session, &heap, &key).await?;
 
     // Assert
     expect_that!(asking.status, eq(StatusCode::CONFLICT));
@@ -1010,7 +981,7 @@ async fn an_archived_heap_refuses_question_writes_and_offers_nothing() -> Result
     expect_that!(replying.status, eq(StatusCode::CONFLICT));
     expect_that!(replying.body["code"], eq(&json!("heap_archived")));
     expect_that!(read["questions"][0]["allowed_actions"], eq(&json!([])));
-    expect_that!(actions(&read), not(contains(eq(&"ask_question"))));
+    expect_that!(allowed_actions(&read), not(contains(eq(&"ask_question"))));
     Ok(())
 }
 
@@ -1133,7 +1104,7 @@ async fn an_item_has_at_most_one_hundred_questions() -> Result<()> {
 async fn an_items_history_describes_the_questions_asked_and_answered() -> Result<()> {
     // Arrange
     let (app, session, heap, key) = note().await?;
-    let item = get(&app, &session, &heap, &key).await?;
+    let item = app.get_item(&session, &heap, &key).await?;
     let id = item["id"].as_str().context("no id")?;
     app.clock.advance(domain::Duration::from_millis(1));
     ask(

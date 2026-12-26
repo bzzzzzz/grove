@@ -1,6 +1,8 @@
 //! Request extractors and middleware: session cookie, bearer token, CSRF header, timezone, `If-Match`, and
 //! body/query/path wrappers whose rejections are problem responses.
 
+use std::time::Duration;
+
 use axum::extract::MatchedPath;
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::HeaderValue;
@@ -19,14 +21,10 @@ use service::ServiceError;
 use service::auth::{SessionToken, TokenSecret};
 use utoipa::IntoParams;
 
-use crate::CookieSettings;
 use crate::{ApiError, AppState};
 
 /// The session cookie's name over plain HTTP.
 pub(crate) const SESSION_COOKIE: &str = "heap_session";
-/// The session cookie's name when cookies are `Secure`. A browser takes a `__Host-` cookie only from this host, with
-/// `Path=/` and no `Domain`, so a sibling subdomain can't plant one that signs the person in to another account.
-const SECURE_SESSION_COOKIE: &str = "__Host-heap_session";
 pub(crate) const CSRF_HEADER: &str = "x-csrf-protection";
 pub(crate) const TIME_ZONE_HEADER: &str = "time-zone";
 /// The run an agent writes in, set by the CLI when `UPHEAP_RUN` is.
@@ -225,7 +223,7 @@ impl FromRequestParts<AppState> for SessionUser {
         if has_bearer_scheme(&parts.headers) {
             return Err(ServiceError::Unauthenticated.into());
         }
-        let session = session_token(&parts.headers, &state.cookies).ok_or(ServiceError::Unauthenticated)?;
+        let session = session_token(&parts.headers).ok_or(ServiceError::Unauthenticated)?;
         let principal = state.services.authenticate_session(&session).await?;
         tracing::Span::current().record("user_id", tracing::field::display(principal.user_id));
         Ok(Self(principal, session))
@@ -233,7 +231,7 @@ impl FromRequestParts<AppState> for SessionUser {
 }
 
 async fn session_principal(parts: &Parts, state: &AppState) -> Result<Principal, ApiError> {
-    let token = session_token(&parts.headers, &state.cookies).ok_or(ServiceError::Unauthenticated)?;
+    let token = session_token(&parts.headers).ok_or(ServiceError::Unauthenticated)?;
     Ok(state.services.authenticate_session(&token).await?)
 }
 
@@ -260,53 +258,32 @@ fn bearer_token(headers: &HeaderMap) -> Option<TokenSecret> {
     valid.then(|| TokenSecret::from_client(token.to_owned()))
 }
 
-/// The session token from the `Cookie` header, if there is one. When cookies are `Secure`, only the `__Host-` cookie
-/// counts: an unprefixed one could have been planted by a sibling subdomain.
-pub(crate) fn session_token(headers: &HeaderMap, settings: &CookieSettings) -> Option<SessionToken> {
-    let name = cookie_name(settings, SESSION_COOKIE, SECURE_SESSION_COOKIE);
-    cookie_value(headers, name).map(SessionToken::from_client)
-}
-
-/// The value of the cookie called `name` in the `Cookie` headers, if there is one.
-fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+/// The session token from the `Cookie` header, if there is one.
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<SessionToken> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(cookie, _)| *cookie == name)
-        .map(|(_, value)| value.to_owned())
+        .find(|(cookie, _)| *cookie == SESSION_COOKIE)
+        .map(|(_, value)| SessionToken::from_client(value.to_owned()))
 }
 
-/// The name a cookie goes by under `settings`: with the `__Host-` prefix when it is `Secure`.
-fn cookie_name(settings: &CookieSettings, plain: &'static str, secure: &'static str) -> &'static str {
-    if settings.secure { secure } else { plain }
-}
-
-/// A `Set-Cookie` value for the cookie `name`, at `Path=/` as the `__Host-` prefix needs.
-fn set_cookie(name: &str, value: &str, max_age: u64, settings: &CookieSettings) -> Option<HeaderValue> {
-    let secure = if settings.secure { "; Secure" } else { "" };
+/// A `Set-Cookie` value that stores `token` as the session cookie, for `max_age`. It isn't `Secure`, as the server is
+/// reached over plain HTTP, on this computer alone.
+pub fn session_cookie(token: &SessionToken, max_age: Duration) -> Option<HeaderValue> {
     HeaderValue::from_str(&format!(
-        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+        "{SESSION_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}",
+        token.expose(),
+        max_age.as_secs()
     ))
     .ok()
 }
 
-/// A `Set-Cookie` value that stores `token` as the session cookie.
-pub fn session_cookie(token: &SessionToken, settings: &CookieSettings) -> Option<HeaderValue> {
-    let name = cookie_name(settings, SESSION_COOKIE, SECURE_SESSION_COOKIE);
-    set_cookie(name, token.expose(), settings.max_age.as_secs(), settings)
-}
-
 /// The `Set-Cookie` value that removes the session cookie.
-pub(crate) fn clear_session_cookie(settings: &CookieSettings) -> HeaderValue {
-    if settings.secure {
-        HeaderValue::from_static("__Host-heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure")
-    } else {
-        HeaderValue::from_static("heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
-    }
-}
+pub(crate) const CLEAR_SESSION_COOKIE: HeaderValue =
+    HeaderValue::from_static("heap_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
 
 /// The `Time-Zone` request header, documented once.
 #[derive(IntoParams)]

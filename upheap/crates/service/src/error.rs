@@ -1,5 +1,4 @@
 use domain::comment::CommentError;
-use domain::handle::Handle;
 use domain::heap::{Heap, HeapParentError, MAX_TEAM_HEAPS};
 use domain::item::ItemError;
 use domain::item::MAX_HEAP_OPEN_ITEMS;
@@ -9,7 +8,6 @@ use domain::run::{NotReached, RunError};
 use domain::step::StepError;
 use domain::team::TeamError;
 use domain::turn::TurnError;
-use domain::validation::Field;
 use domain::{Duration, HeapId, ItemId, TagId, ValidationError, Version};
 use store::StoreError;
 
@@ -34,12 +32,10 @@ pub enum ServiceError {
     /// Too many diffs are running; try again.
     #[error("the server is busy; try again shortly")]
     Busy { retry_after: Duration },
-    #[error("an account with this email already exists")]
-    EmailTaken,
     /// Another user or team has the username or team slug, or another heap of the team has the heap slug. `hint` is
     /// a free one to offer instead, when the use case looked for one.
-    #[error("this {field} is taken")]
-    HandleTaken { field: Field, hint: Option<Handle> },
+    #[error("this slug is taken")]
+    HandleTaken,
     #[error("heap {heap_id} is archived")]
     HeapArchived { heap_id: HeapId },
     /// A send, or a request for changes, in a heap the sender's agent doesn't take work from.
@@ -171,9 +167,9 @@ pub enum ServiceError {
 }
 
 /// A duplicate-key failure on a write that sets a handle means another row has it.
-pub(crate) fn handle_taken_on_duplicate(err: StoreError, field: Field) -> ServiceError {
+pub(crate) fn handle_taken_on_duplicate(err: StoreError) -> ServiceError {
     match err {
-        StoreError::Duplicate(_) => ServiceError::HandleTaken { field, hint: None },
+        StoreError::Duplicate(_) => ServiceError::HandleTaken,
         other => ServiceError::Store(other),
     }
 }

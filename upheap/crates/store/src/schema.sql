@@ -8,21 +8,15 @@ CREATE TABLE users (
     display_name varchar(100) NOT NULL,
     created_at integer NOT NULL,
     version integer NOT NULL,
-    unconfirmed_since integer NULL,
-    operator_since integer NULL,
-    deactivated_at integer NULL,
-    last_sign_in_at integer NULL,
     default_heap_id char(36) NULL REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
     item_opening varchar(16) NOT NULL DEFAULT 'pane'
 );
-CREATE INDEX idx_users_unconfirmed_since ON users (unconfirmed_since);
 
 CREATE TABLE sessions (
     token_hash char(64) NOT NULL PRIMARY KEY,
     user_id char(36) NOT NULL,
     created_at integer NOT NULL,
     expires_at integer NOT NULL,
-    id_token text NULL,
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 );
 
@@ -118,7 +112,6 @@ CREATE TABLE audit_log (
     diff text NOT NULL,
     created_at integer NOT NULL,
     run_id char(36) NULL REFERENCES item_runs (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    source varchar(16) NULL,
     FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
     FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
     FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
@@ -287,7 +280,6 @@ CREATE TABLE personal_tokens (
     expires_at integer NULL,
     last_used_at integer NULL,
     revoked_at integer NULL,
-    revoke_reason varchar NULL,
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 );
 CREATE UNIQUE INDEX idx_personal_tokens_hash ON personal_tokens (token_hash);
@@ -413,16 +405,3 @@ CREATE TABLE agent_own_heaps (
     FOREIGN KEY (heap_id) REFERENCES heaps (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 );
 
-CREATE TABLE notifications (
-    id char(36) NOT NULL PRIMARY KEY,
-    user_id char(36) NOT NULL,
-    kind varchar(32) NOT NULL,
-    team_id char(36) NULL,
-    actor_id char(36) NULL,
-    created_at integer NOT NULL,
-    acknowledged_at integer NULL,
-    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    FOREIGN KEY (actor_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT
-);
-CREATE INDEX idx_notifications_user_acknowledged ON notifications (user_id, acknowledged_at);

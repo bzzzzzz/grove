@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 api-types.workspace = true
-axum = { workspace = true, features = ["form", "macros", "matched-path", "original-uri", "tower-log", "tracing"] }
+axum = { workspace = true, features = ["macros", "matched-path"] }
 domain.workspace = true
 grove-local = { workspace = true }
 http-body-util.workspace = true

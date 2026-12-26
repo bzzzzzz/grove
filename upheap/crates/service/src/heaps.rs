@@ -11,7 +11,6 @@ use domain::permission::allowed_heap_actions;
 use domain::run::{RunError, RunForbidden};
 use domain::text::{Context, Name};
 use domain::turn::TakeBackWhy;
-use domain::validation::Field;
 use domain::{HeapId, ItemId, TagId, TeamId, Timestamp, ValidationError, Version};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -136,7 +135,7 @@ impl Services {
         };
         store::heaps::insert_heap(&txn, &heap, now)
             .await
-            .map_err(|e| handle_taken_on_duplicate(e, Field::Slug))?;
+            .map_err(handle_taken_on_duplicate)?;
         let entry = self.heap_audit_entry(
             principal,
             &heap,
@@ -694,7 +693,7 @@ impl Services {
     ) -> Result<Heap, ServiceError> {
         let saved = store::heaps::update_heap(txn, heap, expected)
             .await
-            .map_err(|e| handle_taken_on_duplicate(e, Field::Slug))?
+            .map_err(handle_taken_on_duplicate)?
             .ok_or(ServiceError::VersionConflict {
                 expected,
                 current: expected.next(),
