@@ -95,7 +95,7 @@ function TokenRow({
       <div
         role="group"
         aria-label="Confirm revoke"
-        className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] bg-overdue-soft px-3.5 py-2.5 text-sm"
+        className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-overdue-soft px-3.5 py-2.5 text-sm"
       >
         <p className="min-w-0 flex-1 basis-60 break-words text-overdue-ink">
           <strong className="font-semibold">Revoke {name}?</strong> Anything using it stops working at once.
@@ -122,7 +122,7 @@ function TokenRow({
   } else {
     content = (
       <div className="flex flex-wrap items-center gap-3">
-        <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-sunken text-ink-soft">
+        <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg bg-sunken text-ink-soft">
           <KeyRound className="size-4" />
         </span>
         <div className="min-w-0 flex-1 basis-48">

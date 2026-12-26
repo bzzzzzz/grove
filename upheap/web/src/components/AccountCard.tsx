@@ -14,7 +14,7 @@ export function AccountCard({
   children: ReactNode;
 }) {
   return (
-    <section aria-labelledby={id} className="rounded-[14px] border border-line bg-surface p-5">
+    <section aria-labelledby={id} className="rounded-xl border border-line bg-surface p-5">
       <h2 id={id} ref={heading} tabIndex={heading && -1} className="text-base font-semibold">
         {title}
       </h2>

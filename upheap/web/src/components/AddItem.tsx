@@ -1,3 +1,5 @@
+import { fieldBoxClass } from "@grove/web-shared/ui/field";
+import { groupLabelClass } from "@grove/web-shared/ui/text";
 import { MAC, useWindowKeys } from "@grove/web-shared/keys";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Check, ChevronDown, Plus, X } from "lucide-react";
@@ -98,7 +100,7 @@ export function AddItem({
         onClick={() => setOpen(true)}
         disabled={disabled}
         aria-keyshortcuts="n"
-        className="inline-flex h-9 shrink-0 items-center gap-2 rounded-[10px] bg-ink px-3.5 text-sm font-semibold text-canvas outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 max-sm:hidden"
+        className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-ink px-3.5 text-sm font-semibold text-canvas outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 max-sm:hidden"
       >
         <Plus aria-hidden="true" className="size-4 shrink-0" strokeWidth={2.25} />
         Add item
@@ -563,7 +565,7 @@ export function AddItemDialog({
         onChange={(e) => set("description", e.target.value)}
         rows={2}
         placeholder="Optional"
-        className="rounded-lg border border-line bg-surface px-2.5 py-2 text-sm text-ink placeholder:text-muted"
+        className={`text-sm ${fieldBoxClass}`}
       />
     </label>
   );
@@ -651,7 +653,7 @@ export function AddItemDialog({
       isOpen
       isDismissable
       onOpenChange={(open) => !open && requestClose()}
-      className="fixed inset-x-0 top-0 bottom-(--keyboard-inset) z-30 flex items-end justify-center bg-black/40 pt-[max(env(safe-area-inset-top),1rem)] sm:bottom-0 sm:items-start sm:px-4 sm:pt-12 sm:pb-4"
+      className="fixed inset-x-0 top-0 bottom-(--keyboard-inset) z-30 flex items-end justify-center bg-scrim pt-[max(env(safe-area-inset-top),1rem)] sm:bottom-0 sm:items-start sm:px-4 sm:pt-12 sm:pb-4"
     >
       <Modal className="flex max-h-full w-full flex-col overflow-hidden rounded-t-[22px] bg-surface text-ink shadow-xl outline-none sm:max-w-[600px] sm:rounded-2xl">
         <Dialog aria-label={`Add an item to ${heapName}`} className="flex min-h-0 flex-col outline-none">
@@ -738,7 +740,7 @@ export function AddItemDialog({
                 <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 pt-4 pb-4">
                   <div role="status">
                     {added && (
-                      <p className="flex items-center gap-2.5 rounded-[10px] bg-done/10 px-3 py-2 text-[13px] text-done">
+                      <p className="flex items-center gap-2.5 rounded-lg bg-done/10 px-3 py-2 text-[13px] text-done">
                         <Check aria-hidden="true" className="size-4 shrink-0" strokeWidth={2.5} />
                         <span className="min-w-0 flex-1">{addedMessage(added)}</span>
                         {openAdded}
@@ -906,9 +908,7 @@ function HeapChooser({
               className="flex flex-col"
             >
               {teams.length > 1 && (
-                <h3 className="px-3 pt-2.5 pb-0.5 text-xs font-semibold tracking-wide text-muted uppercase">
-                  {me && teamName(team, me)}
-                </h3>
+                <h3 className={`px-3 pt-2.5 pb-0.5 ${groupLabelClass}`}>{me && teamName(team, me)}</h3>
               )}
               <ToggleButtonGroup
                 aria-label={teams.length > 1 && me ? `Heaps of ${teamName(team, me)}` : "Heaps"}

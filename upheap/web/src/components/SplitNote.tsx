@@ -458,7 +458,7 @@ function SplitNote({
           pending={busy}
           type="submit"
           disabled={!canMake}
-          className={`${compactButtonClass.primary} ${phone ? "h-13 flex-1 rounded-[14px]" : ""}`}
+          className={`${compactButtonClass.primary} ${phone ? "h-13 flex-1 rounded-xl!" : ""}`}
         >
           {mainLabel}
         </SavingButton>
@@ -472,7 +472,7 @@ function SplitNote({
       isDismissable={!busy}
       isKeyboardDismissDisabled={busy}
       onOpenChange={(open) => !open && requestClose()}
-      className="fixed inset-x-0 top-0 bottom-(--keyboard-inset) z-50 flex items-end justify-center bg-black/40 pt-[max(env(safe-area-inset-top),1rem)] sm:bottom-0 sm:items-start sm:px-4 sm:pt-12 sm:pb-4"
+      className="fixed inset-x-0 top-0 bottom-(--keyboard-inset) z-50 flex items-end justify-center bg-scrim pt-[max(env(safe-area-inset-top),1rem)] sm:bottom-0 sm:items-start sm:px-4 sm:pt-12 sm:pb-4"
     >
       <Modal className="flex h-full w-full flex-col overflow-hidden rounded-t-[22px] bg-surface text-ink shadow-xl outline-none sm:h-auto sm:max-h-[85vh] sm:max-w-[560px] sm:rounded-2xl">
         <Dialog className="flex min-h-0 flex-1 flex-col outline-none">

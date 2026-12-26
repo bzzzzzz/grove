@@ -280,7 +280,7 @@ test("another agent's suggestion shows each change, to edit or to leave out", as
 test("files dropped with a comment land in the inbox, and are suggested for", async ({ page, site }) => {
   await page.goto(site.link());
   const box = page.getByRole("form", { name: "Add to Life" });
-  await expect(box).toContainText("read by agent");
+  await expect(box).toContainText("goes to agent");
   await expect(box.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
   await drop(page, [
     { name: "straps & belts.txt", text: "straps" },

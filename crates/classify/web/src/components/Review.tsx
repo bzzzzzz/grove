@@ -436,7 +436,7 @@ export function Review({ graph, at }: { graph: string; at: string }) {
         </div>
       </aside>
       <main className="order-1 flex min-w-0 flex-1 flex-col gap-4 px-4 py-5 sm:order-2 sm:px-6">
-        <DropBox graph={graph} agent={data.agent} />
+        <DropBox graph={graph} agent={data.agent} destination={data.destination} />
         {shown}
         {current && !asked && (
           <div

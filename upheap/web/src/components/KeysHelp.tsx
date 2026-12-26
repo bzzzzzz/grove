@@ -58,7 +58,7 @@ export function KeysHelp({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChan
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       isDismissable
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-[10vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-scrim px-4 pt-[10vh]"
     >
       <Modal className="max-h-[80dvh] w-full max-w-[480px] overflow-y-auto rounded-2xl bg-surface p-[22px] text-ink shadow-xl outline-none">
         <Dialog className="flex flex-col gap-4 outline-none">

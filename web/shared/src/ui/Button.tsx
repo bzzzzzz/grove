@@ -9,22 +9,26 @@ import { Key } from "./Key";
  */
 export type ButtonLook = "main" | "bordered" | "quiet" | "danger" | "dangerBordered" | "dangerQuiet";
 
-/** One that saves is busy, not disabled, and so isn't faded. A finger gets 44 px. */
+/**
+ * One that saves is busy, not disabled, and so isn't faded. A finger gets 44 px. The padding above and below is for
+ * words that take two lines; the least height is what makes one line 36 px.
+ */
 const base =
-  "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border text-sm font-medium disabled:cursor-default disabled:not-aria-busy:opacity-40 pointer-coarse:min-h-11";
+  "inline-flex cursor-pointer items-center justify-center rounded-lg border py-1 text-sm font-medium disabled:cursor-default disabled:not-aria-busy:opacity-40 pointer-coarse:min-h-11";
 
+/** No look goes by `enabled:`, as a link that looks like a button is never that. */
 const looks: Record<ButtonLook, string> = {
-  main: "border-transparent bg-ink font-semibold text-surface",
-  bordered: "border-line-strong bg-surface text-ink enabled:hover:bg-sunken",
-  quiet: "border-transparent text-ink-soft enabled:hover:text-ink",
-  danger: "border-transparent bg-overdue-ink font-semibold text-surface",
-  dangerBordered: "border-line-strong bg-surface text-overdue-ink enabled:hover:bg-sunken",
-  dangerQuiet: "border-transparent text-overdue-ink enabled:hover:bg-overdue-soft",
+  main: "border-transparent bg-ink px-3.5 font-semibold text-surface",
+  bordered: "border-line-strong bg-surface px-3 text-ink hover:bg-sunken",
+  quiet: "border-transparent px-3 text-ink-soft hover:text-ink",
+  danger: "border-transparent bg-overdue-ink px-3.5 font-semibold text-surface",
+  dangerBordered: "border-line-strong bg-surface px-3 text-overdue-ink hover:bg-sunken",
+  dangerQuiet: "border-transparent px-3 text-overdue-ink hover:bg-overdue-soft",
 };
 
 /** The classes of a button, for what is one without being a `<button>`: a link, or a control of React Aria. */
 export function buttonClass(look: ButtonLook = "bordered", { small = false }: { small?: boolean } = {}): string {
-  return `${base} ${small ? "min-h-8 gap-1.5 px-2.5" : "min-h-9 gap-2 px-3"} ${looks[look]}`;
+  return `${base} ${small ? "min-h-8 shrink-0 gap-1.5" : "min-h-9 gap-2"} ${looks[look]}`;
 }
 
 /** A button. `keys` says its keys where there is a keyboard, and `small` is for one beside a title. */
@@ -50,7 +54,7 @@ export function Button({
 
 /** The classes of a square button with only an icon: 36 px, 44 to a finger. */
 export const iconButtonClass =
-  "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-soft hover:bg-line/60 hover:text-ink disabled:cursor-default disabled:opacity-40 pointer-coarse:size-11";
+  "inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-soft hover:bg-line/60 hover:text-ink disabled:cursor-default disabled:opacity-40 pointer-coarse:size-11";
 
 /** A button with only an icon, which `label` names for a screen reader. */
 export function IconButton({

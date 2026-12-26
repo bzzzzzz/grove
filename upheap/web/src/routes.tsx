@@ -1,5 +1,6 @@
 // The URL is the state: the heap and the page live in the route, so links and reloads work. Paths name teams, heaps
 // and items by their handles (architecture.md, Handles), and `/h/…` short links expand to them.
+import { linkClass } from "@grove/web-shared/ui/text";
 import { Centred } from "@grove/web-shared/ui/states";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -41,8 +42,6 @@ import { TagsPage } from "./pages/TagsPage";
 import { TeamPage } from "./pages/TeamPage";
 import { TeamsPage } from "./pages/TeamsPage";
 import { WaitingPage } from "./pages/WaitingPage";
-
-const linkClass = "text-sky-700 hover:underline dark:text-sky-400";
 
 /** What route options need of the router, which they can't reach: the router's own matching of a path. */
 type RouteMatcher = { matchRoutes: (pathname: string, search: object) => AnyRouteMatch[] };
@@ -156,7 +155,7 @@ const indexRoute = createRoute({
   },
   component: function NoHeaps() {
     return (
-      <p className="py-16 text-center text-stone-500">
+      <p className="py-16 text-center text-muted">
         You don't have any heaps yet.{" "}
         <Link to="/teams" className={linkClass}>
           Create a team

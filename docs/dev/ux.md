@@ -37,9 +37,10 @@ names, so no part names a colour of the palette.
 | `sunken` | What lies under it: the sidebar, the rows of files, a field inside a floating panel |
 | `line`, `line-strong` | A border between things; a border that has to show, as a button's or a field's |
 | `ink`, `ink-soft`, `muted` | Titles and text; rows, labels and controls at rest; counts, hints and what stands in for content |
-| `accent`, `accent-soft`, `accent-ink` | Amber: see below |
+| `accent`, `accent-soft`, `accent-ink`, `on-accent` | Amber: see below; the last is text on full amber |
 | `done` | Teal: see below |
 | `overdue-soft`, `overdue-ink` | Red: see below |
+| `scrim` | What dims the page behind a dialog, a sheet or the palette |
 
 What each colour means, on every surface:
 
@@ -47,7 +48,8 @@ What each colour means, on every surface:
    a switch that is on, the focus ring. Its ink is the colour of a link. It is at one fifth strength behind a row,
    and full only as a line: a ring, a tab's underline, a border.
 2. **Amber is not the main button.** That is ink ([Parts](#parts), point 1), so that amber on a screen always says
-   "here" and never "press this".
+   "here" and never "press this". One button is filled with amber: the one on an Upheap item that moves it to its next
+   state, such as Start, as it shows the state the item is about to take.
 3. **Teal is done, and safe:** an item that is finished, text that was added, a file that stays on this computer.
 4. **Red is what failed, what is overdue and what can't be undone:** an error's words, a button that deletes, the
    ground of a question that asks before deleting. Nothing else is red.
@@ -71,7 +73,8 @@ What each colour means, on every surface:
    title is 32.
 6. **Borders set things apart.** A shadow is only for what floats over the page: a palette, a dialog, a drawer, a
    toast.
-7. **Focus is a 2 px amber ring, 2 px off the edge,** on everything that takes it.
+7. **Focus is a 2 px amber ring, 2 px off the edge,** on everything that takes it but a field, whose border turns
+   amber: a ring around a field would cover the label and the hint that sit close to it.
 8. **Icons are Lucide's,** drawn in the colour of the text beside them: 16 px in a row or a button, 20 in a phone's
    bar.
 9. **Movement says that something changed state,** and nothing else moves. With reduced motion it doesn't slide or
@@ -88,8 +91,9 @@ restyle one: a need that a part doesn't meet changes the part.
    button may show its key after its words. One with only an icon is square and carries its name for a screen reader.
 2. **Key.** A small bordered chip with the key's name, on the control it presses or in a list of keys. Hidden where
    the pointer is coarse.
-3. **Field.** As tall as a button, with a border that shows. Its label is above it, and its hint or its error under
-   it; an error is red and is announced.
+3. **Field.** As tall as a button, with a border that shows, amber while it has the focus and red when what it holds
+   is refused. Its label is above it, and its hint or its error under it; an error is red and is announced. One for
+   writing at length grows with its text.
 4. **Label and heading.** A group's label is small capitals in `ink-soft`: Graph, Fields, Linked from. A section of a
    page has a heading in ink, under a line that sets it apart from the section above.
 5. **Row.** In a tree or a list: an icon, a name, and what counts at the end. The open one has the amber ground.
@@ -106,7 +110,9 @@ restyle one: a need that a part doesn't meet changes the part.
 11. **Theme.** System, Light or Dark, as three segments, kept in the browser. Where there is no room for three, as
     in the bar of `grove home`, one button goes from one to the next. A theme picked in one page holds for the pages
     beside it.
-12. **The destination mark:** see [below](#the-destination).
+12. **A choice among a few** is a row of segments or of bordered buttons, and the one picked is filled with ink. So
+    is the theme's.
+13. **The destination mark:** see [below](#the-destination).
 
 ## The destination
 

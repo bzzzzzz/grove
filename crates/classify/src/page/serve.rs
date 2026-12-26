@@ -326,7 +326,7 @@ async fn on_graph<T: Send + 'static>(
 }
 
 /// What there is to go over in the graph, as `grove classify list` has it; how many captures wait for a run; who is asked
-/// about them; and why the last run failed, if it did.
+/// about them, and where the files go then; and why the last run failed, if it did.
 async fn list(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<String>) -> Answer {
     let listed = on_graph(&shared, limit, graph, |_, grove| {
         let reading = Reading::of(&grove)?;
@@ -336,11 +336,13 @@ async fn list(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<Str
             item.remove("file");
         }
         let is_on = on::is_on(&reading.tree);
+        // One that can't be asked says so in the last run.
+        let agent = agent::read(&grove).ok().filter(|_| is_on);
         Ok(json!({
             "items": items,
             "waiting": if is_on { reading.waiting().len() } else { 0 },
-            // One that can't be asked says so in the last run.
-            "agent": agent::read(&grove).ok().filter(|_| is_on).map(|agent| agent.name()),
+            "agent": agent.as_ref().map(agent::Agent::name),
+            "destination": agent.as_ref().map_or_else(|| json!({"kind": "nothing"}), agent::Agent::destination),
             "last_run": run::read_end(&grove),
         }))
     })

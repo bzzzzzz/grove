@@ -1,6 +1,7 @@
 // Files dropped or chosen, and a text, on their way to the graph's inbox.
 import { fieldClass } from "@grove/web-shared/ui/field";
 import { Button, iconButtonClass } from "@grove/web-shared/ui/Button";
+import { type Destination, DestinationMark } from "@grove/web-shared/ui/Destination";
 import { leaveIfSignedOut, messageOf } from "@grove/web-shared/http";
 import { fileSize } from "@grove/web-shared/RecordText";
 import { useQueryClient } from "@tanstack/react-query";
@@ -13,7 +14,15 @@ const LARGEST = 256 * 1024 * 1024;
 
 const holdsFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
 
-export function DropBox({ graph, agent }: { graph: string; agent: string | null }) {
+export function DropBox({
+  graph,
+  agent,
+  destination,
+}: {
+  graph: string;
+  agent: string | null;
+  destination: Destination;
+}) {
   const client = useQueryClient();
   const [files, setFiles] = useState<File[]>([]);
   const [text, setText] = useState("");
@@ -98,9 +107,9 @@ export function DropBox({ graph, agent }: { graph: string; agent: string | null 
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1 text-sm text-ink-soft">
           {isOver ? `Drop to add to ${graph}` : `Drop files here for the inbox of ${graph}`}
-          {/* Before anything is added, as its content goes there. */}
-          <span className="text-muted">{agent === null ? " · no model reads them now" : ` · read by ${agent}`}</span>
         </span>
+        {/* Before anything is added, as its content goes there. */}
+        <DestinationMark destination={destination} className="text-xs text-ink-soft" />
         <Button small disabled={busy} onClick={() => chooser.current?.click()}>
           Choose files
         </Button>

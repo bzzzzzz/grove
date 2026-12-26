@@ -3,7 +3,7 @@ import { useId } from "react";
 
 import { THEMES, type Theme } from "../theme";
 
-/** The three themes side by side, the picked one on the amber ground. */
+/** The three themes side by side, the picked one filled with ink, as any choice among a few is. */
 export function ThemePicker({ theme, onPick }: { theme: Theme; onPick: (theme: Theme) => void }) {
   // A page may show it twice, as in a sidebar and in a drawer, so each is a group of its own.
   const name = useId();
@@ -16,7 +16,7 @@ export function ThemePicker({ theme, onPick }: { theme: Theme; onPick: (theme: T
       {THEMES.map(({ id, label, Icon }) => (
         <label
           key={id}
-          className="relative flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md text-xs font-medium text-ink-soft hover:text-ink has-checked:bg-accent/20 has-checked:text-accent-ink has-focus-visible:outline-2 has-focus-visible:outline-accent pointer-coarse:h-11"
+          className="relative flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-md text-xs font-medium text-ink-soft hover:text-ink has-checked:bg-ink has-checked:text-surface has-focus-visible:outline-2 has-focus-visible:outline-accent pointer-coarse:h-11"
         >
           <input
             type="radio"

@@ -267,7 +267,7 @@ function RankingForm({ heapRef, heap, tags }: { heapRef: HeapRef; heap: Heap; ta
           type="button"
           onClick={reset}
           disabled={atDefaults}
-          className={`${compactButtonClass.quiet} mt-4 min-h-11 pl-0 sm:hidden`}
+          className={`${compactButtonClass.quiet} mt-4 pl-0 max-sm:min-h-11 sm:hidden`}
         >
           <RotateCcw aria-hidden="true" className="size-[18px]" />
           Reset all to 10
@@ -569,7 +569,7 @@ function TopOfTheList({
   return (
     <aside
       aria-labelledby="ranking-preview"
-      className="min-w-0 flex-[1_1_260px] rounded-[14px] border border-line bg-surface px-4 py-3.5 sm:sticky sm:top-4 sm:px-[18px] sm:py-4"
+      className="min-w-0 flex-[1_1_260px] rounded-xl border border-line bg-surface px-4 py-3.5 sm:sticky sm:top-4 sm:px-[18px] sm:py-4"
     >
       <h2 id="ranking-preview" className="text-base font-semibold sm:text-[15px]">
         Top of the list

@@ -40,12 +40,6 @@ export function problemMessage(error: Error): string {
 }
 
 /** `className` is the text colour, which a page in the design tokens sets. */
-export function ProblemText({
-  error,
-  className = "text-red-700 dark:text-red-400",
-}: {
-  error: Error | null;
-  className?: string;
-}) {
+export function ProblemText({ error, className = "text-overdue-ink" }: { error: Error | null; className?: string }) {
   return error && <ErrorLine error={error} message={problemMessage(error)} className={`basis-full ${className}`} />;
 }

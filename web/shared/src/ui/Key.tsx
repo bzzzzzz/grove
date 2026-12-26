@@ -28,7 +28,7 @@ export function Key({
     <kbd
       aria-hidden={readable ? undefined : "true"}
       title={title}
-      className={`shrink-0 rounded-[5px] border px-1.5 font-sans text-[11px] font-normal ${look} ${className}`}
+      className={`shrink-0 rounded-md border px-1.5 font-sans text-[11px] font-normal ${look} ${className}`}
     >
       {children}
     </kbd>

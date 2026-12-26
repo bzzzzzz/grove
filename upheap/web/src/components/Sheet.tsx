@@ -41,7 +41,7 @@ export function Sheet({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      className={`fixed inset-x-0 top-0 z-50 flex items-end bg-black/40 pt-[max(env(safe-area-inset-top),1rem)] ${
+      className={`fixed inset-x-0 top-0 z-50 flex items-end bg-scrim pt-[max(env(safe-area-inset-top),1rem)] ${
         aboveTabs ? "bottom-0 pb-[calc(var(--phone-tabs-height)+0.5rem)]" : "bottom-(--keyboard-inset)"
       }`}
     >

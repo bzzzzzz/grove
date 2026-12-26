@@ -1,6 +1,7 @@
 // The review's API (crates/classify/src/page/serve.rs): the graphs, what there is to go over in one, and the steps.
 import { askJson, graphBase, sending } from "@grove/web-shared/http";
 import type { TextPart } from "@grove/web-shared/RecordText";
+import type { Destination } from "@grove/web-shared/ui/Destination";
 import { queryOptions } from "@tanstack/react-query";
 
 /** A graph the classifier is on for, or with suggestions in it: how it stands, or why that can't be told. */
@@ -87,6 +88,8 @@ export interface List {
   waiting: number;
   /** Who looks at them; null when nobody does. */
   agent: string | null;
+  /** Where the files go when they are looked at. */
+  destination: Destination;
   last_run: string | null;
 }
 

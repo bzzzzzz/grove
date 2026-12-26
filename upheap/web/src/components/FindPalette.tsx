@@ -61,7 +61,7 @@ export function FindPalette({
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       isDismissable
-      className={`${paletteClass.overlay} inset-x-0 top-0 bottom-(--keyboard-inset) bg-black/40 sm:bottom-0 sm:pb-0`}
+      className={`${paletteClass.overlay} inset-x-0 top-0 bottom-(--keyboard-inset) bg-scrim sm:bottom-0 sm:pb-0`}
     >
       <Modal className={`${paletteClass.panel} outline-none`}>
         <Dialog aria-label="Find" className="flex min-h-0 flex-1 flex-col outline-none">

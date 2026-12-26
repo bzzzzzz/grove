@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 
-import { compactButtonClass } from "./buttons";
+import { smallButtonClass } from "./buttons";
 import { ProblemText } from "./ProblemText";
 import { SavingButton } from "./Saving";
 
@@ -38,25 +38,16 @@ export function InlineConfirm({
           if (!pending) onCancel();
         }
       }}
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border border-overdue-ink/25 bg-overdue-soft px-3.5 py-2.5 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-accent"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-overdue-ink/25 bg-overdue-soft px-3.5 py-2.5 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-accent"
     >
       <p id={questionId} className="min-w-0 flex-1 basis-60 text-overdue-ink">
         {question}
       </p>
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          disabled={pending}
-          onClick={onCancel}
-          className={`${compactButtonClass.quiet} py-1.5 text-[13px] disabled:opacity-40`}
-        >
+        <button type="button" disabled={pending} onClick={onCancel} className={`${smallButtonClass.quiet} text-[13px]`}>
           Cancel
         </button>
-        <SavingButton
-          pending={pending}
-          onClick={onConfirm}
-          className={`${compactButtonClass.danger} py-1.5 text-[13px]`}
-        >
+        <SavingButton pending={pending} onClick={onConfirm} className={`${smallButtonClass.danger} text-[13px]`}>
           {confirmLabel}
         </SavingButton>
       </div>

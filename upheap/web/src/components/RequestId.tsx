@@ -14,7 +14,7 @@ export function RequestIdLine({ id, label, className = "" }: { id: string; label
       <button
         type="button"
         onClick={() => void copy(id)}
-        className="rounded-md border border-current/30 px-2 py-0.5 font-medium hover:bg-black/5 pointer-coarse:min-h-11 pointer-coarse:px-3"
+        className="rounded-md border border-current/30 px-2 py-0.5 font-medium hover:bg-ink/5 pointer-coarse:min-h-11 pointer-coarse:px-3"
       >
         {copied ? "Copied" : "Copy"}
       </button>

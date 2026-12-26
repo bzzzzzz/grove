@@ -30,7 +30,7 @@ export const chipClass = `${chipShape} border-line bg-sunken text-ink`;
 const tagChipClass = (color: TagColor) => `${chipShape} bg-transparent ${tagChipColor(color)}`;
 
 /** The card of tag rows. */
-export const tagCardClass = "overflow-hidden rounded-[14px] border border-line bg-surface";
+export const tagCardClass = "overflow-hidden rounded-xl border border-line bg-surface";
 
 /** What differs between a heap's tags and a team's. */
 export type TagSettings = {

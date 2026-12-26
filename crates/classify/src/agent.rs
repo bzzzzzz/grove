@@ -38,7 +38,23 @@ impl Agent {
             Agent::Ollama(model) => format!("{model}, on this computer"),
         }
     }
+
+    /// Where the graph's files go when it is asked, for the page: they stay on this computer with a model here, and go
+    /// to a command, which may send them on.
+    pub fn destination(&self) -> Value {
+        match self {
+            Agent::Command(_) => json!({"kind": "goes", "to": self.name()}),
+            Agent::Ollama(_) => json!({"kind": "stays", "on": THIS_COMPUTER}),
+        }
+    }
 }
+
+/// What this computer is called where files are said to stay on it.
+const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
 
 /// What the agent is asked about, and gets.
 #[derive(Clone, Copy)]

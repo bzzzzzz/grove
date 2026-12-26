@@ -11,7 +11,7 @@ import { useItem, useSavingFields, useUpdateItem } from "../api/queries/items";
 import { useMe } from "../api/queries/me";
 import { gerund, takesBack } from "./agentConfirm";
 import { HistoryDisclosure } from "./AuditHistory";
-import { borderedClass, buttonClass, iconButtonClass } from "./buttons";
+import { compactButtonClass, iconButtonClass } from "./buttons";
 import { ConfirmSheet } from "./ConfirmDialog";
 import { InlineConfirm } from "./InlineConfirm";
 import { ContextDraft, type FlushDraft } from "./contextDraft";
@@ -125,11 +125,7 @@ export function ItemPane({
         <p className="text-xs text-muted">Not found</p>
         <p className="font-semibold">This item isn't here</p>
         <p className="text-sm text-ink-soft">It doesn't exist, or it's in a heap you can't see.</p>
-        <button
-          type="button"
-          onClick={onClose}
-          className={`${buttonClass} ${borderedClass} mt-3 min-h-9 rounded-[9px] px-3.5`}
-        >
+        <button type="button" onClick={onClose} className={`${compactButtonClass.bordered} mt-3`}>
           Back to {listName ?? "the list"}
         </button>
       </div>
@@ -148,7 +144,7 @@ export function ItemPane({
   return (
     <>
       {/* On a phone the sheet covers the list, and a tap on what shows of it closes the sheet. */}
-      <div aria-hidden="true" onClick={onClose} className="fixed inset-0 z-40 bg-black/40 sm:hidden" />
+      <div aria-hidden="true" onClick={onClose} className="fixed inset-0 z-40 bg-scrim sm:hidden" />
       {/* Full screen takes the pane out of the row beside the list; its slot stays, so the list keeps its width, its
           height and so its scroll position. */}
       {full && <div aria-hidden="true" className="hidden h-dvh w-[26rem] shrink-0 lg:block" />}

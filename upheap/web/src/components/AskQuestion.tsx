@@ -1,3 +1,4 @@
+import { fieldBoxClass } from "@grove/web-shared/ui/field";
 import { Plus, X } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { Button, Input, Label, RadioGroup, TextField } from "react-aria-components";
@@ -22,8 +23,7 @@ const CHOICES_MAX = 10;
 const TEXT_COUNTER_FROM = 250;
 const DETAILS_COUNTER_FROM = 19_000;
 
-const inputClass =
-  "min-h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-2 text-base outline-none focus:border-accent pointer-coarse:min-h-11";
+const inputClass = `w-full text-base ${fieldBoxClass}`;
 
 type Kind = "question" | "request";
 type Answer = "words" | "one" | "any";
@@ -336,7 +336,7 @@ function AskForm({
               setStep(event.target.value);
               edited();
             }}
-            className="min-h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-2 text-base text-ink pointer-coarse:min-h-11"
+            className={inputClass}
           >
             <option value="">No step</option>
             {steps.map((candidate) => (

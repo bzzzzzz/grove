@@ -355,7 +355,7 @@ function Sidebar({ me, heapRef, onFind }: { me: Me; heapRef: HeapRef | undefined
             <button
               type="button"
               {...props}
-              className="flex h-10 w-full items-center gap-2 rounded-[10px] border border-line-strong bg-surface px-3 text-left text-sm outline-offset-2 hover:border-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="flex h-10 w-full items-center gap-2 rounded-lg border border-line-strong bg-surface px-3 text-left text-sm outline-offset-2 hover:border-muted focus-visible:outline-2 focus-visible:outline-accent"
             >
               {/* The name is what the button shows, after what it does. */}
               <span className="min-w-0 flex-1 truncate">
@@ -548,7 +548,7 @@ function PhoneTabs({ me, heapRef }: { me: Me; heapRef: HeapRef }) {
         aria-label="Add item"
         disabled={links.heap?.archived ?? false}
         onClick={() => setAdding(true)}
-        className="-mt-6 size-14 justify-self-center rounded-[18px] bg-ink text-canvas shadow-lg outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+        className="-mt-6 size-14 justify-self-center rounded-2xl bg-ink text-canvas shadow-lg outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
       >
         <Plus aria-hidden="true" className="mx-auto size-6" strokeWidth={2.25} />
       </button>

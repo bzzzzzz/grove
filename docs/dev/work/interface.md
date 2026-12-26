@@ -13,22 +13,21 @@ line where they differ from the definition.
 - [x] The reader on the library.
 - [x] The review on the library: its buttons, fields and the question before a delete.
 - [x] The bar of `grove home` on the library.
-- [ ] The destination beside the review's Add. Its server says only who reads the files, not whether that is a model
-      on this computer.
-- [ ] Upheap on the library. Its key chip, its titles and headings, its links, states and palette are the library's
-      already; its buttons (`buttons.ts`), fields, overlays and theme picker aren't.
+- [x] The destination beside the review's Add: its server says where the files go, and the box shows the mark.
+- [x] Upheap on the library: its buttons (`buttons.ts` builds them from the library's looks), fields, group labels,
+      radii and colours, besides the key chip, titles, links, states and palette it had already.
 - [ ] The Mac app and the command line: the destination's words.
 
 ## What isn't as ux.md has it yet
 
-- **A group's label** in Upheap is `muted` in some places and `ink-soft` in others, at two sizes and three letter
-  spacings.
-- **Upheap's radii and heights:** 9, 10 and 14 px beside the four of ux.md, and buttons of 38 px beside 36.
-- **Upheap's theme picker,** on the Account page, is its own.
-- **Two buttons with only an icon** in Upheap, beside the library's.
-- **Titles:** the review's is 20 px, where a page's is 22.
-- **The destination:** the review's box says "read by claude" and "no model reads them now", and the app's bar has no
-  words for a graph with no classifier.
+- **Upheap's overlays** (its dialog, sheet, popover and menus) are its own components on React Aria, and not parts of
+  the library: no other app needs one yet.
+- **Upheap's choice among a few** (`ChoiceButtons`) and the library's theme picker look the same and are two
+  components, as Upheap's is React Aria's radio group.
+- **A few filled buttons in Upheap** (Add item, the heap switcher's, the list's controls) are styled where they stand,
+  with the tokens and the look of the main button, and not through `buttons.ts`.
+- **The destination** in the app's bar has no words for a graph with no classifier, and the review can't say "stays
+  on `<its name>`" for a graph on another computer.
 
 ## Design
 

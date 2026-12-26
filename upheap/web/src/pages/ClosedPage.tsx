@@ -1,3 +1,4 @@
+import { groupLabelClass } from "@grove/web-shared/ui/text";
 import { Centred } from "@grove/web-shared/ui/states";
 import { Link } from "@tanstack/react-router";
 import { useId } from "react";
@@ -184,13 +185,10 @@ function ClosedGroupSection({
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="mb-5">
-      <h2
-        id={headingId}
-        className="mb-1.5 px-1 text-[11px] font-semibold tracking-[0.06em] text-muted uppercase max-sm:text-xs"
-      >
+      <h2 id={headingId} className={`mb-1.5 px-1 ${groupLabelClass}`}>
         {CLOSED_GROUP_LABELS[section.group]}
       </h2>
-      <ol className="divide-line rounded-xl border border-line bg-surface p-1 max-sm:divide-y max-sm:rounded-[14px]">
+      <ol className="divide-line rounded-xl border border-line bg-surface p-1 max-sm:divide-y">
         {section.entries.map((entry) => (
           <ClosedRow key={entry.item.id} entry={entry} reopening={reopening} onReopen={onReopen} />
         ))}

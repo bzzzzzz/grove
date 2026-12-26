@@ -97,7 +97,7 @@ function Asks({
   const names = worker.heaps.map((heap) => heap.name);
   const gone = letIn.error instanceof ApiProblem && isNotFound(letIn.error);
   return (
-    <section aria-labelledby="worker" className="flex flex-col gap-3 rounded-[14px] border border-line bg-surface p-5">
+    <section aria-labelledby="worker" className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-5">
       <h2 id="worker" ref={heading} tabIndex={-1} className="text-base font-semibold break-words outline-none">
         {worker.name}
       </h2>

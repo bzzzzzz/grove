@@ -396,6 +396,7 @@ fn the_graphs_that_list_the_classifier_or_have_suggestions_and_allow_it_are_ther
     suggest("Other");
     let other = session.get("/api/graphs/Other").json();
     expect_eq!((&other["waiting"], &other["agent"]), (&json!(0), &Value::Null));
+    expect_eq!(other["destination"], json!({"kind": "nothing"}));
     expect_eq!(other["items"][0]["changes"][0]["kind"], json!("delete"));
     // From one request to the next, with no new start.
     site.configure("");
@@ -414,6 +415,7 @@ fn a_filing_is_corrected_in_place_and_accepted() {
     expect_eq!(item["form"]["name"], json!("Handle v4"));
     expect_eq!(item["about"]["path"], json!("Inbox/scan0042.txt"));
     expect_eq!(list["agent"], json!("agent.sh"));
+    expect_eq!(list["destination"], json!({"kind": "goes", "to": "agent.sh"}));
     // Where it is on disk is no matter of the page.
     expect_eq!(item.get("file"), None);
     let choices = session.get(&format!("{GRAPH}/choices")).json();

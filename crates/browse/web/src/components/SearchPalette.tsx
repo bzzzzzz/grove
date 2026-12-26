@@ -82,7 +82,7 @@ export function SearchPalette({ graph, onClose }: { graph: string; onClose: () =
         aria-label="Close the search"
         tabIndex={-1}
         onClick={onClose}
-        className="absolute inset-0 cursor-default bg-black/40"
+        className="absolute inset-0 cursor-default bg-scrim"
       />
       <div role="dialog" aria-modal="true" aria-label="Search" className={`${paletteClass.panel} relative`}>
         <div className={paletteClass.head}>

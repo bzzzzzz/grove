@@ -1,5 +1,6 @@
 // Making a token whose secret is shown once: the form, and what shows it. For the Tokens card on Account and for a
 // worker's token on Agents.
+import { fieldBoxClass } from "@grove/web-shared/ui/field";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { PersonalTokenExpiry } from "../api/schema";
@@ -8,8 +9,7 @@ import { useCopyText } from "./copyLink";
 import { ProblemText } from "./ProblemText";
 import { SavingButton } from "./Saving";
 
-const fieldClass =
-  "rounded-lg border border-line bg-surface px-2.5 py-2 text-sm text-ink max-sm:text-base pointer-coarse:min-h-11";
+const fieldClass = `text-sm max-sm:text-base ${fieldBoxClass}`;
 
 const expiries: readonly { value: PersonalTokenExpiry; label: string }[] = [
   { value: "30_days", label: "30 days" },
@@ -121,7 +121,7 @@ export function MadeToken({ made, onDone, children }: { made: Made; onDone: () =
   };
 
   return (
-    <div role="group" aria-label="New token" className="mt-3 rounded-[10px] bg-sunken px-3.5 py-3 text-sm">
+    <div role="group" aria-label="New token" className="mt-3 rounded-lg bg-sunken px-3.5 py-3 text-sm">
       <p className="break-words text-ink">
         <strong className="font-semibold">{made.name}</strong> is made. Copy it now: it won't be shown again.
       </p>

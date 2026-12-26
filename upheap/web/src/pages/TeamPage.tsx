@@ -10,7 +10,7 @@ import { useTeamTags } from "../api/queries/tags";
 import { useTeam, useUpdateTeam } from "../api/queries/teams";
 import { useArchiveHeap } from "../components/archiveHeap";
 import { AuditHistory } from "../components/AuditHistory";
-import { compactButtonClass } from "../components/buttons";
+import { compactButtonClass, smallButtonClass } from "../components/buttons";
 import { InlineError, PageError } from "../components/ErrorText";
 import { PHONE, useMedia } from "../components/media";
 import { MenuEntry, MoreMenu } from "../components/Menu";
@@ -170,7 +170,7 @@ function HeapsSection({ team, phone }: { team: Team; phone: boolean }) {
             type="button"
             aria-expanded={adding}
             onClick={() => setAdding(true)}
-            className={`${compactButtonClass.primary} py-1.5 text-[13px] max-sm:min-h-10 max-sm:rounded-[10px] max-sm:text-sm`}
+            className={`${smallButtonClass.primary} text-[13px] max-sm:min-h-10 max-sm:text-sm`}
           >
             + New heap
           </button>
@@ -323,7 +323,7 @@ function HeapRow({ team, heap, phone }: { team: string; heap: Heap; phone: boole
       <Link
         to="/teams/$team/heaps/$heap"
         params={params}
-        className="flex min-h-13 min-w-0 flex-1 items-center gap-3 rounded-[14px] pl-3.5 outline-none focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex min-h-13 min-w-0 flex-1 items-center gap-3 rounded-xl pl-3.5 outline-none focus-visible:outline-2 focus-visible:outline-accent"
       >
         <span className="min-w-0 flex-1 font-medium break-words">{heap.name}</span>
         {badge}

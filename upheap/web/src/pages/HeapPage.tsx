@@ -1,3 +1,4 @@
+import { groupLabelClass } from "@grove/web-shared/ui/text";
 import { MAC } from "@grove/web-shared/keys";
 import { Centred } from "@grove/web-shared/ui/states";
 import { Link, type LinkProps, type NavigateOptions } from "@tanstack/react-router";
@@ -331,7 +332,7 @@ function ListPage({
       <main>
         {badView && controls}
         <div className="py-16 text-center">
-          <p role="alert" className="text-red-700 dark:text-red-400">
+          <p role="alert" className="text-overdue-ink">
             {badView ? `This view can't be shown: ${list.error.message}` : list.error.message}
           </p>
           <RequestId error={list.error} className="justify-center" />
@@ -339,7 +340,7 @@ function ListPage({
             <button
               type="button"
               onClick={() => onViewChange({})}
-              className="mt-4 text-sm text-stone-500 underline hover:text-stone-900 dark:hover:text-stone-100"
+              className="mt-4 text-sm text-muted underline hover:text-ink"
             >
               Reset to the default view
             </button>
@@ -469,7 +470,7 @@ function ListPage({
           <HeapsUnder heapId={heap.id} team={heapRef.team} />
 
           {shown === 0 && (
-            <p className="py-12 text-center text-stone-500">
+            <p className="py-12 text-center text-muted">
               {listed === 0 && hidden_count === 0 && !narrowed
                 ? "Nothing here yet. Add the first thing on your plate."
                 : "No items match."}
@@ -646,7 +647,7 @@ function heapCount(own: number, total: number): { text: string; className?: stri
 export function Section({ title, children }: { title: string | undefined; children: ReactNode }) {
   return (
     <section aria-label={title} className="mt-6">
-      {title && <h2 className="mb-1 px-2 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h2>}
+      {title && <h2 className={`mb-1 px-2 ${groupLabelClass}`}>{title}</h2>}
       {children}
     </section>
   );

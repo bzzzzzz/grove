@@ -58,7 +58,8 @@
   Built. Next: using it, to see whether it adds the right items and leaves the rest alone.
 - **One interface** ([interface.md](interface.md)): Grove's look, parts and words defined once, in
   [ux.md](../ux.md), and the web apps on one library of parts. Built: the definition, the library's first parts, and the
-  reader, the review and the bar of `grove home` on it. Next: Upheap, and the destination beside the review's Add.
+  reader, the review, the bar of `grove home` and Upheap on it, with the destination beside the review's Add. Next: the
+  Mac app and the command line.
 
 ## Next
 

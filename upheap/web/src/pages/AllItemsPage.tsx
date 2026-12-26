@@ -168,7 +168,7 @@ export function AllItemsPage({
             <PageError
               error={list.error}
               message={unknownTeam ? "You're not in this team." : list.error?.message}
-              className="py-16 text-red-700 dark:text-red-400"
+              className="py-16 text-overdue-ink"
             />
           ) : (
             <>
@@ -193,7 +193,7 @@ export function AllItemsPage({
               {/* While another view loads, the previous one stays on screen, dimmed. */}
               <div aria-busy={list.isPlaceholderData} className={list.isPlaceholderData ? "opacity-60" : undefined}>
                 {shown === 0 && (
-                  <p className="py-12 text-center text-stone-500">
+                  <p className="py-12 text-center text-muted">
                     {listed === 0 && data.hidden_count === 0 && !narrowed
                       ? "Nothing open in your heaps."
                       : "No items match."}

@@ -1,3 +1,4 @@
+import { groupLabelClass } from "@grove/web-shared/ui/text";
 import { useNavigate } from "@tanstack/react-router";
 import { Archive, Check, ChevronRight, Clock, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
@@ -230,7 +231,7 @@ function SwitcherBody({
             textValue={label}
             aria-expanded={!isFolded}
             onAction={() => toggleFold(team.id)}
-            className={`${rowClass} ${teamLineClass} bg-sunken text-xs font-semibold tracking-wide text-ink-soft uppercase hover:text-ink data-[focused]:text-ink max-sm:min-h-11 sm:min-h-8 sm:gap-1.5 sm:rounded-r-none sm:text-[11px]`}
+            className={`${rowClass} ${teamLineClass} bg-sunken ${groupLabelClass} hover:text-ink data-[focused]:text-ink max-sm:min-h-11 sm:min-h-8 sm:gap-1.5 sm:rounded-r-none sm:text-[11px]`}
           >
             <ChevronRight
               aria-hidden="true"
@@ -241,7 +242,9 @@ function SwitcherBody({
           </MenuItem>
         ) : (
           several && (
-            <Header className="mb-1 flex min-w-0 items-center px-3 text-xs font-semibold tracking-wide text-ink-soft uppercase sm:min-h-8 sm:rounded-l-lg sm:bg-sunken sm:px-2.5 sm:text-[11px]">
+            <Header
+              className={`mb-1 flex min-w-0 items-center px-3 ${groupLabelClass} sm:min-h-8 sm:rounded-l-lg sm:bg-sunken sm:px-2.5 sm:text-[11px]`}
+            >
               <span className="min-w-0 flex-1 truncate">{label}</span>
             </Header>
           )
@@ -439,7 +442,9 @@ function CurrentCheck({ current }: { current: boolean }) {
 
 export function SectionTitle({ children }: { children: ReactNode }) {
   return (
-    <Header className="flex items-center px-3 text-xs font-semibold tracking-wide text-ink-soft uppercase max-sm:shrink-0 max-sm:pt-2.5 max-sm:pb-0.5 sm:mb-1 sm:min-h-8 sm:rounded-lg sm:bg-sunken sm:px-2.5 sm:text-[11px]">
+    <Header
+      className={`flex items-center px-3 ${groupLabelClass} max-sm:shrink-0 max-sm:pt-2.5 max-sm:pb-0.5 sm:mb-1 sm:min-h-8 sm:rounded-lg sm:bg-sunken sm:px-2.5 sm:text-[11px]`}
+    >
       <span className="min-w-0 flex-1 truncate">{children}</span>
     </Header>
   );

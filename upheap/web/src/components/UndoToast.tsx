@@ -111,7 +111,7 @@ function UndoToast({ toast, onDismiss }: { toast: Toast | null; onDismiss: () =>
                 toast.undo?.();
                 onDismiss();
               }}
-              className="h-9 shrink-0 rounded-lg px-3 font-semibold text-accent hover:bg-white/10 pointer-coarse:h-11"
+              className="h-9 shrink-0 rounded-lg px-3 font-semibold text-accent hover:bg-canvas/10 pointer-coarse:h-11"
             >
               Undo
             </button>
@@ -123,7 +123,7 @@ function UndoToast({ toast, onDismiss }: { toast: Toast | null; onDismiss: () =>
                 toast.action?.run();
                 onDismiss();
               }}
-              className="h-9 max-w-48 min-w-0 shrink truncate rounded-lg px-3 font-semibold text-accent hover:bg-white/10 pointer-coarse:h-11"
+              className="h-9 max-w-48 min-w-0 shrink truncate rounded-lg px-3 font-semibold text-accent hover:bg-canvas/10 pointer-coarse:h-11"
             >
               {toast.action.label}
             </button>

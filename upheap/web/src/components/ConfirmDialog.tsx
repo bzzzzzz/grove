@@ -40,7 +40,7 @@ export function ConfirmModal({
     <ModalOverlay
       isOpen={isOpen}
       onOpenChange={(open) => !open && onCancel()}
-      className={`fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 ${bodyId ? "pt-[14vh]" : "pt-[18vh]"}`}
+      className={`fixed inset-0 z-50 flex items-start justify-center bg-scrim px-4 ${bodyId ? "pt-[14vh]" : "pt-[18vh]"}`}
     >
       <Modal
         className={`w-full rounded-2xl bg-surface p-[22px] text-ink shadow-xl outline-none ${bodyId ? "max-w-[480px]" : "max-w-[440px]"}`}
@@ -111,7 +111,7 @@ export function ConfirmSheet({
             pending={pending}
             autoFocus
             onClick={onConfirm}
-            className={`flex min-h-13 items-center justify-center gap-2 rounded-xl text-[15px] font-semibold disabled:not-aria-busy:opacity-40 ${danger ? "bg-overdue-ink text-surface" : "bg-accent text-stone-950"}`}
+            className={`flex min-h-13 items-center justify-center gap-2 rounded-xl text-[15px] font-semibold disabled:not-aria-busy:opacity-40 ${danger ? "bg-overdue-ink text-surface" : "bg-ink text-surface"}`}
           >
             {confirmLabel}
           </SavingButton>

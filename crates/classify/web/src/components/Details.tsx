@@ -1,4 +1,5 @@
 // The suggestion that is gone over: what it is about and why, what it would do, the person's comments, and the file.
+import { pageTitleClass } from "@grove/web-shared/ui/text";
 import type { ReactNode } from "react";
 
 import type { Form, Item } from "../api";
@@ -40,9 +41,7 @@ export function Details({
   return (
     <article aria-label={about?.path ?? item.title} className="@container flex flex-col gap-4">
       <header className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold tracking-tight break-words">
-          {item.form ? (about?.path ?? item.title) : item.title}
-        </h2>
+        <h2 className={`${pageTitleClass} break-words`}>{item.form ? (about?.path ?? item.title) : item.title}</h2>
         {notes && <p className="text-sm text-ink-soft">{notes}</p>}
       </header>
       {about?.changed && !about.gone && (

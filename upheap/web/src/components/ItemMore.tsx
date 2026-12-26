@@ -26,11 +26,11 @@ import { iconButtonClass, focusClass } from "./buttons";
 
 /** The main state button is filled with the accent, the next action's colour, with dark text for contrast in both themes. */
 const stateButtonClass =
-  "inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-stone-950 hover:brightness-95 pointer-coarse:h-11";
+  "inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:brightness-95 pointer-coarse:h-11";
 
 /** The same, as the phone's bar shows it: 52 px tall and wide. */
 const barButtonClass =
-  "inline-flex h-13 min-w-0 flex-1 items-center justify-center gap-2 rounded-[14px] bg-accent text-[15px] font-semibold text-stone-950";
+  "inline-flex h-13 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-accent text-[15px] font-semibold text-on-accent";
 
 /** The state the main button moves the item to, or the kind it makes it. */
 type Main = { label: string; state: ItemState } | { label: "Make it a task"; state?: undefined };
@@ -442,7 +442,7 @@ function MoreSheet({
         type="button"
         aria-label="More"
         onClick={() => setOpen(true)}
-        className="flex size-13 shrink-0 items-center justify-center rounded-[14px] bg-sunken text-ink-soft outline-none focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex size-13 shrink-0 items-center justify-center rounded-xl bg-sunken text-ink-soft outline-none focus-visible:outline-2 focus-visible:outline-accent"
       >
         <Ellipsis aria-hidden="true" className="size-5" />
       </button>
