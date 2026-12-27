@@ -28,6 +28,16 @@ function Notice({ children }: { children: ReactNode }) {
 
 const DISCARD = "Discard your changes to this text?";
 
+/** What to say to who tries to save without being signed in. */
+export function SignInToSave() {
+  return (
+    <span>
+      To save, sign in: choose Reader in Grove's menu, or run <code className="font-mono">grove browse open</code>. Then
+      come back here; what you typed stays.
+    </span>
+  );
+}
+
 export function TextEditor({ graph, answer, onClose }: { graph: string; answer: RecordAnswer; onClose: () => void }) {
   const { record, text: inFile = "" } = answer;
   // The file's text the draft began from, or was last saved as.
@@ -97,10 +107,7 @@ export function TextEditor({ graph, answer, onClose }: { graph: string; answer: 
       </div>
       {isSignedOut && (
         <Notice>
-          <span>
-            To save, sign in: choose Reader in Grove's menu, or run <code className="font-mono">grove browse open</code>
-            . Then come back here; what you typed stays.
-          </span>
+          <SignInToSave />
         </Notice>
       )}
       {hasMoved && isDirty && (

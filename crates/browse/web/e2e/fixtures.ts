@@ -49,6 +49,18 @@ const FILES: Record<string, string | Buffer> = {
   "Other/Hello.md": "Hello from the other graph.\n",
   "Other/Live.md": "As it was.\n",
   // Each edited by one test.
+  "Other/Shelf/.tree.toml": [
+    "[type.film]",
+    "",
+    "[type.film.fields]",
+    'director = { kind = "text" }',
+    'seen = { kind = "choice", choices = ["no", "yes"] }',
+    'watched = { kind = "datetime" }',
+    'catalogue_key = { kind = "text", internal = true }',
+    "",
+  ].join("\n"),
+  "Other/Shelf/Solaris.md":
+    '+++\ntype = "film"\ndirector = "Tarkovsky"\nseen = "no"\ncatalogue_key = "k-72"\n+++\nA film.\n',
   "Other/Draft.md": '+++\nstatus = "draft"\n+++\n# Draft\n\nFirst.\n',
   "Other/settings.toml": "answer = 42\r\nquestion = 1\r\n",
   "Other/Both.md": "Theirs and mine.\n",

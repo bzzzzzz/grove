@@ -1,5 +1,7 @@
 // What the places of a graph declare: which types and fields a record there may have.
-import type { Choices, FieldDecl } from "./api";
+import type { FieldDecl } from "@grove/web-shared/FieldInput";
+
+import type { Choices } from "./api";
 
 /** The path of the folder a place is in; `/` is the root. */
 const above = (place: string) => (place.includes("/") ? place.slice(0, place.lastIndexOf("/")) || "/" : "/");

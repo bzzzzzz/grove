@@ -1,5 +1,6 @@
 // A suggestion that is no filing, change by change: what is there now and what will be. Each can be taken out, and a
 // text edited.
+import { showRef } from "@grove/web-shared/FieldInput";
 import { Button } from "@grove/web-shared/ui/Button";
 import { CodeField } from "@grove/web-shared/CodeField";
 import { Value } from "@grove/web-shared/Fields";
@@ -7,7 +8,6 @@ import { useState, type ReactNode } from "react";
 
 import type { Change } from "../api";
 import { diffLines, foldSame } from "../diff";
-import { showRef } from "./FieldInput";
 
 interface Created {
   name?: string;

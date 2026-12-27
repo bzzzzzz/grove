@@ -37,7 +37,7 @@ share: who may ask them, the embedded web app, a record's text and file, HTML bl
 (what the programs share of the person's computer: the configuration, an extension's secret, how its command starts and
 ends; `grove` uses it too), `elsewhere` (what `grove` and `remote` agree on: the commands for a graph on another
 machine, and its names), `remote` (`grove-share` and `grove-remote`: graphs on another machine) and `browse`
-(`grove-browse`, a local web reader of every graph, which also edits texts, with its web app in `crates/browse/web`).
+(`grove-browse`, a local web reader of every graph, which also edits texts and fields, with its web app in `crates/browse/web`).
 `app/` is a Swift package, the Mac app for quick capture: `GroveCore` (no AppKit), `GroveTools` (the line to `grove`)
 and `Grove` (the app). `upheap/` is Upheap's code, its crates and a web app, moved in and cut to one person
 ([upheap-design.md](docs/dev/work/upheap-design.md)). `plugins/grove/` is the plugin for Claude Code, which

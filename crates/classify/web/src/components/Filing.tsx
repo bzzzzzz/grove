@@ -1,5 +1,6 @@
 // Where a record goes and what it is then, edited in place: its place with the folders to make, name, type, fields and
 // the links to it.
+import { FieldInput, RECORDS } from "@grove/web-shared/FieldInput";
 import { fieldClass } from "@grove/web-shared/ui/field";
 import { Button, iconButtonClass } from "@grove/web-shared/ui/Button";
 import { useQuery } from "@tanstack/react-query";
@@ -7,7 +8,6 @@ import { useId, useState, type ReactNode } from "react";
 
 import { choicesQuery, type Form } from "../api";
 import { declaredAt, newFolders } from "../declared";
-import { FieldInput, RECORDS } from "./FieldInput";
 
 /** Shown apart from the other fields, whether or not it is there: it is what a capture is found by later. */
 const DESCRIPTION = "description";

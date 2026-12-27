@@ -1,5 +1,6 @@
 // Going over one graph, a suggestion at a time: the list at the side, the suggestion large, and the steps by buttons and
 // keys. A form is edited in place, and what the person changed is saved when they accept it.
+import { isEmpty } from "@grove/web-shared/FieldInput";
 import { fieldClass } from "@grove/web-shared/ui/field";
 import { Button } from "@grove/web-shared/ui/Button";
 import { leaveIfSignedOut, messageOf } from "@grove/web-shared/http";
@@ -23,7 +24,6 @@ import {
 } from "../api";
 import { Details } from "./Details";
 import { DropBox } from "./DropBox";
-import { isEmpty } from "./FieldInput";
 import { LastRun, Waiting } from "./Standing";
 
 /** Whether the listed path is the one asked for, which may come without the file's extension. */

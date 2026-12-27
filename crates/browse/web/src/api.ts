@@ -1,5 +1,6 @@
 // The reader's API (crates/browse/src/serve.rs): every graph's name, and a graph's records, children, blobs and
 // names, all read through `grove`. A record is `grove get`'s JSON as it is (model-spec.md, RecordView).
+import type { FieldDecl } from "@grove/web-shared/FieldInput";
 import { ApiError, askJson, encodePath, graphBase, sending } from "@grove/web-shared/http";
 import { signInAgain } from "@grove/web-shared/shell";
 import type { TextPart } from "@grove/web-shared/RecordText";
@@ -51,7 +52,9 @@ export interface RecordAnswer {
   graph: string;
   record: RecordView;
   /** The declarations that hold for the record's fields, by name, as `grove describe` prints them. */
-  declared?: Record<string, { internal?: boolean }>;
+  declared?: Record<string, FieldDecl>;
+  /** The names of the fields the record's type declares, in the type's order. */
+  typeFields?: string[];
   text?: string;
   /** `markdown`, or `plain` for any other text, shown as code. */
   textKind?: "markdown" | "plain";
@@ -197,6 +200,16 @@ export async function saveText(graph: string, path: string, text: string, revisi
     sending("PUT", { text, revision }),
   );
   return saved.revision;
+}
+
+/** Sets one field of a record, or with `null` takes it out, unless the record has changed since `revision`, as
+ * `saveText` does. */
+export async function saveField(graph: string, path: string, field: string, value: unknown, revision: string) {
+  await askJson(
+    `${graphBase(graph)}/fields/${encodePath(path)}`,
+    UNREACHABLE,
+    sending("PUT", { field, value, revision }),
+  );
 }
 
 /** The path of the one record a name finds, as a wikilink finds it; `null` when none or several do. */

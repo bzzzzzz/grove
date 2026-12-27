@@ -13,6 +13,7 @@
     "./CodeField": "./src/CodeField.tsx",
     "./RecordText": "./src/RecordText.tsx",
     "./Fields": "./src/Fields.tsx",
+    "./FieldInput": "./src/FieldInput.tsx",
     "./http": "./src/http.ts",
     "./keys": "./src/keys.ts",
     "./links": "./src/links.ts",

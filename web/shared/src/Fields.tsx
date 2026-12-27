@@ -50,7 +50,14 @@ export function Value({ value, showRef }: { value: unknown; showRef: ShowRef }):
   return <span>{String(value)}</span>;
 }
 
-export function FieldList({ fields, showRef }: { fields: Plain; showRef: ShowRef }) {
+interface FieldListProps {
+  fields: Plain;
+  showRef: ShowRef;
+  /** What stands in a field's place for its value. */
+  renderValue?: (name: string, value: unknown) => ReactNode;
+}
+
+export function FieldList({ fields, showRef, renderValue }: FieldListProps) {
   const entries = Object.entries(fields);
   if (entries.length === 0) return null;
   return (
@@ -59,7 +66,7 @@ export function FieldList({ fields, showRef }: { fields: Plain; showRef: ShowRef
         <div key={name} className="flex items-baseline gap-2">
           <dt className="w-32 shrink-0 text-xs break-words text-muted">{name}</dt>
           <dd className="min-w-0 flex-1 text-sm text-ink">
-            <Value value={value} showRef={showRef} />
+            {renderValue ? renderValue(name, value) : <Value value={value} showRef={showRef} />}
           </dd>
         </div>
       ))}

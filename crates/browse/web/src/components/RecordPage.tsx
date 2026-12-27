@@ -16,6 +16,7 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { blobUrl, frameUrl, namedBlobUrl, pdfUrl, recordQuery, type RecordAnswer } from "../api";
 import { Children } from "./Children";
+import { FieldValue } from "./FieldValue";
 import { isTable, TableText } from "./TableText";
 import { TextEditor } from "./TextEditor";
 import { RecordLink, RefLink, TextLink, TextPlace } from "./TextLink";
@@ -192,14 +193,35 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   // Tailwind's `xl`, from which Upheap's document page has its rail too.
   const isWide = useMedia("(min-width: 80rem)");
   const hasRail = isWide && !takesAll;
-  // The fields a program keeps for itself are folded away under the others.
-  const isInternal = ([name]: [string, unknown]) => answer.declared?.[name]?.internal === true;
+  // The fields a program keeps for itself are folded away under the others. Those of the record's type that it lacks are
+  // among the others, to be filled.
+  const declared = answer.declared ?? {};
+  const isInternal = (name: string) => declared[name]?.internal === true;
   const entries = Object.entries(record.fields);
-  const internal = entries.filter(isInternal);
+  const internal = entries.filter(([name]) => isInternal(name));
+  const lacked = (answer.typeFields ?? []).filter((name) => !Object.hasOwn(record.fields, name) && !isInternal(name));
+  const others = [
+    ...entries.filter(([name]) => !isInternal(name)),
+    ...lacked.map((name): [string, unknown] => [name, null]),
+  ];
   const showRef = (to: Record<string, unknown>) => <RefLink graph={graph} to={to} />;
   const fields = (
     <div className="flex flex-col gap-2">
-      <FieldList fields={Object.fromEntries(entries.filter((entry) => !isInternal(entry)))} showRef={showRef} />
+      <FieldList
+        fields={Object.fromEntries(others)}
+        showRef={showRef}
+        renderValue={(name, value) => (
+          <FieldValue
+            graph={graph}
+            path={record.path}
+            revision={record.revision}
+            name={name}
+            value={value}
+            decl={declared[name]}
+            showRef={showRef}
+          />
+        )}
+      />
       {internal.length > 0 && (
         <details className="group">
           <summary className="flex min-h-8 w-fit cursor-pointer pointer-coarse:min-h-11 list-none items-center gap-1 rounded-md text-xs text-muted [&::-webkit-details-marker]:hidden">
@@ -213,7 +235,7 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
       )}
     </div>
   );
-  const hasFields = Object.keys(record.fields ?? {}).length > 0;
+  const hasFields = others.length > 0 || internal.length > 0;
   // The column is at the same place with a rail and without, so a text being edited outlives a change of the width.
   return (
     <div className="flex items-start gap-8 pt-4">

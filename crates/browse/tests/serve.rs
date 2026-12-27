@@ -270,7 +270,8 @@ fn a_record_comes_with_the_declarations_of_its_fields() {
     let home = Home::new();
     write(
         &home.dir.path().join("Notes/.tree.toml"),
-        b"[type.book]\n\n[type.book.fields]\nisbn = { kind = \"text\", internal = true }\n\n[fields]\nrating = { kind = \"number\" }\n",
+        b"[type.book]\n\n[type.book.fields]\nyear = { kind = \"number\" }\nisbn = { kind = \"text\", internal = true }\n\n\
+          [fields]\nrating = { kind = \"number\" }\n",
     );
     write(
         &home.dir.path().join("Notes/Dune.md"),
@@ -282,8 +283,11 @@ fn a_record_comes_with_the_declarations_of_its_fields() {
 
     expect_that!(
         dune["declared"],
-        eq(&json!({"isbn": {"kind": "text", "internal": true}, "rating": {"kind": "number"}}))
+        eq(&json!({
+            "year": {"kind": "number"}, "isbn": {"kind": "text", "internal": true}, "rating": {"kind": "number"}
+        }))
     );
+    expect_that!(dune["typeFields"], eq(&json!(["year", "isbn"])));
 }
 
 #[gtest]
@@ -849,6 +853,68 @@ fn a_text_is_saved_at_its_revision_and_its_fields_stay() {
     expect_eq!(late.status, 409);
     expect_eq!(late.code(), json!("conflict"));
     expect_that!(fs::read_to_string(&file).expect("the file"), ends_with("New é.\n"));
+}
+
+/// Saves `value` as the field `field` of the record at `path`, read at `revision`, with these headers besides the page's
+/// own.
+fn save_field(
+    home: &Home,
+    path: &str,
+    field: &str,
+    value: &Value,
+    revision: &Value,
+    headers: &[(&str, &str)],
+) -> Answer {
+    let body = json!({"field": field, "value": value, "revision": revision}).to_string();
+    let mut request = format!(
+        "PUT /api/graphs/Notes/fields/{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n",
+        home.port,
+        body.len()
+    );
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    ask(home.port, &format!("{request}\r\n{body}"))
+}
+
+#[gtest]
+fn a_field_is_set_and_taken_out_at_its_revision() {
+    let home = Home::new();
+    write(
+        &home.dir.path().join("Notes/.tree.toml"),
+        b"[fields]\nrating = { kind = \"number\" }\n",
+    );
+    let _server = home.serve();
+    let cookie = sign_in(&home, "/");
+    let own = [
+        ("Sec-Fetch-Site", "same-origin"),
+        ("X-CSRF-Protection", "1"),
+        ("Cookie", cookie.as_str()),
+    ];
+    let file = home.dir.path().join("Notes/Gamma.md");
+    write(&file, b"Gamma.\n");
+    let read = || home.json("/api/graphs/Notes/records/Gamma")["record"].clone();
+    let first = read()["revision"].clone();
+
+    let set = save_field(&home, "Gamma", "rating", &json!(4), &first, &own);
+
+    expect_eq!(set.status, 200, "{}", set.text());
+    expect_eq!(read()["fields"]["rating"], json!(4));
+
+    // The first revision is an old one now.
+    let late = save_field(&home, "Gamma", "rating", &json!(5), &first, &own);
+    expect_eq!(late.status, 409);
+    expect_eq!(late.code(), json!("conflict"));
+    expect_eq!(read()["fields"]["rating"], json!(4));
+
+    let unsigned = save_field(&home, "Gamma", "rating", &json!(1), &read()["revision"], &own[..2]);
+    expect_eq!(unsigned.status, 401);
+    expect_eq!(read()["fields"]["rating"], json!(4));
+
+    let taken = save_field(&home, "Gamma", "rating", &Value::Null, &read()["revision"], &own);
+    expect_eq!(taken.status, 200, "{}", taken.text());
+    expect_that!(read()["fields"].get("rating"), none());
 }
 
 #[gtest]

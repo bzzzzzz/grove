@@ -1,4 +1,5 @@
 // The review's API (crates/classify/src/page/serve.rs): the graphs, what there is to go over in one, and the steps.
+import type { FieldDecl } from "@grove/web-shared/FieldInput";
 import { askJson, graphBase, sending } from "@grove/web-shared/http";
 import type { TextPart } from "@grove/web-shared/RecordText";
 import type { Destination } from "@grove/web-shared/ui/Destination";
@@ -91,13 +92,6 @@ export interface List {
   /** Where the files go when they are looked at. */
   destination: Destination;
   last_run: string | null;
-}
-
-export interface FieldDecl {
-  kind: string;
-  description?: string;
-  many?: boolean;
-  choices?: string[];
 }
 
 /** What a place declares for all that is in it. */

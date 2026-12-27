@@ -93,3 +93,54 @@ test("without signing in nothing is saved, and what was typed stays until it can
   await expect(page.getByRole("status")).toHaveText("Saved");
   expect(readFileSync(file, "utf8")).toBe("Typed.\n");
 });
+
+test("a field is changed where it is, and saved only when asked", async ({ page, server }) => {
+  const file = join(server.home, "Other/Shelf/Solaris.md");
+  const read = () => readFileSync(file, "utf8");
+  const field = (name: string) => page.getByRole("textbox", { name, exact: true });
+  const change = (name: string) => page.getByRole("button", { name: `Change ${name}` });
+  await page.goto(server.link("/g/Other/Shelf/Solaris"));
+
+  await change("director").click();
+  await expect(field("director")).toBeFocused();
+  await field("director").fill("Soderbergh");
+  await field("director").press("Escape");
+  await expect(page.getByRole("definition").filter({ hasText: "Tarkovsky" })).toBeVisible();
+  expect(read()).toContain("Tarkovsky");
+
+  await change("director").click();
+  await field("director").fill("Andrei Tarkovsky");
+  await field("director").press("Enter");
+  await expect(page.getByRole("definition").filter({ hasText: "Andrei Tarkovsky" })).toBeVisible();
+  await expect(change("director")).toBeFocused();
+  expect(read()).toContain('director = "Andrei Tarkovsky"');
+
+  await change("seen").click();
+  await page.getByRole("combobox", { name: "seen" }).selectOption("yes");
+  expect(read()).toContain('seen = "no"');
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(change("seen")).toBeVisible();
+  expect(read()).toContain('seen = "yes"');
+
+  // The type declares it and the record lacks it.
+  await expect(page.getByRole("definition").filter({ hasText: "—" })).toBeVisible();
+  await change("watched").click();
+  await field("watched").fill("soon");
+  await field("watched").press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Not saved.");
+  await expect(field("watched")).toHaveValue("soon");
+  await field("watched").fill("2026-01-31T18:00:00+01:00");
+  await field("watched").press("Enter");
+  await expect(change("watched")).toBeVisible();
+  expect(read()).toContain("watched = 2026-01-31T18:00:00+01:00");
+
+  await change("director").click();
+  await field("director").fill("");
+  await field("director").press("Enter");
+  await expect(change("director")).toBeVisible();
+  expect(read()).not.toContain("director");
+
+  await page.getByText("More", { exact: true }).click();
+  await expect(page.getByText("k-72")).toBeVisible();
+  await expect(change("catalogue_key")).toHaveCount(0);
+});

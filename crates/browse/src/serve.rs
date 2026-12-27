@@ -99,6 +99,8 @@ fn router(app: Arc<App>, port: u16) -> Router {
             "/api/graphs/{graph}/text/{*path}",
             put(write_text).layer(DefaultBodyLimit::max(LONGEST_REQUEST)),
         )
+        .route("/api/graphs/{graph}/fields/", put(write_field))
+        .route("/api/graphs/{graph}/fields/{*path}", put(write_field))
         .route("/api/graphs/{graph}/records", get(record))
         .route("/api/graphs/{graph}/records/", get(record))
         .route("/api/graphs/{graph}/records/{*path}", get(record))
@@ -391,18 +393,52 @@ async fn write_text(
     Ok(Json(json!({"revision": revision})).into_response())
 }
 
+/// What the page saves of a field.
+#[derive(Deserialize)]
+struct WrittenField {
+    field: String,
+    /// Absent or `null` takes the field out.
+    #[serde(default)]
+    value: Value,
+    /// The record's revision when the field was read.
+    revision: String,
+}
+
+/// Sets one of the record's fields, or takes it out, for a session, and answers with what `apply` printed; 409
+/// `conflict` when the record has changed since `revision`.
+async fn write_field(
+    State(app): State<Arc<App>>,
+    limit: GraphLimit,
+    UrlPath(InUrl { graph, path }): UrlPath<InUrl>,
+    method: Method,
+    headers: HeaderMap,
+    Json(written): Json<WrittenField>,
+) -> Answer {
+    app.sessions.check(&method, &headers, Instant::now())?;
+    let graph = find_graph(&app, &limit, &graph).await?;
+    let WrittenField { field, value, revision } = written;
+    let edit = if value.is_null() {
+        json!({"unset": {"path": path}, "field": field})
+    } else {
+        json!({"set": {"path": path}, "field": field, "value": value})
+    };
+    let applied = app.grove.apply(&graph.root, &path, &revision, &json!([edit])).await?;
+    Ok(Json(applied).into_response())
+}
+
 /// The record as `grove get` prints it, with its text when it is text: `textKind` is `markdown`, or `plain` for any
 /// other text, which the app shows as code; `editable`, whether `write_text` takes it; `blocks`, a Markdown text's parts (`blocks::parts`); and `folder`, whether
-/// the record is a folder. With `or`, the record there when `path` finds none (`Or`).
+/// the record is a folder. Also `declared`, the declarations of its fields (`declared_of`), and `typeFields`, the names
+/// of those its type declares. With `or`, the record there when `path` finds none (`Or`).
 async fn record(Query(Or { or }): Query<Or>, Place { app, graph, path }: Place) -> Answer {
     let record = get_either(&app, &graph, &path, or.as_deref()).await?;
     let own_path = record.get("path").and_then(Value::as_str).unwrap_or_default();
-    let declared = declared_of(&app.grove.describe(&graph.root, own_path).await?, &record);
+    let (type_fields, declared) = declared_of(&app.grove.describe(&graph.root, own_path).await?, &record);
     let text = text_of(&graph, &record).await?;
     // A folder's own file is in it, so its text's relative links are read from the record itself (model-spec.md,
     // links in text, rule 1).
     let folder = graph.root.join(own_path).is_dir();
-    let mut answer = json!({"record": record, "declared": declared});
+    let mut answer = json!({"record": record, "declared": declared, "typeFields": type_fields});
     if let Some(Text { kind, text, editable }) = text {
         match kind {
             TextKind::Markdown => {
@@ -419,17 +455,18 @@ async fn record(Query(Or { or }): Query<Or>, Place { app, graph, path }: Place) 
 }
 
 /// The declarations that hold for the record's fields, by name, from what `grove describe` says of it: its type's
-/// fields, then the fields declared for every record there.
-fn declared_of(place: &Value, record: &Value) -> Map<String, Value> {
+/// fields, then the fields declared for every record there. Before them, the names of its type's fields, in order.
+fn declared_of(place: &Value, record: &Value) -> (Vec<String>, Map<String, Value>) {
     let type_name = record.pointer("/resolved/name").and_then(Value::as_str);
     let of_type = type_name.and_then(|name| place.get("types")?.get(name)?.pointer("/type/fields")?.as_object());
     let mut declared = of_type.cloned().unwrap_or_default();
+    let type_fields = declared.keys().cloned().collect();
     for (name, common) in place.get("fields").and_then(Value::as_object).into_iter().flatten() {
         if let Some(field) = common.get("field") {
             declared.entry(name.clone()).or_insert_with(|| field.clone());
         }
     }
-    declared
+    (type_fields, declared)
 }
 
 /// The record's children, for the tree: each one's path and title, whether it has children of its own, and its

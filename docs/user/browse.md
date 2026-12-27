@@ -2,7 +2,7 @@
 
 `grove browse` is a reader for every graph in your configuration (`~/.config/typed-graph/config.toml`): `Life`,
 `Private`, the Upheap graph, any other. It runs a small web server on your Mac and shows each graph's tree and each
-record, the way Upheap shows a document. It changes one thing, and only when you save it: [a record's text](#editing).
+record, the way Upheap shows a document. It changes only what you save: [a record's text](#editing) and [its fields](#changing-a-field).
 
 ## Starting it
 
@@ -105,6 +105,16 @@ Markdown text is styled as you type, with its marks still there. Nothing is save
   graph that commits its changes commits this one.
 - **What can't be edited here** has no button: a text of more than 1 MB, one that isn't UTF-8, or one whose lines end in
   two different ways, as the browser would change more of it than you did.
+
+### Changing a field
+
+A field with a pencil at its end can be changed on the page. Press the pencil, change the value, and press Enter or
+**Save**. Escape or **Cancel** leaves it as it was, and in a text, Shift-Enter is a new line. Nothing is saved until
+then. A field that the record's type declares and the record lacks shows with a dash, and is filled the same way;
+emptying a field takes it out. As a text, it is saved by `grove apply` as your change, it needs you to be signed in, and
+a record that changed meanwhile is refused: check the value and save again.
+
+A list, a group, a source, a field that no declaration names and the fields under More have no pencil.
 
 ## Search
 

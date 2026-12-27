@@ -1,14 +1,22 @@
 // One field of a record, edited as what its declaration says it holds.
-import { fieldClass } from "@grove/web-shared/ui/field";
-import { Value, type Plain } from "@grove/web-shared/Fields";
 import type { ReactNode } from "react";
 
-import type { FieldDecl } from "../api";
+import { Value, type Plain } from "./Fields";
+import { fieldClass } from "./ui/field";
+
+/** A field as its declaration says it, as `grove describe` prints it. */
+export interface FieldDecl {
+  kind: string;
+  description?: string;
+  many?: boolean;
+  choices?: string[];
+  internal?: boolean;
+}
 
 /** The list of the graph's records that a field of links offers. */
 export const RECORDS = "records-of-the-graph";
 
-/** The record a field leads to, in words, as the review opens none but its own. */
+/** The record a field leads to, in words, where no link to it is offered. */
 export function showRef(to: Plain): ReactNode {
   const words = to.path ?? to.name ?? to.id;
   return typeof words === "string" ? words : JSON.stringify(to);
@@ -26,17 +34,23 @@ interface Props {
   decl: FieldDecl | undefined;
   value: unknown;
   disabled: boolean;
+  autoFocus?: boolean;
   onChange: (value: unknown) => void;
 }
 
 /** A single value. */
-function One({ label, decl, value, disabled, onChange }: Props) {
-  const common = { "aria-label": label, disabled, className: fieldClass, title: decl?.description };
+function One({ label, decl, value, disabled, autoFocus, onChange }: Props) {
+  const common = { "aria-label": label, disabled, autoFocus, className: fieldClass, title: decl?.description };
   const text = asText(value);
   switch (decl?.kind) {
     case "boolean":
       return (
-        <select {...common} value={String(value)} onChange={(event) => onChange(event.target.value === "true")}>
+        <select
+          {...common}
+          value={typeof value === "boolean" ? String(value) : ""}
+          onChange={({ target }) => onChange(target.value === "" ? "" : target.value === "true")}
+        >
+          {typeof value !== "boolean" && <option value="">Choose…</option>}
           <option value="true">yes</option>
           <option value="false">no</option>
         </select>
