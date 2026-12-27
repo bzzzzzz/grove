@@ -7,8 +7,7 @@ does in [app-design.md](work/app-design.md), and the commands in [cli-design.md]
 guides are in `docs/user/`. How to design a screen is in the engineering base (`engineering/design/ux.md` and
 `cli.md` in the engineering-kit plugin), which this follows.
 
-Exact sizes, class names and copy are the code's. This doc says a value only when the value is the rule. Where the
-code doesn't follow it yet, [work/interface.md](work/interface.md) says so.
+Exact sizes, class names and copy are the code's. This doc says a value only when the value is the rule.
 
 ## Habits
 
@@ -83,6 +82,13 @@ What each colour means, on every surface:
 
 The parts every page is made of. In the web apps they are components in `web/shared/src/ui/`, and a page doesn't
 restyle one: a need that a part doesn't meet changes the part.
+
+That library is a folder of the shared package, which every app depends on already, and not a package of its own. It
+holds the look and the behaviour of a part and nothing of an app: no fetching, no routes, no words but a part's own. A
+part with behaviour that a browser doesn't give, such as a dialog, a menu or a sheet, is built on React Aria, which is
+the package's optional peer: Upheap brings it, and the reader, the review and the bar, which use none of those parts,
+don't load it. So the theme picker, which they do use, is the browser's own radio buttons. Upheap keeps two controls of
+its own shape, the square Add tile and the toast, which take the tokens and aren't parts, as nothing else has them.
 
 1. **Button.** Four looks, by what the press does. *Main* is filled with ink: the one a person most likely wants, and
    one on a screen. *Bordered* is every other. *Quiet* has no border, for what stands in a row of text. *Danger* is
