@@ -144,3 +144,23 @@ test("a field is changed where it is, and saved only when asked", async ({ page,
   await expect(page.getByText("k-72")).toBeVisible();
   await expect(change("catalogue_key")).toHaveCount(0);
 });
+
+test("a field isn't saved over a change made elsewhere until the person has seen it", async ({ page, server }) => {
+  const file = join(server.home, "Other/Shelf/Stalker.md");
+  const field = page.getByRole("textbox", { name: "director", exact: true });
+  await page.goto(server.link("/g/Other/Shelf/Stalker"));
+  await page.getByRole("button", { name: "Change director" }).click();
+  await field.fill("Mine");
+
+  writeFileSync(file, '+++\ntype = "film"\ndirector = "Theirs"\nseen = "yes"\n+++\nAnother.\n');
+  await expect(page.getByRole("definition").filter({ hasText: "yes" })).toBeVisible();
+
+  await field.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("This record was changed elsewhere");
+  await expect(field).toHaveValue("Mine");
+  expect(readFileSync(file, "utf8")).toContain("Theirs");
+
+  await field.press("Enter");
+  await expect(page.getByRole("button", { name: "Change director" })).toBeVisible();
+  expect(readFileSync(file, "utf8")).toContain('director = "Mine"');
+});

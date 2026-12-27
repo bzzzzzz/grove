@@ -61,6 +61,7 @@ const FILES: Record<string, string | Buffer> = {
   ].join("\n"),
   "Other/Shelf/Solaris.md":
     '+++\ntype = "film"\ndirector = "Tarkovsky"\nseen = "no"\ncatalogue_key = "k-72"\n+++\nA film.\n',
+  "Other/Shelf/Stalker.md": '+++\ntype = "film"\ndirector = "Tarkovsky"\nseen = "no"\n+++\nAnother.\n',
   "Other/Draft.md": '+++\nstatus = "draft"\n+++\n# Draft\n\nFirst.\n',
   "Other/settings.toml": "answer = 42\r\nquestion = 1\r\n",
   "Other/Both.md": "Theirs and mine.\n",

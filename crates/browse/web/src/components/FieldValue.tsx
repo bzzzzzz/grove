@@ -34,21 +34,25 @@ interface Props {
 
 export function FieldValue({ graph, path, revision, name, value, decl, showRef }: Props) {
   // What the form opened with, and what it holds now; none while it is closed.
-  const [form, setForm] = useState<{ opened: unknown; draft: unknown }>();
+  // The revision is the record's when the form opened, so a change made elsewhere since is a conflict; after one, the
+  // record's as it is then.
+  const [form, setForm] = useState<{ opened: unknown; draft: unknown; revision?: string; isBad?: boolean }>();
   // The pencil takes the focus back from the form.
   const [hasClosed, setHasClosed] = useState(false);
   const client = useQueryClient();
   const record = recordQuery(graph, path).queryKey;
 
   const save = useMutation({
-    mutationFn: async (changed: unknown) => {
-      await saveField(graph, path, name, changed, revision);
+    mutationFn: async ({ changed, at }: { changed: unknown; at: string }) => {
+      await saveField(graph, path, name, changed, at);
       // Waited for, as until then the record on the page still has the old value.
       await client.invalidateQueries({ queryKey: record });
     },
     onSuccess: () => close(),
     onError: (error) => {
-      if (error instanceof ApiError && error.code === "conflict") void client.invalidateQueries({ queryKey: record });
+      if (!(error instanceof ApiError) || error.code !== "conflict") return;
+      void client.invalidateQueries({ queryKey: record });
+      setForm((form) => form && { ...form, revision: undefined });
     },
   });
 
@@ -71,20 +75,29 @@ export function FieldValue({ graph, path, revision, name, value, decl, showRef }
         <div className="min-w-0 flex-1">
           <Value value={value} showRef={showRef} />
         </div>
-        <IconButton label={`Change ${name}`} autoFocus={hasClosed} onClick={() => setForm({ opened, draft: opened })}>
+        <IconButton
+          label={`Change ${name}`}
+          autoFocus={hasClosed}
+          onClick={() => setForm({ opened, draft: opened, revision })}
+        >
           <Pencil aria-hidden="true" className="size-4" />
         </IconButton>
       </div>
     );
   }
 
-  const submit = (event: FormEvent) => {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (save.isPending) return;
     // A link is the same while it leads to the same path.
     const compared = (one: unknown) => (decl.kind === "link" ? (linkedPath(one) ?? one) : one);
-    if (compared(form.draft) === compared(form.opened)) close();
-    else save.mutate(isEmpty(form.draft) ? null : form.draft);
+    // A number or a date typed in part reads as empty, which would take the field out.
+    const isBad = [...event.currentTarget.elements].some(
+      (control) => control instanceof HTMLInputElement && control.validity.badInput,
+    );
+    if (isBad) setForm({ ...form, isBad });
+    else if (compared(form.draft) === compared(form.opened)) close();
+    else save.mutate({ changed: isEmpty(form.draft) ? null : form.draft, at: form.revision ?? revision });
   };
   const keys = (event: KeyboardEvent<HTMLFormElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -106,7 +119,7 @@ export function FieldValue({ graph, path, revision, name, value, decl, showRef }
         value={form.draft}
         disabled={false}
         autoFocus
-        onChange={(draft) => setForm({ ...form, draft })}
+        onChange={(draft) => setForm({ ...form, draft, isBad: false })}
       />
       <div className="flex items-center gap-2">
         <SavingButton type="submit" pending={save.isPending} className={buttonClass("main", { small: true })}>
@@ -116,7 +129,12 @@ export function FieldValue({ graph, path, revision, name, value, decl, showRef }
           Cancel
         </Button>
       </div>
-      {save.isError && (
+      {form.isBad && (
+        <p role="alert" className="text-sm text-overdue-ink">
+          Not saved. This value isn't complete.
+        </p>
+      )}
+      {save.isError && !form.isBad && (
         <p role="alert" className="text-sm text-overdue-ink">
           {code === "conflict" ? (
             "This record was changed elsewhere. Check the value and save again."
