@@ -63,7 +63,7 @@ final class ExtensionsView: NSStackView {
         var views: [NSView] = []
         if let problem = now.problem { views.append(label(problem, color: .systemRed)) }
         if now.isServiceRunning == false {
-            views.append(label("The service isn't running, so no extension runs: run grove serve on.", color: .systemOrange))
+            views.append(label("The service isn't running, so no extension runs: run grove serve on.", color: .systemRed))
         }
         views += now.list.map { block($0, now) }
         if views.isEmpty { views = [label("Reading…", color: .secondaryLabelColor)] }
