@@ -74,9 +74,10 @@ fn step(place: Place, segment: &str) -> Option<Place> {
         (Place::Type, "fields") => Some(Place::Fields),
         (Place::Type, "children") => Some(Place::Children),
         (Place::Fields, _) => Some(Place::Field),
-        (Place::Field, "kind" | "description" | "many" | "ordered" | "default" | "inverse" | "appliesBelow") => {
-            Some(Place::Value)
-        }
+        (
+            Place::Field,
+            "kind" | "description" | "many" | "ordered" | "default" | "inverse" | "appliesBelow" | "internal",
+        ) => Some(Place::Value),
         (Place::Field, "choices" | "to") => Some(Place::List),
         (Place::Field, "fields") => Some(Place::Fields),
         (Place::Rules, "children") => Some(Place::Children),

@@ -149,6 +149,11 @@ impl Grove {
         self.on(root, "get", &[], path).await
     }
 
+    /// What holds at the record at `path`, its declarations among it, as `grove describe` prints it.
+    pub async fn describe(&self, root: &Path, path: &str) -> Result<Value, GroveError> {
+        self.on(root, "describe", &[], path).await
+    }
+
     /// Makes `edits` as the person, unless the record at `path` has changed since `revision`, as `grove apply` does.
     pub async fn apply(&self, root: &Path, path: &str, revision: &str, edits: &Value) -> Result<Value, GroveError> {
         let args = vec![

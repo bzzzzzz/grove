@@ -266,6 +266,27 @@ fn a_markdown_record_comes_with_its_text() {
 }
 
 #[gtest]
+fn a_record_comes_with_the_declarations_of_its_fields() {
+    let home = Home::new();
+    write(
+        &home.dir.path().join("Notes/.tree.toml"),
+        b"[type.book]\n\n[type.book.fields]\nisbn = { kind = \"text\", internal = true }\n\n[fields]\nrating = { kind = \"number\" }\n",
+    );
+    write(
+        &home.dir.path().join("Notes/Dune.md"),
+        b"+++\ntype = \"book\"\nisbn = \"1\"\n+++\n",
+    );
+    let _server = home.serve();
+
+    let dune = home.json("/api/graphs/Notes/records/Dune");
+
+    expect_that!(
+        dune["declared"],
+        eq(&json!({"isbn": {"kind": "text", "internal": true}, "rating": {"kind": "number"}}))
+    );
+}
+
+#[gtest]
 fn other_text_is_plain_and_the_root_and_a_path_with_an_extension_are_found() {
     let home = Home::new();
     let _server = home.serve();

@@ -267,6 +267,9 @@ fn field_value(decl: &FieldDecl) -> FieldValue {
     if decl.applies_below {
         entries.insert("applies_below".to_owned(), FieldValue::Boolean(true));
     }
+    if decl.internal {
+        entries.insert("internal".to_owned(), FieldValue::Boolean(true));
+    }
     if !decl.fields.is_empty() {
         let fields = decl
             .fields
@@ -616,6 +619,10 @@ mod tests {
             many: true,
             ..FieldDecl::of_kind(FieldKind::Link)
         };
+        let signed = FieldDecl {
+            internal: true,
+            ..FieldDecl::of_kind(FieldKind::Date)
+        };
         let purchase = TypeDecl {
             content: None,
             complete: vec!["signed".into(), "parties".into()],
@@ -627,10 +634,7 @@ mod tests {
                     "note".to_owned(),
                 )]))),
             })),
-            fields: IndexMap::from([
-                ("signed".to_owned(), FieldDecl::of_kind(FieldKind::Date)),
-                ("quotes".to_owned(), quotes),
-            ]),
+            fields: IndexMap::from([("signed".to_owned(), signed), ("quotes".to_owned(), quotes)]),
             ..Default::default()
         };
         declarations.types.insert("purchase".into(), purchase);
@@ -656,7 +660,7 @@ mod tests {
              [[rules.match]]\npattern = \"b/**\"\nmedia = [\n    \"text/markdown\",\n    \"image/*\",\n]\n\
              type = \"purchase\"\n\n[type.purchase]\ncomplete = [\n    \"signed\",\n    \"parties\",\n]\n\
              under = []\nchildren = { container = \"note\", blob = { \"text/*\" = \"note\" } }\n\n\
-             [type.purchase.fields]\nsigned = { kind = \"date\" }\n\
+             [type.purchase.fields]\nsigned = { kind = \"date\", internal = true }\n\
              quotes = { kind = \"link\", many = true, to = [\"passage\"] }\n\n[type.note]\n\n\
              [source_kinds]\nweb = { description = \"a \\\"page\\\"\" }\n"
         );

@@ -153,6 +153,7 @@ pub(crate) fn tables() -> Vec<&'static str> {
 
 /// The declarations the mirror writes, from the columns: `(types, fields)`, each by name, for `declares.types` and
 /// `declares.fields` of the graph's root.
+/// Every field is internal, as Upheap keeps it.
 pub(crate) fn declarations(tables: &BTreeMap<String, Table>) -> (Map<String, Value>, Map<String, Value>) {
     let mut types = Map::new();
     let mut fields = Map::new();
@@ -173,7 +174,8 @@ pub(crate) fn declarations(tables: &BTreeMap<String, Table>) -> (Map<String, Val
                         .iter()
                         .filter(|column| Some(column.name.as_str()) != part.text)
                     {
-                        declared.insert(column.field.clone(), json!({"kind": column.kind.declared()}));
+                        let field = json!({"kind": column.kind.declared(), "internal": true});
+                        declared.insert(column.field.clone(), field);
                     }
                     None
                 }
@@ -198,5 +200,5 @@ fn group_declaration(table: &Table) -> Value {
         .iter()
         .map(|column| (column.field.clone(), json!({"kind": column.kind.declared()})))
         .collect();
-    json!({"kind": "group", "many": true, "ordered": true, "fields": entry})
+    json!({"kind": "group", "many": true, "ordered": true, "internal": true, "fields": entry})
 }

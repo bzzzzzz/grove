@@ -228,6 +228,25 @@ async fn the_graph_is_files_a_person_can_read() -> Result<()> {
 
 #[gtest]
 #[tokio::test]
+async fn the_fields_and_groups_it_declares_are_internal() -> Result<()> {
+    let db = small_database().await?;
+    let (_folder, grove) = new_graph()?;
+
+    write_now(&grove, &db).await?;
+    let declares = grove.get("")?["declares"].take();
+
+    let of_task = &declares["types"]["upheap_task"]["fields"];
+    expect_that!(of_task["need"]["internal"].as_bool(), some(eq(true)));
+    expect_that!(of_task["steps"]["internal"].as_bool(), some(eq(true)));
+    expect_that!(
+        declares["fields"]["upheap_agents"]["internal"].as_bool(),
+        some(eq(true))
+    );
+    Ok(())
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_changed_title_moves_the_file_and_a_removed_row_deletes_it() -> Result<()> {
     let (db, folder, grove) = written_to_a_graph().await?;
 

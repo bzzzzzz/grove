@@ -117,6 +117,10 @@ pub struct FieldDecl {
     pub inverse: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub applies_below: bool,
+    /// A program keeps the field for itself. What shows a record to a person sets it apart and doesn't offer it for
+    /// editing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
     pub fields: IndexMap<String, FieldDecl>,
     /// A group that takes any entries, with no warning for those it doesn't declare. Only built-in fields set it.
@@ -137,6 +141,7 @@ impl FieldDecl {
             to: None,
             inverse: None,
             applies_below: false,
+            internal: false,
             fields: IndexMap::new(),
             open: false,
         }
@@ -160,6 +165,8 @@ struct RawFieldDecl {
     #[serde(default)]
     applies_below: bool,
     #[serde(default)]
+    internal: bool,
+    #[serde(default)]
     fields: IndexMap<String, FieldDecl>,
 }
 
@@ -175,6 +182,7 @@ impl TryFrom<RawFieldDecl> for FieldDecl {
             to: raw.to,
             inverse: raw.inverse,
             applies_below: raw.applies_below,
+            internal: raw.internal,
             fields: raw.fields,
             ..FieldDecl::of_kind(raw.kind)
         };

@@ -50,6 +50,8 @@ export interface RecordAnswer {
   /** The graph it was asked of, as an answer stays on screen while the next one loads. Added here. */
   graph: string;
   record: RecordView;
+  /** The declarations that hold for the record's fields, by name, as `grove describe` prints them. */
+  declared?: Record<string, { internal?: boolean }>;
   text?: string;
   /** `markdown`, or `plain` for any other text, shown as code. */
   textKind?: "markdown" | "plain";

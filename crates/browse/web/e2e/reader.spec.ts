@@ -34,6 +34,17 @@ test("a record's address opens it with the records above it open in the tree", a
   await expect((await tree(page)).getByRole("link", { name: "Beta" })).toHaveAttribute("aria-current", "page");
 });
 
+test("a field that a program keeps is folded away under More", async ({ page }) => {
+  await page.goto("/g/Notes/Shelf/Dune");
+
+  await expect(page.getByRole("definition").filter({ hasText: "Herbert" })).toBeVisible();
+  await expect(page.getByText("k-17")).toBeHidden();
+
+  await page.getByText("More", { exact: true }).click();
+
+  await expect(page.getByText("k-17")).toBeVisible();
+});
+
 test("a record lists the folders under it with how many records each holds, then the files with their extensions", async ({
   page,
 }) => {

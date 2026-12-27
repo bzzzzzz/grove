@@ -234,7 +234,7 @@ The records are the stored format, so this is what is costly to change later.
 | Sign-ins, tokens, notifications, the activity feed | Not in the graph: in memory, or the Keychain; the hashes of the tokens made on the Account page, in a file, so they outlive a restart |
 
 Every record carries Upheap's id, so a renamed file is the same item. Fields are written in Upheap's own names, in
-snake_case, as the graph's metadata writes any field.
+snake_case, as the graph's metadata writes any field. They are all declared internal, as Upheap keeps them.
 
 ## Stages
 

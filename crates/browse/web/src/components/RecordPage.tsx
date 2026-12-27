@@ -11,7 +11,7 @@ import { imageTarget, linkBase } from "@grove/web-shared/links";
 import { groupLabelClass, linkClass, recordTitleClass } from "@grove/web-shared/ui/text";
 import { fileSize, PlainText, RecordText } from "@grove/web-shared/RecordText";
 import { Centred, ErrorText } from "@grove/web-shared/ui/states";
-import { Download, ExternalLink, Pencil } from "lucide-react";
+import { ChevronRight, Download, ExternalLink, Pencil } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { blobUrl, frameUrl, namedBlobUrl, pdfUrl, recordQuery, type RecordAnswer } from "../api";
@@ -192,7 +192,27 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   // Tailwind's `xl`, from which Upheap's document page has its rail too.
   const isWide = useMedia("(min-width: 80rem)");
   const hasRail = isWide && !takesAll;
-  const fields = <FieldList fields={record.fields} showRef={(to) => <RefLink graph={graph} to={to} />} />;
+  // The fields a program keeps for itself are folded away under the others.
+  const isInternal = ([name]: [string, unknown]) => answer.declared?.[name]?.internal === true;
+  const entries = Object.entries(record.fields);
+  const internal = entries.filter(isInternal);
+  const showRef = (to: Record<string, unknown>) => <RefLink graph={graph} to={to} />;
+  const fields = (
+    <div className="flex flex-col gap-2">
+      <FieldList fields={Object.fromEntries(entries.filter((entry) => !isInternal(entry)))} showRef={showRef} />
+      {internal.length > 0 && (
+        <details className="group">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-md text-xs text-muted [&::-webkit-details-marker]:hidden">
+            <ChevronRight aria-hidden="true" className="size-4 group-open:rotate-90" />
+            More
+          </summary>
+          <div className="pt-2">
+            <FieldList fields={Object.fromEntries(internal)} showRef={showRef} />
+          </div>
+        </details>
+      )}
+    </div>
+  );
   const hasFields = Object.keys(record.fields ?? {}).length > 0;
   // The column is at the same place with a rail and without, so a text being edited outlives a change of the width.
   return (

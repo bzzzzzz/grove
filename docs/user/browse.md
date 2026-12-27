@@ -58,7 +58,8 @@ click reads the whole graph, which takes about half a second for a gigabyte.
   their extensions, as in the tree. A text that isn't Markdown, such as a `.toml` file, shows as code; an image shows as
   itself; any other file has a link to download it.
 - **Right:** what describes the record: its type, its file's kind and size, its fields and the records that link to it.
-  A link in a field opens its record. In a narrower window, and beside a table or a PDF, which take the whole width,
+  A link in a field opens its record. Fields that a program keeps for itself, as Upheap does all of its own, are
+  folded under More, which a click opens. In a narrower window, and beside a table or a PDF, which take the whole width,
   these are above and below the text.
 
 Each record has its own address, `/g/<graph>/<path>`, so you can bookmark it. Two graphs whose folders have the same name

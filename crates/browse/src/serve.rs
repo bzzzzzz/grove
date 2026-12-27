@@ -34,7 +34,7 @@ use grove_local::{asked_by_frame, blocks, html_block};
 use grove_pages::app_path::AppPath;
 use grove_pages::fences::MAX_HTML_BYTES;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -396,23 +396,40 @@ async fn write_text(
 /// the record is a folder. With `or`, the record there when `path` finds none (`Or`).
 async fn record(Query(Or { or }): Query<Or>, Place { app, graph, path }: Place) -> Answer {
     let record = get_either(&app, &graph, &path, or.as_deref()).await?;
-    let Some(Text { kind, text, editable }) = text_of(&graph, &record).await? else {
-        return Ok(Json(json!({"record": record})).into_response());
-    };
+    let own_path = record.get("path").and_then(Value::as_str).unwrap_or_default();
+    let declared = declared_of(&app.grove.describe(&graph.root, own_path).await?, &record);
+    let text = text_of(&graph, &record).await?;
     // A folder's own file is in it, so its text's relative links are read from the record itself (model-spec.md,
     // links in text, rule 1).
-    let own_path = record.get("path").and_then(Value::as_str).unwrap_or_default();
     let folder = graph.root.join(own_path).is_dir();
-    let answer = match kind {
-        TextKind::Markdown => json!({
-            "record": record, "text": text, "textKind": "markdown", "blocks": blocks::parts(&text), "folder": folder,
-            "editable": editable,
-        }),
-        TextKind::Plain => json!({
-            "record": record, "text": text, "textKind": "plain", "folder": folder, "editable": editable,
-        }),
-    };
+    let mut answer = json!({"record": record, "declared": declared});
+    if let Some(Text { kind, text, editable }) = text {
+        match kind {
+            TextKind::Markdown => {
+                answer["textKind"] = json!("markdown");
+                answer["blocks"] = json!(blocks::parts(&text));
+            }
+            TextKind::Plain => answer["textKind"] = json!("plain"),
+        }
+        answer["text"] = json!(text);
+        answer["folder"] = json!(folder);
+        answer["editable"] = json!(editable);
+    }
     Ok(Json(answer).into_response())
+}
+
+/// The declarations that hold for the record's fields, by name, from what `grove describe` says of it: its type's
+/// fields, then the fields declared for every record there.
+fn declared_of(place: &Value, record: &Value) -> Map<String, Value> {
+    let type_name = record.pointer("/resolved/name").and_then(Value::as_str);
+    let of_type = type_name.and_then(|name| place.get("types")?.get(name)?.pointer("/type/fields")?.as_object());
+    let mut declared = of_type.cloned().unwrap_or_default();
+    for (name, common) in place.get("fields").and_then(Value::as_object).into_iter().flatten() {
+        if let Some(field) = common.get("field") {
+            declared.entry(name.clone()).or_insert_with(|| field.clone());
+        }
+    }
+    declared
 }
 
 /// The record's children, for the tree: each one's path and title, whether it has children of its own, and its

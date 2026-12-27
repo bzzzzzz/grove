@@ -233,6 +233,25 @@ fn edits_that_are_refused_say_why() {
 }
 
 #[gtest]
+fn a_field_is_set_as_internal_and_one_that_is_not_says_nothing_of_it() -> Result<()> {
+    let outcome = run_on_graph(json!([
+        {"set": at("Plain"), "field": "declares.types.t", "value": {"fields": {"a": {"kind": "text"}}}},
+        {"set": at("Plain"), "field": "declares.types.t.fields.a.internal", "value": true},
+        {"set": at("Plain"), "field": "declares.fields.b", "value": {"kind": "text"}},
+        {"set": at("Plain"), "field": "declares.fields.b.internal", "value": true},
+        {"set": at("Plain"), "field": "declares.fields.c", "value": {"kind": "text", "internal": false}},
+    ]))
+    .or_fail()?;
+
+    expect_eq!(
+        declares_of(&outcome, "Plain"),
+        json!({"types": {"t": {"fields": {"a": {"kind": "text", "internal": true}}}},
+            "fields": {"b": {"kind": "text", "internal": true}, "c": {"kind": "text"}}})
+    );
+    Ok(())
+}
+
+#[gtest]
 fn what_is_absent_on_the_way_is_made_by_set_and_nothing_by_unset() -> Result<()> {
     let outcome = run_on_graph(json!([
         {"unset": at("Plain"), "field": "declares.types.nope.content"},

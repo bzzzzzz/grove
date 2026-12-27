@@ -105,6 +105,7 @@ its own shape, the square Add tile and the toast, which take the tokens and aren
 6. **Card of rows.** What a record holds: a bordered card, a line between rows, the ones that hold others first with
    their count and a chevron, the files after them on `sunken`.
 7. **Fact list.** A record's fields: a muted name, the value beside it, a dash for none, a link for a record.
+   The fields a program keeps for itself are folded under More.
 8. **Link.** In `accent-ink`, underlined. One that leaves Grove opens a new tab.
 9. **States.** While something loads, the page keeps what it showed, dimmed, or says "Loading…" in its place, in
    both cases only after a moment. A press that saves shows a ring in the control until the answer has landed. An

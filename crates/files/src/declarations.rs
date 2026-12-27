@@ -243,7 +243,7 @@ impl Reader {
 
     /// A field with no valid `kind` is left out whole; any other bad part only leaves out that part.
     fn field_decl(&mut self, part: &str, table: &Table) -> Option<FieldDecl> {
-        const KNOWN: [&str; 10] = [
+        const KNOWN: [&str; 11] = [
             "kind",
             "description",
             "many",
@@ -253,6 +253,7 @@ impl Reader {
             "to",
             "inverse",
             "applies_below",
+            "internal",
             "fields",
         ];
         let known = self.known_keys(part, table, &KNOWN);
@@ -268,6 +269,7 @@ impl Reader {
                 "to" => decl.to = self.strings(&here, value),
                 "inverse" => decl.inverse = self.string(&here, value),
                 "applies_below" => decl.applies_below = self.boolean(&here, value).unwrap_or(false),
+                "internal" => decl.internal = self.boolean(&here, value).unwrap_or(false),
                 "fields" => decl.fields = self.fields(&here, value),
                 _ => {}
             }

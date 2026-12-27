@@ -315,6 +315,8 @@ model FieldDecl {
   inverse?: FieldName;
   /** kind "link": a link holds for the target's subtree too, until a link of this field below replaces it. */
   appliesBelow?: boolean;
+  /** A program keeps the field for itself. */
+  internal?: boolean;
   /** kind "group": its named fields. */
   fields?: Record<FieldDecl>;
 }
@@ -357,6 +359,8 @@ model SourceKind {
    named in `under` or `to` is declared somewhere in the graph or its imports; and each option suits its field's
    kind (`choices` only on a choice, `to`, `inverse` and `appliesBelow` only on a link, `fields` only on a group). A
    declaration breaking this is `invalid_declaration`: that part of it is ignored, and `apply` refuses to write it.
+6. **An `internal` field is one a program keeps for itself.** What shows a record to a person sets it apart and
+   doesn't offer it for editing. `apply` treats it as any field.
 
 ## Imports and traits
 
