@@ -127,8 +127,10 @@ surface, as `grove` works it out from the configuration:
 | A command reads them, which may send them on | Goes to `<the command's name>` | An arrow up and out | Amber; the Mac's orange in the app |
 | No classifier is on for the graph | Nothing is sent | A circle with a line | Muted; the Mac's grey in the app |
 
-The app's bar shows it beside the graph's name, the page that takes files beside its Add button, and
-`grove ask --who` prints which agent it is. "Mac" is said only on a Mac; elsewhere it is "this computer".
+The app's bar shows it beside the graph's name, and the page that takes files beside its Add button. On the command
+line `grove ask --who` prints it with the agent, as `destination`: `{"kind": "stays", "on": "this Mac"}` or
+`{"kind": "goes", "to": "claude"}`, and the classifier's `status` adds `{"kind": "nothing"}` for a graph it is off for.
+The page and the app only put it in words. "Mac" is said only on a Mac; elsewhere it is "this computer".
 
 ## Words
 

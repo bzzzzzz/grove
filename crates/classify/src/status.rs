@@ -14,14 +14,22 @@ pub fn status(grove: &Tg) -> Result<(), Failure> {
 
 fn read(grove: &Tg) -> Result<Value, Failure> {
     let tree = grove.tree()?;
-    let agent = match agent::read(grove) {
-        Ok(Agent::Ollama(model)) => json!({"ollama": model}),
-        Ok(agent) => json!({"command": agent.name()}),
-        Err(Failure::NoAgent(_)) => Value::Null,
+    let who = match agent::who(grove) {
+        Ok(who) => Some(who),
+        Err(Failure::NoAgent(_)) => None,
         Err(other) => return Err(other),
     };
     let mut status = count(grove, tree)?;
-    status["agent"] = agent;
+    status["agent"] = match who.as_ref().map(|who| &who.agent) {
+        Some(Agent::Ollama(model)) => json!({"ollama": model}),
+        Some(agent) => json!({"command": agent.name()}),
+        None => Value::Null,
+    };
+    // Nothing is asked of a graph whose classifier is off.
+    status["destination"] = match who.filter(|_| status["on"] == true) {
+        Some(who) => who.destination(false),
+        None => agent::nowhere(),
+    };
     Ok(status)
 }
 

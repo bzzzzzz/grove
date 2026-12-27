@@ -88,6 +88,11 @@ func fakeGrove(exit code: Int = 0, stdout: String = "", stderr: String = "") thr
             (#"{"on":true,"agent":{"command":"claude"},\#(counts)}"#, .goesTo("claude")),
             (#"{"on":true,"agent":null,\#(counts)}"#, .nothingSent),
             (#"{"on":false,"agent":{"command":"claude"},\#(counts)}"#, .nothingSent),
+            // What `grove` says comes before what the agent is.
+            (#"{"on":true,"agent":{"ollama":"m"},"destination":{"kind":"stays","on":"this computer"},\#(counts)}"#, .onThisMac),
+            (#"{"on":true,"agent":{"command":"x"},"destination":{"kind":"goes","to":"claude"},\#(counts)}"#, .goesTo("claude")),
+            (#"{"on":true,"agent":{"command":"claude"},"destination":{"kind":"nothing"},\#(counts)}"#, .nothingSent),
+            (#"{"on":true,"agent":{"command":"claude"},"destination":{"kind":"new"},\#(counts)}"#, .goesTo("claude")),
         ]
         for (json, expected) in shapes {
             let (grove, args) = try fakeGrove(stdout: json)

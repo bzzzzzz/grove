@@ -207,6 +207,28 @@ fn the_agent_is_the_graphs_own_or_the_one_for_all_and_ask_goes_before_classify()
 }
 
 #[gtest]
+fn who_says_where_the_files_go_and_asks_nothing() {
+    let home = Home::new();
+    let this = if cfg!(target_os = "macos") {
+        "this Mac"
+    } else {
+        "this computer"
+    };
+
+    home.configure("[ask]\nollama = \"m\"\n");
+    expect_eq!(
+        home.who("Papers").json(),
+        json!({"ollama": "m", "destination": {"kind": "stays", "on": this}})
+    );
+
+    home.configure("[ask]\nagent = AGENT\n");
+    let who = home.who("Papers").json();
+    expect_eq!(who["agent"][0], json!(home.path("agent.sh")));
+    expect_eq!(who["destination"], json!({"kind": "goes", "to": "agent.sh"}));
+    expect_eq!(home.path("seen").exists(), false);
+}
+
+#[gtest]
 fn a_key_that_is_not_known_beside_an_agent_asks_none() {
     let home = Home::new();
     for config in [

@@ -89,9 +89,17 @@ struct Asked {
     sample: Option<String>,
 }
 
-/// Prints the agent the graph at `root` has. Asks nothing.
+/// Prints the agent the graph at `root` has, and where the graph's files go when it is asked. Asks nothing.
 pub fn who(home: &Path, root: &Path, out: &mut dyn Write) -> Result<(), Failure> {
-    crate::print_json(out, &find_agent(home, root)?)
+    #[derive(serde::Serialize)]
+    struct Who {
+        #[serde(flatten)]
+        agent: Agent,
+        destination: serde_json::Value,
+    }
+    let agent = find_agent(home, root)?;
+    let destination = agent.destination();
+    crate::print_json(out, &Who { agent, destination })
 }
 
 /// Asks the question on `input` and writes the answer as the agent gave it.

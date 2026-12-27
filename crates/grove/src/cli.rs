@@ -157,7 +157,9 @@ pub enum Command {
     /// files and nothing else of the graph. With `sample`, a text, in place of `record` it is only tried.
     #[serde(skip)]
     Ask {
-        /// Print which agent that is, as the configuration names it, and ask nothing.
+        /// Print which agent that is, as the configuration names it, and where the files go when it is asked, as
+        /// `destination`: `{"kind": "stays", "on"}` with a model on this computer, `{"kind": "goes", "to"}` with a
+        /// command. Asks nothing.
         #[arg(long)]
         who: bool,
     },

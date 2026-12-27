@@ -356,6 +356,7 @@ $ grove classify status
   "line": "4 to go over",
   "on": true,
   "agent": {"ollama": "qwen3.5:9b"},
+  "destination": {"kind": "stays", "on": "this Mac"},
   "waiting": 2,
   "asked": 0,
   "suggested": 3,
@@ -366,7 +367,8 @@ $ grove classify status
 ```
 
 `agent` is `{"ollama": model}`, `{"command": program}` with only the program's name, or `null` when none is
-configured. `waiting` counts what nothing is suggested about yet, and `asked` what is to be asked again; `last_run` is
+configured. `destination` is where the files go, as `grove ask --who` says it, and `{"kind": "nothing"}` when no agent
+is configured or the classifier is off for the graph. `waiting` counts what nothing is suggested about yet, and `asked` what is to be asked again; `last_run` is
 why the last run over the inbox failed. `attention` is how many wait for the person, `suggested`, `unsure` and `failed`
 together, with other agents' suggestions among the suggested, and `line` says it, as
 [any extension's status](extensions-design.md#what-an-extension-answers) does. It asks no agent and writes nothing.

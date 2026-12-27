@@ -47,8 +47,14 @@ public struct GroveCommand: Tools {
                 var ollama: String?
                 var command: String?
             }
+            /// Where the files go, as `grove` works it out. Not there from a classifier of before it said so.
+            struct Destination: Decodable {
+                var kind: String
+                var to: String?
+            }
             var on: Bool
             var agent: Agent?
+            var destination: Destination?
             var waiting: Int
             var unsure: Int
             var failed: Int
@@ -59,8 +65,18 @@ public struct GroveCommand: Tools {
             var last_run: String?
         }
         let status = try JSONDecoder().decode(Status.self, from: status)
+        let said: Destination? =
+            switch status.destination?.kind {
+            // Said there, "this Mac" is the computer that has the graph, which the bar names.
+            case "stays": .onThisMac
+            case "goes": .goesTo(status.destination?.to ?? "")
+            case "nothing": .nothingSent
+            default: nil
+            }
         let destination: Destination =
-            if status.on, let agent = status.agent {
+            if let said {
+                said
+            } else if status.on, let agent = status.agent {
                 if agent.ollama != nil {
                     .onThisMac
                 } else if let command = agent.command {

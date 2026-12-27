@@ -40,24 +40,31 @@ impl Agent {
             Agent::Ollama(model) => format!("{model}, on this computer"),
         }
     }
+}
 
-    /// Where the graph's files go when it is asked, for the page: they stay on this computer with a model here, and go
-    /// to a command, which may send them on. Read `from_elsewhere`, on another computer, this one is said by its name.
+/// The agent, and where the graph's files go when it is asked, both as `grove` says them.
+#[derive(Deserialize)]
+pub struct Who {
+    #[serde(flatten)]
+    pub agent: Agent,
+    destination: Value,
+}
+
+impl Who {
+    /// Where the files go, for the page. Read `from_elsewhere`, on another computer, this one is said by its name.
     pub fn destination(&self, from_elsewhere: bool) -> Value {
-        match self {
-            Agent::Command(_) => json!({"kind": "goes", "to": self.name()}),
-            Agent::Ollama(_) if from_elsewhere => json!({"kind": "stays", "on": own_name()}),
-            Agent::Ollama(_) => json!({"kind": "stays", "on": THIS_COMPUTER}),
+        let mut destination = self.destination.clone();
+        if from_elsewhere && destination["kind"] == "stays" {
+            destination["on"] = json!(own_name());
         }
+        destination
     }
 }
 
-/// What this computer is called where files are said to stay on it.
-const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
-    "this Mac"
-} else {
-    "this computer"
-};
+/// Where the files of a graph go that has no agent, or whose classifier is off.
+pub fn nowhere() -> Value {
+    json!({"kind": "nothing"})
+}
 
 /// The name of this computer, as `hostname` has it without its domain; "the computer that has it" when it says none.
 fn own_name() -> &'static str {
@@ -91,6 +98,11 @@ pub const SAMPLE: &str = "sample.txt";
 
 /// The agent this graph has.
 pub fn read(grove: &Tg) -> Result<Agent, Failure> {
+    who(grove).map(|who| who.agent)
+}
+
+/// The agent this graph has, and where its files go.
+pub fn who(grove: &Tg) -> Result<Who, Failure> {
     grove
         .call(&["ask", "--who"], &Value::Null)
         .map_err(|failure| match failure {

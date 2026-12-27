@@ -2,7 +2,7 @@
 
 Grove's look, parts and words are defined once, in [ux.md](../ux.md), and the web apps take their parts from one
 library, `web/shared/src/ui/`, in place of each styling its own. The web comes first, then the Mac app and the command
-line where they differ from the definition.
+line where they differ from the definition. All of it is built.
 
 ## Progress
 
@@ -19,11 +19,8 @@ line where they differ from the definition.
       colours, besides the key chip, titles, links, states and palette it had already.
 - [x] Upheap's overlays and its choice among a few are the library's: the sheet, the question before an action, the
       menu, the panel that is a popover or a sheet, the saving ring, and the row of choices.
-- [ ] The Mac app and the command line: the destination's words.
-
-## What isn't as ux.md has it yet
-
-- **The destination in the app's bar** has no words for a graph with no classifier.
+- [x] The command line says the destination: `grove ask --who` prints it with the agent, the classifier passes it on
+      in its `status` and to its page, and the Mac app reads it there. None of them works it out for itself.
 
 ## Design
 

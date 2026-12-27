@@ -32,6 +32,13 @@ pub enum Agent {
     Ollama(String),
 }
 
+/// What this computer is called where files are said to stay on it.
+const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
+
 /// What is asked.
 pub struct Question {
     pub text: String,
@@ -68,6 +75,20 @@ pub enum Failure {
 }
 
 impl Agent {
+    /// Where a graph's files go when it is asked, in the words every surface says it with: they stay on this computer
+    /// with a model here, and go to a command, which may send them on. A command is said by its program's name alone,
+    /// as its arguments may hold anything.
+    pub fn destination(&self) -> Value {
+        match self {
+            Agent::Command(command) => {
+                let program = command.first().map(String::as_str).unwrap_or_default();
+                let name = Path::new(program).file_name().unwrap_or_default();
+                serde_json::json!({"kind": "goes", "to": name.to_string_lossy()})
+            }
+            Agent::Ollama(_) => serde_json::json!({"kind": "stays", "on": THIS_COMPUTER}),
+        }
+    }
+
     /// Refuses a model that Ollama would ask its servers about.
     pub fn prepare(&self) -> Result<Ready<'_>, Failure> {
         Ok(Ready(match self {

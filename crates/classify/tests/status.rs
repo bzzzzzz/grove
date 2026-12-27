@@ -20,7 +20,8 @@ fn an_unsure_capture_is_counted_with_the_agent_by_its_name() {
 
     expect_eq!(
         status(&setup),
-        json!({"attention": 1, "line": "1 to go over", "on": true, "agent": {"command": "agent.sh"}, "waiting": 0, "asked": 0, "suggested": 0,
+        json!({"attention": 1, "line": "1 to go over", "on": true, "agent": {"command": "agent.sh"},
+               "destination": {"kind": "goes", "to": "agent.sh"}, "waiting": 0, "asked": 0, "suggested": 0,
                "unsure": 1, "failed": 0, "last_run": null})
     );
 }
@@ -48,15 +49,36 @@ fn a_model_of_ollama_is_named_and_not_asked() {
     let setup = Setup::new("exit 1");
     setup.configure("[classify]\nollama = \"m\"\n");
 
-    expect_eq!(status(&setup)["agent"], json!({"ollama": "m"}));
+    let status = status(&setup);
+
+    expect_eq!(status["agent"], json!({"ollama": "m"}));
+    // The classifier is off, so the model gets nothing.
+    expect_eq!(status["destination"], json!({"kind": "nothing"}));
 }
 
 #[gtest]
-fn no_agent_is_null() {
+fn files_stay_on_this_computer_with_a_model_here_once_it_is_on() {
+    let setup = Setup::new("exit 1");
+    setup.turn_on();
+    setup.configure("[classify]\nollama = \"m\"\n");
+    let this = if cfg!(target_os = "macos") {
+        "this Mac"
+    } else {
+        "this computer"
+    };
+
+    expect_eq!(status(&setup)["destination"], json!({"kind": "stays", "on": this}));
+}
+
+#[gtest]
+fn no_agent_is_null_and_nothing_is_sent() {
     let setup = Setup::new("exit 1");
     setup.configure("");
 
-    expect_eq!(status(&setup)["agent"], Value::Null);
+    let status = status(&setup);
+
+    expect_eq!(status["agent"], Value::Null);
+    expect_eq!(status["destination"], json!({"kind": "nothing"}));
 }
 
 #[gtest]

@@ -27,7 +27,7 @@ grove init [DIR]                         Report: what `check` prints for the new
 grove heal, grove export                    Applied, Graph
 grove capture PATH [--note TEXT] [--tell]   RecordView   (or --text TEXT in place of PATH)
 grove ask < question.json                the agent's answer, as it gave it
-grove ask --who                          the graph's agent: {"agent"} or {"ollama"}
+grove ask --who                          the graph's agent, {"agent"} or {"ollama"}, and its {"destination"}
 grove serve [on|off|status]              what it does, as lines of text; `status`: {"running"}
 grove watch                              a line {"watching":true}, then {"changed":true} after each change, until stopped
 grove graphs [--folders]                 the configured graphs, each with its extensions, as a JSON array

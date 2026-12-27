@@ -339,12 +339,12 @@ async fn list(State(shared): App, limit: GraphLimit, UrlPath(graph): UrlPath<Str
         }
         let is_on = on::is_on(&reading.tree);
         // One that can't be asked says so in the last run.
-        let agent = agent::read(&grove).ok().filter(|_| is_on);
+        let who = agent::who(&grove).ok().filter(|_| is_on);
         Ok(json!({
             "items": items,
             "waiting": if is_on { reading.waiting().len() } else { 0 },
-            "agent": agent.as_ref().map(agent::Agent::name),
-            "destination": agent.as_ref().map_or_else(|| json!({"kind": "nothing"}), |agent| agent.destination(from_elsewhere)),
+            "agent": who.as_ref().map(|who| who.agent.name()),
+            "destination": who.as_ref().map_or_else(agent::nowhere, |who| who.destination(from_elsewhere)),
             "last_run": run::read_end(&grove),
         }))
     })

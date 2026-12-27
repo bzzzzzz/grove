@@ -172,14 +172,16 @@ extension asks a model about a graph's content:
 ```
 grove --graph <root> ask         stdin: {"question": "...", "schema": {...}, "record": "Inbox/scan0042"}
                                  stdout: the answer, as the agent gave it
-grove --graph <root> ask --who   {"agent": ["claude", "-p", "..."]} or {"ollama": "qwen3.5:9b"}
+grove --graph <root> ask --who   {"agent": ["claude", "-p", "..."], "destination": {"kind": "goes", "to": "claude"}}
+                                 or {"ollama": "qwen3.5:9b", "destination": {"kind": "stays", "on": "this Mac"}}
 ```
 
 It copies the record's files to an empty folder, without symlinks and what the settings ignore, and asks the graph's
 agent, a command or a model of Ollama ([the contract with it](service-design.md#parts)). What a command prints on its
 error output passes through. In place of `record`, `sample` is a text to try the agent with, given as the file
 `sample.txt`. `--who` prints the agent as the configuration names it and asks nothing: the classifier words its question
-by it, and shows the agent in its `status`.
+by it, and shows the agent in its `status`. With it comes the [destination](../ux.md#the-destination), where the files
+go when the agent is asked, so that no extension or page works that out for itself.
 
 **Which agent.** The first of these that is set:
 
