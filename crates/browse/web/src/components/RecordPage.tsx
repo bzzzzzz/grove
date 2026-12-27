@@ -16,7 +16,7 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { blobUrl, frameUrl, namedBlobUrl, pdfUrl, recordQuery, type RecordAnswer } from "../api";
 import { Children } from "./Children";
-import { FieldValue } from "./FieldValue";
+import { FieldValue, isChangeable } from "./FieldValue";
 import { isTable, TableText } from "./TableText";
 import { TextEditor } from "./TextEditor";
 import { RecordLink, RefLink, TextLink, TextPlace } from "./TextLink";
@@ -193,13 +193,15 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   // Tailwind's `xl`, from which Upheap's document page has its rail too.
   const isWide = useMedia("(min-width: 80rem)");
   const hasRail = isWide && !takesAll;
-  // The fields a program keeps for itself are folded away under the others. Those of the record's type that it lacks are
-  // among the others, to be filled.
+  // The fields a program keeps for itself are folded away under the others. Those of the record's type that it lacks and
+  // that can be filled here are among the others.
   const declared = answer.declared ?? {};
   const isInternal = (name: string) => declared[name]?.internal === true;
   const entries = Object.entries(record.fields);
   const internal = entries.filter(([name]) => isInternal(name));
-  const lacked = (answer.typeFields ?? []).filter((name) => !Object.hasOwn(record.fields, name) && !isInternal(name));
+  const lacked = (answer.typeFields ?? []).filter(
+    (name) => !Object.hasOwn(record.fields, name) && !isInternal(name) && isChangeable(declared[name]),
+  );
   const others = [
     ...entries.filter(([name]) => !isInternal(name)),
     ...lacked.map((name): [string, unknown] => [name, null]),

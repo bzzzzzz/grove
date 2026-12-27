@@ -50,7 +50,7 @@ function One({ label, decl, value, disabled, autoFocus, onChange }: Props) {
           value={typeof value === "boolean" ? String(value) : ""}
           onChange={({ target }) => onChange(target.value === "" ? "" : target.value === "true")}
         >
-          {typeof value !== "boolean" && <option value="">Choose…</option>}
+          <option value="">Choose…</option>
           <option value="true">yes</option>
           <option value="false">no</option>
         </select>
@@ -59,7 +59,8 @@ function One({ label, decl, value, disabled, autoFocus, onChange }: Props) {
       const choices = decl.choices ?? [];
       return (
         <select {...common} value={text} onChange={(event) => onChange(event.target.value)}>
-          {!choices.includes(text) && <option value={text}>{text || "Choose…"}</option>}
+          <option value="">Choose…</option>
+          {text !== "" && !choices.includes(text) && <option>{text}</option>}
           {choices.map((choice) => (
             <option key={choice}>{choice}</option>
           ))}

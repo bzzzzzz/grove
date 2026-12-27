@@ -111,10 +111,14 @@ Markdown text is styled as you type, with its marks still there. Nothing is save
 A field with a pencil at its end can be changed on the page. Press the pencil, change the value, and press Enter or
 **Save**. Escape or **Cancel** leaves it as it was, and in a text, Shift-Enter is a new line. Nothing is saved until
 then. A field that the record's type declares and the record lacks shows with a dash, and is filled the same way;
-emptying a field takes it out. As a text, it is saved by `grove apply` as your change, it needs you to be signed in, and
-a record that changed meanwhile is refused: check the value and save again.
+emptying a field, or picking **Choose…** in a list of choices, takes it out. As a text, it is saved by `grove apply` as
+your change, and it needs you to be signed in.
 
-A list, a group, a source, a field that no declaration names and the fields under More have no pencil.
+When the field changes elsewhere while you have it open, the page says what it changed to, and Save puts yours in its
+place. A save made before the page has read such a change is refused: check the value and save again.
+
+A list, a group, a source, a field that no declaration names and the fields under More have no pencil, and a list, a
+group or a source that the record lacks doesn't show.
 
 ## Search
 

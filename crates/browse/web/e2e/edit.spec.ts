@@ -140,12 +140,18 @@ test("a field is changed where it is, and saved only when asked", async ({ page,
   await expect(change("director")).toBeVisible();
   expect(read()).not.toContain("director");
 
+  await change("seen").click();
+  await page.getByRole("combobox", { name: "seen" }).selectOption("");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(change("seen")).toBeVisible();
+  expect(read()).not.toContain("seen");
+
   await page.getByText("More", { exact: true }).click();
   await expect(page.getByText("k-72")).toBeVisible();
   await expect(change("catalogue_key")).toHaveCount(0);
 });
 
-test("a field isn't saved over a change made elsewhere until the person has seen it", async ({ page, server }) => {
+test("a change of the field made elsewhere is shown before it is saved over", async ({ page, server }) => {
   const file = join(server.home, "Other/Shelf/Stalker.md");
   const field = page.getByRole("textbox", { name: "director", exact: true });
   await page.goto(server.link("/g/Other/Shelf/Stalker"));
@@ -153,14 +159,42 @@ test("a field isn't saved over a change made elsewhere until the person has seen
   await field.fill("Mine");
 
   writeFileSync(file, '+++\ntype = "film"\ndirector = "Theirs"\nseen = "yes"\n+++\nAnother.\n');
-  await expect(page.getByRole("definition").filter({ hasText: "yes" })).toBeVisible();
-
-  await field.press("Enter");
-  await expect(page.getByRole("alert")).toContainText("This record was changed elsewhere");
+  await expect(page.getByRole("alert")).toHaveText("Changed elsewhere to: Theirs");
   await expect(field).toHaveValue("Mine");
   expect(readFileSync(file, "utf8")).toContain("Theirs");
 
   await field.press("Enter");
   await expect(page.getByRole("button", { name: "Change director" })).toBeVisible();
   expect(readFileSync(file, "utf8")).toContain('director = "Mine"');
+});
+
+test("two fields open at once are saved one after the other", async ({ page, server }) => {
+  const read = () => readFileSync(join(server.home, "Other/Shelf/Mirror.md"), "utf8");
+  const change = (name: string) => page.getByRole("button", { name: `Change ${name}` });
+  await page.goto(server.link("/g/Other/Shelf/Mirror"));
+  await change("director").click();
+  await change("seen").click();
+  await page.getByRole("textbox", { name: "director", exact: true }).fill("Andrei Tarkovsky");
+  await page.getByRole("combobox", { name: "seen" }).selectOption("yes");
+
+  await page.getByRole("textbox", { name: "director", exact: true }).press("Enter");
+  await expect(change("director")).toBeVisible();
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await expect(change("seen")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(read()).toContain('director = "Andrei Tarkovsky"');
+  expect(read()).toContain('seen = "yes"');
+});
+
+test("a number in a text field is changed as text, and a lacked list isn't offered", async ({ page, server }) => {
+  const file = join(server.home, "Other/Shelf/Dune.md");
+  await page.goto(server.link("/g/Other/Shelf/Dune"));
+  await page.getByRole("button", { name: "Change isbn" }).click();
+  await expect(page.getByRole("textbox", { name: "isbn" })).toHaveValue("9780441013593");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await expect(page.getByRole("button", { name: "Change isbn" })).toBeVisible();
+  expect(readFileSync(file, "utf8")).toContain('isbn = "9780441013593"');
+  await expect(page.getByText("tags")).toHaveCount(0);
 });
