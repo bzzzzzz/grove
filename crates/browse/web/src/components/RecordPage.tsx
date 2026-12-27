@@ -202,7 +202,7 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
       <FieldList fields={Object.fromEntries(entries.filter((entry) => !isInternal(entry)))} showRef={showRef} />
       {internal.length > 0 && (
         <details className="group">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-md text-xs text-muted [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-8 w-fit cursor-pointer pointer-coarse:min-h-11 list-none items-center gap-1 rounded-md text-xs text-muted [&::-webkit-details-marker]:hidden">
             <ChevronRight aria-hidden="true" className="size-4 group-open:rotate-90" />
             More
           </summary>
