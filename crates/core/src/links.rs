@@ -19,6 +19,18 @@ pub(crate) struct Forms {
     pub wikilink: bool,
 }
 
+impl Forms {
+    /// How a text is parsed to find its links. A footnote is read as one, as its mark `[^1]` would else be a link
+    /// to the note's text wherever that is a single word.
+    pub(crate) fn options(self) -> Options {
+        if self.wikilink {
+            Options::ENABLE_FOOTNOTES | Options::ENABLE_WIKILINKS
+        } else {
+            Options::ENABLE_FOOTNOTES
+        }
+    }
+}
+
 /// What a link leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -240,12 +252,7 @@ impl Graph {
         let Some(text) = node.input.text.as_ref().filter(|_| is_markdown) else {
             return (found, failed);
         };
-        let options = if forms.wikilink {
-            Options::ENABLE_WIKILINKS
-        } else {
-            Options::empty()
-        };
-        for event in Parser::new_ext(text, options) {
+        for event in Parser::new_ext(text, forms.options()) {
             let Event::Start(Tag::Link {
                 link_type, dest_url, ..
             }) = event

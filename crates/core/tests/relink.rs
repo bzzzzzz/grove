@@ -429,6 +429,16 @@ fn the_moved_text_keeps_its_own_relative_links_leading_where_they_did() -> Resul
 }
 
 #[gtest]
+fn a_footnote_that_reads_like_a_path_is_not_rewritten() {
+    let doc = "see[^1] and [one](Sub/Task.md)\n\n[^1]: Sub/Task.md\n";
+
+    expect_eq!(
+        after_moving_sub(doc),
+        "see[^1] and [one](../Archive/Sub/Task.md)\n\n[^1]: Sub/Task.md\n"
+    );
+}
+
+#[gtest]
 fn text_around_the_links_is_not_changed_by_a_byte() -> Result<()> {
     let doc = "# T\r\n\r\n*a* [one](Sub/Target.md)\r\n\tcode `[x](Sub/Target.md)`\r\n\r\n    [y](Sub/Target.md)\r\n";
     let records = docs(doc);

@@ -15,7 +15,7 @@ use crate::graph::{Graph, Node, Walk};
 use crate::input::{FieldValue, RecordInput};
 use crate::key::key_of;
 use crate::links::{Forms, NameIndex, Outcome, Read, Way, by_name};
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -507,12 +507,7 @@ struct Open {
 /// The destinations of the links and images in a markdown text, found in its source. A destination that can't be
 /// found there, such as one written with an entity, is left out.
 fn destinations(text: &str, forms: Forms) -> Vec<Destination> {
-    let options = if forms.wikilink {
-        Options::ENABLE_WIKILINKS
-    } else {
-        Options::empty()
-    };
-    let parser = Parser::new_ext(text, options);
+    let parser = Parser::new_ext(text, forms.options());
     let definitions: Vec<(String, Range<usize>)> = parser
         .reference_definitions()
         .iter()

@@ -294,6 +294,20 @@ fn the_anchor_is_cut_before_percent_decoding() {
 }
 
 #[gtest]
+fn a_footnote_is_not_a_link_to_its_text() {
+    let graph = Graph::load(vec![
+        root(None),
+        note(0, "Doc", "*Fülen*,[^285] and [a](Gone.md)\n\n[^285]: “Feeling”.\n"),
+    ]);
+
+    expect_eq!(text_links(&graph, "Doc"), vec!["Gone.md"]);
+    expect_eq!(
+        codes(&graph, "Doc"),
+        vec![("broken_link".to_owned(), Some("content".to_owned()))]
+    );
+}
+
+#[gtest]
 fn a_problem_names_the_target_as_plain_text() {
     let graph = Graph::load(vec![root(None), note(0, "Doc", "[a](Gone.md)")]);
 
