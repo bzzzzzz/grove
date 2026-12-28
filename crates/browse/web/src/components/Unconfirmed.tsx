@@ -19,6 +19,9 @@ interface Props {
   showRef: (to: Plain) => ReactNode;
 }
 
+const isSource = (value: unknown): value is Plain =>
+  typeof value === "object" && value !== null && "at" in value && "kind" in value;
+
 /** What a part holds. */
 function Part({ part, answer, showRef }: { part: string } & Omit<Props, "graph">) {
   if (part === "content" && answer.record.content) {
@@ -40,11 +43,12 @@ function Part({ part, answer, showRef }: { part: string } & Omit<Props, "graph">
   }
   // A title that was taken out reads as the name, and so does one that is the same.
   if (part === "title" && value === record.name) return <span className="text-muted">The same as the name</span>;
-  // In full, its address too, which a link's words would hide.
-  if (part === "sources" && Array.isArray(value)) {
+  // Sources in full, the address too, which a link's words would hide.
+  const items: unknown[] = Array.isArray(value) ? value : [value];
+  if (items.every(isSource)) {
     return (
       <div className="flex flex-col gap-2">
-        {value.map((source: Plain, index) => (
+        {items.map((source, index) => (
           <FieldList key={index} fields={source} showRef={showRef} />
         ))}
       </div>

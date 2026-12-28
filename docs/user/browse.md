@@ -128,8 +128,9 @@ confirmed it. **To confirm**, under the search button, lists the records of the 
 parts that have it; with none, the line isn't there.
 
 A record's page shows those parts under **Written by an agent**, each with what it holds. “Taken out” is for a part that
-the agent emptied. While you edit the text they aren't there. **Confirm** takes the mark off one part and **Confirm all** off every one; nothing else of the record
-changes. When something is wrong, change it: a text or a field you save here is yours, and its mark goes too.
+the agent emptied. While you edit the text they aren't there. **Confirm** takes the mark off one part and **Confirm
+all** off every one; nothing else of the record changes. When something is wrong, change it: a text or a field you save
+here is yours, and its mark goes too.
 
 Confirming needs you to be signed in, as [saving](#editing) does. When the record changed after the page showed it,
 nothing is confirmed, and the page shows it as it is now: look again and confirm.
