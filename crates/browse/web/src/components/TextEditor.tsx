@@ -28,15 +28,18 @@ function Notice({ children }: { children: ReactNode }) {
 
 const DISCARD = "Discard your changes to this text?";
 
-/** What to say to who tries to save without being signed in. */
-export function SignInToSave() {
+/** What to say to who tries to `act` without being signed in, and `then` what to do after it. */
+export function SignIn({ act, then }: { act: string; then: string }) {
   return (
     <span>
-      To save, sign in: choose Reader in Grove's menu, or run <code className="font-mono">grove browse open</code>. Then
-      come back here; what you typed stays.
+      To {act}, sign in: choose Reader in Grove's menu, or run <code className="font-mono">grove browse open</code>.
+      Then {then}
     </span>
   );
 }
+
+/** The same to who tries to save. */
+export const SignInToSave = () => <SignIn act="save" then="come back here; what you typed stays." />;
 
 export function TextEditor({ graph, answer, onClose }: { graph: string; answer: RecordAnswer; onClose: () => void }) {
   const { record, text: inFile = "" } = answer;

@@ -2,7 +2,8 @@
 
 `grove browse` is a reader for every graph in your configuration (`~/.config/typed-graph/config.toml`): `Life`,
 `Private`, the Upheap graph, any other. It runs a small web server on your Mac and shows each graph's tree and each
-record, the way Upheap shows a document. It changes only what you save: [a record's text](#editing) and [its fields](#changing-a-field).
+record, the way Upheap shows a document. It changes only what you save: [a record's text](#editing) and
+[its fields](#changing-a-field), and what you [confirm](#confirming-what-an-agent-wrote).
 
 ## Starting it
 
@@ -119,6 +120,22 @@ place. A save made before the page has read such a change is refused: check the 
 
 A list, a group, a source, a field that no declaration names and the fields under More have no pencil, and a list, a
 group or a source that the record lacks doesn't show.
+
+## Confirming what an agent wrote
+
+What an agent writes in a graph with `grove apply --as agent` is there at once, and is marked until a person has
+confirmed it. **To confirm**, under the search button, lists the records of the graph that have such a mark, with the
+parts that have it; with none, the line isn't there.
+
+A record's page shows those parts under **Written by an agent**, each with what it holds. “Taken out” is for a part that
+the agent emptied. **Confirm** takes the mark off one part and **Confirm all** off every one; nothing else of the record
+changes. When something is wrong, change it: a text or a field you save here is yours, and its mark goes too.
+
+Confirming needs you to be signed in, as [saving](#editing) does. When the record changed after the page showed it,
+nothing is confirmed, and the page shows it as it is now: look again and confirm.
+
+This isn't what an agent suggests with `grove suggest`, which changes nothing before you accept it: that is on
+[the classifier's page](classify.md).
 
 ## Search
 

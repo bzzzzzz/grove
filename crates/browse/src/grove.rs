@@ -155,14 +155,22 @@ impl Grove {
     }
 
     /// Makes `edits` as the person, unless the record at `path` has changed since `revision`, as `grove apply` does.
-    pub async fn apply(&self, root: &Path, path: &str, revision: &str, edits: &Value) -> Result<Value, GroveError> {
+    /// `reason` is the message of the commit, in a graph that commits its changes.
+    pub async fn apply(
+        &self,
+        root: &Path,
+        path: &str,
+        revision: &str,
+        edits: &Value,
+        reason: &str,
+    ) -> Result<Value, GroveError> {
         let args = vec![
             "--graph".into(),
             root.into(),
             "apply".into(),
             "--as=person".into(),
             format!("--revision={path}={revision}").into(),
-            "--reason=Edited in the reader".into(),
+            format!("--reason={reason}").into(),
         ];
         self.run_with("apply", args, edits.to_string().as_bytes()).await
     }

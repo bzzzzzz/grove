@@ -865,9 +865,15 @@ fn save_field(
     revision: &Value,
     headers: &[(&str, &str)],
 ) -> Answer {
-    let body = json!({"field": field, "value": value, "revision": revision}).to_string();
+    let body = json!({"field": field, "value": value, "revision": revision});
+    put(home, &format!("fields/{path}"), &body, headers)
+}
+
+/// Writes `body` to this address of the graph Notes, with these headers besides the page's own.
+fn put(home: &Home, address: &str, body: &Value, headers: &[(&str, &str)]) -> Answer {
+    let body = body.to_string();
     let mut request = format!(
-        "PUT /api/graphs/Notes/fields/{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\
+        "PUT /api/graphs/Notes/{address} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\n",
         home.port,
         body.len()
@@ -915,6 +921,59 @@ fn a_field_is_set_and_taken_out_at_its_revision() {
     let taken = save_field(&home, "Gamma", "rating", &Value::Null, &read()["revision"], &own);
     expect_eq!(taken.status, 200, "{}", taken.text());
     expect_that!(read()["fields"].get("rating"), none());
+}
+
+#[gtest]
+fn what_an_agent_wrote_is_listed_until_a_person_confirms_it_as_they_saw_it() {
+    let home = Home::new();
+    let notes = home.dir.path().join("Notes");
+    write(
+        &notes.join("Gamma.md"),
+        b"+++\naliases = [\"G\"]\norigin = { by = \"agent\", unconfirmed = [\"aliases\", \"content\", \"sources\"] }\n+++\nGamma.\n",
+    );
+    let _server = home.serve();
+    let cookie = sign_in(&home, "/");
+    let own = [
+        ("Sec-Fetch-Site", "same-origin"),
+        ("X-CSRF-Protection", "1"),
+        ("Cookie", cookie.as_str()),
+    ];
+    let listed = || home.json("/api/graphs/Notes/unconfirmed");
+    let revision = || home.json("/api/graphs/Notes/records/Gamma")["record"]["revision"].clone();
+    let gamma = |parts: Value| json!([{"path": "Gamma", "title": "Gamma", "parts": parts}]);
+    let all = gamma(json!(["aliases", "content", "sources"]));
+    expect_eq!(listed(), all);
+    let first = revision();
+
+    let unsigned = put(&home, "confirmed/Gamma", &json!({"revision": first}), &own[..2]);
+    expect_eq!(unsigned.status, 401);
+    expect_eq!(listed(), all);
+
+    let one = put(
+        &home,
+        "confirmed/Gamma",
+        &json!({"part": "content", "revision": first}),
+        &own,
+    );
+    expect_eq!(one.status, 200, "{}", one.text());
+    expect_eq!(listed(), gamma(json!(["aliases", "sources"])));
+
+    // The first revision is an old one now, and what it holds may not be what the person saw.
+    let late = put(&home, "confirmed/Gamma", &json!({"revision": first}), &own);
+    expect_eq!(late.status, 409);
+    expect_eq!(late.code(), json!("conflict"));
+    expect_eq!(listed(), gamma(json!(["aliases", "sources"])));
+
+    let rest = put(&home, "confirmed/Gamma", &json!({"revision": revision()}), &own);
+    expect_eq!(rest.status, 200, "{}", rest.text());
+    expect_eq!(listed(), json!([]));
+    let now = home.json("/api/graphs/Notes/records/Gamma");
+    expect_eq!(now["record"]["aliases"], json!(["G"]));
+    expect_eq!(now["text"], "Gamma.\n");
+
+    // The root's address ends in a slash.
+    let root = home.json("/api/graphs/Notes/records/")["record"]["revision"].clone();
+    expect_eq!(put(&home, "confirmed/", &json!({"revision": root}), &own).status, 200);
 }
 
 #[gtest]

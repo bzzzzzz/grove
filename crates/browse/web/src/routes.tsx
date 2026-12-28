@@ -1,10 +1,12 @@
-// The reader's addresses: `/` goes to the first graph that can be used, and `/g/<graph>/<path>` is a record, so a
-// record's address can be bookmarked.
+// The reader's addresses: `/` goes to the first graph that can be used, `/g/<graph>/<path>` is a record, so a record's
+// address can be bookmarked, and `/confirm/<graph>` lists what an agent wrote there and nobody has confirmed.
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Navigate, Outlet } from "@tanstack/react-router";
 
-import { childrenQuery, recordQuery, useGraphs } from "./api";
+import { childrenQuery, recordQuery, unconfirmedQuery, useGraphs } from "./api";
+import { RecordPage } from "./components/RecordPage";
 import { Shell } from "./components/Shell";
+import { ToConfirm } from "./components/ToConfirm";
 import { Centred, ErrorText } from "@grove/web-shared/ui/states";
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
@@ -29,7 +31,12 @@ const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", comp
 function RecordRoute() {
   const { graph, _splat } = recordRoute.useParams();
   const { or } = recordRoute.useSearch();
-  return <Shell graph={graph} path={_splat ?? ""} or={or} />;
+  const path = _splat ?? "";
+  return (
+    <Shell graph={graph} path={path}>
+      <RecordPage graph={graph} path={path} or={or} />
+    </Shell>
+  );
 }
 
 const recordRoute = createRoute({
@@ -47,11 +54,27 @@ const recordRoute = createRoute({
   component: RecordRoute,
 });
 
+function ConfirmRoute() {
+  const { graph } = confirmRoute.useParams();
+  return (
+    <Shell graph={graph}>
+      <ToConfirm graph={graph} />
+    </Shell>
+  );
+}
+
+const confirmRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/confirm/$graph",
+  loader: ({ context, params }) => void context.queryClient.prefetchQuery(unconfirmedQuery(params.graph)),
+  component: ConfirmRoute,
+});
+
 function NotFound() {
   return <Centred>There is no such page. Go to the first graph from the start page.</Centred>;
 }
 
-const routeTree = rootRoute.addChildren([homeRoute, recordRoute]);
+const routeTree = rootRoute.addChildren([homeRoute, recordRoute, confirmRoute]);
 
 export function createAppRouter(queryClient: QueryClient) {
   return createRouter({

@@ -19,6 +19,7 @@ import { Children } from "./Children";
 import { FieldValue, isChangeable } from "./FieldValue";
 import { isTable, TableText } from "./TableText";
 import { TextEditor } from "./TextEditor";
+import { Unconfirmed } from "./Unconfirmed";
 import { RecordLink, RefLink, TextLink, TextPlace } from "./TextLink";
 
 /** A PDF, which the browser's own viewer shows. */
@@ -262,6 +263,7 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
             </div>
           )}
         </header>
+        <Unconfirmed graph={graph} answer={answer} showRef={showRef} />
         {!hasRail && hasFields && <div className="border-t border-line pt-3">{fields}</div>}
         {isEditing ? (
           <TextEditor graph={graph} answer={answer} onClose={() => setIsEditing(false)} />

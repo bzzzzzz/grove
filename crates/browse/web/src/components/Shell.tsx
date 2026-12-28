@@ -7,11 +7,11 @@ import { Key, WIDE_HINT } from "@grove/web-shared/ui/Key";
 import { rowClass } from "@grove/web-shared/ui/row";
 import { groupLabelClass } from "@grove/web-shared/ui/text";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Menu, Search, X } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Menu, Search, UserCheck, X } from "lucide-react";
+import { useCallback, useState, type ReactNode } from "react";
 
-import { useChanges, useGraphs } from "../api";
-import { RecordPage } from "./RecordPage";
+import { unconfirmedQuery, useChanges, useGraphs } from "../api";
 import { SearchPalette, useSearchShortcut } from "./SearchPalette";
 import { ThemeSetting } from "./ThemeSetting";
 import { Tree } from "./Tree";
@@ -66,11 +66,27 @@ function SearchButton({ onSearch }: { onSearch: () => void }) {
   );
 }
 
-function Navigation({ graph, path, onSearch }: { graph: string; path: string; onSearch: () => void }) {
+/** The way to what an agent wrote and nobody has confirmed, with how many records have such a part. Not there when none
+ * has, but on that page itself. */
+function ToConfirmLink({ graph, isCurrent }: { graph: string; isCurrent: boolean }) {
+  const count = useQuery(unconfirmedQuery(graph)).data?.length ?? 0;
+  if (count === 0 && !isCurrent) return null;
+  return (
+    <Link to="/confirm/$graph" params={{ graph }} className={rowClass(isCurrent)}>
+      <UserCheck aria-hidden="true" className="size-4 shrink-0" />
+      <span className="flex-1">To confirm</span>
+      <span className="text-[13px] text-muted tabular-nums">{count}</span>
+    </Link>
+  );
+}
+
+/** `path` is the record's on screen; none on a page that shows no record. */
+function Navigation({ graph, path, onSearch }: { graph: string; path?: string; onSearch: () => void }) {
   return (
     <nav aria-label="Records" className="flex flex-col gap-4">
       <GraphSwitcher graph={graph} />
       <SearchButton onSearch={onSearch} />
+      <ToConfirmLink graph={graph} isCurrent={path === undefined} />
       <div className="flex flex-col gap-0.5">
         <Link
           to="/g/$graph/$"
@@ -81,16 +97,18 @@ function Navigation({ graph, path, onSearch }: { graph: string; path: string; on
         >
           {graph}
         </Link>
-        <Tree graph={graph} current={path} />
+        <Tree graph={graph} current={path ?? ""} />
       </div>
     </nav>
   );
 }
 
-export function Shell({ graph, path, or }: { graph: string; path: string; or?: string }) {
+/** What is around the page of a graph. `path` is the record's on screen; none on a page that shows no record. */
+export function Shell({ graph, path, children }: { graph: string; path?: string; children: ReactNode }) {
   // The drawer is open on the page it was opened on, so going to a record closes it.
   const [drawerAt, setDrawerAt] = useState<string | null>(null);
-  const drawerOpen = drawerAt === `${graph}/${path}`;
+  const here = path === undefined ? `confirm ${graph}` : `${graph}/${path}`;
+  const drawerOpen = drawerAt === here;
   const [searching, setSearching] = useState(false);
   const openSearch = useCallback(() => {
     setDrawerAt(null);
@@ -119,7 +137,7 @@ export function Shell({ graph, path, or }: { graph: string; path: string; or?: s
               type="button"
               aria-label="Open the tree"
               aria-expanded={drawerOpen}
-              onClick={() => setDrawerAt(`${graph}/${path}`)}
+              onClick={() => setDrawerAt(here)}
               className={iconButtonClass}
             >
               <Menu aria-hidden="true" className="size-5" />
@@ -129,9 +147,7 @@ export function Shell({ graph, path, or }: { graph: string; path: string; or?: s
               <Search aria-hidden="true" className="size-5" />
             </button>
           </header>
-          <main className="mx-auto max-w-3xl px-4 pb-24 sm:px-6 lg:mx-0 lg:max-w-none">
-            <RecordPage graph={graph} path={path} or={or} />
-          </main>
+          <main className="mx-auto max-w-3xl px-4 pb-24 sm:px-6 lg:mx-0 lg:max-w-none">{children}</main>
         </div>
       </div>
       {searching && <SearchPalette graph={graph} onClose={() => setSearching(false)} />}

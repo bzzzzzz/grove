@@ -157,6 +157,7 @@ The page and the app only put it in words. "Mac" is said only on a Mac; elsewher
    | suggestion | What an agent proposes: a place, a name, a type, fields, links |
    | to go over | Suggested, and waiting for the person's yes |
    | waiting | In the inbox, and not looked at yet |
+   | to confirm | Written in the graph by an agent already, and not confirmed by a person |
    | agent | The command or the model that a graph is asked through |
    | extension, page | A program `grove` runs, and what it shows in a browser |
 
@@ -215,6 +216,7 @@ deciding, and the command line is under all of them.
 | --- | --- | --- | --- |
 | Hand something over | Drop files on a graph's page of the review | The bar | `grove capture` |
 | Go over what is suggested | The review | The menu opens the review | `grove classify review` |
+| Confirm what an agent wrote | To confirm, in the reader | The reader, in a window | A `confirm` edit of `grove apply --as person` |
 | Find | ⌘K | Opens the reader | `grove search`, `grove query` |
 | Read | A record's page | The reader, in a window | `grove get`, `grove tree` |
 | Change a text | Edit, then Save | | `grove apply` |

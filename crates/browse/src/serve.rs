@@ -4,7 +4,7 @@
 //! on disk. An open page is told when its graph changes, and asks again.
 //!
 //! Anyone who reaches the port may read, and only a session may write: a program of another person on this computer
-//! reaches it too. One thing is written, a record's text, by `grove apply`.
+//! reaches it too. What is written, a record's text, its fields and that a person confirmed a part, is by `grove apply`.
 //!
 //! The log holds the start, and errors by kind only: never a record's text, name or path, nor a graph's folder, as
 //! some graphs are private (their content must not reach a log).
@@ -48,6 +48,9 @@ const LONGEST_TEXT: usize = 1024 * 1024;
 
 /// The most a request to write holds: such a text as JSON, in which a character may take six bytes.
 const LONGEST_REQUEST: usize = 8 * LONGEST_TEXT;
+
+/// Why a text or a field was written, for a graph that commits its changes.
+const EDITED: &str = "Edited in the reader";
 
 /// What the handlers share.
 struct App {
@@ -101,6 +104,9 @@ fn router(app: Arc<App>, port: u16) -> Router {
         )
         .route("/api/graphs/{graph}/fields/", put(write_field))
         .route("/api/graphs/{graph}/fields/{*path}", put(write_field))
+        .route("/api/graphs/{graph}/confirmed/", put(confirm))
+        .route("/api/graphs/{graph}/confirmed/{*path}", put(confirm))
+        .route("/api/graphs/{graph}/unconfirmed", get(unconfirmed))
         .route("/api/graphs/{graph}/records", get(record))
         .route("/api/graphs/{graph}/records/", get(record))
         .route("/api/graphs/{graph}/records/{*path}", get(record))
@@ -378,7 +384,7 @@ async fn write_text(
     let edits = json!([{"content": {"path": own_path}, "blob": blob}]);
     let applied = app
         .grove
-        .apply(&graph.root, own_path, &written.revision, &edits)
+        .apply(&graph.root, own_path, &written.revision, &edits, EDITED)
         .await?;
     // Without a change there is none, and the revision stays.
     let revision = applied
@@ -422,8 +428,63 @@ async fn write_field(
     } else {
         json!({"set": {"path": path}, "field": field, "value": value})
     };
-    let applied = app.grove.apply(&graph.root, &path, &revision, &json!([edit])).await?;
+    let applied = app
+        .grove
+        .apply(&graph.root, &path, &revision, &json!([edit]), EDITED)
+        .await?;
     Ok(Json(applied).into_response())
+}
+
+/// What the person confirms of what an agent wrote.
+#[derive(Deserialize)]
+struct Confirmed {
+    /// As the record's `origin.unconfirmed` names it. Absent, every part.
+    part: Option<String>,
+    /// The record's revision when the person saw it.
+    revision: String,
+}
+
+/// Takes a part of the record, or every part, out of those an agent wrote and nobody has confirmed, for a session, and
+/// answers with what `apply` printed; 409 `conflict` when the record has changed since `revision`, as the person then
+/// confirms what they haven't seen.
+async fn confirm(
+    State(app): State<Arc<App>>,
+    limit: GraphLimit,
+    UrlPath(InUrl { graph, path }): UrlPath<InUrl>,
+    method: Method,
+    headers: HeaderMap,
+    Json(Confirmed { part, revision }): Json<Confirmed>,
+) -> Answer {
+    app.sessions.check(&method, &headers, Instant::now())?;
+    let graph = find_graph(&app, &limit, &graph).await?;
+    let mut edit = json!({"confirm": {"path": path}});
+    if let Some(part) = part {
+        edit["field"] = json!(part);
+    }
+    let applied = app
+        .grove
+        .apply(&graph.root, &path, &revision, &json!([edit]), "Confirmed in the reader")
+        .await?;
+    Ok(Json(applied).into_response())
+}
+
+/// The records with a part that an agent wrote and nobody has confirmed, in the graph's order: each one's path, title
+/// and those parts.
+async fn unconfirmed(Place { app, graph, .. }: Place) -> Answer {
+    let found = app.grove.query(&graph.root, "where origin.unconfirmed is set").await?;
+    let listed: Vec<Value> = found
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|record| {
+            json!({
+                "path": record.get("path"),
+                "title": record.get("title"),
+                "parts": record.pointer("/origin/unconfirmed"),
+            })
+        })
+        .collect();
+    Ok(Json(listed).into_response())
 }
 
 /// The record as `grove get` prints it, with its text when it is text: `textKind` is `markdown`, or `plain` for any

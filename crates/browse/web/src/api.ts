@@ -39,6 +39,8 @@ interface RecordView {
   revision: string;
   title: string;
   aliases?: string[];
+  /** The parts an agent wrote that nobody has confirmed, sorted (model-spec.md, Replaces and origin). */
+  origin?: { unconfirmed?: string[] };
   fields: Record<string, unknown>;
   content?: { mediaType: string; extension: string; size: number; hash: string };
   resolved: { name: string; from: string };
@@ -210,6 +212,26 @@ export async function saveField(graph: string, path: string, field: string, valu
     UNREACHABLE,
     sending("PUT", { field, value, revision }),
   );
+}
+
+export interface Unconfirmed {
+  path: string;
+  title: string;
+  parts: string[];
+}
+
+/** The records with a part that an agent wrote and nobody has confirmed. */
+export function unconfirmedQuery(graph: string) {
+  return queryOptions({
+    queryKey: ["unconfirmed", graph],
+    queryFn: () => getJson<Unconfirmed[]>(`${graphBase(graph)}/unconfirmed`),
+  });
+}
+
+/** Confirms one part of a record that an agent wrote, or without `part` every one, unless the record has changed since
+ * `revision`, as `saveText` does. */
+export async function confirmPart(graph: string, path: string, part: string | undefined, revision: string) {
+  await askJson(`${graphBase(graph)}/confirmed/${encodePath(path)}`, UNREACHABLE, sending("PUT", { part, revision }));
 }
 
 /** The path of the one record a name finds, as a wikilink finds it; `null` when none or several do. */

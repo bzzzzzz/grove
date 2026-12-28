@@ -74,6 +74,17 @@ const FILES: Record<string, string | Buffer> = {
   "Other/settings.toml": "answer = 42\r\nquestion = 1\r\n",
   "Other/Both.md": "Theirs and mine.\n",
   "Other/Kept.md": "Kept.\n",
+  // What an agent wrote, in a graph of its own, as the number of such records shows on every page.
+  "Agent/Shelf/Emma.md": [
+    "+++",
+    "rating = 4",
+    'sources = [{ kind = "web", at = "https://example.com/emma" }]',
+    'origin = { by = "agent", unconfirmed = ["aliases", "content", "rating", "sources"] }',
+    "+++",
+    "A novel.",
+    "",
+  ].join("\n"),
+  "Agent/Persuasion.md": '+++\nrating = 5\norigin = { by = "agent", unconfirmed = ["rating"] }\n+++\nAnother.\n',
   // Two graphs whose folders have one name.
   "Work/Plans/Today.md": "Planned at work.\n",
   "Home/Plans/Today.md": "Planned at home.\n",
@@ -131,8 +142,10 @@ const FILES: Record<string, string | Buffer> = {
 class Reader extends Site<"browse"> {
   protected prepare() {
     for (const [path, contents] of Object.entries(FILES)) this.write(path, contents);
-    const graphs = ["Notes", "Other", "Work/Plans", "Home/Plans"];
+    const graphs = ["Notes", "Other", "Agent", "Work/Plans", "Home/Plans"];
     for (const graph of graphs) this.grove(["init", graph]);
+    const rating = { set: { path: "" }, field: "declares.fields.rating", value: { kind: "number" } };
+    this.grove(["apply", "--graph", "Agent", "--as", "agent"], JSON.stringify([rating]));
     this.write(
       ".config/typed-graph/config.toml",
       graphs.map((graph) => `[[graphs]]\nroot = "~/${graph}"\n`).join("") + `[browse]\nport = ${this.ports.browse}\n`,
