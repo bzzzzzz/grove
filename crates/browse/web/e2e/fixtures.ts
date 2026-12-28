@@ -78,12 +78,15 @@ const FILES: Record<string, string | Buffer> = {
   "Agent/Shelf/Emma.md": [
     "+++",
     "rating = 4",
-    'sources = [{ kind = "web", at = "https://example.com/emma" }]',
+    "aliases = []",
+    'sources = [{ kind = "web", at = "https://example.com/emma", what = "The novel" }]',
     'origin = { by = "agent", unconfirmed = ["aliases", "content", "rating", "sources"] }',
     "+++",
     "A novel.",
     "",
   ].join("\n"),
+  "Agent/Sanditon.md": "Unfinished.\n",
+  "Agent/cover.png": PNG,
   "Agent/Persuasion.md": '+++\nrating = 5\norigin = { by = "agent", unconfirmed = ["rating"] }\n+++\nAnother.\n',
   // Two graphs whose folders have one name.
   "Work/Plans/Today.md": "Planned at work.\n",
@@ -144,7 +147,7 @@ class Reader extends Site<"browse"> {
     for (const [path, contents] of Object.entries(FILES)) this.write(path, contents);
     const graphs = ["Notes", "Other", "Agent", "Work/Plans", "Home/Plans"];
     for (const graph of graphs) this.grove(["init", graph]);
-    const rating = { set: { path: "" }, field: "declares.fields.rating", value: { kind: "number" } };
+    const rating = { set: { path: "" }, field: "declares.fields.rating", value: { kind: "number", default: 3 } };
     this.grove(["apply", "--graph", "Agent", "--as", "agent"], JSON.stringify([rating]));
     this.write(
       ".config/typed-graph/config.toml",

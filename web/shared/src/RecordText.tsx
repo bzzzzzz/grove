@@ -35,7 +35,8 @@ function Part({ part, link, resolveImage, frameUrl }: { part: TextPart } & Shown
   const markdown = useMemo(() => (part.kind === "markdown" ? withWikilinks(part.text) : ""), [part]);
   if (part.kind === "mermaid") return <MermaidDiagram text={part.text} />;
   if (part.kind === "html" && !part.tooLarge) {
-    return <HtmlFrame text={part.text} address={frameUrl(part.block)} notice={FRAME_NOTICE} />;
+    // Another frame for another text: its address is the same, and the old one would stay.
+    return <HtmlFrame key={part.text} text={part.text} address={frameUrl(part.block)} notice={FRAME_NOTICE} />;
   }
   if (part.kind === "html") {
     return (

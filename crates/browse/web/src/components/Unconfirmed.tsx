@@ -1,7 +1,7 @@
 // What an agent wrote of a record and nobody has confirmed (model-spec.md, Replaces and origin): each part with what it
 // holds, as not every part shows elsewhere on the page, and a button that confirms it. A part is confirmed at the
 // revision on screen, so nobody confirms what they haven't seen.
-import { Value, type Plain } from "@grove/web-shared/Fields";
+import { FieldList, Value, type Plain } from "@grove/web-shared/Fields";
 import { ApiError, messageOf } from "@grove/web-shared/http";
 import { buttonClass } from "@grove/web-shared/ui/Button";
 import { SavingButton } from "@grove/web-shared/ui/Saving";
@@ -24,9 +24,32 @@ function Part({ part, answer, showRef }: { part: string } & Omit<Props, "graph">
   if (part === "content" && answer.record.content) {
     return <span className="text-muted">{answer.text === undefined ? "The file on this page" : "The text below"}</span>;
   }
-  const value = partValue(answer.record, part);
-  // An agent's part with nothing in it is one the agent emptied.
-  if (value === undefined || value === null) return <span className="text-muted">Taken out</span>;
+  const { record } = answer;
+  const value = partValue(record, part);
+  // An agent's part with nothing in it is one the agent emptied: a list is then empty, and a field may read as its
+  // default.
+  if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) {
+    return <span className="text-muted">Taken out</span>;
+  }
+  if (record.defaulted?.includes(part)) {
+    return (
+      <span className="text-muted">
+        Taken out, so it is the default: <Value value={value} showRef={showRef} />
+      </span>
+    );
+  }
+  // A title that was taken out reads as the name, and so does one that is the same.
+  if (part === "title" && value === record.name) return <span className="text-muted">The same as the name</span>;
+  // In full, its address too, which a link's words would hide.
+  if (part === "sources" && Array.isArray(value)) {
+    return (
+      <div className="flex flex-col gap-2">
+        {value.map((source: Plain, index) => (
+          <FieldList key={index} fields={source} showRef={showRef} />
+        ))}
+      </div>
+    );
+  }
   // A declaration is long, and read by few.
   if (part.startsWith("declares")) {
     return (

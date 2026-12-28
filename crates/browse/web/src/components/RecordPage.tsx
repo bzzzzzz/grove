@@ -97,7 +97,9 @@ function Content({ graph, answer }: { graph: string; answer: RecordAnswer }) {
   if (!content) return null;
   const url = blobUrl(graph, record.path);
   if (SHOWN_IMAGES.includes(content.mediaType)) {
-    return <img src={url} alt={record.title} className="h-auto max-w-full rounded-lg border border-line" />;
+    // By its hash, as a browser shows the old picture again for an address it has shown.
+    const shown = `${url}?v=${encodeURIComponent(content.hash)}`;
+    return <img src={shown} alt={record.title} className="h-auto max-w-full rounded-lg border border-line" />;
   }
   const file = (
     <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -123,6 +125,8 @@ function Content({ graph, answer }: { graph: string; answer: RecordAnswer }) {
     <div className="flex flex-col gap-3">
       {file}
       <iframe
+        // Another frame for another file, or the old one stays.
+        key={content.hash}
         // Chromium opens its viewer with a panel of small pages, which takes a third of the width.
         src={`${pdfUrl(graph, record.path)}#navpanes=0`}
         title={`${record.title}, PDF`}
@@ -263,7 +267,8 @@ function Record({ graph, answer }: { graph: string; answer: RecordAnswer }) {
             </div>
           )}
         </header>
-        <Unconfirmed graph={graph} answer={answer} showRef={showRef} />
+        {/* An editor holds the person's draft, and not the text they would confirm. */}
+        {!isEditing && <Unconfirmed graph={graph} answer={answer} showRef={showRef} />}
         {!hasRail && hasFields && <div className="border-t border-line pt-3">{fields}</div>}
         {isEditing ? (
           <TextEditor graph={graph} answer={answer} onClose={() => setIsEditing(false)} />

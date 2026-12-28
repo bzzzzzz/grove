@@ -41,6 +41,8 @@ interface RecordView {
   aliases?: string[];
   /** The parts an agent wrote that nobody has confirmed, sorted (model-spec.md, Replaces and origin). */
   origin?: { unconfirmed?: string[] };
+  /** The declared fields that the record lacks and that read as their default. */
+  defaulted?: string[];
   fields: Record<string, unknown>;
   content?: { mediaType: string; extension: string; size: number; hash: string };
   resolved: { name: string; from: string };
